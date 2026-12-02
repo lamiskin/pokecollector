@@ -25,6 +25,28 @@ How to read an entry:
   whose upstream version is at least as good should be retired, not rebased
   forever.
 
+## Status vocabulary
+
+Every active patch carries exactly one status. A status is about upstream
+intent, not about how finished the code is.
+
+| Status | Means | Exit route |
+| --- | --- | --- |
+| `fork-only` | Deliberate fork behaviour. Not sent upstream, and nothing upstream overlaps. | `upstream-candidate` if we decide to send it; `retire-pending` if upstream ships its own. |
+| `fork-only (declined)` | We tried and it stays ours: upstream closed or rejected the approach. Name the PR and the reason. | Do not re-propose the same shape; re-open only if the premise changes. |
+| `upstream-candidate` | Wanted upstream, nothing open yet: the shape is agreed (`main` ancestry, no fork dependency, no personal configuration). | `upstream-in-review` when a PR opens; `retire-pending` if upstream lands an equivalent first. |
+| `upstream-in-review` | A PR is open and awaiting maintainers. Name the PR number and its current state. | Merged: `retire-pending`. Closed: `fork-only (declined)`. |
+| `retire-pending` | Upstream merged an equivalent, or we decided to drop it, but `fork/main` still carries the copy. | Delete it at the next sync, then move the row to *Retired*. |
+
+Rules:
+
+- One entry, one intent. If half a patch is upstreamable and half is personal,
+  split the entry rather than inventing a mixed status.
+- Every entry's status names a next action, or `none`. A status without one is
+  a wish, not a state.
+- Revisit statuses when accepting a patch into `fork/main` and when a `sync/*`
+  branch lands upstream work that overlaps an entry.
+
 ## Retired: behavior upstream now owns
 
 | Behavior | Was fork work | Now | What the fork still carries |
@@ -40,7 +62,24 @@ instead of blending them back in.
 
 ## Active patches
 
+| # | Patch | Status |
+| --- | --- | --- |
+| 1 | Batch-scan Binder and Real Deck destinations | `upstream-candidate` |
+| 2 | Physical binder pages, slots and layout integrity | `upstream-candidate` |
+| 3 | Binder removal actions | `upstream-candidate` |
+| 4 | Catalogue artwork recovery and warming | `upstream-candidate` |
+| 5 | Suruga-ya yen and manual-value pricing | `fork-only` |
+| 6 | Unmatched scan becomes a card without leaving review | `upstream-candidate` |
+| 7 | Scanner decision, quality and review UX | `upstream-candidate` |
+| 8 | Finish options follow the catalogue | `upstream-candidate` |
+| 9 | Instance isolation and deployment | `fork-only` |
+| 10 | Release pipeline and CI gates | `fork-only` |
+
 ### 1. Batch-scan Binder and Real Deck destinations
+
+- **Upstream status:** `upstream-candidate` — a clean port exists on
+  `feature/scan-binder-destination` (`9d6d9b9`, `020c763`); no PR is open.
+  Next: decide the PR shape and open it from `main`.
 
 - **Purpose:** Let users optionally file confirmed cards from a batch scan into
   an owned physical Binder or Real Deck. Allocation is best-effort; adding the
@@ -68,6 +107,10 @@ instead of blending them back in.
   the deck plan.
 
 ### 2. Physical binder pages, slots and layout integrity
+
+- **Upstream status:** `upstream-candidate` — upstream has no placement model.
+  Next: scope a PR that lands the placement model and its integrity rules
+  alone, without the fork's binder UX.
 
 - **Purpose:** Lay out collection binders as numbered physical pages with
   pockets, while collection quantities stay the single inventory model.
@@ -98,6 +141,9 @@ instead of blending them back in.
 
 ### 3. Binder removal actions
 
+- **Upstream status:** `upstream-candidate` — small and self-contained on
+  upstream binders. Next: extract onto `main` and open a PR.
+
 - **Purpose:** Remove one copy from a binder without losing the owned copy, or
   delete that copy deliberately.
 - **Fork source:** #43 (`9ba2f81`), #45 (`d014ccf`).
@@ -113,6 +159,9 @@ instead of blending them back in.
   confirm names the binder and the page/slot that becomes free.
 
 ### 4. Catalogue artwork recovery and warming
+
+- **Upstream status:** `upstream-candidate` — needs no fork configuration.
+  Next: propose the recovery sweep as a set-sync follow-up.
 
 - **Purpose:** Cards whose artwork TCGdex published after their set sync no
   longer stay on the card back, and card art appears immediately instead of
@@ -136,6 +185,9 @@ instead of blending them back in.
 
 ### 5. Suruga-ya yen and manual-value pricing
 
+- **Upstream status:** `fork-only` — Japanese-market pricing plus a deliberate
+  preference for a hand-entered value. No upstream intent. Next: none.
+
 - **Purpose:** Price Japanese cards that have no Cardmarket or TCGplayer
   listing, without pretending a hand-entered number is market data.
 - **Fork source:** `personal/japanese-pricing` (`f438e30`).
@@ -150,6 +202,10 @@ instead of blending them back in.
   data, and never overrides a real Cardmarket price.
 
 ### 6. Unmatched scan becomes a card without leaving review
+
+- **Upstream status:** `upstream-candidate` — builds on upstream's custom-card
+  and review model. Next: open a PR from `main` with the review action only;
+  keep the batch-destination hookup (entry 1) out of it.
 
 - **Purpose:** A failed or unmatched scan can become a card with the photo
   already attached.
@@ -167,6 +223,10 @@ instead of blending them back in.
   action.
 
 ### 7. Scanner decision, quality and review UX
+
+- **Upstream status:** `upstream-candidate` — earlier broad scanner PRs (#324,
+  #325, #346, #347) were closed unmerged; do not resubmit that shape. Next:
+  send the recognition/decision pieces as small PRs first, then the review UX.
 
 - **Purpose:** Reject scans the read contradicts, recover items with no
   candidate, and keep the batch honest about what is happening.
@@ -194,6 +254,9 @@ instead of blending them back in.
 
 ### 8. Finish options follow the catalogue
 
+- **Upstream status:** `upstream-candidate` — plain correctness fix with no
+  fork dependency. Next: open a small PR from `main`.
+
 - **Purpose:** Adding or editing a card offers the finishes the catalogue
   records, instead of the scanner's foil guess.
 - **Fork source:** #27 (`3b808b8`), #33 (`cb41e25`).
@@ -207,6 +270,8 @@ instead of blending them back in.
   offered, even when the scanner suggests it.
 
 ### 9. Instance isolation and deployment
+
+- **Upstream status:** `fork-only` — personal deployment layout. Next: none.
 
 - **Purpose:** Run Dev and Prod from one checkout without sharing a project
   name, database, volume, secret or media directory.
@@ -225,6 +290,10 @@ instead of blending them back in.
   loopback backends; Prod runs published digests, never host rebuilds.
 
 ### 10. Release pipeline and CI gates
+
+- **Upstream status:** `fork-only` — fork infrastructure. The PR-title and
+  version checks could stand alone upstream later; if that happens, split this
+  entry. Next: none.
 
 - **Purpose:** Build fork images from an immutable tag, publish digests, and
   refuse a release that is under-documented.
