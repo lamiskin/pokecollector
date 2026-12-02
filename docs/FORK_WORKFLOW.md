@@ -65,23 +65,12 @@ title does not follow this format.
 Native authentication and OIDC are upstream's implementation, not a fork
 feature. A `sync/*` branch takes upstream's auth code, migrations, tests, docs,
 nginx handling and frontend auth UI wholesale; do not keep a parallel OIDC
-implementation or blend an earlier fork version back in. The only fork deltas in
-the auth surface are:
-
-- `backend/api/auth.py` `delete_user` also purges `BinderPlacement` rows under
-  `lock_user_card_allocations`, because explicit account erasure must clean up
-  the fork's binder locations.
-- Fork deployment configuration: `docker-compose.yml`, `.env.dev.example`,
-  `.env.prod.example`, `scripts/instance.sh`, `backend/Dockerfile` and the
-  `FORK_*.md` documents keep the instance/project layout, install
-  `backend/requirements-fork.txt` for non-auth personal features, and pass
-  upstream `AUTH_MODE`/`OIDC_*` variables through unchanged.
-- Settings panels unrelated to authentication (artwork, scanner, binders)
-  remain fork-only.
-
-Everything else in the auth/OIDC surface must match the synced upstream tag.
-This note is fork-only: it is not upstream documentation and must never be sent
-upstream.
+implementation or blend an earlier fork version back in. Everything in that
+surface must match the synced upstream tag apart from the integration
+exceptions recorded in
+[FORK_FEATURE_REGISTRY.md](FORK_FEATURE_REGISTRY.md) (*Auth integration
+exceptions*). Do not re-list them here: that registry is the single inventory of
+fork differences. This note is fork-only and must never be sent upstream.
 
 ## Stages and destinations
 
@@ -136,8 +125,11 @@ release's pinned digests.
   collection edits back to Prod.
 - Dev is internal. `PUBLIC_MODE=false` is not authentication or network access
   control; do not expose single-user/no-login instances publicly.
-- The current Compose file has hard-coded `pokemon-*` container names and
-  relative bind mounts. Different project names alone do not isolate two stacks.
+- Legacy Compose configuration used shared container names and relative bind
+  mounts. The current instances use the isolation procedure in
+  [FORK_DEPLOYMENT.md](FORK_DEPLOYMENT.md); different project names alone still
+  do not isolate two stacks, so validate the rendered mounts and project names
+  after any change to the file.
 
 ## Migration from the old model
 
@@ -152,6 +144,8 @@ upstream currency support replaces the old AUD patch. Independently classify
 Japanese pricing, scan-photo retention, external lookups, mobile fixes and
 unintegrated binder/search work; do not assume every old branch belongs in Prod.
 
-Keep a small personal-patch register and a Dev integration manifest as described
-in the runbook. These identify retained behaviour and reproducible inputs, not
-an extra permanent overlay branch to rebuild every release.
+Keep the fork feature registry
+([FORK_FEATURE_REGISTRY.md](FORK_FEATURE_REGISTRY.md)) and a Dev integration
+manifest as described in the runbook. These identify retained behaviour and
+reproducible inputs, not an extra permanent overlay branch to rebuild every
+release.

@@ -511,6 +511,7 @@ Published installations pull frontend and backend images from `ghcr.io` and Post
 ### This fork
 
 - [Branch naming, destinations and release policy](docs/FORK_WORKFLOW.md)
+- [Fork feature registry: what this fork adds or changes](docs/FORK_FEATURE_REGISTRY.md)
 - [Fork maintenance and Dev/Prod runbook](docs/FORK_RUNBOOK.md)
 - [Running the fork's Dev and Prod instances](docs/FORK_DEPLOYMENT.md)
 - [Agent working guidance](AGENTS.md)

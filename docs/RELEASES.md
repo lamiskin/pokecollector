@@ -35,6 +35,10 @@ pulled by digest, never rebuilt on the server.
 before the first published release. It was never pushed and predates the release
 workflow.
 
+`fork-v1.57.9-12` was prepared but never tagged: its notes were folded into
+`fork-v1.58.4-1`, and the draft notes file and its duplicate assets were removed
+so this directory holds one file per published tag.
+
 ## Adding a release
 
 Before running either a dry run or a publish, commit
