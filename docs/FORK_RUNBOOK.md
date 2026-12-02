@@ -135,8 +135,10 @@ git merge --no-ff personal/retain-scan-photos
 Reconcile and verify the stable combination; Dev testing of a different
 combination is not proof this one works. Push `fork/main` only after the required
 gates and approval. Record personal behaviour in `docs/PERSONAL_PATCHES.md`:
-purpose, owning branch/source commits, touched areas, tests, upstream overlap
-and intentional differences. Create that register during migration.
+purpose, owning branch/source commits, touched areas, tests, upstream overlap,
+intentional differences, and its upstream status with a next action (the
+vocabulary is defined in the register). Retire an entry when upstream adopts
+the behaviour.
 
 ## 5. Integrate upstream into the stable fork
 

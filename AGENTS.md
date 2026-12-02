@@ -24,6 +24,10 @@ intentionally excludes tests, documentation and translation catalogs.
   `main`. Keep personal patches out of their ancestry and complete PR diff.
 - Fork-only work uses `personal/*` from `fork/main` (including personal fixes,
   documentation and deployment changes); never open an upstream PR for it.
+- Keep [`docs/PERSONAL_PATCHES.md`](docs/PERSONAL_PATCHES.md) current: add an
+  entry when fork-only behaviour is accepted into `fork/main`, give it an
+  upstream status with a next action, and retire it when upstream adopts it.
+  The status vocabulary and acceptance rules are defined in that file.
 - Prefix every PR title with its Conventional Commit type (`feat:`, `fix:`,
   `docs:`, `chore:`, `build:`, etc.; an optional scope is fine, e.g.
   `docs(fork):`). Keep the summary concise and lowercase after the prefix.
