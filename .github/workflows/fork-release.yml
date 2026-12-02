@@ -322,10 +322,19 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-fork.txt
 
       - name: Install backend dependencies
-        run: python -m pip install --disable-pip-version-check -r backend/requirements.txt
+        run: |
+          python -m pip install --disable-pip-version-check -r backend/requirements.txt
+          # Fork-only dependencies (Suruga-ya price fetcher) live in their own
+          # file so upstream's requirements.txt stays byte-identical. The suite
+          # imports those modules, so install them here too.
+          if [[ -f backend/requirements-fork.txt ]]; then
+            python -m pip install --disable-pip-version-check -r backend/requirements-fork.txt
+          fi
 
       - name: Run backend tests
         working-directory: backend
