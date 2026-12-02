@@ -6,10 +6,12 @@ intentional differences we keep. Retire or revise an entry when the behavior is
 replaced or accepted upstream; an entry that no longer changes behavior is a
 bug in this file.
 
-Reference state: verified against `fork/main` `c5b66318` (2026-12-02), upstream
-base `v1.62.0`. `origin/main` is `v1.62.1` (`322f2340`) and is not yet synced.
-Measured fork-only surface at that point: 306 files, +23,697/−647 against
-`v1.62.0`.
+Reference state: verified against `fork/main` `8c0f502e` (2026-12-02), upstream
+base `v1.62.1` (`322f2340`). The fork-only surface is 306 files, +23,697/−647
+against `v1.62.1` — the same surface as against `v1.62.0`, because the only
+upstream change between them (the 1.62.1 holo fix, #480) is already synced.
+`origin/fork/main` still sits at `c5b66318` (the 1.62.0 sync), so the 1.62.1
+sync and this register are local until pushed.
 
 How to read an entry:
 
