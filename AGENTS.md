@@ -25,10 +25,11 @@ intentionally excludes tests, documentation and translation catalogs.
 - Fork-only work uses `personal/*` from `fork/main` (including personal fixes,
   documentation and deployment changes); never open an upstream PR for it.
 - Keep the fork feature registry
-  ([`docs/FORK_FEATURES.md`](docs/FORK_FEATURES.md)) current: add an entry when
-  fork-only behaviour is accepted into `fork/main`, give it an upstream status
-  with a next action, and retire it when upstream adopts it. It is the single
-  inventory of fork differences; the status vocabulary is defined there.
+  ([`docs/FORK_FEATURE_REGISTRY.md`](docs/FORK_FEATURE_REGISTRY.md)) current: add
+  an entry when fork-only behaviour is accepted into `fork/main`, give it an
+  upstream status with a next action, and retire it when upstream adopts it. It
+  is the single inventory of fork differences; the status vocabulary is defined
+  there.
 - Prefix every PR title with its Conventional Commit type (`feat:`, `fix:`,
   `docs:`, `chore:`, `build:`, etc.; an optional scope is fine, e.g.
   `docs(fork):`). Keep the summary concise and lowercase after the prefix.

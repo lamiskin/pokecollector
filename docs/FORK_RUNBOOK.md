@@ -5,8 +5,9 @@ Agent guardrails: [AGENTS.md](../AGENTS.md).
 
 ## Status and prerequisites
 
-This is a target-state runbook, not evidence of a deployed two-instance setup.
-Complete the initial migration before using the routine commands. Examples use
+The initial migration was completed on 2026-11-03. Use section 1 as the
+historical record and as guidance for a new host; the routine commands below
+assume it is done. Examples use
 Git and POSIX shell syntax; substitute reviewed branch names. Run commands in
 the indicated branch's clean worktree, not blindly in the shared main checkout.
 Do not commit, push, open PRs, rebuild shared branches or deploy without the
@@ -99,9 +100,10 @@ leave valuable implementation work only on disposable `dev`.
 To remove experiments, first preserve the current Dev tip and verify every
 change exists on a durable source branch. Build a temporary integration branch
 from `fork/main`, merge the manifest's selected SHAs and verify it. Move `dev`
-only after checking worktree ownership and coordinating users. Updating remote
-`dev` may require an approved `--force-with-lease`; never force-push stable
-branches. Do not copy an old manifest without reconciling its entries.
+only after checking worktree ownership and coordinating users. Do not force-push
+`dev`; coordinate any integration-history rebuild through an explicitly approved
+procedure consistent with repository policy. Do not copy an old manifest without
+reconciling its entries.
 
 ## 4. Submit upstream and/or accept into the fork
 
@@ -135,10 +137,10 @@ git merge --no-ff personal/retain-scan-photos
 Reconcile and verify the stable combination; Dev testing of a different
 combination is not proof this one works. Push `fork/main` only after the required
 gates and approval. Record personal behaviour in the fork feature registry,
-`docs/FORK_FEATURES.md`: purpose, owning branch/source commits, touched areas,
-tests, upstream overlap, intentional differences, and its upstream status with a
-next action (the vocabulary is defined in the registry). Retire an entry when
-upstream adopts the behaviour.
+`docs/FORK_FEATURE_REGISTRY.md`: purpose, owning branch/source commits, touched
+areas, tests, upstream overlap, intentional differences, and its upstream status
+with a next action (the vocabulary is defined in the registry). Retire an entry
+when upstream adopts the behaviour.
 
 ## 5. Integrate upstream into the stable fork
 
@@ -248,8 +250,8 @@ Minimum release checks: current required backend/frontend tests and build/CI
 checks, rendered Compose validation, startup/readiness and API checks, then
 collection edits, owned photos, scanner/review, pricing and currency, search,
 binders and any adopted decks/Pokédex features. Test mobile viewport behaviour
-on a real phone. Confirm the retained behaviour listed in `docs/FORK_FEATURES.md`
-is covered.
+on a real phone. Confirm the retained behaviour listed in
+`docs/FORK_FEATURE_REGISTRY.md` is covered.
 
 ## 7. Deploy two isolated instances
 
