@@ -1,10 +1,15 @@
-# Personal patch register
+# Fork feature registry
 
-This register tracks fork-specific behavior accepted into `fork/main`: its
-source commits, touched areas, validation, overlap with upstream, and the
-intentional differences we keep. Retire or revise an entry when the behavior is
-replaced or accepted upstream; an entry that no longer changes behavior is a
-bug in this file.
+This is the single current inventory of how the fork differs from upstream: for
+each fork-only behavior accepted into `fork/main`, its source commits, touched
+areas, validation, overlap with upstream, intent status and next action. Retire
+or revise an entry when the behavior is replaced or accepted upstream; an entry
+that no longer changes behavior is a bug in this file.
+
+Policy lives in [FORK_WORKFLOW.md](FORK_WORKFLOW.md), operating procedures in
+[FORK_RUNBOOK.md](FORK_RUNBOOK.md) and [FORK_DEPLOYMENT.md](FORK_DEPLOYMENT.md).
+Those documents may state a rule about fork differences but must not keep their
+own copies of the list.
 
 Reference state: verified against `fork/main` `8c0f502e` (2026-12-02), upstream
 base `v1.62.1` (`322f2340`). The fork-only surface is 306 files, +23,697/−647
@@ -24,6 +29,10 @@ How to read an entry:
 - A patch with no upstream equivalent stays until we decide otherwise; a patch
   whose upstream version is at least as good should be retired, not rebased
   forever.
+- Frozen historical statements live in `docs/release-notes/` and each release's
+  `release-manifest.json`. They describe a point in time and may name behavior
+  that has since become upstream-owned; do not edit them, and do not read them
+  as the current inventory.
 
 ## Status vocabulary
 
@@ -59,6 +68,32 @@ Rules:
 
 When a `sync/*` branch brings one of these, delete the old fork commits' remains
 instead of blending them back in.
+
+## Auth and OIDC fork deltas
+
+Native authentication and OIDC are upstream's implementation. A `sync/*` branch
+takes upstream's auth code, migrations, tests, docs, nginx handling and frontend
+auth UI wholesale; do not keep a parallel OIDC implementation or blend an
+earlier fork version back in. Everything in that surface matches the synced
+upstream tag except these deltas:
+
+- **Account deletion cleans up binder locations.** `backend/api/auth.py`
+  `delete_user` also purges `BinderPlacement` rows under
+  `lock_user_card_allocations`, because erasing an account must not leave the
+  fork's binder pockets pointing at a deleted collection.
+- **Deployment configuration passes auth through.** `docker-compose.yml`,
+  `.env.dev.example`, `.env.prod.example`, `scripts/instance.sh`,
+  `backend/Dockerfile` and the `FORK_*.md` documents keep the fork's
+  instance/project layout, install `backend/requirements-fork.txt` for
+  non-auth personal features, and pass upstream `AUTH_MODE`/`OIDC_*` variables
+  through unchanged (entry 9).
+- **Unrelated settings panels stay fork-only.** The artwork, scanner and binder
+  panels are registered as entries 4, 7 and 2; they are not part of the auth
+  surface.
+
+Status: `fork-only` for both code deltas; neither is a candidate for an upstream
+PR on its own. This section is fork-only documentation and must never be sent
+upstream.
 
 ## Active patches
 
@@ -316,13 +351,28 @@ instead of blending them back in.
   register row, and every merged code-changing PR must be named in the
   highlights file.
 
+## Small behaviour deltas
+
+Fixes that are real fork differences but too small to carry a full entry. Each
+still has a status; promote one to a full entry if it grows beyond a fix.
+
+| Delta | Where | Status | Why it exists |
+| --- | --- | --- | --- |
+| Mobile viewport directive (`interactive-widget=resizes-content`) | `frontend/index.html` | `fork-only` | Chrome shrinks the visual viewport instead of reflowing when the address bar or keyboard shows, so `dvh` and fixed overlays keep the retracted size and hide content. Upstream #381 shipped only `dvh`/safe-area mitigations; the directive itself has no upstream PR |
+| New physical sets announced to Telegram once per sync | `services/telegram.py` (`send_new_sets_notification`), `services/sync_service.py` | `fork-only` | Digital sets are skipped, and recipients come from each user's own bot configuration |
+| Full-sync cadence derived from `sync_log` | `services/sync_service.py` | `fork-only` | A long or restarted run no longer drifts the schedule |
+| TCGdex vintage-JP name overrides | `services/card_upsert.py` (`KNOWN_NAME_OVERRIDES`) | `fork-only` | A full sync would otherwise rewrite a handful of garbled source names on every run; covered by `test_card_upsert_name_override.py` |
+| Card-picker "show unavailable" toggle | `components/card-lists/CardListPicker.jsx`, `utils/cardListPicker.js` | `fork-only` | Goes beyond #10's hide-added behaviour so a full binder can still be inspected |
+| Image-cache size must not fail a clear | `api/backup.py` (`_image_cache_byte_size`) | `fork-only` | PostgreSQL `octet_length` / SQLite `length`; an unavailable size never fails the operation (entry 4 cache) |
+
 ## Not patches, but fork-only by policy
 
-- The OIDC/auth deltas and the rule that upstream's auth code is taken
-  wholesale: [FORK_WORKFLOW.md](FORK_WORKFLOW.md).
+- Auth/OIDC deltas: the section above. The policy that upstream's auth code is
+  taken wholesale stays in [FORK_WORKFLOW.md](FORK_WORKFLOW.md).
 - Documentation and agent guidance (`AGENTS.md`, `docs/FORK_*.md`,
   `docs/PR_CHECKLIST.md`, codemaps): fork-only because upstream does not carry
-  this workflow.
+  this workflow. Codemaps may name a fork-only symbol in passing, but they are
+  descriptive, not the inventory.
 - Experimental work that is **not** in `fork/main` and has no register entry
   until accepted: `personal/capture-lab`, `personal/collectorvision-lab`,
   `personal/security-assessment` and their worktrees.

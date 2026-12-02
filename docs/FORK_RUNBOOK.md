@@ -134,11 +134,11 @@ git merge --no-ff personal/retain-scan-photos
 
 Reconcile and verify the stable combination; Dev testing of a different
 combination is not proof this one works. Push `fork/main` only after the required
-gates and approval. Record personal behaviour in `docs/PERSONAL_PATCHES.md`:
-purpose, owning branch/source commits, touched areas, tests, upstream overlap,
-intentional differences, and its upstream status with a next action (the
-vocabulary is defined in the register). Retire an entry when upstream adopts
-the behaviour.
+gates and approval. Record personal behaviour in the fork feature registry,
+`docs/FORK_FEATURES.md`: purpose, owning branch/source commits, touched areas,
+tests, upstream overlap, intentional differences, and its upstream status with a
+next action (the vocabulary is defined in the registry). Retire an entry when
+upstream adopts the behaviour.
 
 ## 5. Integrate upstream into the stable fork
 
@@ -248,7 +248,8 @@ Minimum release checks: current required backend/frontend tests and build/CI
 checks, rendered Compose validation, startup/readiness and API checks, then
 collection edits, owned photos, scanner/review, pricing and currency, search,
 binders and any adopted decks/Pokédex features. Test mobile viewport behaviour
-on a real phone. Confirm the retained personal-patch register is covered.
+on a real phone. Confirm the retained behaviour listed in `docs/FORK_FEATURES.md`
+is covered.
 
 ## 7. Deploy two isolated instances
 

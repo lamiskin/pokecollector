@@ -65,23 +65,11 @@ title does not follow this format.
 Native authentication and OIDC are upstream's implementation, not a fork
 feature. A `sync/*` branch takes upstream's auth code, migrations, tests, docs,
 nginx handling and frontend auth UI wholesale; do not keep a parallel OIDC
-implementation or blend an earlier fork version back in. The only fork deltas in
-the auth surface are:
-
-- `backend/api/auth.py` `delete_user` also purges `BinderPlacement` rows under
-  `lock_user_card_allocations`, because explicit account erasure must clean up
-  the fork's binder locations.
-- Fork deployment configuration: `docker-compose.yml`, `.env.dev.example`,
-  `.env.prod.example`, `scripts/instance.sh`, `backend/Dockerfile` and the
-  `FORK_*.md` documents keep the instance/project layout, install
-  `backend/requirements-fork.txt` for non-auth personal features, and pass
-  upstream `AUTH_MODE`/`OIDC_*` variables through unchanged.
-- Settings panels unrelated to authentication (artwork, scanner, binders)
-  remain fork-only.
-
-Everything else in the auth/OIDC surface must match the synced upstream tag.
-This note is fork-only: it is not upstream documentation and must never be sent
-upstream.
+implementation or blend an earlier fork version back in. Everything in that
+surface must match the synced upstream tag apart from the few deltas recorded in
+[FORK_FEATURES.md](FORK_FEATURES.md) (*Auth and OIDC fork deltas*). Do not
+re-list them here: that registry is the single inventory of fork differences.
+This note is fork-only and must never be sent upstream.
 
 ## Stages and destinations
 
@@ -152,6 +140,6 @@ upstream currency support replaces the old AUD patch. Independently classify
 Japanese pricing, scan-photo retention, external lookups, mobile fixes and
 unintegrated binder/search work; do not assume every old branch belongs in Prod.
 
-Keep a small personal-patch register and a Dev integration manifest as described
-in the runbook. These identify retained behaviour and reproducible inputs, not
+Keep the fork feature registry ([FORK_FEATURES.md](FORK_FEATURES.md)) and a Dev
+integration manifest as described in the runbook. These identify retained behaviour and reproducible inputs, not
 an extra permanent overlay branch to rebuild every release.
