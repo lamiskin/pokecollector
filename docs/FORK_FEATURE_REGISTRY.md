@@ -364,6 +364,7 @@ a status; promote one to a full entry if it grows beyond a fix.
 | TCGdex vintage-JP name override | `services/card_upsert.py` (`KNOWN_NAME_OVERRIDES`) | `fork-only` | none | Preserves one explicit correction (`VS1-041_ja`) during upsert instead of restoring the source's incorrect name |
 | Card-picker "show unavailable" toggle | `components/card-lists/CardListPicker.jsx`, `utils/cardListPicker.js` | `fork-only` | none | Goes beyond #10's hide-added behaviour so a full binder can still be inspected |
 | Image-cache size must not fail a clear | `api/backup.py` (`_image_cache_byte_size`) | `fork-only` | none | Dialect-aware, best-effort sizing (PostgreSQL `octet_length`, SQLite `length`). Clearing also removes the legacy image-cache directory and returns both `deleted` and `deleted_count`, plus `bytes_freed` when known; the broader cache policy is entry 4 |
+| Local state kept out of the image build context | `.dockerignore` (`personal/dockerignore-local-state`) | `upstream-candidate` | Upstream PR #490 open for `backend/data/auth` (upstream's own `.gitignore` names that key); `instances`, `test-images`, `reports`, `research_notes` and `frontend/.pw-browsers` are fork layout | The root build context once copied the ignored local JWT signing key into the backend image, so secrets, instance state, test images and research notes must never reach a build context |
 
 ## Auth integration exceptions
 
