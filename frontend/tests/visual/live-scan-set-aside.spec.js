@@ -27,10 +27,11 @@ async function serveArtists(page) {
   }))
 }
 
-const setAsideSection = page => page.getByRole('button', { name: /Tell me to set it aside/ })
+// The set-aside rules sit inside the Alerts section of the setup sheet.
+const alertsSection = page => page.locator('#live-scan-alerts-toggle')
 
-async function openSetAside(page) {
-  const section = setAsideSection(page)
+async function openAlerts(page) {
+  const section = alertsSection(page)
   if ((await section.getAttribute('aria-expanded')) !== 'true') await section.click()
 }
 
@@ -44,10 +45,10 @@ test.describe('Live scan set-aside rules', () => {
     await expect(page.getByRole('button', { name: 'Start scanning' })).toBeVisible({ timeout: 30_000 })
 
     // Collapsed to one line until opened.
-    await expect(setAsideSection(page)).toContainText('Off')
+    await expect(alertsSection(page)).toContainText('None on')
     await expect(page.getByLabel('Worth over')).toHaveCount(0)
 
-    await openSetAside(page)
+    await openAlerts(page)
     await page.getByLabel('Worth over').fill('20')
     await page.getByPlaceholder('Add an artist').fill('Mitsuhiro')
     await page.getByRole('button', { name: 'Mitsuhiro Arita', exact: true }).click()
@@ -66,9 +67,9 @@ test.describe('Live scan set-aside rules', () => {
     // Reload: the rules are remembered with the rest of the setup.
     await page.goto('/scan/live')
     await expect(page.getByRole('button', { name: 'Start scanning' })).toBeVisible({ timeout: 30_000 })
-    await expect(setAsideSection(page)).toContainText(/Over .*20/)
-    await expect(setAsideSection(page)).toContainText('2 artists')
-    await openSetAside(page)
+    await expect(alertsSection(page)).toContainText(/Set aside: Over .*20/)
+    await expect(alertsSection(page)).toContainText('2 artists')
+    await openAlerts(page)
     await expect(page.getByLabel('Worth over')).toHaveValue('20')
     await expect(page.getByRole('button', { name: 'Remove Mitsuhiro Arita' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Remove Ken Sugimori' })).toBeVisible()
@@ -80,14 +81,14 @@ test.describe('Live scan set-aside rules', () => {
     await serveArtists(page)
     await page.goto('/scan/live')
     await expect(page.getByRole('button', { name: 'Start scanning' })).toBeVisible({ timeout: 30_000 })
-    await openSetAside(page)
+    await openAlerts(page)
     await page.getByLabel('Worth over').fill('5')
-    await expect(setAsideSection(page)).toBeVisible()
+    await expect(alertsSection(page)).toBeVisible()
     await page.getByLabel('Worth over').fill('')
     await page.getByPlaceholder('Add an artist').fill('Ken Sugimori')
     await page.getByPlaceholder('Add an artist').press('Enter')
     await page.getByRole('button', { name: 'Remove Ken Sugimori' }).click()
-    await expect(setAsideSection(page)).toContainText('Off')
+    await expect(alertsSection(page)).toContainText('None on')
   })
 })
 

@@ -10,6 +10,7 @@ import { useSettings } from '../contexts/SettingsContext'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { CARD_VARIANTS } from '../utils/cardVariants'
 import { formatSelectedCurrency } from '../utils/currencyFormatting'
+import { ownedCueEnabled } from '../utils/ownedCue'
 import { normalizeSetAside, setAsideEnabled } from '../utils/setAside'
 import { SCAN_CONDITIONS } from '../utils/scanDefaults'
 
@@ -28,6 +29,33 @@ const LANGUAGE_OPTIONS = [
   ['mixed', 'liveScan.languageMixed'],
 ]
 
+// A collapsible block of the setup sheet. The header always shows the title and
+// a one-line summary of the values behind it; the fields open beneath it.
+function SetupSection({ id, title, summary, open, onToggle, children }) {
+  const panelId = `${id}-panel`
+  return (
+    <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+      <button
+        type="button"
+        id={`${id}-toggle`}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={onToggle}
+        className="flex w-full items-center justify-between gap-3 text-left"
+      >
+        <span className="min-w-0">
+          <span className="block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">{title}</span>
+          <span className="mt-1 line-clamp-2 text-sm text-text-muted">{summary}</span>
+        </span>
+        <ChevronDown size={16} aria-hidden className={`shrink-0 text-text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open ? (
+        <div id={panelId} className="mt-3 space-y-4 border-t border-white/10 pt-3">{children}</div>
+      ) : null}
+    </div>
+  )
+}
+
 // The start-of-session questions for Live scan. Every answer starts from what
 // was used last time, so an unchanged session is one tap. `editing` reuses the
 // sheet mid-session: the answers apply to the cards sent from then on.
@@ -39,6 +67,17 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
   const setOwned = patch => setValues(current => ({ ...current, owned: { ...owned, ...patch } }))
   const toggle = (list, value) => (list.includes(value) ? list.filter(entry => entry !== value) : [...list, value])
 
+  // Both sections start closed each time the sheet opens. Alerts opens by itself
+  // when the own-it cue is set to these lists but none is picked, so the warning
+  // under the list picker is never hidden.
+  const [defaultsOpen, setDefaultsOpen] = useState(false)
+  const [alertsOpen, setAlertsOpen] = useState(() => (
+    owned.scope === 'lists'
+    && owned.levels.length > 0
+    && !owned.binderIds.length
+    && binders.some(binder => ['collection', 'physical_deck'].includes(binder.binder_type || 'collection'))
+  ))
+
   // "Tell me to set it aside" (utils/setAside.js): worth over an amount, or by
   // these artists. Rules are OR'd; off by default. `change` may be a patch or a
   // function of the rules as they are now, and the result is normalised.
@@ -48,13 +87,12 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
     const patch = typeof change === 'function' ? change(previous) : change
     return { ...current, setAside: normalizeSetAside({ ...previous, ...patch }) }
   })
-  const [setAsideOpen, setSetAsideOpen] = useState(false)
   // The amount as typed: "2." must not be rewritten while the collector types it.
   const [minText, setMinText] = useState(() => (setAside.minValue == null ? '' : String(setAside.minValue)))
   const [artistFilter, setArtistFilter] = useState('')
   const debouncedArtistFilter = useDebouncedValue(artistFilter.trim(), 200)
   // Artist names come from the same index as the Artists page, fetched only
-  // once the section is opened.
+  // once the Alerts section is open.
   const { data: artistIndex } = useQuery({
     queryKey: ['set-aside-artists', debouncedArtistFilter],
     queryFn: () => getArtistsIndex({
@@ -64,7 +102,7 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
       sort_order: 'asc',
       page_size: 200,
     }).then(r => r.data),
-    enabled: setAsideOpen,
+    enabled: alertsOpen,
     staleTime: 10 * 60 * 1000,
   })
   const chosenArtists = new Set(setAside.artists.map(name => name.toLowerCase()))
@@ -83,7 +121,8 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
     setMinText(text)
     setSetAside({ minValue: text.trim() === '' ? null : Number(text) })
   }
-  const setAsideSummary = setAsideEnabled(setAside)
+  const setAsideOn = setAsideEnabled(setAside)
+  const setAsideSummary = setAsideOn
     ? [
       setAside.minValue != null
         ? t('liveScan.setAsideSummaryValue').replace('{amount}', formatSelectedCurrency(setAside.minValue, currency, 1, language))
@@ -113,6 +152,25 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
       : shown
   }, [sets, setLang, setFilter, values.setHint])
 
+  // One-line summaries for the collapsed headers.
+  const hintedSetName = values.setHint
+    ? (setOptions(sets, setLang).find(option => option.value === values.setHint)?.label || values.setHintName || '')
+    : ''
+  const destinationName = binders.find(binder => String(binder.id) === String(values.binderId ?? ''))?.name || ''
+  const defaultsSummary = [
+    destinationName || t('liveScan.collectionOnly'),
+    values.variant || t('liveScan.mixedFinish'),
+    values.condition || t('liveScan.mixedCondition'),
+    hintedSetName || t('liveScan.defaultsAnySet'),
+  ].join(' · ')
+  const ownedOn = ownedCueEnabled(owned)
+  const alertsSummary = !ownedOn && !setAsideOn
+    ? t('liveScan.alertsNone')
+    : [
+      ownedOn ? t('liveScan.alertsOwnedShort') : null,
+      setAsideOn ? `${t('liveScan.alertsSetAsideShort')}: ${setAsideSummary}` : null,
+    ].filter(Boolean).join(' · ')
+
   return (
     <form
       className="space-y-4 rounded-2xl border border-border bg-bg-surface p-4"
@@ -125,59 +183,6 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
         <h2 className="text-base font-semibold text-text-primary">{t(editing ? 'liveScan.editTitle' : 'liveScan.setupTitle')}</h2>
         <p className="mt-1 text-xs text-text-secondary">{t('liveScan.setupIntro')}</p>
       </div>
-
-      <ScanDestinationField
-        id="live-scan-destination"
-        binders={binders}
-        value={values.binderId}
-        onChange={value => set('binderId', value)}
-      />
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block">
-          <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
-            {t('liveScan.finish')}
-          </span>
-          <select className="select w-full" value={values.variant} onChange={event => set('variant', event.target.value)}>
-            <option value="">{t('liveScan.mixed')}</option>
-            {CARD_VARIANTS.map(variant => <option key={variant} value={variant}>{variant}</option>)}
-          </select>
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
-            {t('liveScan.condition')}
-          </span>
-          <select className="select w-full" value={values.condition} onChange={event => set('condition', event.target.value)}>
-            <option value="">{t('liveScan.mixed')}</option>
-            {SCAN_CONDITIONS.map(condition => <option key={condition} value={condition}>{condition}</option>)}
-          </select>
-        </label>
-      </div>
-
-      <label className="block">
-        <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
-          {t('liveScan.setHint')}
-        </span>
-        <input
-          type="search"
-          value={setFilter}
-          onChange={event => setSetFilter(event.target.value)}
-          placeholder={t('liveScan.setHintFilter')}
-          className="input mb-2 w-full"
-        />
-        <select
-          className="select w-full"
-          value={values.setHint || ''}
-          onChange={event => {
-            const option = setChoices.find(entry => entry.value === event.target.value)
-            setValues(current => ({ ...current, setHint: event.target.value, setHintName: option?.label || '' }))
-          }}
-        >
-          <option value="">{t('liveScan.setHintNone')}</option>
-          {setChoices.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-        <span className="mt-1 block text-xs text-text-muted">{t('liveScan.setHintNote')}</span>
-      </label>
 
       <fieldset>
         <legend className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
@@ -203,87 +208,144 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
         ) : null}
       </fieldset>
 
-      <fieldset className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-        <legend className="sr-only">{t('liveScan.ownedTitle')}</legend>
-        <p aria-hidden className="text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
-          {t('liveScan.ownedTitle')}
-        </p>
-        <p className="mt-1 text-xs text-text-muted">{t('liveScan.ownedHint')}</p>
-        <div className="mt-3 space-y-2">
-          {OWNED_LEVEL_OPTIONS.map(([level, key]) => (
-            <label key={level} className="flex cursor-pointer items-center gap-2 text-sm text-text-primary">
-              <input
-                type="checkbox"
-                className="h-4 w-4 cursor-pointer accent-violet-500"
-                checked={owned.levels.includes(level)}
-                onChange={() => setOwned({ levels: toggle(owned.levels, level) })}
-              />
-              {t(key)}
-            </label>
-          ))}
-        </div>
-        {owned.levels.length ? (
-          <div className="mt-3 border-t border-white/10 pt-3">
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t('liveScan.ownedWhere')}>
-              {[['collection', 'liveScan.ownedCollection'], ['lists', 'liveScan.ownedLists']].map(([scope, key]) => (
-                <button
-                  key={scope}
-                  type="button"
-                  role="radio"
-                  aria-checked={owned.scope === scope}
-                  onClick={() => setOwned({ scope })}
-                  className={owned.scope === scope ? 'btn-primary-sm' : 'btn-ghost-sm'}
-                >
-                  {t(key)}
-                </button>
-              ))}
-            </div>
-            {owned.scope === 'lists' ? (
-              ownedLists.length ? (
-                <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                  {ownedLists.map(binder => (
-                    <label key={binder.id} className="flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4 cursor-pointer accent-violet-500"
-                        checked={owned.binderIds.includes(String(binder.id))}
-                        onChange={() => setOwned({ binderIds: toggle(owned.binderIds, String(binder.id)) })}
-                      />
-                      <span className="truncate">{binder.name}</span>
-                    </label>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-2 text-xs text-text-muted">{t('liveScan.ownedNoLists')}</p>
-              )
-            ) : null}
-            {owned.scope === 'lists' && ownedLists.length && !owned.binderIds.length ? (
-              <p className="mt-2 text-xs text-text-muted">{t('liveScan.ownedPickList')}</p>
-            ) : null}
-          </div>
-        ) : null}
-      </fieldset>
+      <SetupSection
+        id="live-scan-defaults"
+        title={t('liveScan.defaultsTitle')}
+        summary={defaultsSummary}
+        open={defaultsOpen}
+        onToggle={() => setDefaultsOpen(open => !open)}
+      >
+        <ScanDestinationField
+          id="live-scan-destination"
+          binders={binders}
+          value={values.binderId}
+          onChange={value => set('binderId', value)}
+        />
 
-      <fieldset className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-        <legend className="sr-only">{t('liveScan.setAsideTitle')}</legend>
-        <button
-          type="button"
-          aria-expanded={setAsideOpen}
-          aria-controls="live-scan-set-aside"
-          onClick={() => setSetAsideOpen(open => !open)}
-          className="flex w-full items-center justify-between gap-3 text-left"
-        >
-          <span className="min-w-0">
-            <span className="block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
-              {t('liveScan.setAsideTitle')}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+              {t('liveScan.finish')}
             </span>
-            <span className="mt-1 block truncate text-sm text-text-primary">{setAsideSummary}</span>
+            <select className="select w-full" value={values.variant} onChange={event => set('variant', event.target.value)}>
+              <option value="">{t('liveScan.mixed')}</option>
+              {CARD_VARIANTS.map(variant => <option key={variant} value={variant}>{variant}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+              {t('liveScan.condition')}
+            </span>
+            <select className="select w-full" value={values.condition} onChange={event => set('condition', event.target.value)}>
+              <option value="">{t('liveScan.mixed')}</option>
+              {SCAN_CONDITIONS.map(condition => <option key={condition} value={condition}>{condition}</option>)}
+            </select>
+          </label>
+        </div>
+
+        <label className="block">
+          <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+            {t('liveScan.setHint')}
           </span>
-          <ChevronDown size={16} aria-hidden className={`shrink-0 text-text-muted transition-transform ${setAsideOpen ? 'rotate-180' : ''}`} />
-        </button>
-        {setAsideOpen ? (
-          <div id="live-scan-set-aside" className="mt-3 space-y-4 border-t border-white/10 pt-3">
-            <p className="text-xs text-text-muted">{t('liveScan.setAsideHint')}</p>
+          <input
+            type="search"
+            value={setFilter}
+            onChange={event => setSetFilter(event.target.value)}
+            placeholder={t('liveScan.setHintFilter')}
+            className="input mb-2 w-full"
+          />
+          <select
+            className="select w-full"
+            value={values.setHint || ''}
+            onChange={event => {
+              const option = setChoices.find(entry => entry.value === event.target.value)
+              setValues(current => ({ ...current, setHint: event.target.value, setHintName: option?.label || '' }))
+            }}
+          >
+            <option value="">{t('liveScan.setHintNone')}</option>
+            {setChoices.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+          <span className="mt-1 block text-xs text-text-muted">{t('liveScan.setHintNote')}</span>
+        </label>
+      </SetupSection>
+
+      <SetupSection
+        id="live-scan-alerts"
+        title={t('liveScan.alertsTitle')}
+        summary={alertsSummary}
+        open={alertsOpen}
+        onToggle={() => setAlertsOpen(open => !open)}
+      >
+        <p className="text-xs text-text-muted">{t('liveScan.alertsHint')}</p>
+
+        <fieldset className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+          <legend className="sr-only">{t('liveScan.ownedTitle')}</legend>
+          <p aria-hidden className="text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+            {t('liveScan.ownedTitle')}
+          </p>
+          <p className="mt-1 text-xs text-text-muted">{t('liveScan.ownedHint')}</p>
+          <div className="mt-3 space-y-2">
+            {OWNED_LEVEL_OPTIONS.map(([level, key]) => (
+              <label key={level} className="flex cursor-pointer items-center gap-2 text-sm text-text-primary">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 cursor-pointer accent-violet-500"
+                  checked={owned.levels.includes(level)}
+                  onChange={() => setOwned({ levels: toggle(owned.levels, level) })}
+                />
+                {t(key)}
+              </label>
+            ))}
+          </div>
+          {owned.levels.length ? (
+            <div className="mt-3 border-t border-white/10 pt-3">
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t('liveScan.ownedWhere')}>
+                {[['collection', 'liveScan.ownedCollection'], ['lists', 'liveScan.ownedLists']].map(([scope, key]) => (
+                  <button
+                    key={scope}
+                    type="button"
+                    role="radio"
+                    aria-checked={owned.scope === scope}
+                    onClick={() => setOwned({ scope })}
+                    className={owned.scope === scope ? 'btn-primary-sm' : 'btn-ghost-sm'}
+                  >
+                    {t(key)}
+                  </button>
+                ))}
+              </div>
+              {owned.scope === 'lists' ? (
+                ownedLists.length ? (
+                  <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                    {ownedLists.map(binder => (
+                      <label key={binder.id} className="flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 cursor-pointer accent-violet-500"
+                          checked={owned.binderIds.includes(String(binder.id))}
+                          onChange={() => setOwned({ binderIds: toggle(owned.binderIds, String(binder.id)) })}
+                        />
+                        <span className="truncate">{binder.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-text-muted">{t('liveScan.ownedNoLists')}</p>
+                )
+              ) : null}
+              {owned.scope === 'lists' && ownedLists.length && !owned.binderIds.length ? (
+                <p className="mt-2 text-xs text-text-muted">{t('liveScan.ownedPickList')}</p>
+              ) : null}
+            </div>
+          ) : null}
+        </fieldset>
+
+        <fieldset className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+          <legend className="sr-only">{t('liveScan.setAsideTitle')}</legend>
+          <p aria-hidden className="text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+            {t('liveScan.setAsideTitle')}
+          </p>
+          <p className="mt-1 text-xs text-text-muted">{t('liveScan.setAsideHint')}</p>
+          <div className="mt-3 space-y-4">
             <label className="block">
               <span className="mb-1 block text-sm text-text-primary">{t('liveScan.setAsideMinValue')}</span>
               <input
@@ -343,8 +405,8 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
               ) : null}
             </div>
           </div>
-        ) : null}
-      </fieldset>
+        </fieldset>
+      </SetupSection>
 
       <div className="flex flex-wrap gap-2">
         <button type="submit" className="btn-primary flex items-center gap-2">
