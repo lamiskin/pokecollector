@@ -47,7 +47,7 @@ class LiveScanRouteTests(unittest.TestCase):
 
     def test_every_route_is_under_live_scan(self):
         paths = {route.path for route in main.app.routes}
-        for tail in ("status", "identify", "preview-crop", "owned", "queue-cards", "witness", "proposals/{stem}/crop"):
+        for tail in ("status", "identify", "preview-crop", "owned", "card-facts", "queue-cards", "witness", "proposals/{stem}/crop"):
             self.assertIn(f"/api/live-scan/{tail}", paths)
 
 

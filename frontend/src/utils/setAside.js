@@ -1,0 +1,179 @@
+// Live scan's "set aside" alert (contract: side-session-notes set-aside-contract.md).
+//
+// The collector can ask Live scan to put a captured card on a set-aside pile when
+// it matches any of their rules: worth over an amount in their display currency,
+// or by one of the artists they chose. Rules are OR'd. The capture itself always
+// happens; this only says which pile the card belongs on, like ownedCue.js does
+// for "already own it".
+//
+// Pure and DOM-free: scripts/check-set-aside.mjs drives it.
+import { getPrimaryCardPrice } from './prices.js'
+
+export const SET_ASIDE_TEAL = '#14b8a6'
+export const SET_ASIDE_MAX_ARTISTS = 20
+export const SET_ASIDE_MAX_ARTIST_LENGTH = 100
+
+// The finishes a card's value is taken from. First Edition has no price path of
+// its own in prices.js, so it would only repeat Normal.
+const VALUE_FINISHES = Object.freeze(['Normal', 'Holo', 'Reverse Holo'])
+
+// Lowercase, accents removed, spaces collapsed: the key both names are compared by.
+function normalizeName(value) {
+  if (value == null) return ''
+  return String(value)
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// A card's artist credit split into its people: "A & B", "A, B", "A / B", "A and B", "A、B".
+function artistParts(artist) {
+  return normalizeName(artist)
+    .split(/\s*(?:&|,|\/|、)\s*|\s+and\s+/)
+    .map(part => part.trim())
+    .filter(Boolean)
+}
+
+/**
+ * The remembered rules: `{ minValue, artists }`. `minValue` is a positive number
+ * in the display currency, or null. `artists` are trimmed, de-duplicated
+ * case-insensitively (first spelling kept), dropped when longer than the length
+ * cap rather than cut short, and capped in number. Anything else is dropped.
+ */
+export function normalizeSetAside(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const number = typeof source.minValue === 'number' || typeof source.minValue === 'string'
+    ? Number(source.minValue)
+    : NaN
+  const minValue = Number.isFinite(number) && number > 0 ? number : null
+
+  const seen = new Set()
+  const artists = []
+  for (const entry of Array.isArray(source.artists) ? source.artists : []) {
+    if (typeof entry !== 'string') continue
+    const name = entry.trim()
+    if (!name || name.length > SET_ASIDE_MAX_ARTIST_LENGTH) continue
+    const key = normalizeName(name)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    artists.push(name)
+    if (artists.length >= SET_ASIDE_MAX_ARTISTS) break
+  }
+  return { minValue, artists }
+}
+
+/** Is any rule on? Off is the default: no value and no artists. */
+export function setAsideEnabled(setAside) {
+  const rules = normalizeSetAside(setAside)
+  return rules.minValue != null || rules.artists.length > 0
+}
+
+/**
+ * The card's value in the display currency: the highest price across its normal,
+ * holo and reverse finishes, taken with the same helper the card tiles use
+ * (prices.js getPrimaryCardPrice, which returns EUR), then converted.
+ *
+ * `priceSettings` is what the app's SettingsContext provides:
+ *   - `pricePrimary`: the price setting, e.g. 'trend' (settings.price_primary)
+ *   - `currency`: the display currency code, e.g. 'EUR' (settings.currency)
+ *   - `exchangeRate`: EUR to the display currency (SettingsContext `exchangeRate`,
+ *     1 for EUR, null while the rate is unknown)
+ *
+ * Returns `{ amount, currency }` rounded to cents, or null when the card has no
+ * positive price or the rate is not known (no value is guessed). Yen-only prices
+ * are ignored: prices.js only reads them through price_jpy_eur_equivalent, which
+ * is already EUR. A price exactly on the threshold counts.
+ */
+export function cardValue(facts, priceSettings) {
+  if (!facts || typeof facts !== 'object') return null
+  const currency = String(priceSettings?.currency || '').trim().toUpperCase()
+  const rate = Number(priceSettings?.exchangeRate)
+  if (!/^[A-Z]{3}$/.test(currency) || !Number.isFinite(rate) || rate <= 0) return null
+
+  let highest = 0
+  for (const variant of VALUE_FINISHES) {
+    const eur = Number(getPrimaryCardPrice(facts, variant, priceSettings?.pricePrimary))
+    if (Number.isFinite(eur) && eur > highest) highest = eur
+  }
+  if (highest <= 0) return null
+  return { amount: Math.round(highest * rate * 100) / 100, currency }
+}
+
+/**
+ * Why a card goes on the set-aside pile: `[]` when nothing matches or the facts
+ * are missing. Value reasons use the rule's threshold as `amount` (what the cue
+ * says, "Over 20"), and carry the card's own converted value as `value`. Artist
+ * reasons carry the collector's chosen spelling as `name`.
+ *
+ * An artist matches when the chosen name equals the card's whole artist credit,
+ * or one of its people exactly. "Arita" does not match "Mitsuhiro Arita".
+ */
+export function setAsideReasons(facts, setAside, priceSettings) {
+  if (!facts || typeof facts !== 'object' || !setAsideEnabled(setAside)) return []
+  const rules = normalizeSetAside(setAside)
+  const reasons = []
+
+  if (rules.minValue != null) {
+    const value = cardValue(facts, priceSettings)
+    if (value && value.amount >= rules.minValue) {
+      reasons.push({ kind: 'value', amount: rules.minValue, currency: value.currency, value: value.amount })
+    }
+  }
+
+  const credit = normalizeName(facts.artist)
+  if (credit && rules.artists.length) {
+    const parts = artistParts(facts.artist)
+    for (const name of rules.artists) {
+      const key = normalizeName(name)
+      if (key === credit || parts.includes(key)) reasons.push({ kind: 'artist', name })
+    }
+  }
+  return reasons
+}
+
+/**
+ * The cue's short line, reasons joined with " · ", e.g. "Over $20 · Mitsuhiro Arita".
+ * `formatAmount(amount, currency)` formats a money figure. `formatValueReason(text)`
+ * wraps it; the default is English, and the UI should pass the translated
+ * `liveScan.setAsideReasonValue`.
+ */
+export function setAsideCueText(
+  reasons,
+  formatAmount,
+  formatValueReason = text => `Over ${text}`,
+) {
+  if (!Array.isArray(reasons) || reasons.length === 0) return ''
+  return reasons
+    .map(reason => {
+      if (reason?.kind === 'value') {
+        const text = typeof formatAmount === 'function'
+          ? formatAmount(reason.amount, reason.currency)
+          : `${reason.amount} ${reason.currency}`
+        return formatValueReason(text)
+      }
+      return reason?.name ?? ''
+    })
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/**
+ * The review page's "Set aside" group: unreviewed scans whose best match (its
+ * `matches[0]`) meets the rules. Resolved items are never grouped. Order is kept
+ * within each group.
+ */
+export function splitSetAsideScanItems(items = [], factsById = {}, setAside, priceSettings) {
+  const matched = []
+  const rest = []
+  for (const item of Array.isArray(items) ? items : []) {
+    const top = !item?.resolved && Array.isArray(item?.matches) ? item.matches[0] : null
+    const reasons = top?.id != null
+      ? setAsideReasons(factsById?.[String(top.id)], setAside, priceSettings)
+      : []
+    if (reasons.length) matched.push({ item, reasons })
+    else rest.push(item)
+  }
+  return { setAside: matched, rest }
+}

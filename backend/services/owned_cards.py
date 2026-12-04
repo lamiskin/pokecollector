@@ -38,6 +38,7 @@ from typing import Any, Iterable
 from sqlalchemy.orm import Session
 
 from models import Binder, BinderCard, Card, CollectionItem, Set
+from services.card_facts import card_facts
 
 LEVELS = ("exact", "reprint", "species")
 SCOPES = ("collection", "lists")
@@ -291,19 +292,30 @@ def check(
     levels: Iterable[str],
     scope: str = "collection",
     binder_ids: Iterable[int] = (),
+    facts: bool = False,
 ) -> dict[str, Any]:
-    """The whole answer for one captured card; ``card`` is None when unmapped."""
+    """The whole answer for one captured card; ``card`` is None when unmapped.
+
+    ``facts`` also maps the card when no level is asked, so the set-aside rules
+    get its prices and artist; ``facts`` is then the card's facts (None when
+    unmapped) and ``level`` stays None.
+    """
     levels = [level for level in LEVELS if level in set(levels)]
-    if not levels:
+    if not levels and not facts:
         return {"card": None, "level": None}
     card = map_match(db, match)
     if card is None:
-        return {"card": None, "level": None}
-    index = ownership_index(db, user_id, scope if scope in SCOPES else "collection", binder_ids)
-    return {
+        return {"card": None, "level": None, **({"facts": None} if facts else {})}
+    answer: dict[str, Any] = {
         "card": {"id": card.id, "name": card.name, "set": card.set_id, "number": card.number, "lang": card.lang},
-        **ownership(card, index, levels),
+        "level": None,
     }
+    if levels:
+        index = ownership_index(db, user_id, scope if scope in SCOPES else "collection", binder_ids)
+        answer = {**answer, **ownership(card, index, levels)}
+    if facts:
+        answer["facts"] = card_facts(card)
+    return answer
 
 
 def clear_caches() -> None:

@@ -25,7 +25,7 @@ import io
 import threading
 import time
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -36,8 +36,10 @@ from sqlalchemy.orm import Session
 from api.auth import get_current_user
 from api.live_scan_common import _read_bounded_body, _require_enabled
 from database import get_db
-from models import User
+from models import Card, User
 from services import cv_crop, owned_cards
+from services.card_facts import card_facts
+from services.card_visibility import visible_any_card_filter
 from services.rate_limit import limiter
 
 router = APIRouter(dependencies=[Depends(_require_enabled)])
@@ -142,6 +144,9 @@ class OwnedRequest(BaseModel):
     levels: list[Literal["exact", "reprint", "species"]] = Field(default_factory=list, max_length=3)
     scope: Literal["collection", "lists"] = "collection"
     binder_ids: list[int] = Field(default_factory=list, max_length=100)
+    # Also map the card when no level is asked, and return its price and artist
+    # facts for the set-aside rules.
+    facts: bool = False
 
 
 @limiter.exempt
@@ -164,8 +169,35 @@ def owned_check(
         levels=body.levels,
         scope=body.scope,
         binder_ids=body.binder_ids,
+        facts=body.facts,
     )
     return JSONResponse(result, headers=NO_STORE)
+
+
+class CardFactsRequest(BaseModel):
+    card_ids: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=200)
+
+
+@limiter.exempt
+@router.post("/card-facts")
+def card_facts_for(
+    body: CardFactsRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The price and artist facts of cards the set-aside rules need, by id.
+
+    The review page and the capture cue ask for the cards they are about to
+    judge. Only cards this caller may see are returned (catalogue cards, and
+    custom cards they own or that are shared templates, as the card endpoints
+    show them); unknown ids are left out.
+    """
+    cards = (
+        db.query(Card)
+        .filter(Card.id.in_(body.card_ids), visible_any_card_filter(db, user.id, "all"))
+        .all()
+    )
+    return JSONResponse({"facts": {card.id: card_facts(card) for card in cards}}, headers=NO_STORE)
 
 
 # The tray preview: the card's own corrected crop, a thumbnail's worth.

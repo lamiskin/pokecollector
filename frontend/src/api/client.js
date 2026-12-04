@@ -626,6 +626,11 @@ export const getLiveScanQueueCards = () =>
 export const checkOwnedCard = body =>
   api.post('/live-scan/owned', body, { timeout: 5 * 1000 }).then(r => r.data)
 
+// Price and artist facts for cards the set-aside rules judge, keyed by card id
+// (services/card_facts.py). Only cards the caller may see come back.
+export const fetchCardFacts = cardIds =>
+  api.post('/live-scan/card-facts', { card_ids: cardIds }, { timeout: 15 * 1000 }).then(r => r.data)
+
 export const identifyLiveScanCrop = (blob, { lang } = {}) =>
   api.post('/live-scan/identify', blob, {
     headers: { 'Content-Type': blob?.type || 'image/jpeg' },

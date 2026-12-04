@@ -42,18 +42,20 @@ const equal = (name, actual, expected) => {
 
 // The owned cue, off: no level chosen.
 const OFF = { levels: [], scope: 'collection', binderIds: [] }
+// The set-aside rules, off: no value and no artists.
+const SET_ASIDE_OFF = { minValue: null, artists: [] }
 
 // ── remembered answers ───────────────────────────────────────────────────
 {
-  equal('nothing remembered: no destination, English', normalizeLiveScanSetup(null), { binderId: '', lang: 'en', owned: OFF })
-  equal('a numeric destination is kept as a string', normalizeLiveScanSetup({ binderId: 12, lang: 'ja' }), { binderId: '12', lang: 'ja', owned: OFF })
-  equal('junk is dropped', normalizeLiveScanSetup({ binderId: 'x; drop', lang: 'klingon' }), { binderId: '', lang: DEFAULT_LIVE_SCAN_LANGUAGE, owned: OFF })
+  equal('nothing remembered: no destination, English', normalizeLiveScanSetup(null), { binderId: '', lang: 'en', owned: OFF, setAside: SET_ASIDE_OFF })
+  equal('a numeric destination is kept as a string', normalizeLiveScanSetup({ binderId: 12, lang: 'ja' }), { binderId: '12', lang: 'ja', owned: OFF, setAside: SET_ASIDE_OFF })
+  equal('junk is dropped', normalizeLiveScanSetup({ binderId: 'x; drop', lang: 'klingon' }), { binderId: '', lang: DEFAULT_LIVE_SCAN_LANGUAGE, owned: OFF, setAside: SET_ASIDE_OFF })
   const store = new Map()
   const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
   writeLiveScanSetup({ binderId: '7', lang: 'mixed' }, storage)
-  equal('answers are read back', readLiveScanSetup(storage), { binderId: '7', lang: 'mixed', owned: OFF })
+  equal('answers are read back', readLiveScanSetup(storage), { binderId: '7', lang: 'mixed', owned: OFF, setAside: SET_ASIDE_OFF })
   check('under the Live scan key', store.has(LIVE_SCAN_SETUP_KEY))
-  equal('a throwing storage means the defaults', readLiveScanSetup({ getItem: () => { throw new Error('x') } }), { binderId: '', lang: 'en', owned: OFF })
+  equal('a throwing storage means the defaults', readLiveScanSetup({ getItem: () => { throw new Error('x') } }), { binderId: '', lang: 'en', owned: OFF, setAside: SET_ASIDE_OFF })
 }
 
 // ── the owned cue's remembered settings ─────────────────────────────────
@@ -62,6 +64,19 @@ const OFF = { levels: [], scope: 'collection', binderIds: [] }
     normalizeOwnedSetup({ levels: ['species', 'nope', 'exact', 'exact'], scope: 'lists', binderIds: [7, '3', 'x', 7] }),
     { levels: ['exact', 'species'], scope: 'lists', binderIds: ['7', '3'] })
   equal('an unknown scope means the whole collection', normalizeOwnedSetup({ scope: 'friends' }).scope, 'collection')
+  equal('the set-aside rules round-trip through storage',
+    (() => {
+      const store = new Map()
+      const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
+      writeLiveScanSetup({ setAside: { minValue: 20, artists: ['Mitsuhiro Arita', ' MITSUHIRO arita '] } }, storage)
+      return readLiveScanSetup(storage).setAside
+    })(),
+    { minValue: 20, artists: ['Mitsuhiro Arita'] })
+  equal('set-aside defaults to off, and junk rules are dropped',
+    normalizeLiveScanSetup({ setAside: { minValue: 'lots', artists: 'Arita' } }).setAside, SET_ASIDE_OFF)
+  equal('the sheet starts with the remembered set-aside rules',
+    initialSheetValues({ setup: { setAside: { minValue: 15, artists: ['Ken Sugimori'] } } }).setAside,
+    { minValue: 15, artists: ['Ken Sugimori'] })
   equal('lists that no longer exist leave the scope',
     initialSheetValues({ setup: { owned: { levels: ['exact'], scope: 'lists', binderIds: ['3', '9'] } }, binderIds: [3, 7] }).owned,
     { levels: ['exact'], scope: 'lists', binderIds: ['3'] })
@@ -74,12 +89,12 @@ const OFF = { levels: [], scope: 'collection', binderIds: [] }
     scanDefaults: { condition: 'LP', variant: 'Holo', lang: 'en' },
     binderIds: [3, 7],
   })
-  equal('the last session and the review page defaults', start, { binderId: '7', lang: 'ja', owned: OFF, condition: 'LP', variant: 'Holo' })
+  equal('the last session and the review page defaults', start, { binderId: '7', lang: 'ja', owned: OFF, setAside: SET_ASIDE_OFF, condition: 'LP', variant: 'Holo' })
   equal('a destination that no longer exists starts as none',
     initialSheetValues({ setup: { binderId: '9' }, binderIds: [3, 7] }).binderId, '')
   equal('while the lists are loading the remembered one is kept',
     initialSheetValues({ setup: { binderId: '9' }, binderIds: null }).binderId, '9')
-  equal('unset defaults start as mixed', initialSheetValues({ scanDefaults: {} }), { binderId: '', lang: 'en', owned: OFF, condition: '', variant: '' })
+  equal('unset defaults start as mixed', initialSheetValues({ scanDefaults: {} }), { binderId: '', lang: 'en', owned: OFF, setAside: SET_ASIDE_OFF, condition: '', variant: '' })
 }
 
 // ── what Start writes to the review page's defaults ─────────────────────
