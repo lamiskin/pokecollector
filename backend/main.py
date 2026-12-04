@@ -271,7 +271,7 @@ async def debug_request_logging(request: Request, call_next):
 
 # Include routers
 from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, push
-from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, dev_capture_lab, capture_lab_proposals, capture_lab_experiments
+from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, live_scan_crops, live_scan_witness, live_scan
 from api.github import router as github_router
 from api.recognize import router as recognize_router
 
@@ -327,21 +327,12 @@ app.include_router(profile.router, prefix="/api/profile", tags=["profile"])
 app.include_router(github_router, prefix="/api/github", tags=["github"])
 app.include_router(community.router, prefix="/api/community", tags=["community"])
 app.include_router(push.router, prefix="/api/push", tags=["push"])
-app.include_router(
-    dev_capture_lab.router,
-    prefix="/api/dev/capture-lab",
-    tags=["dev-capture-lab"],
-)
-app.include_router(
-    capture_lab_proposals.router,
-    prefix="/api/capture-lab",
-    tags=["capture-lab-proposals"],
-)
-app.include_router(
-    capture_lab_experiments.router,
-    prefix="/api/capture-lab",
-    tags=["capture-lab-experiments"],
-)
+
+
+# Live scan (docs/FORK_LIVE_CAPTURE_PLAN.md): status, identification, the
+# review crop and the corpus frames, all served under /api/live-scan.
+for _live_scan_router in (live_scan.router, live_scan_crops.router, live_scan_witness.router):
+    app.include_router(_live_scan_router, prefix="/api/live-scan", tags=["live-scan"])
 
 
 @app.get("/api/health")

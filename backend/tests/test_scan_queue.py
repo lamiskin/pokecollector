@@ -1077,6 +1077,21 @@ class ScanQueueTests(unittest.TestCase):
         self.assertTrue(item.resolved)
         self.assertIsNone(item.image_path)
 
+    def test_resolve_records_confirmation_and_dismissal_leaves_it_null(self):
+        job = self._job(self.users[0], positions=(0, 1))
+        confirmed, dismissed = self.db.query(ScanJobItem).order_by(ScanJobItem.position).all()
+        for item in (confirmed, dismissed):
+            item.status = "done"
+        self.db.commit()
+
+        resolve_scan_item(self.db, confirmed, "card-1_en")
+        resolve_scan_item(self.db, dismissed, None)
+
+        self.assertEqual(confirmed.confirmed_card_id, "card-1_en")
+        self.assertIsNotNone(confirmed.confirmed_at)
+        self.assertIsNone(dismissed.confirmed_card_id)
+        self.assertIsNone(dismissed.confirmed_at)
+
     def test_expiry_removes_active_jobs_and_every_photo_after_fourteen_days(self):
         old = datetime.datetime.utcnow() - datetime.timedelta(days=15)
         job = self._job(self.users[0], created_at=old, expires_at=old + datetime.timedelta(days=14))

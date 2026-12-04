@@ -1,0 +1,244 @@
+// The scan review page's groups (docs/FORK_LIVE_CAPTURE_PLAN.md, phases 2-4):
+// Auto-approved with "Add all", the "Both agree" badge, Needs review, and the
+// select-mode helpers (quick selections, move to list, add selected).
+//
+// The job mirrors a real Dev sitting (2026-12-04, job 377): four cards, three
+// where the scanner and CollectorVision named the same printing, and the
+// Gumshoos the scanner misread (it took "No. 0735" for the number), where the
+// camera named another card. Plus one still recognising and one that failed.
+import { expect, test } from '@playwright/test'
+
+const USER = { id: 1, username: 'admin', role: 'admin', is_active: true, must_change_password: false }
+
+const pixel = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+)
+
+const card = (id, name, set, number, series = 'me') => ({
+  id: `${id}_en`,
+  tcg_card_id: id,
+  name,
+  set,
+  number,
+  lang: 'en',
+  image: `https://assets.tcgdex.net/en/${series}/${id.split('-')[0]}/${number}/low.webp`,
+})
+
+const agreed = (cardId, score) => ({ agrees: true, cardId, cvScore: score, reason: 'agree' })
+
+function sitting() {
+  return [
+    {
+      id: 1530, position: 0, status: 'done', resolved: false, has_image: true,
+      recognized: { name: 'Pawmot', number: '039', language: 'en', _agreement: agreed('me06-039_en', 0.8836) },
+      matches: [card('me06-039', 'Pawmot', 'Delta Reign', '039')],
+    },
+    {
+      id: 1531, position: 1, status: 'done', resolved: false, has_image: true,
+      recognized: { name: 'Vikavolt', number: '026', language: 'en', _agreement: agreed('me05-026_en', 0.8768) },
+      matches: [card('me05-026', 'Vikavolt', 'Pitch Black', '026')],
+    },
+    {
+      id: 1532, position: 2, status: 'done', resolved: false, has_image: true,
+      recognized: {
+        name: 'Gumshoos', number: '0735/197', language: 'en',
+        _agreement: { agrees: false, cardId: 'sv03-177_en', cvScore: 0.777, reason: 'different-card' },
+      },
+      matches: [
+        card('sm1-110', 'Gumshoos GX', 'Sun & Moon', '110', 'sm'),
+        { ...card('sv03-177', 'Gumshoos', 'Obsidian Flames', '177', 'sv'), _source: 'cv' },
+      ],
+    },
+    {
+      id: 1533, position: 3, status: 'done', resolved: false, has_image: true,
+      recognized: { name: 'Cranidos', number: '044', language: 'en', _agreement: agreed('me05-044_en', 0.9044) },
+      matches: [card('me05-044', 'Cranidos', 'Pitch Black', '044')],
+    },
+    { id: 1534, position: 4, status: 'processing', resolved: false, has_image: true, recognized: null, matches: null },
+    { id: 1535, position: 5, status: 'failed', resolved: false, has_image: true, error: 'The scanner could not read this card.', matches: null },
+  ]
+}
+
+async function installSitting(page, { debug = false } = {}) {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'scan-review-groups-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  const items = sitting()
+  const evidence = { adds: [], resolves: [] }
+  const job = () => ({
+    id: 377, total: items.length, processed: items.length - 1, pending: 0, processing: 1, retrying: 0,
+    failed: 1, active: 1, attention: items.filter(item => !item.resolved).length,
+    expires_at: '2030-01-01T00:00:00Z', binder: { id: 4, name: 'Sitting binder', binder_type: 'collection' }, items,
+  })
+  await page.route('https://assets.tcgdex.net/**', route => route.fulfill({ body: pixel, contentType: 'image/png' }))
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (!path.startsWith('/api/')) return route.continue()
+    if (path === '/api/auth/mode') return route.fulfill({ json: { multi_user: true, locked: false } })
+    if (path === '/api/auth/me') return route.fulfill({ json: USER })
+    if (path === '/api/settings/') return route.fulfill({ json: { language: 'en', currency: 'EUR', exchange_rate: 1, price_primary: 'trend', price_display: '["trend"]', debug_mode: debug ? 'true' : 'false' } })
+    if (path === '/api/settings/exchange-rate') return route.fulfill({ json: { rate: 1 } })
+    if (path === '/api/settings/tcgdex-filter-languages') return route.fulfill({ json: { languages: [{ code: 'en', name: 'English' }] } })
+    if (path === '/api/binders/') {
+      return route.fulfill({ json: [
+        { id: 4, name: 'Sitting binder', binder_type: 'collection' },
+        { id: 9, name: 'Trade binder', binder_type: 'collection' },
+        { id: 11, name: 'Wish list', binder_type: 'wishlist' },
+      ] })
+    }
+    if (path === '/api/cards/recognize/jobs') return route.fulfill({ json: { jobs: [job()] } })
+    if (path === '/api/cards/recognize/jobs/377') return route.fulfill({ json: job() })
+    if (/\/api\/cards\/recognize\/jobs\/377\/items\/\d+\/(image|candidates\/\d+\/image)$/.test(path)) {
+      return route.fulfill({ body: pixel, contentType: 'image/png' })
+    }
+    const add = path.match(/\/api\/cards\/recognize\/jobs\/377\/items\/(\d+)\/resolve-and-add$/)
+    if (add && request.method() === 'POST') {
+      const body = request.postDataJSON()
+      evidence.adds.push({ item: Number(add[1]), body })
+      const item = items.find(entry => entry.id === Number(add[1]))
+      item.resolved = true
+      item.has_image = false
+      return route.fulfill({ json: {
+        item,
+        collection_item: { id: 900 + item.id, card_id: body.card_id, quantity: 1, condition: body.condition, variant: body.variant, lang: 'en' },
+        binder_allocation: null,
+      } })
+    }
+    const resolve = path.match(/\/api\/cards\/recognize\/jobs\/377\/items\/(\d+)\/resolve$/)
+    if (resolve && request.method() === 'POST') {
+      evidence.resolves.push({ item: Number(resolve[1]), body: request.postDataJSON() })
+      const item = items.find(entry => entry.id === Number(resolve[1]))
+      item.resolved = true
+      return route.fulfill({ json: item })
+    }
+    const catalogue = path.match(/^\/api\/cards\/([^/]+_en)$/)
+    if (catalogue) return route.fulfill({ json: { id: catalogue[1], lang: 'en', variants_normal: true } })
+    if (path === '/api/sync/status') return route.fulfill({ json: { is_running: false, is_price_sync_running: false } })
+    // The search page behind the review lists sets; it needs a list.
+    if (path === '/api/sets/') return route.fulfill({ json: [] })
+    return route.fulfill({ json: {} })
+  })
+  return evidence
+}
+
+test('agreed scans wait in Auto-approved and are added on one tap', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page)
+  await page.goto('/scans/377')
+  const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Still recognising (1)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Failed or no match (1)' })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath(`groups-${testInfo.project.name}.png`), fullPage: false })
+
+  // "Not this one" moves a card to Needs review, where it shows the badge.
+  await auto.getByRole('button', { name: 'Not this one: Pawmot' }).click()
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Needs review (2)' })).toBeVisible()
+  await expect(page.locator('article').filter({ hasText: 'Pawmot' }).getByText('Both agree')).toBeVisible()
+  await expect(page.locator('article').filter({ hasText: 'Gumshoos' }).getByText('Both agree')).toHaveCount(0)
+
+  await auto.getByRole('button', { name: 'Add all 2' }).click()
+  await expect.poll(() => evidence.adds.length).toBe(2)
+  expect(evidence.adds.map(add => [add.item, add.body.card_id, add.body.confirmed_card_id])).toEqual([
+    [1531, 'me05-026_en', 'me05-026'],
+    [1533, 'me05-044_en', 'me05-044'],
+  ])
+  expect(evidence.adds.every(add => !('binder_id' in add.body)), 'the job\'s own list unless moved').toBe(true)
+})
+
+test('select mode picks a group or a set, moves cards to a list and adds them after asking', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page)
+  await page.goto('/scans/377')
+  await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Select', exact: true, pressed: false }).click()
+  await page.getByRole('button', { name: 'Auto-approved', exact: true }).click()
+  await expect(page.getByText('3 selected', { exact: true })).toBeVisible()
+  await page.getByRole('combobox', { name: 'One set…' }).selectOption({ label: 'Pitch Black (2)' })
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
+
+  await page.getByLabel('File into').selectOption({ label: 'Trade binder' })
+  await expect(page.getByLabel('File into').locator('option', { hasText: 'Wish list' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Move 2' }).click()
+  await expect(page.getByText('Files into Trade binder')).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath(`select-${testInfo.project.name}.png`), fullPage: false })
+
+  await page.getByRole('button', { name: 'Add 2 selected' }).click()
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Add selected cards' })
+  await expect(dialog).toBeVisible()
+  expect(evidence.adds).toHaveLength(0)
+  await dialog.getByRole('button', { name: 'Add 2 selected' }).click()
+  await expect.poll(() => evidence.adds.length).toBe(2)
+  expect(evidence.adds.map(add => add.body.binder_id)).toEqual([9, 9])
+})
+
+test('with Debug Mode on, a dismissal says why', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, { debug: true })
+  await page.goto('/scans/377')
+  const gumshoos = page.locator('article').filter({ hasText: 'Gumshoos' })
+  await gumshoos.getByRole('button', { name: 'Dismiss' }).click({ timeout: 20_000 })
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Why?' })
+  await dialog.getByLabel('Bad photo').check()
+  await dialog.getByRole('button', { name: 'Dismiss' }).click()
+  await expect.poll(() => evidence.resolves.length).toBe(1)
+  expect(evidence.resolves[0]).toEqual({ item: 1532, body: { card_id: null, dismiss_reason: 'bad_photo' } })
+})
+
+test('without Debug Mode, no reason is asked or sent', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page)
+  await page.goto('/scans/377')
+  await page.locator('article').filter({ hasText: 'Gumshoos' }).getByRole('button', { name: 'Dismiss' }).click({ timeout: 20_000 })
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Dismiss' }).last()
+  await expect(dialog.getByText('Why?')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Dismiss' }).click()
+  await expect.poll(() => evidence.resolves.length).toBe(1)
+  expect(evidence.resolves[0].body).toEqual({ card_id: null })
+})
+
+test('in select mode, a press on a box can slide over other scans to select them all', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  await installSitting(page)
+  await page.goto('/scans/377')
+  await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Select', exact: true, pressed: false }).click()
+  const box = position => page.getByLabel(`Select scan ${position}`, { exact: true })
+  // Candidate images load and grow the rows: measure each box right before
+  // the pointer goes there, once the page has settled.
+  await page.waitForLoadState('networkidle')
+  const centre = async position => {
+    const rect = await box(position).boundingBox()
+    return [rect.x + rect.width / 2, rect.y + rect.height / 2]
+  }
+  // Start with the first scan at the top of the sheet, as a reviewer would.
+  await page.locator('article[data-scan-item-id="1532"]').evaluate(element => element.scrollIntoView({ block: 'start' }))
+  await page.mouse.move(...await centre(3))
+  await page.mouse.down()
+  await page.mouse.move(...await centre(5), { steps: 6 })
+  await expect(box(5)).toBeChecked()
+  // The next box is below the sheet's visible area now (the selection bar
+  // opened above the list): holding near the bottom edge scrolls to it.
+  const sheet = await page.locator('[role="dialog"] > div.overflow-y-auto').boundingBox()
+  const [x] = await centre(5)
+  await page.mouse.move(x, sheet.y + sheet.height - 20, { steps: 6 })
+  await expect.poll(async () => {
+    const rect = await box(6).boundingBox()
+    return rect.y + rect.height < sheet.y + sheet.height - 60
+  }, { timeout: 10_000 }).toBe(true)
+  await page.mouse.move(...await centre(6), { steps: 4 })
+  await page.mouse.up()
+  await expect(page.getByText('3 selected', { exact: true })).toBeVisible()
+  await expect(box(3)).toBeChecked()
+  await expect(box(5)).toBeChecked()
+  await expect(box(6)).toBeChecked()
+  // An ordinary tap still toggles one box.
+  await box(6).click()
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
+})

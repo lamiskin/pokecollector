@@ -3,16 +3,28 @@ import { RotateCw, Trash2, X } from 'lucide-react'
 import {
   containedRotatedBox,
   normalizeRotation,
-  rotationDegrees,
+  previewRotationDegrees,
 } from '../utils/captureTray'
 
 // The capture's contained photo, previewed with CSS rotation. At 90°/270° the
 // contained box is swapped before rotating so no corner is clipped; the layout
 // box is sized to the rotated bounding box rather than relying on overflow.
-export function RotatedCardPreview({ item, maxHeight = '46vh' }) {
+//
+// A CollectorVision crop is already upright, so it is never rotated again, and
+// its dimensions are not the phone capture's: the square fallback frame holds
+// it without pretending to know its aspect. `viewingUpload` swaps back to the
+// staged phone capture (with its rotation and sizing) for comparison.
+export function RotatedCardPreview({ item, maxHeight = '46vh', viewingUpload = false }) {
   const frameRef = useRef(null)
   const [frame, setFrame] = useState({ width: 0, height: 0 })
-  const degrees = rotationDegrees(item.rotationCW)
+  const previewUrl = viewingUpload && item.uploadPreviewUrl
+    ? item.uploadPreviewUrl
+    : item.previewUrl
+  const previewSource = viewingUpload ? 'phone' : item.previewSource
+  const degrees = previewRotationDegrees({
+    rotationCW: item.rotationCW,
+    previewSource,
+  })
 
   useEffect(() => {
     const node = frameRef.current
@@ -29,15 +41,17 @@ export function RotatedCardPreview({ item, maxHeight = '46vh' }) {
     return () => observer.disconnect()
   }, [])
 
-  const geometry = item.width && item.height
-    ? containedRotatedBox({
-      width: item.width,
-      height: item.height,
-      rotationCW: item.rotationCW,
-      maxWidth: frame.width,
-      maxHeight: frame.height,
-    })
-    : null
+  const geometry = previewSource === 'cv'
+    ? null
+    : item.width && item.height
+      ? containedRotatedBox({
+        width: item.width,
+        height: item.height,
+        rotationCW: degrees,
+        maxWidth: frame.width,
+        maxHeight: frame.height,
+      })
+      : null
 
   const imageStyle = geometry
     ? {
@@ -67,7 +81,7 @@ export function RotatedCardPreview({ item, maxHeight = '46vh' }) {
           style={{ width: `${geometry.width}px`, height: `${geometry.height}px` }}
         >
           <img
-            src={item.previewUrl}
+            src={previewUrl}
             alt={`Capture ${item.sequence}`}
             draggable={false}
             className="max-w-none object-contain"
@@ -75,13 +89,14 @@ export function RotatedCardPreview({ item, maxHeight = '46vh' }) {
           />
         </div>
       ) : (
-        // No natural dimensions yet: a square frame holds any quarter turn.
+        // Unknown phone dimensions, or a rectified crop whose aspect is not the
+        // phone capture's: a square frame contains either without a false aspect.
         <div
           className="relative shrink-0"
           style={{ width: 'min(100%, 46vh)', height: 'min(100%, 46vh)' }}
         >
           <img
-            src={item.previewUrl}
+            src={previewUrl}
             alt={`Capture ${item.sequence}`}
             draggable={false}
             className="block"
@@ -106,6 +121,7 @@ export default function TrayItemSheet({
   const panelRef = useRef(null)
   const closeRef = useRef(null)
   const restoreRef = useRef(null)
+  const [showUpload, setShowUpload] = useState(false)
   const closeHandlerRef = useRef(onClose)
   closeHandlerRef.current = onClose
 
@@ -149,6 +165,10 @@ export default function TrayItemSheet({
   const rotation = normalizeRotation(item.rotationCW)
   const rotationLabel = rotation == null ? 'As photographed' : `${rotation}°`
   const newCardsRotation = normalizeRotation(sessionRotation)
+  // Only the rectified preview has a phone upload worth comparing against.
+  const viewingUpload = Boolean(
+    showUpload && item.previewSource === 'cv' && item.uploadPreviewUrl,
+  )
 
   return (
     <div
@@ -184,8 +204,27 @@ export default function TrayItemSheet({
         </div>
 
         <div className="mt-2">
-          <RotatedCardPreview item={item} />
+          <RotatedCardPreview item={item} viewingUpload={viewingUpload} />
         </div>
+
+        {item.previewSource === 'cv' ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-text-muted">
+            <span>
+              {viewingUpload
+                ? 'Showing the full photo that is uploaded.'
+                : 'Straightened preview. The uploaded image is the full photo.'}
+            </span>
+            {item.uploadPreviewUrl ? (
+              <button
+                type="button"
+                className="underline decoration-dotted underline-offset-2 text-text-primary"
+                onClick={() => setShowUpload(value => !value)}
+              >
+                {viewingUpload ? 'Show crop' : 'Show upload'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button

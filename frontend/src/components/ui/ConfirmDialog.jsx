@@ -11,6 +11,8 @@ export default function ConfirmDialog({
   cancelLabel,
   isPending = false,
   destructive = false,
+  // Optional extra content under the message (e.g. a reason picker).
+  children = null,
 }) {
   return (
     <Modal
@@ -30,6 +32,7 @@ export default function ConfirmDialog({
           </span>
           <p className="text-sm leading-relaxed text-text-secondary">{message}</p>
         </div>
+        {children}
         <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
           <button type="button" className="btn-ghost w-full justify-center sm:w-auto" disabled={isPending} onClick={onClose}>
             {cancelLabel}

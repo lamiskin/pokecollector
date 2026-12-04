@@ -355,6 +355,15 @@ export function createTracker() {
   let anchorArea = 0
   let firstTrack = true
   let lastReason = 'frame'
+  // Where each corner's patch is matched, and the corner's offset from it. A
+  // corner within a patch radius of the frame edge cannot have a patch centred on
+  // it, so its patch is moved just inside the frame and the corner rides along
+  // at a fixed offset. Without this a card whose detected corner sat 3 px from
+  // the bottom of a wide webcam frame (480x253 tracker frame) never seeded the
+  // tracker, every hold reset as "tracker lost", and the card was never
+  // captured (2026-12-02, 17 s on one card).
+  let patchCentres = null
+  let cornerOffsets = null
 
   function reset() {
     width = 0
@@ -362,6 +371,8 @@ export function createTracker() {
     patches = null
     refCorners = null
     prevCorners = null
+    patchCentres = null
+    cornerOffsets = null
     anchorArea = 0
     firstTrack = true
     lastReason = 'frame'
@@ -415,10 +426,23 @@ export function createTracker() {
     width = frameWidth
     height = frameHeight
     const points = new Float32Array(8)
+    const centres = new Float32Array(8)
+    const offsets = new Float32Array(8)
+    const margin = PATCH_RADIUS + 1
     for (let i = 0; i < 4; i += 1) {
       points[i * 2] = corners[i][0] * width
       points[i * 2 + 1] = corners[i][1] * height
-      if (!patchFits(points[i * 2], points[i * 2 + 1])) {
+      // The patch centre: the corner itself, or the nearest point that keeps the
+      // whole patch inside the frame. Only a frame too small for any patch fails.
+      if (width <= 2 * margin || height <= 2 * margin) {
+        reset()
+        return
+      }
+      centres[i * 2] = Math.min(width - margin, Math.max(margin, points[i * 2]))
+      centres[i * 2 + 1] = Math.min(height - margin, Math.max(margin, points[i * 2 + 1]))
+      offsets[i * 2] = points[i * 2] - centres[i * 2]
+      offsets[i * 2 + 1] = points[i * 2 + 1] - centres[i * 2 + 1]
+      if (!patchFits(centres[i * 2], centres[i * 2 + 1])) {
         reset()
         return
       }
@@ -431,8 +455,10 @@ export function createTracker() {
     anchorArea = area
     patches = Array.from({ length: 4 }, () => new Float32Array(PATCH_SIZE * PATCH_SIZE))
     for (let i = 0; i < 4; i += 1) {
-      capturePatch(gray, points[i * 2], points[i * 2 + 1], patches[i])
+      capturePatch(gray, centres[i * 2], centres[i * 2 + 1], patches[i])
     }
+    patchCentres = centres
+    cornerOffsets = offsets
     refCorners = points
     prevCorners = points.slice()
   }
@@ -456,9 +482,10 @@ export function createTracker() {
 
     const radius = firstTrack ? FIRST_TRACK_RADIUS : SEARCH_RADIUS
     const candidates = new Float32Array(8)
+    const centres = new Float32Array(8)
     for (let i = 0; i < 4; i += 1) {
-      const cx = Math.round(refCorners[i * 2])
-      const cy = Math.round(refCorners[i * 2 + 1])
+      const cx = Math.round(patchCentres[i * 2])
+      const cy = Math.round(patchCentres[i * 2 + 1])
       let bestScore = Infinity
       let bestDx = 0
       let bestDy = 0
@@ -505,8 +532,10 @@ export function createTracker() {
         lastReason = 'edge'
         return null
       }
-      candidates[i * 2] = refCorners[i * 2] + bestDx
-      candidates[i * 2 + 1] = refCorners[i * 2 + 1] + bestDy
+      centres[i * 2] = patchCentres[i * 2] + bestDx
+      centres[i * 2 + 1] = patchCentres[i * 2 + 1] + bestDy
+      candidates[i * 2] = centres[i * 2] + cornerOffsets[i * 2]
+      candidates[i * 2 + 1] = centres[i * 2 + 1] + cornerOffsets[i * 2 + 1]
     }
 
     const area = pixelQuadArea(candidates)
@@ -531,8 +560,9 @@ export function createTracker() {
     // Absorb slow drift: the next patches come from the current frame, while
     // anchorArea stays tied to the last model quad's shape.
     for (let i = 0; i < 4; i += 1) {
-      capturePatch(gray, candidates[i * 2], candidates[i * 2 + 1], patches[i])
+      capturePatch(gray, centres[i * 2], centres[i * 2 + 1], patches[i])
     }
+    patchCentres.set(centres)
     refCorners.set(candidates)
     prevCorners.set(candidates)
     firstTrack = false

@@ -31,4 +31,12 @@ if (offenders.length) {
   process.exit(1)
 }
 
+// The detector worker's thread grant: it accepts the requested count, and
+// clamps to one thread when the page is not cross-origin isolated.
+const detector = readFileSync(join(root.pathname, 'cardDetector.worker.js'), 'utf8')
+if (!/numThreads = threads/.test(detector) || !detector.includes('isolated && hasSAB ? requested : 1')) {
+  console.error('cardDetector.worker.js must accept the requested thread count and clamp it without isolation')
+  process.exit(1)
+}
+
 console.log('worker import sanity check passed')

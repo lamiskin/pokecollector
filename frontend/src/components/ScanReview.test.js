@@ -1,8 +1,9 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { CandidateGrid, ScanItemPanel } from './ScanReview'
+import { CandidateGrid, PhotoThumb, ScanItemPanel } from './ScanReview'
 import { cardLookupLinks } from '../utils/cardLookup'
+import { SCAN_PHOTO_COLLECTORVISION, SCAN_PHOTO_PHONE } from '../utils/scanPhotoSource'
 
 // CandidateGrid renders CardImage for candidates that have a catalogue image,
 // and CardImage reads its translations from SettingsContext. The lookup link
@@ -129,5 +130,98 @@ describe('ScanItemPanel manual card fallback', () => {
     }, { onCustomCard: () => {} })
 
     expect(markup).not.toContain('scanner.addCardManuallyHint')
+  })
+})
+
+// ─── The photo thumbnail's four states ─────────────────────────────────────
+// A null `url` used to mean both "still loading" and "this scan has no
+// photo", so a loading picture rendered the camera icon next to candidate
+// tiles that were shimmering. These pin the states apart: the hook reports
+// `status`, and the thumbnail draws each one differently.
+function renderThumb(props) {
+  return renderToStaticMarkup(createElement(PhotoThumb, { onZoom: () => {}, t, ...props }))
+}
+
+describe('PhotoThumb loading states', () => {
+  it('shimmers while the photo is loading, like the candidate tiles', () => {
+    const markup = renderThumb({ url: null, status: 'loading' })
+
+    expect(markup).toContain('unified-card-skeleton')
+    expect(markup).not.toContain('lucide-camera')
+    expect(markup).not.toContain('scanner.photoUnavailable')
+  })
+
+  it('shows the camera icon only when the scan really has no photo', () => {
+    const markup = renderThumb({ url: null, status: 'missing' })
+
+    expect(markup).toContain('lucide-camera')
+    expect(markup).not.toContain('unified-card-skeleton')
+  })
+
+  it('shows a quiet unavailable state when the photo could not be fetched', () => {
+    const markup = renderThumb({ url: null, status: 'failed' })
+
+    // A shimmer here would never resolve, which reads as a stuck page.
+    expect(markup).not.toContain('unified-card-skeleton')
+    expect(markup).toContain('lucide-alert-triangle')
+    expect(markup).toContain('scanner.photoUnavailable')
+    expect(markup).not.toContain('lucide-camera')
+  })
+
+  it('keeps the contained image and the aspect frame once there is a picture', () => {
+    const markup = renderThumb({ url: 'blob:photo', status: 'ready' })
+
+    expect(markup).toContain('object-contain')
+    expect(markup).toContain('aspect-[2.5/3.5]')
+    expect(markup).not.toContain('lucide-camera')
+  })
+
+  it('a panel for an item with a stored photo starts out loading, not empty', () => {
+    const markup = renderPanel({ ...failedItem, status: 'done', has_image: true })
+
+    expect(markup).toContain('unified-card-skeleton')
+    expect(markup).not.toContain('lucide-camera')
+  })
+
+  it('a panel for an item with no stored photo shows the camera icon', () => {
+    const markup = renderPanel({ ...failedItem, status: 'done' })
+
+    expect(markup).toContain('lucide-camera')
+    expect(markup).not.toContain('unified-card-skeleton')
+  })
+})
+
+// ─── Which picture the thumbnail is, and what the download holds ────────────
+// The thumbnail is the only place a photo is downloaded for a reverse image
+// search, and by default that photo is the rectified crop. Calling it "your
+// photo" and naming the file `photo-3` hid which image it was.
+describe('PhotoThumb photo provenance', () => {
+  it('labels a processed crop as the crop, not as your photo', () => {
+    const markup = renderThumb({ url: 'blob:crop', status: 'ready', source: SCAN_PHOTO_COLLECTORVISION, onSearchPhoto: () => {} })
+
+    expect(markup).toContain('alt="scanner.processedCrop"')
+    expect(markup).toContain('scanner.downloadProcessedCropForSearch')
+    expect(markup).not.toContain('scanner.downloadOriginalForSearch')
+  })
+
+  it('offers the original as a second download once it has been loaded', () => {
+    const markup = renderThumb({
+      url: 'blob:crop',
+      status: 'ready',
+      source: SCAN_PHOTO_COLLECTORVISION,
+      originalUrl: 'blob:original',
+      onSearchPhoto: () => {},
+    })
+
+    expect(markup).toContain('scanner.downloadProcessedCropForSearch')
+    expect(markup).toContain('scanner.downloadOriginalForSearch')
+  })
+
+  it('labels the upload as your photo and downloads it as the original', () => {
+    const markup = renderThumb({ url: 'blob:upload', status: 'ready', source: SCAN_PHOTO_PHONE, onSearchPhoto: () => {} })
+
+    expect(markup).toContain('alt="scanner.yourPhoto"')
+    expect(markup).toContain('scanner.downloadOriginalForSearch')
+    expect(markup).not.toContain('scanner.downloadProcessedCropForSearch')
   })
 })

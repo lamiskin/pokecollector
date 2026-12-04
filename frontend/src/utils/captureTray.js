@@ -1,4 +1,4 @@
-// Capture-lab tray contract.
+// Live scan's tray contract.
 //
 // Everything here is pure so the tray rail, the inspection sheet and the scan
 // submission can share one definition of order, rotation and capacity. None of
@@ -10,6 +10,11 @@
 export const TRAY_CAPACITY = 50
 export const ROTATION_STEP = 90
 const ROTATIONS = [0, 90, 180, 270]
+
+// A capture attempt id, as the witness store already accepts it: it becomes part
+// of the witness filename (`{attemptId}-{frameKey}.jpg`). Validated, never
+// rewritten — a rewritten id would name a different attempt.
+const ATTEMPT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
 
 // null = no choice (correct as photographed, but deliberately untouched);
 // 0 is an explicit "this orientation is right" and must survive to the server.
@@ -33,6 +38,22 @@ export function isQuarterTurn(rotationCW) {
   return value === 90 || value === 270
 }
 
+// Which quarter turn makes a staged capture portrait, so the stored image and
+// the reviewer's crop can be compared without mentally rotating one of them.
+//
+// Only the crop's own shape is used: a landscape box is turned 90 degrees
+// clockwise. That settles portrait-vs-landscape, which geometry can decide. It
+// cannot decide which way is up - a card held upside down is portrait too - so
+// this never invents a half turn, and an explicit choice always wins.
+export function autoPortraitRotation({ width, height, sessionRotation = null } = {}) {
+  const chosen = normalizeRotation(sessionRotation)
+  if (chosen != null) return chosen
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null
+  }
+  return width > height ? 90 : null
+}
+
 // First presented on the left, newest on the right. Sorting never mutates the
 // caller's array and never looks at anything but `sequence`.
 export function sortTrayItems(items) {
@@ -44,6 +65,40 @@ export function sortTrayItems(items) {
 // "Undo last" removes the latest unsent item by identity, not the card nearest
 // whatever the collector happens to be looking at. Sent items and items already
 // on the wire are skipped.
+/** Latest capture already sent to the scan queue (Live scan sends as it goes). */
+export function latestSentItem(items) {
+  let best = null
+  for (const item of items || []) {
+    if (!item || item.scanStatus !== 'done' || !item.scanJobId) continue
+    if (!best || (item.sequence ?? 0) > (best.sequence ?? 0)) best = item
+  }
+  return best
+}
+
+// Live scan sends captures as they are taken (pages/LiveScanCapture.jsx): a capture
+// goes up once it is AUTO_SEND_AFTER_MS old, so "Undo last" and "Retake" still
+// work on it first, or straight away once AUTO_SEND_BATCH are waiting. The tray
+// keeps the last TRAY_KEEP_SENT sent captures in view.
+export const AUTO_SEND_AFTER_MS = 6000
+export const AUTO_SEND_BATCH = 5
+export const TRAY_KEEP_SENT = 12
+
+/** When to send next: ms from `now`, or null when nothing is waiting. */
+export function autoSendDelay(items, now) {
+  const waiting = (items || []).filter(item => item && (!item.scanStatus || item.scanStatus === 'idle'))
+  if (!waiting.length) return null
+  if (waiting.length >= AUTO_SEND_BATCH) return 0
+  const oldest = Math.min(...waiting.map(item => Number(item.stagedAt) || now))
+  return Math.max(0, oldest + AUTO_SEND_AFTER_MS - now)
+}
+
+/** Sent captures beyond the newest TRAY_KEEP_SENT, oldest first: they leave the tray. */
+export function sentOverflow(items) {
+  const sent = (items || []).filter(item => item?.scanStatus === 'done' && item.scanJobId)
+    .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
+  return sent.slice(0, Math.max(0, sent.length - TRAY_KEEP_SENT))
+}
+
 export function latestUnsentItem(items) {
   let best = null
   for (const item of items || []) {
@@ -66,6 +121,7 @@ export function buildTraySubmission(items) {
       sequence: item.sequence,
       rotationCW: normalizeRotation(item.rotationCW),
       geometry: item.geometry ?? null,
+      captureDefaults: item.captureDefaults ?? null,
     })),
   )
   const rotations = snapshot.map(item => item.rotationCW)
@@ -75,9 +131,51 @@ export function buildTraySubmission(items) {
     files: snapshot.map(item => item.file),
     rotations,
     geometries,
+    // Live scan: the finish and condition each card was captured with.
+    captureDefaults: snapshot.map(item => item.captureDefaults),
     hasRotationChoice: rotations.some(value => value !== null),
     hasGeometry: geometries.some(value => value != null),
   }
+}
+
+// ── Preview provenance ──────────────────────────────────────────────────────
+// A tray item starts with the staged phone capture. Once a scan job has stored
+// the image and the server can produce a CollectorVision rectified crop, the
+// thumbnail may be upgraded to that crop; the upload and recognition still read
+// the padded phone capture, so this is presentation only.
+//
+// `sequence` is the tray item's staging sequence. An update carrying an older
+// sequence than the preview already shown is a late response from a superseded
+// staging and is refused, so it can never replace a newer preview. A preview
+// already showing the crop is never downgraded to the phone capture, and a
+// failed fetch passes no url and leaves the current preview untouched.
+export function nextPreview({
+  current = null,
+  url = null,
+  source = 'phone',
+  sequence = null,
+} = {}) {
+  const currentSequence = Number.isFinite(current?.sequence) ? current.sequence : null
+  const incomingSequence = Number.isFinite(sequence) ? sequence : currentSequence
+  if (
+    currentSequence != null
+    && incomingSequence != null
+    && incomingSequence < currentSequence
+  ) {
+    return current
+  }
+  if (current?.source === 'cv' && source !== 'cv') return current
+  if (!url) return current
+  return { url, source: source === 'cv' ? 'cv' : 'phone' }
+}
+
+// A CollectorVision crop is produced from the stored image, which already has
+// the collector's clockwise rotation baked in, so it is shown unrotated. The
+// staged phone capture is still raw and keeps its chosen display rotation.
+// Every preview surface (rail slot, inspection sheet) asks this one function.
+export function previewRotationDegrees({ rotationCW = null, previewSource = 'phone' } = {}) {
+  if (previewSource === 'cv') return 0
+  return rotationDegrees(rotationCW)
 }
 
 // ── Capture geometry provenance ─────────────────────────────────────────────
@@ -146,6 +244,16 @@ export function frameQuadFromCrop(cropQuad, rect) {
 // the capture; a caller must not fill these from the live overlay afterwards.
 // `quad` is frame-normalised and `frame` is the native pixel size of the frame
 // it was normalised against; both are required, so mixed units fail closed.
+//
+// `attemptId` (optional, additive to the v1 contract) names the capture attempt
+// this geometry belongs to, so the stored item can be paired with the witness
+// frame uploaded for the same attempt. It is omitted when absent or unusable
+// rather than replaced with a placeholder.
+// The browser's card detector, as recorded with a capture (Debug Mode). It must
+// name the model workers/cardDetector.worker.js loads (MODEL_URL);
+// scripts/check-live-scan-setup.mjs holds the two together.
+export const DETECTOR_MODEL = 'cornelius-2.12'
+
 export function buildCaptureGeometry({
   quad,
   cropRect,
@@ -153,6 +261,7 @@ export function buildCaptureGeometry({
   encodedWidth,
   encodedHeight,
   source,
+  attemptId = null,
   modelScore = null,
   modelAgeMs = null,
   agreement = null,
@@ -160,6 +269,13 @@ export function buildCaptureGeometry({
   frameEdgeMargin = null,
   quadAspect = null,
   paddingClipped = false,
+  // How the capture was taken, for the labelled scan corpus (trigger, hold,
+  // the camera's answer at that moment, session, device). Passed through.
+  capture = null,
+  // Whether to keep the `frame` block (the capture's place in its full frame).
+  // Live scan sets it from Debug Mode; `frame` itself is always needed for the
+  // crop's own quad.
+  keepFrameBlock = true,
 } = {}) {
   // `quad` is frame-normalised and `frame` is the native pixel size of the
   // frame it was normalised against; see cropQuadFromFrame.
@@ -168,6 +284,7 @@ export function buildCaptureGeometry({
   const width = Math.round(Number(encodedWidth))
   const height = Math.round(Number(encodedHeight))
   if (!(width > 0) || !(height > 0)) return null
+  const attempt = typeof attemptId === 'string' ? attemptId.trim() : ''
   return Object.freeze({
     v: CAPTURE_GEOMETRY_VERSION,
     space: CAPTURE_GEOMETRY_SPACE,
@@ -175,6 +292,7 @@ export function buildCaptureGeometry({
     height,
     quad: Object.freeze(cropQuad.map(point => Object.freeze(point))),
     source,
+    ...(ATTEMPT_ID_PATTERN.test(attempt) ? { attemptId: attempt } : {}),
     modelScore,
     modelAgeMs,
     agreement,
@@ -182,7 +300,35 @@ export function buildCaptureGeometry({
     frameEdgeMargin,
     quadAspect,
     paddingClipped: Boolean(paddingClipped),
+    // Where the upload and the card sit in the full frame, so the frame's
+    // snapshot shows which card was taken even with several in view.
+    ...(keepFrameBlock && frameBlock(quad, cropRect, frame) ? { frame: frameBlock(quad, cropRect, frame) } : {}),
+    ...(capture && typeof capture === 'object' ? { capture } : {}),
   })
+}
+
+// The capture's place in its full frame: native size, the uploaded crop's
+// rectangle in it, and the card's corners normalised to it. Null when any part
+// is unusable (the server would drop it anyway).
+export function frameBlock(quad, cropRect, frame) {
+  const width = Math.round(Number(frame?.width))
+  const height = Math.round(Number(frame?.height))
+  if (!(width > 0) || !(height > 0) || !Array.isArray(quad) || quad.length !== 4 || !cropRect) return null
+  const rect = {
+    x: Math.round(Number(cropRect.x)),
+    y: Math.round(Number(cropRect.y)),
+    width: Math.round(Number(cropRect.width)),
+    height: Math.round(Number(cropRect.height)),
+  }
+  if (!Object.values(rect).every(value => Number.isFinite(value) && value >= 0)) return null
+  const points = quad.map(point => [Number(point?.[0]), Number(point?.[1])])
+  if (!points.every(([u, v]) => Number.isFinite(u) && Number.isFinite(v) && u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null
+  return {
+    width,
+    height,
+    cropRect: rect,
+    quad: points.map(([u, v]) => [Math.round(u * 1e6) / 1e6, Math.round(v * 1e6) / 1e6]),
+  }
 }
 
 // The multipart field is omitted entirely when every item is "no choice", so a

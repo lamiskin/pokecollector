@@ -250,6 +250,24 @@ def _drop_pokedex_number(value) -> str | None:
     return None if _POKEDEX_NUMBER_TEXT.search(text) else text
 
 
+def scanner_stamp(provider) -> dict:
+    """Which reader extracted a card's fields: kept on ``item.recognized`` as
+    ``_scanner`` so a reviewed scan (and its corpus label) says which model read
+    it, not whichever model happens to be configured later. A cached extraction
+    keeps the stamp of the model that made it."""
+    if provider is None:
+        return {}
+    try:
+        model = provider.model()
+    except Exception:  # pragma: no cover - a misconfigured provider still scans
+        model = None
+    name = getattr(provider, "name", None)
+    return {
+        "provider": name if isinstance(name, str) and name else None,
+        "model": model if isinstance(model, str) and model else None,
+    }
+
+
 def normalize_recognized_card_info(card_info: dict | None) -> dict:
     """Keep one canonical split identity while preserving the UI's combined number."""
     normalized = dict(card_info or {})
@@ -2308,8 +2326,9 @@ async def recognize_sanitized_card(
     """
     provider = get_provider(db, user_id)
 
-    def notify_recognized(card_info: dict, *, fallback_used: bool) -> None:
+    def notify_recognized(card_info: dict, *, fallback_used: bool, by) -> None:
         card_info["_gemini_fallback_used"] = fallback_used
+        card_info.setdefault("_scanner", scanner_stamp(by))
         if on_recognized:
             on_recognized(card_info)
 
@@ -2322,11 +2341,12 @@ async def recognize_sanitized_card(
         trace=trace,
         prewarm_candidates=prewarm_candidates,
         on_recognized=lambda card_info: notify_recognized(
-            card_info, fallback_used=False
+            card_info, fallback_used=False, by=provider
         ),
     )
     if result.get("recognized") is not None:
         result["recognized"]["_gemini_fallback_used"] = False
+        result["recognized"].setdefault("_scanner", scanner_stamp(provider))
 
     if provider.is_gemini or result.get("_identity_confident"):
         return result
@@ -2416,11 +2436,14 @@ async def recognize_sanitized_card(
                 trace=fallback_trace,
                 prewarm_candidates=prewarm_candidates,
                 on_recognized=lambda card_info: notify_recognized(
-                    card_info, fallback_used=True
+                    card_info, fallback_used=True, by=fallback_provider
                 ),
             )
         if fallback_result.get("recognized") is not None:
             fallback_result["recognized"]["_gemini_fallback_used"] = True
+            fallback_result["recognized"].setdefault(
+                "_scanner", scanner_stamp(fallback_provider)
+            )
 
         if not fallback_result.get("_identity_confident"):
             # A second uncertain opinion must not replace the original result.

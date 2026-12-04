@@ -108,6 +108,15 @@ export default function WindowedCardGrid({ items, renderItem, label, listKey, cl
     // error across many fractional-height rows. Preserve the CSS footprint.
     ...(measureRows ? { measureElement: element => parseFloat(getComputedStyle(element).height) } : {}),
     getScrollElement: () => metrics.scrollElement || (typeof window === 'undefined' ? null : window),
+    // Hold the virtualizer back until the first measurement has decided which
+    // scroller this grid belongs to. Attaching a fresh virtualizer to a scroll
+    // element writes its current offset back to that element, and before
+    // `measure()` runs the options still name the window — whose offset is 0
+    // while a dialog has the body locked. A grid mounting inside a dialog's
+    // scroller (one expanded scan row's candidates) would therefore throw that
+    // dialog to the top. Never reading the window at all also makes
+    // `initialOffset` below read the real scroller, not a stale zero.
+    enabled: metrics.width > 0,
     observeElementRect: metrics.scrollElement ? observeElementRect : observeWindowRect,
     observeElementOffset: metrics.scrollElement ? observeElementOffset : observeWindowOffset,
     scrollToFn: metrics.scrollElement ? elementScroll : windowScroll,

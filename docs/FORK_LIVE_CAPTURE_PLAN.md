@@ -1,127 +1,400 @@
-# Graduating live capture from the lab
+# Live scan: moving the capture lab into the app
 
-Status: planned, not started. Fork-only work (`personal/*`), never upstream.
+Status: phases 1-4 built on Dev (2026-12-04); phase 3's precision gate not yet met, phases 2-4 not yet tried on a phone. Built on `personal/*` first, but meant
+for upstream eventually, so keep it upstreamable. This replaces the 2026-11-28
+version of this plan (see git history); "Changed from the 2026-11-28 plan" below
+says what moved and why.
 
-The capture lab (`/capture-lab`, `CAPTURE_LAB_ENABLED`) proved the capture path.
-This plan turns it into a capture mode real collectors use, on the scanner they
-already have. Measured state of the lab, for context:
+Live scan is a new way to scan **beside** the existing scanner, not a
+replacement. The lab (`/capture-lab`, `CAPTURE_LAB_ENABLED`) was the place for
+measurement and experiments until it was removed on 2026-12-04.
 
-- on-device card detection (Cornelius 2.12, wasm, ~300 ms/frame on an Android phone)
-- native-resolution capture of a padded box around the tracked card, capped at 2048
-- continuous eased outline, ring and blur; one automatic capture per presentation with
-  appearance-based re-arm (measured card-to-card signature distance 1.0–1.4 against a
-  0.12 threshold)
-- auto-capture after ~800 ms of steady framing, corroborated by the detector or by
-  12+ consecutive tracked frames; one capture per card presentation
-- capture tray, batch submit, per-item recognition, focus score recorded
-- server-side deskew was built, measured as a net loss (originals 48/50 complete
-  identities vs 44/49 and 46/50 for rectified crops), and deleted
-
-## Decisions (settled 2026-11-25)
+## Decided (2026-12-03, by the collector)
 
 | Question | Decision |
 |---|---|
-| Where it lives | Third mode on the Scanner page, beside photo upload and guided webcam |
-| Auto-capture default | On, with a visible toggle; the choice is remembered |
-| Captures reach the scanner | Tray, then one job (as the lab does) |
-| Duplicate printings | Flag **consecutive** duplicates in review and ask which copy — never silently drop; a repeat that comes back later in a batch is not flagged |
-| Detector delivery | Fetch on first use |
-| iOS | Offered everywhere; failure must be visible and actionable |
+| Relation to the existing scanner | New mode beside it; photo upload and guided webcam stay |
+| Auto-approved cards (both recognisers agree) | Held in an Auto-approved group, added with one "Add all" tap. Never added silently |
+| A card already taken this sitting (tray or scan queue) | Automatic capture holds back ("Already got this one"); Next card overrides once. Was "the last 3"; widened 2026-12-03 |
+| Session length | One sitting; not resumable across days |
+| Set hint at session start | Optional question |
+| CollectorVision packaging | In-process in the main backend image, trimmed, loaded on first use, with a build option to leave it out. No separate container |
+| Destination | Eventually upstream |
+| Tray thumbnails | CollectorVision's straightened, upright crop, no "CV" label; the full upload one tap away |
 
-## Open sub-decision
+## Shape
 
-"Fetch on first use" fixes *when* the ~4 MB of model and runtime arrive, not *from
-where*. Two viable sources, and the rest of the plan differs slightly between them:
+### 1. Starting a session
 
-1. **From the app's own image** (`/detector/`, baked at build). Keeps one origin, no
-   supply chain, works offline after first load, and costs image size. The CSP
-   widening stays a deployment flag, because a policy cannot be widened at runtime.
-2. **From a pinned external host** (GitHub release asset with an integrity hash).
-   Images stay small, but adds a runtime dependency, a `connect-src` entry, an
-   integrity check, and a failure mode that looks like "the feature is broken".
+"Live scan" opens one short setup sheet. Every answer is optional and
+remembered from last time, so Start is one tap when nothing has changed:
 
-Recommendation: (1). The 4 MB is paid once per deployment rather than once per user,
-and it removes an external failure mode from a feature whose whole point is that it
-just works. Decide before Phase 3.
+- **File into:** collection only, or also a Card List or binder (`ScanJob.binder_id`
+  already exists), with "+ new list" inline.
+- **Finish** and **condition:** a common value, or mixed. These seed the review
+  page's existing scan defaults (`utils/scanDefaults.js`).
+- **Language:** decides which catalogue both recognisers check against; see
+  "Japanese cards".
+- **Set hint (optional):** e.g. "all from Base Set". Matching within one set is
+  much more accurate (base-set experience: exact name and number beats image
+  similarity).
+
+A chip in the capture overlay changes finish or condition mid-session ("now the
+reverse holo pile"); later captures carry the new value. Scan defaults already
+carry a revision for exactly this.
+
+### 2. Captures reach a scan batch
+
+Phase 1 keeps the tray and its explicit submission. Later, the session creates
+its `ScanJob` (with destination) at Start and appends each capture as it is
+staged, so recognition runs during the session and is mostly done when the
+collector stops. Each item carries CollectorVision's live answer (printing,
+score, how many answers agreed) and the session's finish and condition.
+
+### 3. Agreement and the Auto-approved group
+
+An item is auto-approved only when all of these hold:
+
+- CollectorVision accepted it (the lab's identity-v2 rule);
+- the existing scanner's top match is the **same printing**: same set and
+  collector number, not just the same name (Base Set, Base Set (Shadowless) and
+  Base Set 2 are separate printings);
+- the existing scanner has no close second candidate.
+
+CollectorVision identifies cards by TCGplayer product id; the scanner by TCGdex
+card id. They are compared through a normalised set + collector-number mapping;
+an item whose mapping is missing or ambiguous is **not** an agreement. Everything
+else goes to Needs review; a disagreement shows both answers as candidates.
+
+### 4. Review: the same page, grouped
+
+`ScanQueue` gains groups: **Auto-approved** (thumbnail strip, "Add all N"),
+**Needs review**, **Failed**. It already has a per-job destination list, scan
+defaults, select mode with bulk condition, finish and printing details plus undo,
+and an atomic, idempotent resolve-and-add. New: quick selections (auto-approved,
+one set, a range by shift-click or drag on the phone), bulk "move to list", and
+bulk add.
+
+### 5. Packaging (measured 2026-12-03)
+
+Backend, against the fork release image (659 MB):
+
+| | Image | Compressed download |
+|---|---|---|
+| Lab image as built | +326 MB | about +113 MB |
+| Trimmed | about +220 MB | about +84 MB |
+
+- OpenCV 136 MB (50 MB compressed). Required by CollectorVision itself.
+- sympy and mpmath 84 MB (22 MB). Pulled in by onnxruntime, not used for
+  inference: **drop**.
+- onnxruntime 42 MB (16 MB).
+- Hugging Face hub stack 22 MB (8 MB). Only needed to fetch models at build:
+  **fetch in a build stage**, copy only the cache.
+- CollectorVision code 10 MB; models and catalogue 12 MB; `libgomp1` and
+  `libglib2.0-0` about 6 MB.
+- Dependencies, trimmed: 3 direct (collectorvision, onnxruntime,
+  opencv-python-headless) and 4 small transitive (protobuf, flatbuffers,
+  coloredlogs, humanfriendly); numpy and Pillow are already present.
+- With sympy, mpmath and the HF stack uninstalled, identification on a real
+  webcam frame returned identical matches and scores (one frame, not a suite).
+- Memory: the backend is 139 MB alone and about 410 MB once CollectorVision has
+  loaded (+270 MB), only after the first live-scan identification.
+- CollectorVision is AGPL-3.0-or-later, which fits this project, but it is
+  installed from a pinned git commit, not a published release. Upstream may want
+  a release.
+
+Frontend: the detector adds 43 MB to the image (75 → 120 MB). The asyncify
+runtime (27 MB) and Cornelius model (4.4 MB) are used. The plain SIMD runtime
+(12 MB) and `ort.wasm.min.mjs` are leftovers from the threading experiments:
+**drop**. nginx does not gzip `application/wasm`, so a phone downloads about
+31 MB on first use; compressed it is about 10 MB, then cached.
+
+When CollectorVision is not installed, Live scan still captures; identity, the
+duplicate hold and the Auto-approved group are simply absent.
+
+## Japanese cards
+
+The CollectorVision catalogue (`milo1--tcgplayer--pokemon`, version 75: 27,510
+printings, 215 sets) is **English only**: every record is TCGplayer category 3,
+and no set is Japanese. In a Japanese session, live capture (detector, ring, hold,
+card-motion advance) works unchanged, but CollectorVision cannot name the card, so:
+
+- the duplicate hold and identity-driven advance fall back to card motion and
+  Next card;
+- nothing is auto-approved; every item goes to Needs review, recognised by the
+  existing scanner as today;
+- an English CollectorVision answer must never be offered as the Japanese
+  printing.
+
+**Update (2026-12-03):** the CollectorVision feed also publishes
+`tcgplayer/pokemon-japan` (version 35, 27,911 printings, 443 sets, TCGplayer
+category 85), including the vintage sets: Expansion Pack (the Japanese base
+set), Leaders' Stadium, Gym Challenge, the Neo-era packs. The language answer
+should therefore pick the catalogue (English, Japanese, or both for mixed)
+instead of turning identity off. Records carry English names, so matching to
+the app's Japanese printings goes by set and collector number, never by a
+translated name.
+
+**Languages follow the sync setting.** The feed has only these two Pokémon
+catalogues (TCGplayer sells English and Japanese only). The catalogues loaded
+and updated should follow `tcgdex_sync_languages` (Dev: `en,ja`): `en` loads
+`pokemon`, `ja` loads `pokemon-japan`. A synced language with no catalogue
+(e.g. `de`, `fr`) gets no live naming at first. European printings usually
+share the English artwork, set and number, so the English catalogue mapped to
+the same set and number in that language may work; that is untested, and Asian
+languages other than Japanese are unknown.
+
+## CollectorVision catalogue updates (built 2026-12-03 on `personal/capture-lab`)
+
+Today the catalogue is downloaded once, at image build, pinned to version 75;
+at runtime it is read offline. The feed
+(`hanclinto.github.io/CollectorVisionCatalog/catalog-v2/catalog-feed-v2.json`)
+is refreshed daily and was at version 79 for Pokémon on 2026-12-03. The library
+already updates a cached snapshot from that feed by small verified deltas
+(`catalog_v2_downloader`: base snapshot plus an update chain, SHA-256 per asset,
+old snapshots pruned).
+
+- **Cache on a volume.** `COLLECTORVISION_CACHE` moves to a per-instance
+  directory (`instances/<name>/collectorvision`), seeded from the copy baked
+  into the image on first start, so a new instance works offline at once.
+- **A daily scheduled job** beside the price and artwork jobs (APScheduler,
+  `services/scheduler.py`, `max_instances=1`, coalesced): for each catalogue in
+  use (Pokémon, and Pokémon Japan once Japanese is enabled) load online into the
+  cache, which fetches only the deltas; resolve the embedder weights the new
+  snapshot names. Only when that fully succeeds does `cv_crop` swap to the new
+  engine (the old one serves until then). Any failure keeps the current
+  version. Each run is recorded like the other syncs, with the version.
+- Outbound requests go to GitHub Pages (feed, catalogue) and Hugging Face
+  (model weights); no user data is sent.
+- To check when built: memory with both catalogues loaded (the embedder may be
+  shared, so the Japanese one may cost only its embeddings, about 6 MB).
+
+**As built** (`services/cv_catalog.py`, `cv_crop.refresh_catalogues`,
+`scheduler.run_cv_catalog_update_job`):
+
+- The image seeds `/opt/collectorvision-seed` with English v75 and Japanese
+  v35; `COLLECTORVISION_CACHE=/app/data/collectorvision`. Dev mounts
+  `instances/dev/collectorvision` there through its local compose override.
+  The shared `docker-compose.yml` is unchanged: Podman refuses a missing
+  bind-mount directory, so the volume joins it with phase 5 packaging, together
+  with an `instances/<name>/collectorvision` line in the setup docs.
+- The engine loads one catalogue per synced language (English only when no
+  synced language has one, for proposals), searches all of them, and tags each
+  match with its language. `/identify?lang=en|ja` limits the search to one.
+- `/api/capture-lab/status` reports `identity_languages` and, once loaded,
+  `catalogues` (game → version). Live scan names cards only in those languages.
+- The job runs 10 minutes after start, then every `CV_CATALOG_UPDATE_HOURS`
+  (24), logged in `sync_log` as `cv_catalog` ("pokemon 75→79; …").
+
+## Already own it (built 2026-12-03 on `personal/capture-lab`)
+
+Optional, chosen on the setup sheet: tell me while scanning when I already own
+the card, so it can go on a different physical pile, and keep those cards apart
+in review so I can choose not to add them.
+
+**What counts as owned** (each level can be switched on separately):
+
+| Level | Test | Example label |
+|---|---|---|
+| Exact printing | same app card (set and number), any finish or condition | "Own this ×2" |
+| Same card, other printing | same `playable_fingerprint` (same card text), another set | "Own a reprint · Base Set 2" |
+| Same Pokémon | shares a species in `dex_ids` | "Own 5 Pikachu cards" |
+
+**Where**: anywhere in the collection, or only in chosen lists or binders.
+
+**While scanning** (needs a CollectorVision answer): the server already gets
+every live answer; it maps the answer to the app's card (set and collector
+number, then name) and checks ownership in the same request. An answer that
+maps to no card, or to more than one, raises nothing: a false "you own this" is
+worse than silence. The capture still happens (unlike "Already got this one",
+which holds back a repeat from this session). When the captured card is named
+as owned, up to about 2 s after the capture, the ring flashes violet (green is
+captured, gold is already-got-this-one) with its own chime, and a label says
+what is owned. The exact printing gets the strong cue; looser levels a softer
+one. The tray thumbnail keeps a small badge.
+
+**In review** (any language, no CollectorVision needed): ownership is checked
+from the scanner's own match. An **Already own** group, each card labelled with
+its level, sits beside New, Needs review and Failed, with **Skip all** and
+**Add all**. "Add all" elsewhere never adds owned cards unless chosen.
+
+**As built:**
+
+- `POST /api/capture-lab/owned` (`services/owned_cards.py`, lab gate and login):
+  `{match, levels, scope, binder_ids}` → `{card, level, exact, reprint,
+  species}`. The match maps to a card by normalised set code (`SV03` = `sv03`,
+  `SWSH07` = `swsh7`, `m1S` = `M1S`), or for English by set name, then by
+  collector number, and for English by name; anything but exactly one card is
+  `card: null`. "Lists" counts only owned copies filed in the chosen binders or
+  decks, never planned entries. Mappings and per-collector indexes are cached
+  (an index for 30 s).
+- On Dev data (2026-12-03) all 11 recent CollectorVision answers mapped,
+  Japanese included; the Crobat that CollectorVision named as its Start Deck
+  100 reprint came back as "own another printing · MEGAドリームex 101", the copy
+  actually owned.
+- Setup sheet: three level checkboxes and a scope (whole collection, or chosen
+  binders and decks), remembered in `live-scan-setup-v1`. All off means off.
+- Live: when the captured card is named, within 2.5 s of the capture, the page
+  asks once (`utils/ownedCue.js`). A hit: a violet glow around the preview and a
+  violet pill (strong for the exact printing, softer otherwise), `playOwnedCue`
+  (A–C♯–E for the exact printing, two quieter notes otherwise), three short
+  vibrations, a violet badge on the tray thumbnail, and an `already-owned`
+  diagnostics event for every answer.
+- Review: unreviewed scans whose best match is an owned printing form an
+  "Already own (N)" group with "Own ×N" labels and **Skip all** (asks first;
+  it dismisses them, which deletes their stored photos). Review knows
+  ownership per printing only, so the looser levels are live-only for now.
+  There is no "Add all" yet for owned cards to be excluded from.
 
 ## Phases
 
-Each phase ends at a gate; nothing starts before the previous gate passes.
+1. Live scan in the app behind a switch, with the setup sheet. Tray and review
+   page unchanged. **Usable quickly.**
+2. Attach CollectorVision's answer to each item; show an "agrees" badge in
+   review; record whether the reviewer kept or changed the agreed printing
+   (`confirmed_card_id` already records the ground truth). Measure only.
+3. Turn on the Auto-approved group once the numbers support it, e.g. no wrong
+   agreement in the next 200 cards.
+4. Append captures as they are staged; add the selection helpers and "move to
+   list".
+5. Trim and package CollectorVision in the main image; give Live scan its own
+   switch and routes. (The lab-only extras were removed with the capture lab,
+   2026-12-04.)
 
-### Phase 1 — capability probe and honest failure
-- Probe camera, `Worker`, wasm and the detector's runtime *before* offering live
-  capture; show live capture only where the probe passes, and a one-line explanation
-  where it does not (rather than a dead button).
-- Probe on iOS specifically, since it is untested: report what an iPhone actually
-  does, and treat that finding as the input to whether "show everywhere" survives.
-- Gate: probe correct on desktop Chromium, Android Firefox, Android Chrome, Safari
-  (iOS). No page errors when the detector is unavailable.
+### Phase 1 as built (2026-12-03, `personal/capture-lab`)
 
-### Phase 2 — production route
-- Add live capture as the third mode on the Scanner page; the lab page keeps working
-  for development but is not the user path.
-- Reuse the existing tray and `POST /api/cards/recognize/jobs` submit; no new dev
-  endpoints, no capture-lab storage dependency.
-- Persist the auto-capture toggle; respect reduced-motion; translations in every
-  locale the app ships.
-- Gate: a collector can scan 20 cards end to end on Dev with no lab endpoints in the
-  network log; visual tests for the new mode pass desktop and mobile.
+- `GET /api/capture-lab/status` → `{live_scan, identity}`: 404 unless
+  `CAPTURE_LAB_ENABLED`, so the scanner offers Live scan only where it works;
+  `identity` is whether CollectorVision is importable (models are not loaded).
+- The scanner's "Take photos" choice gains **Live scan** → `/scan/live`
+  (`pages/LiveScan.jsx`): the setup sheet (`components/LiveScanSetup.jsx`,
+  `utils/liveScanSetup.js`), then the capture page in its `variant="live"` mode.
+  One capture implementation: `LiveScanCapture.jsx` folds the lab's instruments
+  (detector panel, diagnostics, tray list, stored captures) into a closed
+  "Developer tools" section, hides the clip, A/B and perf controls, starts the
+  camera itself and always captures automatically.
+- Finish and condition are written as the review page's scan defaults on Start
+  (blank = mixed = removed); language too for English or Japanese. Destination
+  and language are remembered under `live-scan-setup-v1`.
+- The tray's batch (and a single send) carries the destination as `binder_id`;
+  "Review & send" ends the sitting on `/scans/<job>`.
+- Japanese sessions run without identity (English-only catalogue), so there is
+  no duplicate hold or identity advance; card motion and Next card still work.
+- Not yet: the set hint (nothing can use it until matching does), translations
+  beyond English, the lab's strings inside the camera section, and the
+  `CAPTURE_LAB_ENABLED` dependency (Live scan rides on the lab's routes until
+  phase 5).
 
-### Phase 3 — detector delivery
-- Implement the chosen source from "Open sub-decision": fetch on first use, show
-  progress, verify integrity, cache, and fail with an actionable message.
-- Keep the CSP widening deployment-gated (`DETECTOR_ENABLED`), documented in
-  `docs/` so an operator knows the trade.
-- Gate: first-use download measured on a phone (time, bytes); a second visit loads
-  from cache; offline behaviour defined; an instance without the flag never widens
-  its policy.
+### Phases 2-4 as built (2026-12-04, `personal/capture-lab`)
 
-### Phase 4 — review hand-off and duplicates
-- Captures land in the tray and submit as one job (already true).
-- In review, flag an item only when it resolves to the same printing as the item
-  **immediately before it** in the tray order, and ask which copy (or both) — never
-  merge silently. A collector working through a stack legitimately owns several of
-  the same card: a repeat that comes back after other cards have been scanned is a
-  second copy, not a duplicate, and must not be flagged.
-- Consecutive is the whole rule. It catches the accidental re-capture (the same card
-  presented twice in a row, which appearance re-arm makes rare but not impossible)
-  without second-guessing a deliberate second copy found later in the box.
-- Gate: measured false-merge rate against real consecutive pairs; no silent drops; the
-  prompt is one tap; a repeat three items later is left alone.
+- **Agreement (phase 2).** When recognition completes, the server records
+  `recognized._agreement` (`services/scan_candidates.agreement_for_item`):
+  agrees only when the scanner was confident, its first candidate is the one
+  app card CollectorVision's upload answer maps to, that answer scored at least
+  0.75, and no other candidate has the same name and number (a reprint).
+  Otherwise a reason (`different-card`, `camera-unsure`, `close-second`, …).
+  Review shows a green "Both agree" badge. The corpus label keeps the verdict
+  and `scan_corpus_eval.py` reports `autoApproved` and `autoApprovedRight`.
+  First Dev sitting (job 377): 3 of 4 agreed, all right; the misread Gumshoos
+  was `different-card`.
+- **Auto-approved (phase 3)**, built ahead of its gate at the collector's
+  request (2026-12-04): agreed scans not already owned wait in their own group
+  as a strip of card images, with "Not this one" (back to Needs review) and
+  "Add all N", one tap, each card added with the scan defaults and its list.
+  The gate (no wrong agreement in the next 200 cards) is still to be measured.
+- **Review (phase 4)** groups the rest as Already own, Needs review, Still
+  recognising, Failed or no match, Done (`utils/scanGroups.js`). Select mode
+  adds quick selections (Auto-approved, one set), shift-click ranges, **File
+  into** (another list or collection only, per scan; resolve-and-add takes an
+  optional `binder_id`) and **Add N selected** (after asking). Drag-to-select
+  on a phone is not built.
+- **One job per sitting (phase 4).** The first capture sent creates the job;
+  later ones are appended (`POST /recognize/jobs/{id}/items`, up to 400 per
+  job, then a new job). A capture goes up once it is 6 s old, or at once when
+  5 wait, and stays in the tray marked sent (the newest 12). Undo last and
+  removing a sent capture take it back (`DELETE …/items/{id}`, archived in the
+  corpus as `withdrawn`). Sending pauses while a capture is open in the sheet;
+  "Review & send" sends the rest and opens review.
+- Still to do from the shape above: the mid-session finish/condition chip and
+  the set hint.
 
-### Phase 5 — hardening and rollout
-- Permissions and HTTPS messaging; camera denied/absent; backgrounded tab; power
-  saving and thermals (previously measured: detection 300 ms → 759 ms under
-  throttling).
-- Device matrix: Android Chrome/Firefox, iOS Safari, desktop Chrome, plus top loader,
-  holo glare, landscape, small-in-frame.
-- Rollout: flag off in released images → on in Dev → opt-in on Prod with the
-  measurement in Phase 6 attached.
+### Phase 4 rest and phase 5 as built (2026-12-04, `personal/capture-lab`)
 
-### Phase 6 — measurement that decides whether it stays
-Run on real captures, not synthetic ones:
+- **Mid-sitting finish and condition.** The header's finish and condition are
+  pickers. Each capture records the values in force when it was taken
+  (`scan_job_items.capture_defaults`, sent as `capture_defaults` with the
+  upload), and review stages that scan with them.
+- **Set hint.** Optional on the setup sheet and carried with each capture
+  (`capture_defaults.setId`): after recognition the hinted set's candidate moves
+  first, or the card with the number the scanner read is looked up in that set
+  (`_source: "set"`, "From your set"). Find the card starts from it. Agreement
+  with the camera is still required for Auto-approved.
+- **Drag-select** in review's select mode, scrolling at the sheet's edge.
+- **Own switch and routes.** `LIVE_SCAN_ENABLED` (the old `CAPTURE_LAB_ENABLED`
+  still counts); routes under `/api/live-scan`, with `/api/capture-lab` kept for
+  cached pages. docker-compose passes the switch to the frontend as
+  `DETECTOR_ENABLED`.
+- **Packaging.** `backend/Dockerfile` includes CollectorVision behind
+  `WITH_LIVE_SCAN` (default true), seeded at build, with sympy, mpmath and the
+  Hugging Face client removed afterwards: 908 MB with it, 680 MB without.
+  The frontend vendors only the asyncify detector runtime; nginx gzips `.wasm`.
+- **Offline.** Nothing is sent while offline and the page says so; back online,
+  everything waiting goes up.
+- **Translations** stay English-only for these strings: other languages fall
+  back to English until translators supply them through Weblate (README,
+  CONTRIBUTING).
 
-- **capture precision**: share of automatic captures containing one complete card
-  (clipping, blur, glare, wrong object)
-- **false accepts**: captures whose recognition commits a wrong identity — the only
-  failure class that corrupts a collection
-- **duplicates**: captures per card presented, after the appearance re-arm
-- **effort**: retakes per card, time from presentation to staged capture
-- **recognition outcome**: complete identity rate, stratified by sleeve, top loader,
-  glare, rotation
+## Must be true before release (carried over)
 
-If precision or false accepts are worse than the guided webcam's, live capture does
-not graduate: the lab stays and the experiment is written up as a negative result,
-as the deskew was.
+1. The page works without cross-origin isolation (it now always does; the
+   COOP/COEP experiment is gone).
+2. Freshness, containment and presentation identity prevent a late detector
+   result from selecting the wrong region.
+3. The ordinary authenticated upload and review path owns staged images and
+   survives a 401, a 503, navigation, background/resume and camera denial without
+   losing work. **Covered (2026-12-04)** by
+   `frontend/tests/visual/live-scan-lifecycle.spec.js` and
+   `live-scan-camera-denied.spec.js` (fake camera, manual capture).
+4. ~~The UI shows what will upload: a padded photograph, not the rectified
+   crop.~~ **Changed by the collector (2026-12-03):** the tray shows
+   CollectorVision's straightened, upright crop of each capture (the photo,
+   blurred, until it arrives), because that is the card they are checking. The
+   capture's detail view says "Straightened preview" and has a toggle to show
+   the full photo that is uploaded. Recognition still receives the full photo
+   (requirement 5).
+5. Recognition keeps receiving the documented original.
+6. Lab routes and endpoints are absent or disabled in the release configuration,
+   including the unscoped capture-tray routes in `dev_capture_lab.py`. **Done
+   (2026-12-04):** the lab is removed; Live scan's routes need `LIVE_SCAN_ENABLED`.
+7. Offline/outbox behaviour is preserved, or unavailable capture is stated
+   plainly. **Done (2026-12-04):** offline, captures stay on the device and the
+   page says so; they go up when the browser is back online.
 
-## Risks worth naming up front
+## Gates
 
-- **iOS unknown.** "Show everywhere" is a promise about a browser this has never run
-  in. Phase 1 exists to find out cheaply.
-- **The detector is the flakiest part.** Roughly 40% of model results are rejected as
-  soft at typical framing; auto-capture now tolerates that via tracker corroboration,
-  which is a judgement call that Phase 6 must confirm did not lower precision.
-- **Duplicates move from the camera to review.** Appearance re-arm prevents most, not
-  all; the review-time prompt is the real safety net.
-- **Shared code.** Phase 4 touches scan review, which is shared with upstream. It is
-  the only phase with a meaningful chance of conflicting with a future sync.
+- Lifecycle coverage: hold → one stage; move/remove → no stale capture; replace →
+  one capture of the new card; background/resume; 401; 503; camera denial.
+- Agreement precision measured in phase 2 before phase 3.
+- The shipping measurement: hands-on time per correctly reviewed distinct card,
+  current flow versus Live scan, 20–30 cards including sleeves, glare, rotation
+  and adjacent cards, with refusals and retries counted.
+
+## Changed from the 2026-11-28 plan
+
+- **Fork-only → eventually upstream.**
+- **CollectorVision in scope**, in-process and optional, rather than parked.
+- **Automatic capture is the experience**, not an opt-in toggle: the lab's phone
+  and webcam runs (2026-12-01 to 12-03) are built around it. Manual capture stays.
+- **Agreement:** the old plan refused auto-add on recogniser agreement. This plan
+  still never adds without the collector: agreement only groups items for one
+  "Add all" tap.
+- **Repeated printings:** the old plan refused suppression. The duplicate hold
+  pauses automatic capture of one of the last 3 cards and says so; it deletes
+  nothing, and Next card takes a second copy.
+
+## Refusals (still)
+
+Silently adding cards; deleting or hiding captures because they repeat; a ring
+that implies a crop the pipeline never uses; silent fallback to another card or
+to the English printing; experimental endpoints or indefinite image retention
+enabled to make research convenient.

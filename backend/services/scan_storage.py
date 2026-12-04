@@ -35,6 +35,9 @@ except ImportError:  # pragma: no cover - production installs the dependency
 
 
 MAX_FILES_PER_JOB = 50
+# A Live scan sitting appends its captures to one job as they are taken
+# (append_scan_items), a request at a time; this caps the job as a whole.
+MAX_ITEMS_PER_SESSION_JOB = 400
 MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_JOB_BYTES = 200 * 1024 * 1024
 MAX_IMAGE_PIXELS = 50_000_000
@@ -262,6 +265,8 @@ def write_geometry_sidecar(
     scan, so every problem here is logged and swallowed. The sidecar repeats
     the stored JPEG's own dimensions (and the rotation baked into it) because
     the client's ``width``/``height`` describe the upload before sanitizing.
+    Every other client field, including the optional ``attemptId``, is copied
+    through unchanged: the exporter relies on it to find the witness frame.
     """
     if not relative_path or geometry is None:
         return
@@ -734,6 +739,142 @@ def purge_orphaned_scan_directories(
     return removed
 
 
+async def _store_uploads(
+    db: Session,
+    job: ScanJob,
+    user_id: int,
+    uploads: list,
+    *,
+    start_position: int,
+    batch_modes: list[bool],
+    rotations: list[int | None] | None,
+    capture_geometry: list[dict | None] | None,
+    now: datetime.datetime,
+    stored: list[str] | None = None,
+    capture_defaults: list[dict | None] | None = None,
+) -> list[ScanJobItem]:
+    """Sanitize, store and stage one item per upload, from ``start_position``.
+
+    ``stored`` collects the relative paths written, so a caller appending to an
+    existing job can remove exactly those files if the request fails.
+    """
+    raw_total = 0
+    created: list[ScanJobItem] = []
+    for index, upload in enumerate(uploads):
+        position = start_position + index
+        raw = await read_limited_upload(
+            upload,
+            remaining_job_bytes=MAX_JOB_BYTES - raw_total,
+        )
+        raw_total += len(raw)
+        rotation = rotations[index] if rotations is not None else None
+        sanitized = sanitize_image_bytes(raw, rotation_cw=rotation)
+        logger.info(
+            "scan item sanitized job_id=%s position=%s rotation_cw=%s",
+            job.id,
+            position,
+            sanitized.rotation_cw,
+        )
+        relative_path, byte_size = store_sanitized_image(job.id, sanitized)
+        if stored is not None:
+            stored.append(relative_path)
+        geometry = capture_geometry[index] if capture_geometry is not None else None
+        # Only after the image exists, and never fatal: the sidecar is a
+        # recording of the client's crop geometry, not scan data.
+        write_geometry_sidecar(
+            relative_path,
+            geometry,
+            stored_width=sanitized.width,
+            stored_height=sanitized.height,
+            rotation_cw=sanitized.rotation_cw,
+        )
+        # Shadow-only derivative: nothing downstream reads it in this step.
+        derive_straight_image(relative_path, geometry, sanitized)
+        item = ScanJobItem(
+            job_id=job.id,
+            user_id=user_id,
+            position=position,
+            image_path=relative_path,
+            image_stem=Path(relative_path).stem,
+            content_type=sanitized.content_type,
+            byte_size=byte_size,
+            batch_mode=bool(batch_modes[index]) and len(uploads) > 1,
+            status="pending",
+            resolved=False,
+            attempts=0,
+            transient_failures=0,
+            next_attempt_at=now,
+            created_at=now,
+            updated_at=now,
+            capture_defaults=capture_defaults[index] if capture_defaults is not None else None,
+        )
+        db.add(item)
+        created.append(item)
+    return created
+
+
+async def append_scan_items(
+    db: Session,
+    user_id: int,
+    job: ScanJob,
+    uploads: list,
+    *,
+    rotations: list[int | None] | None = None,
+    capture_geometry: list[dict | None] | None = None,
+    capture_defaults: list[dict | None] | None = None,
+) -> list[ScanJobItem]:
+    """Add captures to an existing job (a Live scan sitting), each recognised alone.
+
+    Positions continue after the job's last item. A failed request removes only
+    the files it wrote; the job and its earlier items are untouched.
+    """
+    if not uploads:
+        raise ScanUploadError("At least one scan photo is required.")
+    if len(uploads) > MAX_FILES_PER_JOB:
+        raise ScanUploadError("At most 50 photos can be added at once.")
+    if rotations is not None and len(rotations) != len(uploads):
+        raise ScanUploadError("Photo rotations do not match the uploaded photos.")
+    if capture_geometry is not None and len(capture_geometry) != len(uploads):
+        raise ScanUploadError("Photo geometry does not match the uploaded photos.")
+    from sqlalchemy import func
+
+    count, last = (
+        db.query(func.count(ScanJobItem.id), func.max(ScanJobItem.position))
+        .filter(ScanJobItem.job_id == job.id)
+        .one()
+    )
+    if int(count or 0) + len(uploads) > MAX_ITEMS_PER_SESSION_JOB:
+        raise ScanUploadError("This scan session is full; start a new one.")
+    now = datetime.datetime.utcnow()
+    stored: list[str] = []
+    try:
+        created = await _store_uploads(
+            db, job, user_id, uploads,
+            start_position=(int(last) + 1) if last is not None else 0,
+            batch_modes=[False] * len(uploads),
+            rotations=rotations,
+            capture_geometry=capture_geometry,
+            now=now,
+            stored=stored,
+            capture_defaults=capture_defaults,
+        )
+        job.status = "pending"
+        # A sitting whose every capture was withdrawn read as an empty, failed
+        # job until this one arrived.
+        job.error_message = None
+        job.finished_at = None
+        job.updated_at = now
+        db.commit()
+        for item in created:
+            db.refresh(item)
+        return created
+    except Exception:
+        db.rollback()
+        for relative_path in stored:
+            delete_scan_image(relative_path)
+        raise
+
+
 async def create_scan_job(
     db: Session,
     user_id: int,
@@ -744,6 +885,7 @@ async def create_scan_job(
     capture_geometry: list[dict | None] | None = None,
     binder_id: int | None = None,
     before_commit: Callable[[ScanJob], None] | None = None,
+    capture_defaults: list[dict | None] | None = None,
 ) -> ScanJob:
     """Validate and persist a job without retaining any original upload bytes."""
     if not uploads:
@@ -781,56 +923,16 @@ async def create_scan_job(
         {"user_id": user_id},
     )
 
-    raw_total = 0
     try:
-        for position, upload in enumerate(uploads):
-            raw = await read_limited_upload(
-                upload,
-                remaining_job_bytes=MAX_JOB_BYTES - raw_total,
-            )
-            raw_total += len(raw)
-            rotation = rotations[position] if rotations is not None else None
-            sanitized = sanitize_image_bytes(raw, rotation_cw=rotation)
-            logger.info(
-                "scan item sanitized job_id=%s position=%s rotation_cw=%s",
-                job.id,
-                position,
-                sanitized.rotation_cw,
-            )
-            relative_path, byte_size = store_sanitized_image(job.id, sanitized)
-            # Only after the image exists, and never fatal: the sidecar is a
-            # recording of the client's crop geometry, not scan data.
-            write_geometry_sidecar(
-                relative_path,
-                capture_geometry[position] if capture_geometry is not None else None,
-                stored_width=sanitized.width,
-                stored_height=sanitized.height,
-                rotation_cw=sanitized.rotation_cw,
-            )
-            # Shadow-only derivative: nothing downstream reads it in this step.
-            derive_straight_image(
-                relative_path,
-                capture_geometry[position] if capture_geometry is not None else None,
-                sanitized,
-            )
-            db.add(
-                ScanJobItem(
-                    job_id=job.id,
-                    user_id=user_id,
-                    position=position,
-                    image_path=relative_path,
-                    content_type=sanitized.content_type,
-                    byte_size=byte_size,
-                    batch_mode=bool(batch_modes[position]) and len(uploads) > 1,
-                    status="pending",
-                    resolved=False,
-                    attempts=0,
-                    transient_failures=0,
-                    next_attempt_at=now,
-                    created_at=now,
-                    updated_at=now,
-                )
-            )
+        await _store_uploads(
+            db, job, user_id, uploads,
+            start_position=0,
+            batch_modes=batch_modes,
+            rotations=rotations,
+            capture_geometry=capture_geometry,
+            now=now,
+            capture_defaults=capture_defaults,
+        )
         if before_commit is not None:
             # Lets a caller stage rows (e.g. an idempotency record) in the same
             # transaction as the job. Items must be visible to its queries.

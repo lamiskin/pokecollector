@@ -1,0 +1,747 @@
+"""Straightened crops of stored scans, for review's photo (``/proposals/{stem}/crop``).
+
+These are the straightened crops behind Live scan's review photo; the stored
+scans they are computed from are read-only here.
+
+The collector reviews proposals on a phone. Nothing here trusts the stored
+``.straighten.json`` manifest: every crop is recomputed from the stored padded
+JPEG and its ``.geometry.json`` sidecar with the rules that are live *now*, so a
+threshold change is visible immediately instead of being masked by an old
+artifact. A gallery upload has no sidecar; CollectorVision does not need the
+phone's quad, so such a capture still gets a crop, while the phone fallback
+abstains with a 409 that names the missing geometry. The route shares Live
+scan's switch and login dependency.
+
+Read-only: no file is written, no manifest is updated, and generated crops live
+only in the bounded in-process cache below.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import math
+import os
+import re
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+from PIL import Image, ImageStat
+from sqlalchemy.orm import Session
+
+from api.auth import get_current_user
+from api.live_scan_common import _require_enabled
+from database import get_db
+from models import ScanJob, User
+from services import cv_crop
+from services.rate_limit import limiter
+from services.scan_storage import (
+    GEOMETRY_SIDECAR_SUFFIX,
+    STRAIGHTEN_JPEG_QUALITY,
+)
+from services.scan_straighten import (
+    Abstained,
+    STRAIGHTEN_VERSION,
+    straighten_config_digest,
+    transform_quad_for_storage,
+    try_straighten,
+)
+
+# Same opt-in guard as the rest of Live scan: disabled instances answer 404 before
+# authentication runs, so a probe cannot tell a missing account from a hidden
+# feature.
+router = APIRouter(dependencies=[Depends(_require_enabled)])
+
+# A stored scan stem is a UUID4 hex; anything else is rejected rather than
+# resolved, which rules out traversal and globbing.
+_STEM_PATTERN = re.compile(r"[0-9a-fA-F]{32}")
+NO_STORE = {"Cache-Control": "no-store"}
+CACHE_LIMIT = 64
+# ``auto`` follows ``SCAN_CROP_SOURCE``; ``phone`` forces the geometry-only
+# path so the review page can show what the fallback would have produced.
+CROP_SOURCES = ("auto", "phone")
+
+# A crop is only shown in review when the whole card is inside it. That is a
+# property of the source photo, not of the produced crop: a tight-but-complete
+# crop leaves no background at its own edge and is still a whole card, so
+# measuring the output pixels calls good crops ``flush`` and sends review back
+# to the raw photo for no reason. The rule therefore measures the detected quad
+# against the source frame.
+#
+# Measurement: take the quad the proposal was built from, in 0..1 of the stored
+# image (CollectorVision's own detected corners, carried on its proposal, for a
+# CollectorVision crop; the persisted sidecar quad for the phone path) and
+# compute, per side, the room between that side's extreme and the frame edge as
+# a fraction of the card's same-axis extent. If any side has less than
+# ``EDGE_QUAD_MARGIN_FRACTION`` of the card's side available, the card's edge is
+# at or beyond the photo's edge: the photo cut it, and it reads ``flush``.
+# Otherwise it reads ``clear``.
+#
+# The quad is carried by the proposal that produced the pixels, never
+# re-detected: the crop and its verdict must come from one detection, so they
+# cannot disagree and no second detection is paid for.
+#
+# ``unknown`` is not a verdict: the proposal carried no measurable quad, so
+# clearance was not verified either way. Review treats it like ``flush`` (keep
+# the raw upload), so it can never present an unverified crop as clear.
+#
+# The quad's bounding box is used rather than each side's outward normal: it is
+# the frame actually available on each of the four sides without pairing a
+# tilted side to a frame edge, and a quad that overhangs (or is clamped to) the
+# frame yields zero room on that side, which is exactly the case that must read
+# ``flush``.
+#
+# The threshold is small on purpose: the rule's job is to catch a card at the
+# photo's edge, not to demand a wide margin. A tight-but-complete crop is common
+# and must read ``clear``.
+#
+# Fallback: ``crop_edge_state`` (the pixel rule) is kept only for the phone
+# path, whose sidecar quad can be degenerate in a way the transform accepts. It
+# decodes the produced crop, estimates the background from four corner patches
+# (``EDGE_BAND_FRACTION`` of width and height) and flags any edge strip more
+# than ``EDGE_FLUSH_DELTA`` luma above it. It is a brightness comparison, not an
+# edge detector: a card the same tone as its background, a card darker than its
+# background, or a crop whose corners are all card reads ``clear``. It can only
+# hide crops, never rescue one: when it is wrong it keeps a cut crop on the
+# review page, never replaces a good crop with a worse picture.
+EDGE_QUAD_MARGIN_FRACTION = 0.02
+EDGE_BAND_FRACTION = 0.02
+EDGE_FLUSH_DELTA = 24.0
+EDGE_FLUSH = "flush"
+EDGE_CLEAR = "clear"
+# No measurable source quad, so clearance was not verified. Never ``clear``:
+# review must keep the raw upload rather than show an unverified crop.
+EDGE_UNKNOWN = "unknown"
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _Proposal:
+    crop: bytes
+    turned: bytes
+    output_width: int
+    output_height: int
+    # Which path produced this proposal. ``phone`` keeps the existing
+    # geometry-only warp; ``collectorvision`` carries its identification.
+    source: str = "phone"
+    identification: dict | None = None
+    turned_cw: int = 0
+    # Which pixels produced a CollectorVision proposal: ``native`` (original
+    # raster warped with the detected corners) or ``embedder`` (its dewarp
+    # raster). ``None`` on the phone path.
+    crop_raster: str | None = None
+    # CollectorVision's artefact identity and its digest. Both are None on the
+    # phone path, which has its own ``STRAIGHTEN_VERSION``/config digest.
+    cv_identity: dict | None = None
+    config_digest: str | None = None
+    # The rule set that produced the proposal. CollectorVision reports ``cv1``
+    # in its identity; the phone path had no exposed version before, which made
+    # two crops from different rules indistinguishable over the API.
+    algorithm_version: str | None = None
+    # SHA-256 of the stored JPEG the proposal was recomputed from. The stored
+    # padded capture is authoritative; this ties a crop to one generation of it.
+    source_sha256: str | None = None
+    # The persisted client quad (0..1 of the uploaded frame) and the clockwise
+    # rotation the sanitizer baked into the stored image. Together with the
+    # stored dimensions these are the complete reconstruction basis.
+    source_quad: list[list[float]] | None = None
+    source_rotation_cw: int = 0
+    # The quad the edge verdict was measured from, in 0..1 of the stored image:
+    # the corners CollectorVision's own detection handed to the warp for a
+    # CollectorVision crop, the stored-space sidecar quad for the phone path.
+    # ``None`` when the proposal carried no measurable quad, which makes the
+    # clearance ``unknown`` rather than ``clear``.
+    detection_quad: list[list[float]] | None = None
+    # ``flush`` when the source photo cuts the card (its detected quad reaches
+    # the frame edge), so review must keep the raw upload; ``clear`` when the
+    # whole card is inside the photo; ``unknown`` when no quad was carried, so
+    # neither was verified. Measured from the carried quad, falling back to the
+    # crop's pixels only on the phone path, where a sidecar quad can be
+    # degenerate.
+    edge_state: str = EDGE_UNKNOWN
+
+
+# Keyed by (stem, sidecar/image mtime, algorithm version, config digest), so a
+# changed rule or rewritten source can never be served from a stale entry. The
+# value holds both encodings because the phone toggles between them.
+_cache: "OrderedDict[tuple, _Proposal]" = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def _cache_get(key: tuple) -> _Proposal | None:
+    with _cache_lock:
+        value = _cache.get(key)
+        if value is not None:
+            _cache.move_to_end(key)
+        return value
+
+
+def _cache_put(key: tuple, value: _Proposal) -> None:
+    with _cache_lock:
+        _cache[key] = value
+        _cache.move_to_end(key)
+        while len(_cache) > CACHE_LIMIT:
+            _cache.popitem(last=False)
+
+
+def _clear_cache() -> None:
+    """Test hook; also the way an operator would drop every cached value."""
+    with _cache_lock:
+        _cache.clear()
+
+
+def _upload_root() -> Path:
+    """Resolve the scan-upload root without creating it.
+
+    ``scan_storage.scan_upload_root`` mkdirs as a side effect of uploads; this
+    API is read-only, so a missing directory must simply list as empty.
+    """
+    configured = os.environ.get("SCAN_UPLOAD_DIR", "").strip()
+    root = (
+        Path(configured)
+        if configured
+        else Path(__file__).resolve().parent.parent / "data" / "scan-uploads"
+    )
+    return root.resolve()
+
+
+def _owned_job_ids(db: Session, user_id: int) -> frozenset[int]:
+    """Scan jobs owned by one user.
+
+    Proposals are derived from stored scan images, so the job that owns the
+    image decides who may see it. A stem is never resolved outside this set:
+    single-user Dev behaves as before, while a multi-user instance cannot use
+    the review page to read another account's scans.
+    """
+    rows = db.query(ScanJob.id).filter(ScanJob.user_id == user_id).all()
+    return frozenset(int(row[0]) for row in rows)
+
+
+def _job_directories(owned_job_ids: frozenset[int]) -> list[Path]:
+    """Owned numeric job directories, newest (highest id) first."""
+    root = _upload_root()
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return []
+    directories: list[tuple[int, Path]] = []
+    for child in children:
+        try:
+            if not child.is_dir():
+                continue
+            job_id = int(child.name)
+        except (OSError, ValueError):
+            continue
+        if job_id not in owned_job_ids:
+            continue
+        directories.append((job_id, child))
+    return [path for _, path in sorted(directories, key=lambda item: -item[0])]
+
+
+def _check_stem(stem: str) -> None:
+    if not _STEM_PATTERN.fullmatch(stem):
+        raise HTTPException(status_code=400, detail="Invalid proposal stem", headers=NO_STORE)
+
+
+def _locate_source(
+    stem: str, owned_job_ids: frozenset[int], *, require_geometry: bool
+) -> tuple[Path, Path, Path | None] | None:
+    """Find an owned stored JPEG, with its geometry sidecar when present.
+
+    Ownership is decided by the job directory (``_job_directories``) and the
+    stem's own image file, exactly as before. ``require_geometry`` is what
+    separates the phone path from CollectorVision: a gallery upload stores the
+    image and no ``.geometry.json``, and only CollectorVision can crop that.
+    """
+    for job_dir in _job_directories(owned_job_ids):
+        image_path = job_dir / f"{stem}.jpg"
+        if not image_path.is_file():
+            continue
+        geometry_path = job_dir / f"{stem}{GEOMETRY_SIDECAR_SUFFIX}"
+        if geometry_path.is_file():
+            return job_dir, image_path, geometry_path
+        if not require_geometry:
+            return job_dir, image_path, None
+    return None
+
+
+def _parse_quad(geometry: dict) -> list[tuple[float, float]] | None:
+    """The sidecar's normalized client quad, or None when unusable."""
+    raw_quad = geometry.get("quad")
+    if not isinstance(raw_quad, (list, tuple)) or len(raw_quad) != 4:
+        return None
+    try:
+        points = [(float(point[0]), float(point[1])) for point in raw_quad]
+    except (TypeError, ValueError, IndexError):
+        return None
+    if not all(
+        math.isfinite(u) and math.isfinite(v) and 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0
+        for u, v in points
+    ):
+        return None
+    return points
+
+
+def _quad_metrics(quad: list[tuple[float, float]]) -> tuple[float, float]:
+    """Measured aspect and in-plane tilt of the stored-space quad."""
+    sides = [
+        math.hypot(
+            quad[(index + 1) % 4][0] - quad[index][0],
+            quad[(index + 1) % 4][1] - quad[index][1],
+        )
+        for index in range(4)
+    ]
+    measured_width = min(sides[0], sides[2])
+    measured_height = min(sides[1], sides[3])
+    aspect = measured_width / max(measured_height, 1e-9)
+    tilt = (math.degrees(math.atan2(
+        quad[1][1] - quad[0][1], quad[1][0] - quad[0][0],
+    )) + 90.0) % 180.0 - 90.0
+    return aspect, tilt
+
+
+def _jpeg_bytes(image: Image.Image) -> bytes:
+    output = io.BytesIO()
+    image.save(
+        output,
+        format="JPEG",
+        quality=STRAIGHTEN_JPEG_QUALITY,
+        optimize=True,
+        progressive=True,
+    )
+    return output.getvalue()
+
+
+def _patch_mean_luma(image: Image.Image, box: tuple[int, int, int, int]) -> float:
+    """Mean luma (0..255) of one rectangle of ``image``."""
+    left, top, right, bottom = box
+    if right <= left or bottom <= top:
+        return 0.0
+    return float(ImageStat.Stat(image.crop(box).convert("L")).mean[0])
+
+
+def crop_edge_state_from_quad(quad) -> str | None:
+    """Whether the source photo cuts the card: ``flush``, ``clear`` or None.
+
+    ``quad`` is four ``(u, v)`` points in 0..1 of the stored image, ordered but
+    otherwise uninterpreted. Per side, the room to the frame edge is compared
+    with ``EDGE_QUAD_MARGIN_FRACTION`` of the card's same-axis extent; a card
+    with less room than that on any side is at or beyond the photo's edge.
+
+    ``None`` means the quad could not be measured at all (missing, malformed or
+    degenerate); it is not a verdict, and the caller falls back to the pixel
+    rule. Pure, so the rule is checked on synthetic quads without a route, a
+    cache or a stored capture.
+    """
+    if not isinstance(quad, (list, tuple)) or len(quad) != 4:
+        return None
+    try:
+        points = [(float(u), float(v)) for u, v in quad]
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(u) and math.isfinite(v) for u, v in points):
+        return None
+    us = [u for u, _ in points]
+    vs = [v for _, v in points]
+    card_width = max(us) - min(us)
+    card_height = max(vs) - min(vs)
+    if card_width <= 0.0 or card_height <= 0.0:
+        return None
+    rooms = (
+        (min(us), card_width),
+        (1.0 - max(us), card_width),
+        (min(vs), card_height),
+        (1.0 - max(vs), card_height),
+    )
+    if any(room < EDGE_QUAD_MARGIN_FRACTION * side for room, side in rooms):
+        return EDGE_FLUSH
+    return EDGE_CLEAR
+
+
+def _edge_state(quad, crop_bytes: bytes, reason: str) -> str:
+    """The quad verdict, or the pixel rule when the quad cannot be measured.
+
+    The fallback is announced on the module logger so an operator reading the
+    proposal log can tell which rule produced a header; the header itself keeps
+    its two verdict names for review's sake. Only the phone path reaches it: a
+    CollectorVision proposal reports ``unknown`` instead, so a missing detection
+    is not passed off as a pixel measurement.
+    """
+    state = crop_edge_state_from_quad(quad)
+    if state is not None:
+        return state
+    logger.info("crop-edge: no usable quad (%s); using the pixel rule", reason)
+    return crop_edge_state_from_bytes(crop_bytes)
+
+
+def _detection_edge_state(quad, reason: str) -> str:
+    """The verdict for the quad a CollectorVision proposal carried.
+
+    No detection runs here: the quad is the one the proposal's own warp was
+    built from, so the pixels and this verdict cannot disagree. When the
+    proposal carried no measurable quad there is no clearance to report, and
+    the answer is ``unknown`` -- never a pixel measurement that would read as
+    ``clear`` and show an unverified crop.
+    """
+    state = crop_edge_state_from_quad(quad)
+    if state is not None:
+        return state
+    logger.info("crop-edge: proposal carried no usable quad (%s)", reason)
+    return EDGE_UNKNOWN
+
+
+def crop_edge_state(image: Image.Image) -> str:
+    """The pixel-rule fallback: ``flush`` or ``clear`` from the crop's pixels.
+
+    Only used when the source quad cannot be measured (see the constants above).
+    The four corner patches are the background estimate, because a card that is
+    fully inside a crop leaves background in every corner. A card at an edge
+    raises that edge's strip above the corners; the opposite is not tested, so
+    a card darker than the background is reported ``clear`` (see the constants
+    above for the full failure mode).
+
+    Pure: it reads pixels and returns one of two names, so the rule can be
+    checked on synthetic images without a route, a cache or a stored capture.
+    """
+    width, height = image.size
+    if width < 2 or height < 2:
+        return EDGE_CLEAR
+    band_x = max(1, round(width * EDGE_BAND_FRACTION))
+    band_y = max(1, round(height * EDGE_BAND_FRACTION))
+    corners = (
+        _patch_mean_luma(image, (0, 0, band_x, band_y)),
+        _patch_mean_luma(image, (width - band_x, 0, width, band_y)),
+        _patch_mean_luma(image, (0, height - band_y, band_x, height)),
+        _patch_mean_luma(image, (width - band_x, height - band_y, width, height)),
+    )
+    background = sum(corners) / len(corners)
+    strips = (
+        _patch_mean_luma(image, (0, 0, width, band_y)),
+        _patch_mean_luma(image, (0, height - band_y, width, height)),
+        _patch_mean_luma(image, (0, 0, band_x, height)),
+        _patch_mean_luma(image, (width - band_x, 0, width, height)),
+    )
+    if any(strip - background > EDGE_FLUSH_DELTA for strip in strips):
+        return EDGE_FLUSH
+    return EDGE_CLEAR
+
+
+def crop_edge_state_from_bytes(data: bytes) -> str:
+    """The pixel-rule fallback, measured from one encoded crop.
+
+    Only reached when ``_edge_state`` has no quad to measure. Decoding cannot
+    fail for bytes this module just encoded; if it ever does, the safe answer
+    is ``flush`` (keep the raw upload) rather than showing a possibly cut crop.
+    """
+    try:
+        with Image.open(io.BytesIO(data)) as opened:
+            opened.load()
+            rgb = opened.convert("RGB")
+    except Exception:  # noqa: BLE001 - a header must never break the crop route
+        return EDGE_FLUSH
+    return crop_edge_state(rgb)
+
+
+def _read_source(image_path: Path) -> tuple[bytes, Image.Image, str]:
+    """Read the authoritative stored JPEG once, with its digest.
+
+    The stored padded capture is the bytes recognition reads. Hashing exactly
+    the bytes that were decoded (rather than re-reading the path later) keeps
+    the declared source and the pixels the proposal was built from the same
+    generation even if another writer replaces the file mid-request.
+    """
+    try:
+        data = image_path.read_bytes()
+        with Image.open(io.BytesIO(data)) as stored:
+            stored.load()
+            rgb = stored.convert("RGB")
+    except Exception:  # noqa: BLE001 - an unreadable source is a technical failure
+        raise HTTPException(status_code=409, detail="stored image unreadable", headers=NO_STORE)
+    return data, rgb, hashlib.sha256(data).hexdigest()
+
+
+def _build_proposal(
+    image_path: Path, geometry: dict | None, source: str = "auto"
+) -> _Proposal:
+    """Recompute the crop from the stored JPEG with the current rules.
+
+    The selected crop source decides the first attempt. CollectorVision does
+    not need the phone's quad, so it runs before the geometry is parsed; when
+    it produces nothing the unchanged phone path runs, and only that path's
+    technical failures become a 409. A placeholder is never substituted.
+
+    ``geometry`` is ``None`` for a capture with no ``.geometry.json`` (a gallery
+    upload). That is not an error by itself: CollectorVision can still crop, and
+    the phone fallback abstains with a 409 that says why instead of pretending
+    the proposal does not exist.
+
+    ``source`` is the request's override: ``auto`` follows
+    ``SCAN_CROP_SOURCE``; ``phone`` skips CollectorVision entirely so the
+    review page can render the fallback for comparison.
+
+    Every returned proposal carries its own basis: the SHA-256 of the stored
+    JPEG, the persisted client quad and stored rotation, the detection quad the
+    edge verdict was measured from, and the rule set or CollectorVision artefact
+    identity that produced it. A reviewer can rebuild the crop from those fields
+    without guessing which generation ran.
+    """
+    rotation = int((geometry or {}).get("storedRotationCw", 0) or 0)
+    _data, rgb, source_sha256 = _read_source(image_path)
+    points = _parse_quad(geometry or {})
+    source_quad = (
+        [[round(u, 6), round(v, 6)] for u, v in points]
+        if points is not None
+        else None
+    )
+
+    if source == "auto" and cv_crop.crop_source() == "collectorvision":
+        proposal = cv_crop.propose_with_collectorvision(rgb)
+        if proposal is not None:
+            identity = cv_crop.cv_identity()
+            crop_bytes = _jpeg_bytes(proposal.image)
+            return _Proposal(
+                crop=crop_bytes,
+                turned=_jpeg_bytes(
+                    proposal.image.transpose(Image.Transpose.ROTATE_180)
+                ),
+                output_width=proposal.width,
+                output_height=proposal.height,
+                source="collectorvision",
+                identification=(
+                    {
+                        **proposal.identification.as_dict(),
+                        "detection": proposal.detection,
+                        "turnedCw": int(proposal.turned_cw or 0),
+                    }
+                    if proposal.identification is not None
+                    else None
+                ),
+                turned_cw=int(proposal.turned_cw or 0),
+                crop_raster=proposal.crop_raster,
+                cv_identity=identity,
+                config_digest=cv_crop.cv_identity_digest(identity),
+                algorithm_version=cv_crop.CV_ALGORITHM_VERSION,
+                source_sha256=source_sha256,
+                source_quad=source_quad,
+                source_rotation_cw=rotation,
+                detection_quad=proposal.quad,
+                edge_state=_detection_edge_state(
+                    proposal.quad, "CollectorVision proposal carried no quad"
+                ),
+            )
+
+    if points is None:
+        if geometry is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "no geometry sidecar: the phone fallback needs a quad, and "
+                    "CollectorVision produced no crop"
+                ),
+                headers=NO_STORE,
+            )
+        raise HTTPException(status_code=409, detail="geometry quad unusable", headers=NO_STORE)
+
+    width, height = rgb.size
+    try:
+        quad = transform_quad_for_storage(points, rotation, width, height)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=409,
+            detail=f"unsupported stored rotation {rotation!r}",
+            headers=NO_STORE,
+        )
+
+    result = try_straighten(rgb, quad)
+    if isinstance(result, Abstained):
+        raise HTTPException(status_code=409, detail=result.reason, headers=NO_STORE)
+
+    crop_bytes = _jpeg_bytes(result.image)
+    # The phone crop is built from this quad, so it is measured against the same
+    # stored frame: pixels back to 0..1 of the raster.
+    normalised_quad = [
+        [round(x / width, 6), round(y / height, 6)] for x, y in quad
+    ]
+    return _Proposal(
+        crop=crop_bytes,
+        turned=_jpeg_bytes(result.image.transpose(Image.Transpose.ROTATE_180)),
+        output_width=result.width,
+        output_height=result.height,
+        source="phone",
+        identification=None,
+        turned_cw=int(getattr(result, "turned_cw", 0) or 0),
+        algorithm_version=STRAIGHTEN_VERSION,
+        config_digest=straighten_config_digest(),
+        source_sha256=source_sha256,
+        source_quad=source_quad,
+        source_rotation_cw=rotation,
+        detection_quad=normalised_quad,
+        edge_state=_edge_state(normalised_quad, crop_bytes, "stored quad unusable"),
+    )
+
+
+def _proposal_for(
+    stem: str,
+    image_path: Path,
+    geometry_path: Path | None,
+    geometry: dict | None,
+    source: str = "auto",
+) -> _Proposal:
+    try:
+        image_mtime_ns = image_path.stat().st_mtime_ns
+    except OSError:
+        raise HTTPException(status_code=409, detail="stored proposal unreadable", headers=NO_STORE)
+    # ``None`` (no sidecar) is its own key component rather than a sentinel mtime:
+    # a gallery upload and a capture with a sidecar must never share an entry.
+    geometry_mtime_ns: int | None = None
+    if geometry_path is not None:
+        try:
+            geometry_mtime_ns = geometry_path.stat().st_mtime_ns
+        except OSError:
+            raise HTTPException(
+                status_code=409, detail="stored proposal unreadable", headers=NO_STORE
+            )
+
+    # The crop source is part of the identity: flipping the flag, or asking for
+    # the phone fallback explicitly, must never serve a cached proposal from
+    # the other path. The edge-rule constants are part of it too, so a changed
+    # band or threshold reports the new state without waiting for a restart.
+    key = (
+        stem,
+        image_mtime_ns,
+        geometry_mtime_ns,
+        STRAIGHTEN_VERSION,
+        straighten_config_digest(),
+        cv_crop.crop_source(),
+        source,
+        EDGE_QUAD_MARGIN_FRACTION,
+        EDGE_BAND_FRACTION,
+        EDGE_FLUSH_DELTA,
+    )
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
+
+    proposal = _build_proposal(image_path, geometry, source=source)
+    _cache_put(key, proposal)
+    return proposal
+
+
+def _confidence_headers(proposal: _Proposal) -> dict[str, str]:
+    """The identification score, when CollectorVision identified this crop.
+
+    ``X-Crop-Identified`` is ``1`` exactly when ``X-Crop-Score`` is sent, so a
+    caller can gate on one header without checking the other: an identification
+    without a usable numeric score is reported as unidentified rather than as a
+    score-less ``1``. The score is what review needs to decide whether the crop
+    is the card at all; it says nothing about the bytes, which stay whatever
+    the selected path produced, so a low-confidence crop is still reviewable
+    here and on the proposals page.
+    """
+    identification = proposal.identification or {}
+    score = identification.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return {"X-Crop-Identified": "0"}
+    if not math.isfinite(score):
+        return {"X-Crop-Identified": "0"}
+    return {"X-Crop-Identified": "1", "X-Crop-Score": f"{float(score):.4f}"}
+
+
+def _load_geometry(
+    stem: str,
+    owned_job_ids: frozenset[int],
+    *,
+    allow_missing_geometry: bool = False,
+) -> tuple[Path, Path | None, dict | None]:
+    """Resolve one owned stem to its image, sidecar and parsed geometry.
+
+    A missing stem or an unowned one is still 404. With
+    ``allow_missing_geometry`` an owned image without a ``.geometry.json``
+    resolves with ``None`` for the sidecar and geometry, which is what the crop
+    route needs to reach CollectorVision; the phone path then abstains in
+    ``_build_proposal`` rather than the route lying about the proposal.
+    """
+    _check_stem(stem)
+    located = _locate_source(
+        stem, owned_job_ids, require_geometry=not allow_missing_geometry
+    )
+    if located is None:
+        raise HTTPException(status_code=404, detail="Proposal not found", headers=NO_STORE)
+    _, image_path, geometry_path = located
+    if geometry_path is None:
+        return image_path, None, None
+    try:
+        geometry = json.loads(geometry_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(status_code=409, detail="geometry sidecar unreadable", headers=NO_STORE)
+    if not isinstance(geometry, dict):
+        raise HTTPException(status_code=409, detail="geometry sidecar unreadable", headers=NO_STORE)
+    return image_path, geometry_path, geometry
+
+
+@limiter.exempt
+@router.get("/proposals/{stem}/crop")
+def proposal_crop(
+    stem: str,
+    source: str = "auto",
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The proposal computed now from the stored image and current rules.
+
+    ``source=phone`` forces the geometry-only fallback even when CollectorVision
+    is selected, so the page can compare the two; an abstention is still 409.
+    For a gallery upload, which has no ``.geometry.json``, ``auto`` still
+    answers with a CollectorVision crop, while ``source=phone`` (or any path
+    where CollectorVision produces nothing) abstains with 409 rather than 404.
+
+    ``X-Crop-Source`` names the path that actually produced these bytes
+    (``collectorvision`` or ``phone``), so a caller can tell a rectified crop
+    from the phone fallback without decoding the image.
+
+    ``X-Crop-Identified`` is ``1`` when CollectorVision identified the card,
+    and then ``X-Crop-Score`` carries that score to four decimal places. The
+    score is the only signal that says whether the framed region is one card:
+    a detector that framed the card plus part of its neighbour still warps to a
+    plausible-sized crop. Neither header changes the bytes, the source
+    selection or the status code, so review can keep comparing low-confidence
+    crops while the phone decides not to show them.
+
+    ``X-Crop-Edge`` is ``flush`` when the source photo cuts the card (the
+    proposal's own detected quad reaches the photo's edge, so the collector
+    would see a cut card) and ``clear`` when the whole card is inside the photo
+    -- including a tight-but-complete crop, whose own edge is card content. It
+    is measured from the quad the proposal carried, never from a second
+    detection: the same detection that produced the pixels also produced the
+    verdict. ``unknown`` means the proposal carried no measurable quad, so
+    clearance was not verified either way; review must treat it as "keep the
+    raw upload", never as ``clear``. Like the other two headers it changes
+    neither the bytes, the source selection nor the status code.
+    """
+    if source not in CROP_SOURCES:
+        raise HTTPException(
+            status_code=400, detail="Invalid crop source", headers=NO_STORE
+        )
+    image_path, geometry_path, geometry = _load_geometry(
+        stem, _owned_job_ids(db, user.id), allow_missing_geometry=True
+    )
+    proposal = _proposal_for(
+        stem, image_path, geometry_path, geometry, source=source
+    )
+    return Response(
+        content=proposal.crop,
+        media_type="image/jpeg",
+        headers={
+            **NO_STORE,
+            "X-Crop-Source": proposal.source,
+            "X-Crop-Edge": proposal.edge_state,
+            **_confidence_headers(proposal),
+        },
+    )

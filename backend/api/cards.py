@@ -1,4 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, func, cast, Integer, String, not_, or_
 from sqlalchemy.exc import IntegrityError
@@ -36,6 +37,11 @@ from services.pokedex import card_pokedex_entry_ids
 from services.pokedex_forms import get_entry as get_pokedex_entry
 from services.card_numbers import card_number_filter, natural_card_number_key
 from services.collection_variants import CANONICAL_VARIANTS
+from services.collection_defaults import (
+    DEFAULTS_BATCH_MAX,
+    collection_defaults_for_cards,
+    known_card_ids,
+)
 from services.tcgdex_languages import english_fallback_languages, has_lang_suffix, is_supported_tcgdex_language, normalize_tcgdex_language, strip_lang_suffix
 from services.text_search import accent_insensitive_contains, json_array_text_matches, normalize_search_term
 from services.card_state import card_state_summaries
@@ -1922,6 +1928,65 @@ def get_card_valuation(
         quote["amount"] *= rate
     quote["currency"] = currency
     return quote
+
+
+class CollectionDefaultsBatchRequest(BaseModel):
+    # One review job is fetched in a single request; the cap keeps the per-card
+    # visibility and newest-row queries bounded.
+    card_ids: List[str] = Field(default_factory=list, max_length=DEFAULTS_BATCH_MAX)
+
+
+@router.post("/collection-defaults")
+def post_collection_defaults(
+    request: CollectionDefaultsBatchRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    response: Response = None,
+):
+    """Return collection-derived scan defaults for up to 50 cards at once.
+
+    Same per-card payload as the single-card route, keyed by card id in request
+    order. Unknown cards are omitted from ``results`` and listed in ``missing``
+    with a reason so a review UI can distinguish them from an owned-nothing card.
+    """
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
+    requested_ids = list(dict.fromkeys(card_id for card_id in request.card_ids if card_id))
+    known_ids = known_card_ids(db, current_user.id, requested_ids)
+    defaults = collection_defaults_for_cards(db, current_user.id, known_ids)
+    known_set = set(known_ids)
+    return {
+        "results": {card_id: defaults[card_id] for card_id in known_ids},
+        "missing": [
+            {"card_id": card_id, "reason": "card_not_found"}
+            for card_id in requested_ids
+            if card_id not in known_set
+        ],
+    }
+
+
+@router.get("/{card_id}/collection-defaults")
+def get_card_collection_defaults(
+    card_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    response: Response = None,
+):
+    """Suggest scan defaults from this owner's most recently added row for the card.
+
+    404 means the card itself is unknown to this user; owning no copy is a
+    normal 200 with ``suggestion: null``. Another collector's rows are never
+    read, and the payload is a suggestion, not an authoritative finish list.
+    """
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
+    if card_id not in set(known_card_ids(db, current_user.id, [card_id])):
+        raise HTTPException(
+            status_code=404,
+            detail="Card not found",
+            headers={"Cache-Control": "no-store"},
+        )
+    return collection_defaults_for_cards(db, current_user.id, [card_id])[card_id]
 
 
 @router.get("/{card_id}", response_model=CardBase)

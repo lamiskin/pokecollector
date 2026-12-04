@@ -26,6 +26,16 @@ const match = (id, name, number, lang = 'en') => ({
   image_hd: `https://assets.tcgdex.net/${lang}/base/${id}/${number}/high.webp`,
 })
 
+// The photo's display rotation is written to the <img>, so the shared zoom is
+// written to the wrapper around it. Read that wrapper explicitly rather than
+// picking the first descendant that happens to carry a transform: the check has
+// to prove the zoom landed on this photo, not that some element in the frame
+// did.
+const photoZoomStyleOf = image => image.evaluate(node => {
+  const wrapper = node.parentElement
+  return { transform: wrapper.style.transform, origin: wrapper.style.transformOrigin }
+})
+
 async function installScanReviewApi(page, { failAtomic = false } = {}) {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'scan-review-token')
@@ -183,14 +193,14 @@ test('linked review is accessible, advances through a batch, and keeps resolved 
   let dialog = page.getByRole('dialog', { name: 'Compare with your photo' })
   const photoOnlyImage = dialog.getByAltText('Your photo')
   const photoOnlyFrame = await photoOnlyImage.evaluate(node => {
-    const frame = node.parentElement.getBoundingClientRect()
+    const frame = node.closest('[data-zoom-frame]').getBoundingClientRect()
     return { width: frame.width, height: frame.height }
   })
   await photoOnlyImage.click()
-  await expect.poll(() => photoOnlyImage.evaluate(node => node.style.transform)).toContain('scale(2)')
+  await expect.poll(async () => (await photoZoomStyleOf(photoOnlyImage)).transform).toContain('scale(2)')
   await photoOnlyImage.click()
   await expect(dialog).toBeVisible()
-  await expect.poll(() => photoOnlyImage.evaluate(node => node.style.transform)).toBe('')
+  await expect.poll(async () => (await photoZoomStyleOf(photoOnlyImage)).transform).toBe('')
   await dialog.getByRole('button', { name: 'Close' }).click()
   await expect(dialog).toHaveCount(0)
 
@@ -202,26 +212,38 @@ test('linked review is accessible, advances through a batch, and keeps resolved 
   await expect.poll(() => dialog.evaluate(node => getComputedStyle(node).cursor)).toBe('default')
   await expect(dialog.locator('figure')).toHaveCount(2)
   const frameSizes = await dialog.locator('figure').evaluateAll(figures => figures.map(figure => {
-    const frame = figure.firstElementChild.getBoundingClientRect()
-    return { x: frame.x, y: frame.y, width: frame.width, height: frame.height }
+    const frameNode = figure.firstElementChild
+    const frame = frameNode.getBoundingClientRect()
+    const image = frameNode.querySelector('img')
+    return {
+      x: frame.x,
+      y: frame.y,
+      width: frame.width,
+      height: frame.height,
+      naturalAspect: image.naturalWidth / image.naturalHeight,
+    }
   }))
   const viewport = page.viewportSize()
-  if (viewport.width < 768) {
-    expect(Math.abs(frameSizes[0].x - frameSizes[1].x)).toBeLessThan(1)
-    expect(frameSizes[1].y).toBeGreaterThan(frameSizes[0].y)
-    expect(frameSizes[0].width).toBeGreaterThan(viewport.width * 0.45)
-    const surfaceSize = await dialog.locator('figure').first().evaluate(figure => {
-      const surface = figure.parentElement.parentElement
-      return { clientHeight: surface.clientHeight, scrollHeight: surface.scrollHeight }
-    })
-    expect(surfaceSize.scrollHeight).toBeLessThanOrEqual(surfaceSize.clientHeight + 1)
-  } else {
-    expect(frameSizes[1].x).toBeGreaterThan(frameSizes[0].x)
-    expect(Math.abs(frameSizes[0].y - frameSizes[1].y)).toBeLessThan(1)
-  }
-  expect(Math.abs(frameSizes[0].width - frameSizes[1].width)).toBeLessThan(1)
+  // Equal height, side by side, each panel the shape of its own picture. The
+  // comparison is read across, so the panels line up; and a photo of any shape
+  // must be shown whole rather than cropped to a card's outline. The rules are
+  // measured shape by shape in scripts/check-scan-review-layout.mjs; this is the
+  // app wiring them up.
   expect(Math.abs(frameSizes[0].height - frameSizes[1].height)).toBeLessThan(1)
-  expect(frameSizes[0].height / frameSizes[0].width).toBeCloseTo(7 / 5, 2)
+  expect(Math.abs(frameSizes[0].y - frameSizes[1].y)).toBeLessThan(1)
+  expect(frameSizes[1].x).toBeGreaterThanOrEqual(frameSizes[0].x + frameSizes[0].width - 1)
+  for (const frame of frameSizes) {
+    expect(frame.width / frame.height).toBeCloseTo(frame.naturalAspect, 2)
+    expect(frame.x).toBeGreaterThanOrEqual(0)
+    expect(frame.x + frame.width).toBeLessThanOrEqual(viewport.width + 1)
+  }
+  // Both panels and their captions still fit the surface without scrolling,
+  // which is the whole point of the height bound.
+  const surfaceSize = await dialog.locator('figure').first().evaluate(figure => {
+    const surface = figure.parentElement.parentElement
+    return { clientHeight: surface.clientHeight, scrollHeight: surface.scrollHeight }
+  })
+  expect(surfaceSize.scrollHeight).toBeLessThanOrEqual(surfaceSize.clientHeight + 1)
   expect(photoOnlyFrame.width).toBeGreaterThan(frameSizes[0].width)
   await expect.poll(() => dialog.locator('figcaption').first().evaluate(
     node => getComputedStyle(node).fontSize,
@@ -256,7 +278,7 @@ test('linked review is accessible, advances through a batch, and keeps resolved 
   await expect.poll(() => candidateImage.evaluate(node => node.style.transform)).toContain('scale(2)')
   await expect.poll(() => candidateImage.evaluate(node => node.style.transformOrigin)).not.toBe(originBeforeDrag)
   const originAfterDrag = await candidateImage.evaluate(node => node.style.transformOrigin)
-  await expect.poll(() => photoImage.evaluate(node => node.style.transformOrigin)).toBe(originAfterDrag)
+  await expect.poll(async () => (await photoZoomStyleOf(photoImage)).origin).toBe(originAfterDrag)
   await candidateImage.click()
   await expect(dialog).toBeVisible()
   await expect.poll(() => candidateImage.evaluate(node => node.style.transform)).toBe('')
@@ -326,7 +348,7 @@ test('quick add files the card as NM normal without opening the add form', async
   await expect(quickAdd).toBeVisible()
   await expect(quickAdd).toHaveAttribute(
     'title',
-    'Add this card now as Near Mint, Normal — using the catalogue finish default, not a scanner guess.',
+    'Add this card now as Near Mint, Normal — using the catalogue collection-variant default, not a scanner guess.',
   )
 
   await quickAdd.click()

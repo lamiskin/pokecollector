@@ -1,28 +1,9 @@
-// Checks for the capture-lab tray contract. These are the parts of the rotation
+// Checks for the Live scan tray contract. These are the parts of the rotation
 // and submission behaviour that are pure: no DOM, no React and no upload.
 //
 // The rail, the sheet and the camera loop consume exactly these helpers, so a
 // failure here is a rotation or payload bug even when the UI looks plausible.
-import {
-  CAPTURE_GEOMETRY_SPACE,
-  CAPTURE_GEOMETRY_VERSION,
-  TRAY_CAPACITY,
-  buildCaptureGeometry,
-  buildTraySubmission,
-  containedRotatedBox,
-  cropQuadFromFrame,
-  frameQuadFromCrop,
-  geometryPayload,
-  isQuarterTurn,
-  isRailAtEnd,
-  latestUnsentItem,
-  nextRotationCW,
-  normalizeRotation,
-  railEdges,
-  rotationPayload,
-  sortTrayItems,
-  rotationDegrees,
-} from '../src/utils/captureTray.js'
+import { CAPTURE_GEOMETRY_SPACE, CAPTURE_GEOMETRY_VERSION, TRAY_CAPACITY, buildCaptureGeometry, buildTraySubmission, containedRotatedBox, cropQuadFromFrame, frameQuadFromCrop, geometryPayload, isQuarterTurn, isRailAtEnd, latestUnsentItem, nextPreview, nextRotationCW, normalizeRotation, previewRotationDegrees, railEdges, rotationPayload, sortTrayItems, rotationDegrees, autoPortraitRotation } from '../src/utils/captureTray.js'
 
 let failures = 0
 const check = (name, ok, detail = '') => {
@@ -217,6 +198,32 @@ const equal = (name, actual, expected) => {
     ([u, v]) => u >= 0 && u <= 1 && v >= 0 && v <= 1,
   ))
 
+  // The attempt id is the only key that pairs the stored item with its witness
+  // frame, so it must travel with the geometry and never be invented.
+  const withAttempt = buildCaptureGeometry({
+    quad: trackedQuad,
+    cropRect: trackedRect,
+    frame,
+    encodedWidth: 600,
+    encodedHeight: 700,
+    source: 'same-frame-track',
+    attemptId: '302e39a0-7f67-49ac-8c06-1bd6e4b89827',
+  })
+  equal('geometry carries the capture attempt id',
+    withAttempt.attemptId, '302e39a0-7f67-49ac-8c06-1bd6e4b89827')
+  check('an absent attempt id is omitted, not faked',
+    !('attemptId' in trackedGeometry))
+  check('an unusable attempt id is omitted',
+    !('attemptId' in buildCaptureGeometry({
+      quad: trackedQuad,
+      cropRect: trackedRect,
+      frame,
+      encodedWidth: 600,
+      encodedHeight: 700,
+      source: 'same-frame-track',
+      attemptId: '../escape',
+    })))
+
   // The crop rect is integer and clamped to the frame exactly as acquireVideoFrame
   // returns it, including an edge-clamped box.
   const clampedRect = { x: 0, y: 0, width: 502, height: 705 }
@@ -328,6 +335,77 @@ const equal = (name, actual, expected) => {
   equal('a single entry still sends its array', geometryPayload([entry], 1), [entry])
   equal('null slots align with their files', geometryPayload([null, entry], 2), [null, entry])
   equal('JSON shape is a plain aligned array', JSON.stringify(geometryPayload([null, entry], 2)).startsWith('[null,{'), true)
+}
+
+  // A staged capture is turned only far enough to be portrait, because the
+  // reviewer compares it against a crop that is already portrait. Geometry
+  // cannot say which way is up, so no half turn is invented and an explicit
+  // choice always wins.
+  equal('a landscape capture is turned to portrait', autoPortraitRotation({ width: 1200, height: 800 }), 90)
+  equal('a portrait capture is left alone', autoPortraitRotation({ width: 800, height: 1200 }), null)
+  equal('an explicit session rotation wins over the shape', autoPortraitRotation({ width: 1200, height: 800, sessionRotation: 180 }), 180)
+  equal('an explicit upright choice survives', autoPortraitRotation({ width: 1200, height: 800, sessionRotation: 0 }), 0)
+  equal('a degenerate size invents nothing', autoPortraitRotation({ width: 0, height: 0 }), null)
+
+// ── Preview provenance ─────────────────────────────────────────────────────
+// The tray starts on the phone capture and may swap to the rectified crop once
+// the server says it has one. A late response from an older staging must never
+// overwrite a newer preview, a crop is never downgraded to the phone capture,
+// and a failed fetch changes nothing.
+{
+  const phone = { url: 'blob:phone-1', source: 'phone', sequence: 1 }
+  const upgraded = nextPreview({
+    current: phone, url: 'blob:cv-1', source: 'cv', sequence: 1,
+  })
+  equal('a phone preview upgrades to the rectified crop', upgraded, {
+    url: 'blob:cv-1', source: 'cv',
+  })
+  check('the phone preview object is left untouched',
+    phone.url === 'blob:phone-1' && phone.source === 'phone')
+
+  const cv = { url: 'blob:cv-2', source: 'cv', sequence: 2 }
+  equal('a stale phone response cannot replace the crop',
+    nextPreview({ current: cv, url: 'blob:phone-1', source: 'phone', sequence: 1 }), cv)
+  equal('a same-sequence phone response cannot downgrade the crop',
+    nextPreview({ current: cv, url: 'blob:phone-2', source: 'phone', sequence: 2 }), cv)
+  equal('a failed fetch leaves the phone preview',
+    nextPreview({ current: phone, url: null, source: 'cv', sequence: 1 }), phone)
+  equal('a failed fetch with no preview stays empty',
+    nextPreview({ current: null, url: null, source: 'cv', sequence: 1 }), null)
+
+  equal('a newer staging may replace an older preview',
+    nextPreview({ current: phone, url: 'blob:cv-9', source: 'cv', sequence: 2 }),
+    { url: 'blob:cv-9', source: 'cv' })
+  equal('the sequence guard refuses an older update outright',
+    nextPreview({ current: cv, url: 'blob:cv-9', source: 'cv', sequence: 1 }), cv)
+  equal('an unknown source never claims a rectified crop',
+    nextPreview({ current: null, url: 'blob:x', source: 'phone' }),
+    { url: 'blob:x', source: 'phone' })
+}
+
+// ── Preview rotation ───────────────────────────────────────────────────────
+// The phone capture is raw, so its chosen rotation is applied for display. The
+// CV crop comes from the stored image with that rotation already baked in, so
+// it is never turned a second time.
+{
+  equal('a phone preview keeps its chosen rotation', [
+    previewRotationDegrees({ rotationCW: null }),
+    previewRotationDegrees({ rotationCW: 0 }),
+    previewRotationDegrees({ rotationCW: 90 }),
+    previewRotationDegrees({ rotationCW: 270 }),
+  ], [0, 0, 90, 270])
+  equal('a phone preview treats an invalid rotation as none',
+    previewRotationDegrees({ rotationCW: 45 }), 0)
+  equal('a cv preview is never rotated again', [
+    previewRotationDegrees({ rotationCW: null, previewSource: 'cv' }),
+    previewRotationDegrees({ rotationCW: 0, previewSource: 'cv' }),
+    previewRotationDegrees({ rotationCW: 90, previewSource: 'cv' }),
+    previewRotationDegrees({ rotationCW: 270, previewSource: 'cv' }),
+  ], [0, 0, 0, 0])
+  check('an unknown preview source behaves like the phone capture',
+    previewRotationDegrees({ rotationCW: 90, previewSource: 'phone' }) === 90)
+  check('a cv preview is never a quarter turn',
+    !isQuarterTurn(previewRotationDegrees({ rotationCW: 90, previewSource: 'cv' })))
 }
 
 if (failures) {

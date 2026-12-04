@@ -170,6 +170,7 @@ of that routing table.
 | `/offline` | `OfflineCenter` | `probe`, outbox/`useOutbox`, `getCollectionOfflineManifest` via automatic collection, `ServerSyncSettings` (`getSyncStatus`, `triggerSync`, price/full-sync intervals), `purgeAll`, capability report. `/settings` hosts the push card (`/push/*`) |
 | `/migration` | `CardMigration` | `getCustomMatches`, `migrateCustomCard`, `dismissCustomMatch` |
 | `/scans`, `/scans/:jobId` | `ScanQueue` | `getScanJobs`, `getScanJob`, `resolveScanJobItem`, `resolveAndAddScanJobItem`, `retryScanJobItem`, `deleteScanJob`, image blob fetch |
+| `/scan/live` | `LiveScan` (setup sheet) → `LiveScanCapture` (live capture page, lazy) | `getLiveScanStatus` (via `useLiveScanStatus`), `identifyLiveScanCrop`, `getCapturePreviewCrop`, `checkOwnedCard`, `getLiveScanQueueCards`, `uploadLiveScanWitnesses`, `fetchScanCrop`. Only when `LIVE_SCAN_ENABLED`; a 404 from status hides the entry point |
 
 **Cross-cutting integration points:**
 

@@ -2,16 +2,19 @@
 //
 // The runtime is loaded from the vendored public assets at request time, not
 // bundled: onnxruntime-web ships a wasm sidecar that must sit beside the .mjs.
-// Three modes are selectable per init: asyncify, plain simd, and experimental
-// webgpu. WebGPU is known to produce plausible-but-wrong quads on Android ARM,
-// so it is checked once per session against a plain-simd reference; that check
-// can degrade to "unverified" without stopping detection. Wasm modes default to
-// numThreads 1 so no SharedArrayBuffer / COOP+COEP is needed; a cross-origin
-// isolated caller may opt in to a thread pool through the init message.
+// It runs the asyncify wasm build (the plain-SIMD and WebGPU modes were
+// experiments and are gone). It defaults to numThreads 1 so no
+// SharedArrayBuffer / COOP+COEP is needed; a cross-origin isolated caller may
+// opt in to a thread pool through the init message.
 
 // One ORT session cannot be run concurrently under asyncify. Chain every
-// detect and verification through this serial queue.
-function createSerialQueue() {
+// detection through this serial queue.
+//
+// Exported so scripts/check-inference-queue.mjs can import this very module in
+// Node (with a stub `self`) and test the queue the worker really uses. This
+// file is emitted verbatim as a blob-worker asset, so it must stay free of
+// relative imports - the check is its only importer.
+export function createSerialQueue() {
   let tail = Promise.resolve()
   return task => {
     const next = tail.then(task, task)
@@ -22,16 +25,14 @@ function createSerialQueue() {
 
 const DETECTOR_SIZE = 384
 const MIN_SHARPNESS = 0.02
-const RUNTIME_URLS = {
-  asyncify: '/detector/vendor/ort.webgpu.min.mjs',
-  wasm: '/detector/vendor/ort.wasm.min.mjs',
-  // Same bundle as asyncify, but the session is created with the webgpu EP.
-  webgpu: '/detector/vendor/ort.webgpu.min.mjs',
-}
+// The asyncify build ships inside onnxruntime-web's webgpu bundle; the session
+// is created with the wasm execution provider.
+const RUNTIME_URL = '/detector/vendor/ort.webgpu.min.mjs'
+const RUNTIME = 'asyncify'
 const MODEL_URL = '/detector/cornelius-2.12.onnx'
 const WASM_DIR = '/detector/vendor/'
 // The worker may be started from a blob (so its policy is the document's, see
-// CaptureLab.loadDetector), and inside a blob worker a root-relative path like
+// LiveScanCapture.loadDetector), and inside a blob worker a root-relative path like
 // '/detector/x' has no base to resolve against - Firefox rejects it outright.
 // The page supplies its origin with the init message and every detector URL is
 // resolved against it.
@@ -40,18 +41,10 @@ const assetUrl = path => (assetBase ? new URL(path, assetBase).href : path)
 const IMAGENET_MEAN = [0.485, 0.456, 0.406]
 const IMAGENET_STD = [0.229, 0.224, 0.225]
 
-const runtimeModules = new Map()
+let runtimeModule = null
 let ort = null
 let session = null
 let modelBuffer = null
-let activeRuntime = null
-// Lazily created plain-simd session used only to sanity-check webgpu output.
-let reference = null
-let referencePromise = null
-let verificationAttempted = false
-// The tensor, source size and main result of the latest detection, reused by
-// an explicit verify request so both sessions see exactly the same frame.
-let lastDetection = null
 const serialQueue = createSerialQueue()
 const enqueue = task => serialQueue(() => {
   if (!session) throw new Error('Detector session is not ready')
@@ -138,12 +131,9 @@ function isUsableQuad(corners) {
   return !(positive > 0 && negative > 0)
 }
 
-async function loadRuntime(runtime, threads = 1) {
-  if (!runtimeModules.has(runtime)) {
-    // One namespace per build URL: switching back reuses the imported module.
-    runtimeModules.set(runtime, await import(/* @vite-ignore */ assetUrl(RUNTIME_URLS[runtime])))
-  }
-  const module = runtimeModules.get(runtime)
+async function loadRuntime(threads = 1) {
+  if (!runtimeModule) runtimeModule = await import(/* @vite-ignore */ assetUrl(RUNTIME_URL))
+  const module = runtimeModule
   // The app keeps the historical single-thread session. Only a page that is
   // cross-origin isolated (and therefore has SharedArrayBuffer) asks for more,
   // and init() has already clamped that request.
@@ -162,17 +152,7 @@ async function getModelBuffer() {
   return modelBuffer
 }
 
-async function init(runtime = 'asyncify', requestedThreads = 1) {
-  const selected = ['wasm', 'webgpu'].includes(runtime) ? runtime : 'asyncify'
-  const isWebgpu = selected === 'webgpu'
-  if (isWebgpu && (typeof navigator === 'undefined' || !navigator.gpu)) {
-    throw new Error(
-      `webgpu unavailable: typeof self.navigator=${typeof self.navigator}, `
-      + `typeof self.navigator?.gpu=${typeof self.navigator?.gpu}, `
-      + `self.isSecureContext=${Boolean(self.isSecureContext)}`,
-    )
-  }
-
+async function init(requestedThreads = 1) {
   // Threads are opt-in and defensive: ORT cannot spawn a pool without
   // SharedArrayBuffer (which needs cross-origin isolation), and asking for one
   // otherwise throws at session creation. Clamp here and report what was
@@ -183,26 +163,13 @@ async function init(runtime = 'asyncify', requestedThreads = 1) {
   const requested = Math.max(1, Math.min(Number(requestedThreads) || 1, hardwareConcurrency))
   const threads = isolated && hasSAB ? requested : 1
 
-  ort = await loadRuntime(selected, threads)
-  if (isWebgpu && ort.env.webgpu) ort.env.webgpu.forceFp16 = false
-
-  let nextSession
-  try {
-    nextSession = await ort.InferenceSession.create(await getModelBuffer(), {
-      executionProviders: [isWebgpu ? 'webgpu' : 'wasm'],
-    })
-  } catch (error) {
-    if (isWebgpu) {
-      throw new Error(`webgpu session creation failed: ${error?.message || error}`)
-    }
-    throw error
-  }
+  ort = await loadRuntime(threads)
+  const nextSession = await ort.InferenceSession.create(await getModelBuffer(), {
+    executionProviders: ['wasm'],
+  })
 
   const previousSession = session
   session = nextSession
-  activeRuntime = selected
-  verificationAttempted = false
-  lastDetection = null
   if (previousSession) {
     try {
       await previousSession.release?.()
@@ -212,33 +179,13 @@ async function init(runtime = 'asyncify', requestedThreads = 1) {
   }
 
   return {
-    runtime: activeRuntime,
+    runtime: RUNTIME,
     // What the runtime actually accepted, not what was requested.
     threads: Number(ort.env.wasm.numThreads) || threads,
     requested,
     isolated,
     hasSAB,
     hardwareConcurrency,
-  }
-}
-
-async function ensureReference() {
-  if (reference) return reference
-  if (!referencePromise) {
-    referencePromise = (async () => {
-      const module = await loadRuntime('wasm')
-      const referenceSession = await module.InferenceSession.create(await getModelBuffer(), {
-        executionProviders: ['wasm'],
-      })
-      reference = { ort: module, session: referenceSession }
-      return reference
-    })()
-  }
-  try {
-    return await referencePromise
-  } catch (error) {
-    referencePromise = null
-    throw error
   }
 }
 
@@ -265,47 +212,6 @@ async function runOn(module, targetSession, tensorData, width, height) {
     decodeMs: performance.now() - decodeStarted,
   }
   return result
-}
-
-// Never throw from verification: the detection loop must keep running with an
-// "unverified" result when the wasm reference cannot be created (e.g. memory).
-async function verifyWebgpu() {
-  if (activeRuntime !== 'webgpu') {
-    return { unverified: true, reason: 'the active runtime is not webgpu' }
-  }
-  if (!lastDetection) {
-    return { unverified: true, reason: 'no detection frame is available yet' }
-  }
-  const { tensorData, width, height, main } = lastDetection
-  try {
-    const referenceRuntime = await ensureReference()
-    const started = performance.now()
-    const referenceResult = await runOn(
-      referenceRuntime.ort,
-      referenceRuntime.session,
-      tensorData,
-      width,
-      height,
-    )
-    const referenceMs = Math.round(performance.now() - started)
-    let maxCornerDelta = 0
-    for (let i = 0; i < 4; i += 1) {
-      maxCornerDelta = Math.max(
-        maxCornerDelta,
-        Math.hypot(
-          main.corners[i][0] - referenceResult.corners[i][0],
-          main.corners[i][1] - referenceResult.corners[i][1],
-        ),
-      )
-    }
-    const sharpnessDelta = Number.isFinite(main.sharpness)
-      && Number.isFinite(referenceResult.sharpness)
-      ? Math.abs(main.sharpness - referenceResult.sharpness)
-      : null
-    return { maxCornerDelta, sharpnessDelta, referenceMs }
-  } catch (error) {
-    return { unverified: true, reason: `wasm reference unavailable: ${error?.message || error}` }
-  }
 }
 
 function fillInputTensor(bitmap) {
@@ -339,15 +245,7 @@ async function detect(bitmap) {
   const height = bitmap.height
   const { tensor: tensorData, drawMs, tensorMs } = fillInputTensor(bitmap)
 
-  let main
-  try {
-    main = await runOn(ort, session, tensorData, width, height)
-  } catch (error) {
-    if (activeRuntime === 'webgpu') {
-      throw new Error(`webgpu detection failed: ${error?.message || error}`)
-    }
-    throw error
-  }
+  const main = await runOn(ort, session, tensorData, width, height)
   const ms = Math.round(performance.now() - started)
   const round = value => Math.round(value * 10) / 10
   const detectParts = {
@@ -365,19 +263,6 @@ async function detect(bitmap) {
   const unusableReason = usable
     ? null
     : (quadUsable ? 'soft' : 'no-quad')
-  lastDetection = { tensorData, width, height, main }
-
-  // Verify only once per webgpu session; an explicit verify message can retest.
-  let verification
-  if (activeRuntime === 'webgpu' && !verificationAttempted) {
-    verificationAttempted = true
-    try {
-      verification = await verifyWebgpu()
-    } catch (error) {
-      // Verification must never break the detection loop.
-      verification = { unverified: true, reason: error?.message || String(error) }
-    }
-  }
   return {
     corners: main.corners,
     sharpness: main.sharpness,
@@ -385,7 +270,6 @@ async function detect(bitmap) {
     unusableReason,
     ms,
     detectParts,
-    ...(verification ? { verification } : {}),
   }
 }
 
@@ -394,18 +278,13 @@ self.onmessage = async event => {
   try {
     if (message.type === 'init') {
       assetBase = message.assetBase || ''
-      const info = await init(message.runtime, message.numThreads)
+      const info = await init(message.numThreads)
       self.postMessage({ type: 'ready', ...info })
       return
     }
     if (message.type === 'detect') {
       const result = await enqueue(() => detect(message.bitmap))
       self.postMessage({ type: 'result', seq: message.seq, ...result })
-      return
-    }
-    if (message.type === 'verify') {
-      const verification = await enqueue(() => verifyWebgpu())
-      self.postMessage({ type: 'verification', verification })
       return
     }
     throw new Error(`Unknown message type: ${message.type}`)

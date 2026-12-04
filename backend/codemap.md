@@ -66,7 +66,7 @@ Key architectural decisions:
   `get_optional_user` (public-vs-private branching). A `USER_MODE` env var can
   force single- or multi-user mode (`env_user_mode` / `mode_is_env_locked`).
 - **Rate limiting.** `slowapi` (`Limiter`, `SlowAPIMiddleware`) at 60 req/min/IP,
-  with the shared `limiter` instance in `services/rate_limit.py` (capture-lab
+  with the shared `limiter` instance in `services/rate_limit.py` (Live scan
   routes opt out per route with `@limiter.exempt`),
   plus a bespoke in-memory middleware capping login at 5 attempts/min/IP.
 - **Config is env-var driven with DB-backed settings.** Secrets/URLs come from
@@ -144,6 +144,9 @@ Pydantic responses.
 - **Deployment:** `Dockerfile` builds a `python:3.11-slim` image that runs
   `uvicorn main:app --host 0.0.0.0 --port 8000`, with `VERSION` and the backend
   source copied in.
+  Live scan's CollectorVision is installed in the same image unless it is built
+  with `WITH_LIVE_SCAN=false`; its catalogue cache is `COLLECTORVISION_CACHE`
+  (`/app/data/collectorvision` in the image).
 
 ## Submaps
 

@@ -132,50 +132,11 @@ test('HTML shell, manifest and SPA fallback revalidate; hashed assets stay immut
   assert.match(assets.body, /public, immutable/);
 });
 
-test('cv-js-lab is cross-origin isolated without losing the shared headers', () => {
-  const lab = locations().find((loc) => loc.name.includes('/cv-js-lab/'));
-  assert.ok(lab, 'location ^~ /cv-js-lab/ missing');
-
-  // Isolation is what makes SharedArrayBuffer (and multi-threaded WASM) available.
-  assert.match(lab.body, /add_header\s+Cross-Origin-Opener-Policy\s+"same-origin"\s+always;/);
-  assert.match(lab.body, /add_header\s+Cross-Origin-Embedder-Policy\s+"require-corp"\s+always;/);
-
-  // A location-level add_header suppresses every inherited server header, so the
-  // snippet include is the only thing keeping CSP and Permissions-Policy (camera)
-  // on this page.
-  assert.match(lab.body, INCLUDE, 'location /cv-js-lab/ must include the security headers');
-
-  // Missing lab files must 404 rather than fall back to the SPA shell.
-  assert.match(lab.body, /try_files\s+\$uri\s+\$uri\/\s+=404;/);
-
-  // COOP/COEP must not be literal at server level: COEP there would isolate the
-  // whole app and block third-party card art. The lab location sets both itself.
-  const serverLevel = conf.split(/^\s{4}location\s/m)[0];
-  assert.doesNotMatch(serverLevel, /Cross-Origin-(Opener|Embedder)-Policy/);
-
-  // The detector assets need their own COEP: the lab's multi-threaded WASM spawns
-  // nested pthread workers from /detector/, and Chromium refuses those responses
-  // without it (which hangs session creation silently).
+test('detector assets carry the shared headers and no isolation experiment', () => {
+  // The detector is single-threaded; the cross-origin isolation experiment for
+  // threaded WASM was dropped on 2026-12-02, so no COOP/COEP is served anywhere.
   const detector = locations().find((loc) => loc.name.includes('/detector/'));
   assert.ok(detector, 'location ^~ /detector/ missing');
-  assert.match(detector.body, /add_header\s+Cross-Origin-Embedder-Policy\s+"require-corp"\s+always;/);
   assert.match(detector.body, INCLUDE, 'location /detector/ must include the security headers');
-});
-
-test('capture-lab-live is cross-origin isolated and never the SPA shell', () => {
-  const lab = locations().find((loc) => loc.name.includes('/capture-lab-live/'));
-  assert.ok(lab, 'location ^~ /capture-lab-live/ missing');
-
-  // Its own page (not the SPA) needs SharedArrayBuffer for a WASM thread pool.
-  assert.match(lab.body, /add_header\s+Cross-Origin-Opener-Policy\s+"same-origin"\s+always;/);
-  assert.match(lab.body, /add_header\s+Cross-Origin-Embedder-Policy\s+"require-corp"\s+always;/);
-
-  // Location-level add_header drops the inherited server headers, so the snippet
-  // include is what keeps CSP and Permissions-Policy (camera) on the page.
-  assert.match(lab.body, INCLUDE, 'location /capture-lab-live/ must include the security headers');
-
-  // A diagnostic must not be cached, and a missing file must 404 rather than
-  // fall back to the SPA shell (which has no COOP/COEP).
-  assert.match(lab.body, /expires\s+-1\s*;/);
-  assert.match(lab.body, /try_files\s+\$uri\s+\$uri\/\s+=404;/);
+  assert.doesNotMatch(conf, /add_header\s+Cross-Origin-(Opener|Embedder)-Policy/);
 });

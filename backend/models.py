@@ -949,6 +949,19 @@ class ScanJobItem(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     position = Column(Integer, nullable=False)
     image_path = Column(String, nullable=True)
+    # The stored image's filename stem (a UUID4 hex), recorded when the item is
+    # created so a reviewed scan can still be linked to its Live scan
+    # crop proposal after resolve nulls image_path and deletes the photo.
+    image_stem = Column(String, nullable=True)
+    # The card the reviewer actually confirmed, as a stored cards.id. Null for
+    # an unresolved or dismissed item; this is the ground truth accuracy needs.
+    confirmed_card_id = Column(
+        String,
+        ForeignKey("cards.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    confirmed_at = Column(DateTime, nullable=True)
     content_type = Column(String, default="image/jpeg", nullable=False)
     byte_size = Column(Integer, nullable=False)
     batch_mode = Column(Boolean, default=False, nullable=False)
@@ -962,6 +975,11 @@ class ScanJobItem(Base):
     lease_expires_at = Column(DateTime, nullable=True, index=True)
     recognized = Column(JSON)
     matches = Column(JSON)
+    # The finish and condition in force when this card was captured (Live scan,
+    # which can change them mid-sitting): {"condition": "NM", "variant": "Holo"},
+    # either key absent for "mixed". Review stages the scan with these instead
+    # of its own defaults. Null for a scan uploaded any other way.
+    capture_defaults = Column(JSON, nullable=True)
     no_candidates = Column(Boolean, nullable=True)
     recovery_hint = Column(String, nullable=True)
     error = Column(Text)

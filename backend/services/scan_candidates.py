@@ -1,0 +1,282 @@
+"""Candidates the scanner did not offer: CollectorVision's answer and the reviewer's pick.
+
+The scanner's candidates come from reading the card's text. When it misreads
+(the 2026-12-03 Gumshoos read the Pokédex "No. 0735" as its card number), the
+right card is never offered, and review could only take one of the wrong ones,
+retry or dismiss. Two ways in:
+
+* **CollectorVision's answer.** Every upload on an instance with CollectorVision
+  already has its answer in the straighten sidecar. When that answer names
+  exactly one app card the scanner did not offer, it joins the candidates
+  (second place, ``_source: "cv"``). Done when recognition completes, and by
+  ``backfill_cv_candidates`` for scans recognised before.
+* **The reviewer's pick.** Review looks a card up by set and number
+  (``lookup_cards``) and adds it in first place (``_source: "manual"``), after
+  which the ordinary confirm/add flow takes it like any candidate.
+
+Neither changes how the scanner itself ranks. Nothing here raises into the
+caller's flow: a failure leaves the candidates as they were.
+
+**Agreement** (``agreement_for_item``, docs/FORK_LIVE_CAPTURE_PLAN.md phase 2):
+whether the scanner and CollectorVision name the same printing, stored on the
+item as ``recognized._agreement`` when recognition completes. Review shows an
+"agrees" badge and groups agreed scans as Auto-approved, for one "Add all" tap;
+nothing is ever added without that tap.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from models import Card, ScanJobItem, Set
+
+logger = logging.getLogger(__name__)
+
+MAX_LOOKUP_RESULTS = 12
+
+# CollectorVision's upload answer must be at least this sure to count as an
+# agreement. The 2026-12-03 corpus bands were <0.75, 0.75-0.85 and >=0.85;
+# scripts/scan_corpus_eval.py reports precision per band to revisit it.
+AGREEMENT_MIN_CV_SCORE = 0.75
+
+
+def candidate_from_card(db: Session, card: Card, source: str) -> dict[str, Any]:
+    """A candidate shaped like the scanner's own, for one catalogue card."""
+    set_row = (
+        db.query(Set).filter(Set.tcg_set_id == card.set_id, Set.lang == card.lang).first()
+        if card.set_id else None
+    )
+    return {
+        "id": card.id,
+        "tcg_card_id": card.tcg_card_id,
+        "name": card.name,
+        "card_type": card.supertype,
+        "set": set_row.name if set_row else None,
+        "set_id": card.set_id,
+        "number": card.number,
+        "image": card.images_small,
+        "image_hd": card.images_large,
+        "rarity": card.rarity,
+        "lang": card.lang,
+        "_lang": card.lang,
+        "set_abbreviation": set_row.abbreviation if set_row else None,
+        "printed_total": set_row.printed_total if set_row else None,
+        "_source": source,
+    }
+
+
+def add_candidate(db: Session, item: ScanJobItem, card: Card, source: str, *, position: int = 0) -> bool:
+    """Put ``card`` into the item's candidates at ``position``; False if it was there."""
+    matches = [match for match in (item.matches or []) if isinstance(match, dict)]
+    if any(str(match.get("id")) == card.id for match in matches):
+        return False
+    matches.insert(max(0, min(position, len(matches))), candidate_from_card(db, card, source))
+    item.matches = matches
+    return True
+
+
+def lookup_cards(db: Session, set_id: str, number: str, lang: str) -> list[Card]:
+    """Catalogue cards in one set with this printed number (leading zeros ignored)."""
+    from services.owned_cards import number_core
+
+    core = number_core(number)
+    if not set_id or not core:
+        return []
+    cards = (
+        db.query(Card)
+        .filter(Card.set_id == set_id, Card.lang == lang)
+        .filter((Card.is_custom.is_(False)) | (Card.is_custom.is_(None)))
+        .all()
+    )
+    return [card for card in cards if number_core(card.number) == core][:MAX_LOOKUP_RESULTS]
+
+
+def _sidecar_identification(item: ScanJobItem) -> dict | None:
+    from services.scan_storage import resolve_scan_path, straighten_manifest_path
+
+    if not item.image_path:
+        return None
+    path = straighten_manifest_path(resolve_scan_path(item.image_path))
+    if not path.is_file():
+        return None
+    manifest = json.loads(path.read_text())
+    identification = manifest.get("identification")
+    return identification if isinstance(identification, dict) and identification.get("id") else None
+
+
+def cv_card_for_item(db: Session, item: ScanJobItem) -> Card | None:
+    """The one app card CollectorVision's upload answer names, or None."""
+    from services import cv_crop, owned_cards
+
+    identification = _sidecar_identification(item)
+    if identification is None:
+        return None
+    record = cv_crop.catalog_record(str(identification["id"]))
+    if record is None:
+        return None
+    return owned_cards.map_match(db, record)
+
+
+def add_cv_candidate(db: Session, item: ScanJobItem) -> bool:
+    """Offer CollectorVision's answer when the scanner did not. Never raises."""
+    try:
+        card = cv_card_for_item(db, item)
+        if card is None:
+            return False
+        # Second place: the scanner's own pick stays first, and the camera's
+        # different answer sits right beside it.
+        return add_candidate(db, item, card, "cv", position=1)
+    except Exception:  # noqa: BLE001 - a missing camera answer must not fail recognition
+        logger.warning("scan item %s: CollectorVision candidate not added", getattr(item, "id", None), exc_info=True)
+        return False
+
+
+def backfill_cv_candidates(db: Session, *, job_id: int | None = None) -> int:
+    """Add CollectorVision's answer to unreviewed, recognised scans; the count added."""
+    query = db.query(ScanJobItem).filter(
+        ScanJobItem.resolved.is_(False), ScanJobItem.status == "done", ScanJobItem.image_path.isnot(None)
+    )
+    if job_id is not None:
+        query = query.filter(ScanJobItem.job_id == job_id)
+    added = 0
+    for item in query.all():
+        if add_cv_candidate(db, item):
+            item.no_candidates = False
+            added += 1
+    db.commit()
+    return added
+
+
+def _read_number(recognized: dict) -> str:
+    raw = recognized.get("number_local") or str(recognized.get("number") or "").split("/")[0]
+    return str(raw or "").strip()
+
+
+def apply_set_hint(db: Session, item: ScanJobItem) -> bool:
+    """Put the hinted set's card first (Live scan's optional set hint).
+
+    The collector said the cards are from one set (``capture_defaults.setId``).
+    A candidate from that set moves to first place; when the scanner offered
+    none but read a number, the card with that number in the set joins in first
+    place (``_source: "set"``), exactly as "Find the card" would. Nothing
+    happens without a hint, or when the set has no such card. Never raises.
+    """
+    try:
+        hint = (item.capture_defaults or {}).get("setId") if isinstance(item.capture_defaults, dict) else None
+        if not hint:
+            return False
+        matches = [match for match in (item.matches or []) if isinstance(match, dict)]
+        ids = [str(match.get("id")) for match in matches if match.get("id")]
+        set_of = dict(db.query(Card.id, Card.set_id).filter(Card.id.in_(ids)).all()) if ids else {}
+        in_set = [index for index, match in enumerate(matches) if set_of.get(str(match.get("id"))) == hint]
+        if in_set:
+            if in_set[0] == 0:
+                return False
+            matches.insert(0, matches.pop(in_set[0]))
+            item.matches = matches
+            return True
+        recognized = item.recognized if isinstance(item.recognized, dict) else {}
+        number = _read_number(recognized)
+        if not number:
+            return False
+        lang = next((str(m.get("lang") or m.get("_lang")) for m in matches if m.get("lang") or m.get("_lang")), None)
+        lang = lang or str(recognized.get("language") or "en")
+        cards = lookup_cards(db, hint, number, lang)
+        if len(cards) != 1:
+            return False
+        return add_candidate(db, item, cards[0], "set", position=0)
+    except Exception:  # noqa: BLE001 - a hint must never fail recognition
+        logger.warning("scan item %s: set hint not applied", getattr(item, "id", None), exc_info=True)
+        return False
+
+
+def _number_core(value) -> str:
+    from services.owned_cards import number_core
+
+    return number_core(str(value or "")) or ""
+
+
+def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: bool | None) -> dict[str, Any]:
+    """Do the scanner and CollectorVision name the same printing?
+
+    Agreement needs all of: the scanner was confident in its own reading; its
+    top candidate is the one app card CollectorVision's upload answer maps to
+    (same set and number, so Base Set and Base Set 2 differ); that answer scored
+    at least ``AGREEMENT_MIN_CV_SCORE``; and no other candidate has the same name
+    and number (a reprint the scanner could not tell apart). Anything missing or
+    ambiguous is not an agreement. Never raises.
+    """
+    verdict: dict[str, Any] = {"agrees": False, "cardId": None, "cvScore": None, "reason": None}
+    try:
+        matches = [match for match in (item.matches or []) if isinstance(match, dict)]
+        top = matches[0] if matches else None
+        # The camera's own candidate or the reviewer's pick in first place is
+        # not the scanner's answer. One looked up from the set hint is: the
+        # scanner read the number, the collector named the set.
+        if top is None or top.get("_source") in {"cv", "manual"}:
+            verdict["reason"] = "no-scanner-answer"
+            return verdict
+        identification = _sidecar_identification(item)
+        if identification is None:
+            verdict["reason"] = "no-camera-answer"
+            return verdict
+        score = identification.get("score")
+        verdict["cvScore"] = round(float(score), 4) if isinstance(score, (int, float)) else None
+        card = cv_card_for_item(db, item)
+        if card is None:
+            verdict["reason"] = "camera-answer-unmapped"
+            return verdict
+        verdict["cardId"] = card.id
+        if str(top.get("id")) != card.id:
+            verdict["reason"] = "different-card"
+            return verdict
+        if verdict["cvScore"] is None or verdict["cvScore"] < AGREEMENT_MIN_CV_SCORE:
+            verdict["reason"] = "camera-unsure"
+            return verdict
+        if scanner_confident is False:
+            verdict["reason"] = "scanner-unsure"
+            return verdict
+        name = str(top.get("name") or "").strip().lower()
+        number = _number_core(top.get("number"))
+        for other in matches[1:]:
+            if str(other.get("name") or "").strip().lower() == name and _number_core(other.get("number")) == number:
+                verdict["reason"] = "close-second"
+                return verdict
+        verdict["agrees"] = True
+        verdict["reason"] = "agree"
+        return verdict
+    except Exception:  # noqa: BLE001 - agreement is advisory and must not fail recognition
+        logger.warning("scan item %s: agreement not computed", getattr(item, "id", None), exc_info=True)
+        verdict["reason"] = "error"
+        return verdict
+
+
+def record_agreement(db: Session, item: ScanJobItem, *, scanner_confident: bool | None) -> dict[str, Any]:
+    """Store ``agreement_for_item`` on ``item.recognized`` as ``_agreement``."""
+    verdict = agreement_for_item(db, item, scanner_confident=scanner_confident)
+    recognized = dict(item.recognized) if isinstance(item.recognized, dict) else {}
+    recognized["_agreement"] = verdict
+    if scanner_confident is not None:
+        recognized["_identity_confident"] = bool(scanner_confident)
+    item.recognized = recognized
+    return verdict
+
+
+def backfill_agreement(db: Session, *, job_id: int | None = None) -> int:
+    """Record agreement on unreviewed, recognised scans that predate it; the count agreeing."""
+    query = db.query(ScanJobItem).filter(
+        ScanJobItem.resolved.is_(False), ScanJobItem.status == "done", ScanJobItem.image_path.isnot(None)
+    )
+    if job_id is not None:
+        query = query.filter(ScanJobItem.job_id == job_id)
+    agreeing = 0
+    for item in query.all():
+        recognized = item.recognized if isinstance(item.recognized, dict) else {}
+        verdict = record_agreement(db, item, scanner_confident=recognized.get("_identity_confident"))
+        agreeing += bool(verdict.get("agrees"))
+    db.commit()
+    return agreeing

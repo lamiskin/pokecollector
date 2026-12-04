@@ -10,10 +10,10 @@
 // large, reproducible, and the model is downloaded from its canonical source.
 // frontend/public/detector/ is gitignored; this script runs before dev/build.
 //
-// Runtime: onnxruntime-web 1.24.3. Two builds are vendored so the app can
-// compare them on the same device: the asyncify bundle (ort.webgpu.min.mjs with
-// the asyncify wasm pair) and the plain simd bundle (ort.wasm.min.mjs with the
-// threaded simd wasm pair). The legacy ort.all.min.mjs (JSEP) bundle returns
+// Runtime: onnxruntime-web 1.24.3, the asyncify bundle only (ort.webgpu.min.mjs
+// with the asyncify wasm pair): the one the detector worker loads. The plain
+// simd bundle is not vendored here.
+// The legacy ort.all.min.mjs (JSEP) bundle returns
 // all-zero outputs on Android Chrome, so it is deliberately not copied.
 
 import { createHash } from 'node:crypto'
@@ -35,10 +35,6 @@ const VENDOR_FILES = [
   'ort.webgpu.min.mjs',
   'ort-wasm-simd-threaded.asyncify.mjs',
   'ort-wasm-simd-threaded.asyncify.wasm',
-  // Plain (non-asyncify) simd build, selectable at runtime for comparison.
-  'ort.wasm.min.mjs',
-  'ort-wasm-simd-threaded.mjs',
-  'ort-wasm-simd-threaded.wasm',
 ]
 
 const sha256 = data => createHash('sha256').update(data).digest('hex')

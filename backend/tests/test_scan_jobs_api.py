@@ -380,6 +380,82 @@ class ScanJobsApiTests(unittest.TestCase):
             second_path.with_name(f"{second_path.stem}.geometry.json").exists()
         )
 
+    def test_capture_geometry_sidecar_carries_the_attempt_id(self):
+        """The optional attempt id is stored verbatim and pairs the witness."""
+        attempt_id = "302e39a0-7f67-49ac-8c06-1bd6e4b89827"
+        response = self._post_job(
+            data={
+                "capture_geometry": _geometry_field(
+                    _geometry(attemptId=attempt_id)
+                )
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        created = response.json()
+        item = (
+            self.db.query(ScanJobItem)
+            .filter(ScanJobItem.job_id == created["id"])
+            .one()
+        )
+
+        image_path = resolve_scan_path(item.image_path)
+        sidecar = json.loads(
+            image_path.with_name(f"{image_path.stem}.geometry.json").read_text()
+        )
+        self.assertEqual(sidecar["attemptId"], attempt_id)
+        self.assertEqual(sidecar["v"], 1)
+        self.assertEqual(sidecar["quad"], _geometry()["quad"])
+
+    def test_capture_geometry_without_an_attempt_id_is_still_accepted(self):
+        """An older client that sends only v1 geometry keeps working unchanged."""
+        response = self._post_job(
+            data={"capture_geometry": _geometry_field(_geometry())}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        created = response.json()
+        item = (
+            self.db.query(ScanJobItem)
+            .filter(ScanJobItem.job_id == created["id"])
+            .one()
+        )
+
+        image_path = resolve_scan_path(item.image_path)
+        sidecar = json.loads(
+            image_path.with_name(f"{image_path.stem}.geometry.json").read_text()
+        )
+        self.assertNotIn("attemptId", sidecar)
+
+    def test_malformed_attempt_id_abstains_for_that_photo(self):
+        with self.assertLogs("api.scan_jobs", level="INFO") as logs:
+            response = self._post_job(
+                data={
+                    "capture_geometry": _geometry_field(
+                        _geometry(attemptId="../escape"), _geometry()
+                    )
+                },
+                files=[
+                    ("files", ("first.jpg", _jpeg_bytes(), "image/jpeg")),
+                    ("files", ("second.jpg", _jpeg_bytes(), "image/jpeg")),
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        created = response.json()
+        items = (
+            self.db.query(ScanJobItem)
+            .filter(ScanJobItem.job_id == created["id"])
+            .order_by(ScanJobItem.position)
+            .all()
+        )
+        first = resolve_scan_path(items[0].image_path)
+        self.assertFalse(
+            first.with_name(f"{first.stem}.geometry.json").exists(),
+            "a geometry payload carrying an unusable id must not be stored as if it could pair",
+        )
+        second = resolve_scan_path(items[1].image_path)
+        self.assertTrue(second.with_name(f"{second.stem}.geometry.json").is_file())
+        self.assertIn("invalid attemptId", "\n".join(logs.output))
+
     def test_capture_geometry_must_align_with_the_uploaded_photos(self):
         for raw in ("[]", "[null, null]", "{}", "null", "not-json"):
             with self.subTest(capture_geometry=raw):
@@ -617,6 +693,96 @@ class ScanJobsApiTests(unittest.TestCase):
         self.assertTrue(response.json()["resolved"])
         self.assertFalse(stored.exists())
         self.assertEqual(self.client.get("/api/cards/recognize/jobs").json()["jobs"], [])
+
+    def test_resolve_records_the_confirmed_card_and_keeps_the_image_stem(self):
+        created = self._enqueue()
+        item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
+        self.assertTrue(item.image_stem)
+        self.assertEqual(
+            item.image_stem,
+            item.image_path.rsplit("/", 1)[-1].removesuffix(".jpg"),
+        )
+        stem = item.image_stem
+        self._add_catalogue_card("card-1")
+        self._mark_ready(item)
+
+        with patch("services.scan_trace.record_ground_truth", return_value=1):
+            response = self.client.post(
+                f"/api/cards/recognize/jobs/{created['id']}/items/{item.id}/resolve",
+                json={"card_id": "card-1"},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["confirmedCardId"], "card-1_en")
+        self.assertIsNotNone(body["confirmedAt"])
+        self.assertEqual(body["imageStem"], stem)
+        stored = self.db.get(ScanJobItem, item.id)
+        self.assertEqual(stored.confirmed_card_id, "card-1_en")
+        self.assertIsNotNone(stored.confirmed_at)
+        # The photo is still deleted; only the linkage survives it.
+        self.assertIsNone(stored.image_path)
+        self.assertEqual(stored.image_stem, stem)
+
+    def test_dismissal_leaves_the_confirmation_columns_null(self):
+        created = self._enqueue()
+        item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
+        item.status = "done"
+        item.matches = [{"id": "card-1_en", "tcg_card_id": "card-1"}]
+        self.db.commit()
+
+        response = self.client.post(
+            f"/api/cards/recognize/jobs/{created['id']}/items/{item.id}/resolve"
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["resolved"])
+        self.assertIsNone(body["confirmedCardId"])
+        self.assertIsNone(body["confirmedAt"])
+        stored = self.db.get(ScanJobItem, item.id)
+        self.assertIsNone(stored.confirmed_card_id)
+        self.assertIsNone(stored.confirmed_at)
+
+    def test_item_payload_exposes_confirmation_and_image_stem(self):
+        created = self._enqueue()
+        item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
+        self._add_catalogue_card("card-1")
+        self._mark_ready(item)
+
+        with patch("services.scan_trace.record_ground_truth", return_value=1):
+            self.client.post(
+                f"/api/cards/recognize/jobs/{created['id']}/items/{item.id}/resolve",
+                json={"card_id": "card-1"},
+            )
+
+        detail_item = self.client.get(
+            f"/api/cards/recognize/jobs/{created['id']}"
+        ).json()["items"][0]
+
+        self.assertEqual(detail_item["confirmedCardId"], "card-1_en")
+        self.assertIsNotNone(detail_item["confirmedAt"])
+        self.assertEqual(detail_item["imageStem"], item.image_stem)
+
+    def test_resolve_and_add_records_the_confirmed_card(self):
+        created = self._enqueue()
+        item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
+        self._add_catalogue_card("card-1")
+        self._mark_ready(item)
+
+        response = self._resolve_and_add(created["id"], item.id)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        collection_card_id = body["collection_item"]["card_id"]
+        self.assertEqual(collection_card_id, "card-1_en")
+        self.assertEqual(body["item"]["confirmedCardId"], collection_card_id)
+        self.assertIsNotNone(body["item"]["confirmedAt"])
+        stored = self.db.get(ScanJobItem, item.id)
+        self.assertEqual(stored.confirmed_card_id, collection_card_id)
+        self.assertIsNotNone(stored.confirmed_at)
+        collection_row = self.db.query(CollectionItem).one()
+        self.assertEqual(collection_row.card_id, stored.confirmed_card_id)
 
     def test_resolve_labels_diagnostics_only_with_a_returned_candidate(self):
         created = self._enqueue()

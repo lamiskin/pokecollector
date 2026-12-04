@@ -2,7 +2,7 @@
 
 ``main.py`` attaches this instance to ``app.state.limiter`` and installs
 ``SlowAPIMiddleware``, which applies ``default_limits`` to every route. Routers
-that need to opt out (the capture lab's polling pages) import this module
+that need to opt out (Live scan's per-frame routes) import this module
 instead of ``main`` so there is no import cycle.
 
 The 60/minute default is shipped product behaviour and stays unchanged; only

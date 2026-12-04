@@ -43,6 +43,7 @@ Routes are defined in `frontend/src/App.jsx`.
 | `/search` | `pages/CardSearch.jsx` | Card search, scanner entry, and multi-select bulk add |
 | `/scans` | `pages/ScanQueue.jsx` | Persistent scan inbox |
 | `/scans/:jobId` | `pages/ScanQueue.jsx` | Review one queued scan job |
+| `/scan/live` | `pages/LiveScan.jsx` | Live scan: setup sheet, then `pages/LiveScanCapture.jsx`; offered only when `LIVE_SCAN_ENABLED` is on |
 | `/offline` | `pages/OfflineCenter.jsx` | Home-only Sync center: admin server synchronization; connection, waiting items, storage, capabilities and reset when `OFFLINE_QUEUE_ENABLED` is on |
 | `/collection` | `pages/Collection.jsx` | User collection |
 | `/collection/user/:userId` | `pages/UserCollection.jsx` | Read-only view of another user's collection |
@@ -475,6 +476,27 @@ best-effort upload into the user's private collection-card photo storage.
 Failure to retain that optional copy never rolls back the collection add.
 
 The AI/Card Scanner section in `pages/Settings.jsx` shows **Share scanner diagnostics** as an available control only when the server configured writable `SCAN_TRACE_DIR` storage. The toggle is off by default. Turning it off stops future tracing without deleting existing data; the adjacent confirmed delete button removes all stored diagnostics for the current user and remains available through the stable cleanup path when new collection is disabled.
+
+### Live scan
+
+Live scan opens from the scanner (`UnifiedCardScanner`) at `/scan/live`.
+`pages/LiveScan.jsx` shows the setup sheet (`components/LiveScanSetup.jsx`,
+`utils/liveScanSetup.js`) and then renders `pages/LiveScanCapture.jsx`, which
+captures automatically while a card is held steady. Whether the option appears
+comes from `hooks/useLiveScanStatus.js` (`GET /api/live-scan/status`, client
+functions in `api/client.js`). The in-browser card detector runs from
+`workers/cardDetector.worker.js`; `DETECTOR_ENABLED` at container start lets the
+frontend's Content-Security-Policy allow it.
+
+Captures sit in a tray kept on the device (`utils/captureTray.js`,
+`utils/captureTrayStore.js`, IndexedDB). They upload in the background to one
+scan job per sitting and are reviewed in `/scans`. Offline, the tray keeps
+captures until the connection returns. The review groups in `pages/ScanQueue.jsx`
+come from `utils/scanGroups.js`; **Add all** adds only the Auto-approved group,
+and an item the collector already owns is never added by it.
+
+Live scan strings are new English keys. Other languages are translated through
+Weblate ([CONTRIBUTING.md](../CONTRIBUTING.md#translations)).
 
 ## API Layer
 

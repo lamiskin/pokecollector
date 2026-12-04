@@ -6,7 +6,8 @@ import datetime
 import json
 import logging
 import math
-from typing import List
+import re
+from typing import List, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
@@ -16,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from api.auth import get_current_user
 from database import get_db
-from models import Binder, BinderCard, CollectionItem, ScanJob, ScanJobItem, User
+from models import Binder, BinderCard, Card, CollectionItem, ScanJob, ScanJobItem, User
 from schemas import CollectionItemCreate, CollectionItemResponse
 from services.binder_allocations import (
     collection_item_available_quantity,
@@ -34,13 +35,16 @@ from services.idempotency import (
 )
 from services.scan_candidate_images import fetch_and_cache_candidate_image
 from services.scan_queue import (
+    _refresh_job_status,
     drain_scan_queue,
     job_progress,
     resolve_scan_item,
     retry_scan_item,
 )
+from services.scan_corpus import archive_item, archive_items
 from services.scan_storage import (
     ScanUploadError,
+    append_scan_items,
     create_scan_job,
     delete_scan_image,
     delete_job_directory,
@@ -55,20 +59,39 @@ ALLOCATABLE_SCAN_BINDER_TYPES = frozenset({"collection", "physical_deck"})
 
 # The client's per-photo crop geometry contract. A version/space mismatch is
 # not something the collector can act on, so that photo simply abstains.
+#
+# ``v`` is the schema version and stays 1 for the optional ``attemptId`` field:
+# it is additive (absent from an older client's payload, dropped from an older
+# server that does not know it) and changes nothing a reader of v1 must
+# interpret. The field is the capture attempt the crop came from, and it is the
+# only key that pairs this stored item with its witness frame
+# (``api/live_scan_witness.py``); without it a later corpus can verify the crop
+# but not which physical card it was cut from.
 CAPTURE_GEOMETRY_VERSION = 1
 CAPTURE_GEOMETRY_SPACE = "crop-normalized"
 CAPTURE_GEOMETRY_SOURCES = frozenset({"same-frame-model", "same-frame-track"})
+# Same shape the witness store accepts: it becomes part of a filename prefix.
+CAPTURE_ATTEMPT_ID_PATTERN = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
 # Geometry describes the encoded upload, so its dimensions are bounded by what
 # the scanner would accept rather than by the resized stored image.
 MAX_CAPTURE_GEOMETRY_EDGE = 100_000
 
 
+DISMISS_REASONS = ("bad_photo", "duplicate", "not_wanted", "already_own", "other")
+
+
 class ResolveScanItemRequest(BaseModel):
     card_id: str | None = None
+    # Why a scan was dismissed, asked only with Debug Mode on; kept in the scan
+    # corpus label (services/scan_corpus.py), nowhere else.
+    dismiss_reason: Literal[DISMISS_REASONS] | None = None
 
 
 class ResolveAndAddScanItemRequest(CollectionItemCreate):
     confirmed_card_id: str
+    # Review's "move to list": file this card into another Card List than the
+    # job's destination. Sent only to override; ``null`` means collection only.
+    binder_id: int | None = None
 
 
 class ResolveAndAddScanItemResponse(BaseModel):
@@ -262,10 +285,16 @@ def _item_payload(item: ScanJobItem) -> dict:
         "transient_failures": item.transient_failures,
         "recognized": item.recognized,
         "matches": item.matches,
+        "captureDefaults": item.capture_defaults,
         "no_candidates": item.no_candidates,
         "recovery_hint": item.recovery_hint,
         "error": item.error,
         "has_image": bool(item.image_path),
+        "imageStem": item.image_stem,
+        "confirmedCardId": item.confirmed_card_id,
+        "confirmedAt": (
+            item.confirmed_at.isoformat() if item.confirmed_at else None
+        ),
         "next_attempt_at": (
             item.next_attempt_at.isoformat() if item.next_attempt_at else None
         ),
@@ -273,6 +302,54 @@ def _item_payload(item: ScanJobItem) -> dict:
         "created_at": item.created_at.isoformat() if item.created_at else None,
         "updated_at": item.updated_at.isoformat() if item.updated_at else None,
     }
+
+
+def _confirmed_card_db_id(
+    db: Session,
+    card_id: str | None,
+    matches: list | None,
+) -> str | None:
+    """Resolve a confirmed candidate id to a stored ``cards.id`` (or None).
+
+    The review API confirms candidates by their TCGdex id, while ``cards.id``
+    is the composite ``{tcg_id}_{lang}`` key. The candidate usually carries the
+    composite id and language already; verify it exists so the recorded value
+    is always a valid foreign key. An unknown candidate is left unrecorded
+    rather than guessed, because a wrong ground truth is worse than none.
+    """
+    if not card_id:
+        return None
+
+    def _stored(value: str | None) -> str | None:
+        if not value:
+            return None
+        row = db.query(Card.id).filter(Card.id == value).first()
+        return row[0] if row else None
+
+    for match in matches or []:
+        if not isinstance(match, dict):
+            continue
+        if str(match.get("tcg_card_id") or "") != card_id:
+            continue
+        stored = _stored(str(match.get("id") or ""))
+        if stored:
+            return stored
+        lang = str(match.get("lang") or "").strip()
+        if lang:
+            stored = _stored(f"{card_id}_{lang}")
+            if stored:
+                return stored
+
+    stored = _stored(card_id)
+    if stored:
+        return stored
+    rows = (
+        db.query(Card.id)
+        .filter(Card.tcg_card_id == card_id)
+        .order_by(Card.lang.is_(None), Card.id)
+        .all()
+    )
+    return rows[0][0] if rows else None
 
 
 def _requested_individual_positions(raw: str | None, file_count: int) -> list[int]:
@@ -312,6 +389,49 @@ def _requested_rotations(raw: str | None, file_count: int) -> list[int | None]:
     return requested
 
 
+CAPTURE_CONDITIONS = frozenset({"Mint", "NM", "LP", "MP", "HP"})
+_SET_HINT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def _requested_capture_defaults(raw: str | None, file_count: int) -> list[dict | None] | None:
+    """Per-photo finish and condition in force when each card was captured.
+
+    Aligned with the uploads like ``rotations``. Omitted or blank: none (an old
+    client, or not Live scan). A malformed envelope rejects the batch; an entry
+    that is not an object, or values outside the known conditions and
+    collection variants, are dropped for that photo only.
+    """
+    if raw is None or not raw.strip():
+        return None
+    from services.collection_variants import CollectionVariant
+
+    try:
+        supplied = json.loads(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="Invalid capture defaults.")
+    if not isinstance(supplied, list) or len(supplied) != file_count:
+        raise HTTPException(status_code=422, detail="Invalid capture defaults.")
+    variants = {variant.value for variant in CollectionVariant}
+    normalised: list[dict | None] = []
+    for entry in supplied:
+        if not isinstance(entry, dict):
+            normalised.append(None)
+            continue
+        kept = {}
+        if entry.get("condition") in CAPTURE_CONDITIONS:
+            kept["condition"] = entry["condition"]
+        if entry.get("variant") in variants:
+            kept["variant"] = entry["variant"]
+        # The set the collector said these cards are from (Live scan's set
+        # hint): a catalogue set id, used after recognition
+        # (services/scan_candidates.apply_set_hint).
+        set_id = entry.get("setId")
+        if isinstance(set_id, str) and _SET_HINT_PATTERN.fullmatch(set_id):
+            kept["setId"] = set_id
+        normalised.append(kept)
+    return normalised
+
+
 def _is_finite_number(value) -> bool:
     return (
         isinstance(value, (int, float))
@@ -336,7 +456,9 @@ def _normalise_capture_geometry(raw) -> dict | None:
 
     ``None`` stays ``None`` (the client abstained for this photo). Unknown keys
     are dropped rather than rejected, so a newer client can add metadata
-    without invalidating the geometry this server understands.
+    without invalidating the geometry this server understands. ``attemptId`` is
+    the one recognised optional addition: it is carried through to the sidecar
+    unchanged so the stored item can be paired with its witness frame.
     """
     if raw is None:
         return None
@@ -370,6 +492,17 @@ def _normalise_capture_geometry(raw) -> dict | None:
         "quad": points,
         "source": source,
     }
+    # Optional and additive: an older client simply omits it. A malformed value
+    # abstains for this photo rather than being dropped silently, because a
+    # geometry payload that cannot name its capture would still be stored and
+    # later mistaken for one that can.
+    attempt_id = raw.get("attemptId")
+    if attempt_id is not None:
+        if not isinstance(attempt_id, str) or not CAPTURE_ATTEMPT_ID_PATTERN.fullmatch(
+            attempt_id.strip()
+        ):
+            raise ValueError("invalid attemptId")
+        normalised["attemptId"] = attempt_id.strip()
     for key in ("modelScore", "agreement", "frameEdgeMargin"):
         value = raw.get(key)
         if value is None:
@@ -394,7 +527,131 @@ def _normalise_capture_geometry(raw) -> dict | None:
         if not isinstance(value, bool):
             raise ValueError(f"invalid {key}")
         normalised[key] = value
+    # Optional corpus context (2026-12-03). Each block is checked on its own and
+    # simply left out when malformed: it describes the capture, it never decides
+    # whether the geometry above is usable.
+    frame = _normalise_capture_frame(raw.get("frame"))
+    if frame is not None:
+        normalised["frame"] = frame
+    context = _normalise_capture_context(raw.get("capture"))
+    if context is not None:
+        normalised["capture"] = context
     return normalised
+
+
+def _normalise_capture_frame(raw) -> dict | None:
+    """Where the uploaded photo and the card sit in the full camera frame.
+
+    ``width``/``height`` are the frame's native pixels, ``cropRect`` the
+    uploaded photo's rectangle in them, and ``quad`` the card's corners
+    normalised to the frame. With these, the full-frame snapshot shows which
+    card was captured even when several are in view.
+    """
+    if not isinstance(raw, dict):
+        return None
+    try:
+        width, height = raw.get("width"), raw.get("height")
+        if not (type(width) is int and 0 < width <= MAX_CAPTURE_GEOMETRY_EDGE):
+            return None
+        if not (type(height) is int and 0 < height <= MAX_CAPTURE_GEOMETRY_EDGE):
+            return None
+        rect = raw.get("cropRect")
+        if not isinstance(rect, dict):
+            return None
+        crop = {}
+        for key in ("x", "y", "width", "height"):
+            value = rect.get(key)
+            if type(value) is not int or value < 0 or value > MAX_CAPTURE_GEOMETRY_EDGE:
+                return None
+            crop[key] = value
+        quad = raw.get("quad")
+        if not isinstance(quad, (list, tuple)) or len(quad) != 4:
+            return None
+        points = [_capture_geometry_point(point) for point in quad]
+    except ValueError:
+        return None
+    return {"width": width, "height": height, "cropRect": crop, "quad": points}
+
+
+_CAPTURE_TEXT_LIMITS = {
+    "trigger": 16, "key": 80, "name": 120, "set": 120, "number": 32, "lang": 8,
+    "mode": 8, "finish": 32, "condition": 16, "facing": 16,
+}
+
+
+def _capture_text(value, key: str) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value if value and len(value) <= _CAPTURE_TEXT_LIMITS.get(key, 64) else None
+
+
+def _capture_number(value, low: float, high: float):
+    return value if _is_finite_number(value) and low <= value <= high else None
+
+
+def _capture_block(raw, spec: dict) -> dict | None:
+    """Only the listed keys, each of its kind and in range; None when nothing is left."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for key, kind in spec.items():
+        value = raw.get(key)
+        if value is None:
+            continue
+        if kind == "text":
+            value = _capture_text(value, key)
+        elif kind == "bool":
+            value = value if isinstance(value, bool) else None
+        elif kind == "int":
+            value = value if type(value) is int and 0 <= value <= MAX_CAPTURE_GEOMETRY_EDGE else None
+        else:
+            value = _capture_number(value, *kind)
+        if value is not None:
+            out[key] = value
+    return out or None
+
+
+def _normalise_capture_context(raw) -> dict | None:
+    """How a capture was taken, for the labelled corpus: trigger and hold, what
+    CollectorVision said at that moment, the Live scan session's choices, the
+    device and the browser's detector and identity-rule versions. Small, typed
+    and bounded; unknown keys are dropped. Clients send it only with Debug Mode
+    on."""
+    if not isinstance(raw, dict):
+        return None
+    context = {}
+    trigger = _capture_text(raw.get("trigger"), "trigger")
+    if trigger in {"auto", "manual"}:
+        context["trigger"] = trigger
+    hold = raw.get("holdMs")
+    if type(hold) is int and 0 <= hold <= 60_000:
+        context["holdMs"] = hold
+    identity = _capture_block(raw.get("identity"), {
+        "key": "text", "name": "text", "set": "text", "number": "text", "lang": "text",
+        "score": (0.0, 1.0), "margin": (-1.0, 1.0), "accepted": "bool",
+    })
+    if identity:
+        context["identity"] = identity
+    session = _capture_block(raw.get("session"), {
+        "mode": "text", "lang": "text", "finish": "text", "condition": "text", "listId": "int",
+    })
+    if session:
+        context["session"] = session
+    device = _capture_block(raw.get("device"), {
+        "phone": "bool", "facing": "text", "cameraWidth": "int", "cameraHeight": "int",
+    })
+    if device:
+        context["device"] = device
+    perf = raw.get("perf")
+    if isinstance(perf, list):
+        flags = [flag for flag in (_capture_text(value, "perf") for value in perf[:8]) if flag]
+        if flags:
+            context["perf"] = flags
+    versions = _capture_block(raw.get("versions"), {"detector": "text", "identityRule": "text"})
+    if versions:
+        context["versions"] = versions
+    return context or None
 
 
 def _requested_capture_geometry(
@@ -438,6 +695,7 @@ async def enqueue_scan_job(
     rotations: str | None = Form(None),
     capture_geometry: str | None = Form(None),
     binder_id: str | None = Form(None),
+    capture_defaults: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     request: Request = None,
@@ -457,6 +715,7 @@ async def enqueue_scan_job(
     # Geometry is parsed here too: a rejected request must leave no job row,
     # and a per-photo abstention must not depend on anything read later.
     requested_geometry = _requested_capture_geometry(capture_geometry, len(files))
+    requested_defaults = _requested_capture_defaults(capture_defaults, len(files))
     # Validate the optional destination before any upload bytes are read or a
     # job row exists, so a rejected list leaves no trace.
     destination_id: int | None = None
@@ -487,6 +746,8 @@ async def enqueue_scan_job(
         # an old client's request.
         if capture_geometry is not None and capture_geometry.strip():
             fingerprint_fields["capture_geometry"] = requested_geometry
+        if requested_defaults is not None:
+            fingerprint_fields["capture_defaults"] = requested_defaults
         idem = begin_idempotent(
             db, current_user, headers,
             scope=SCOPE_SCAN_ENQUEUE,
@@ -541,6 +802,7 @@ async def enqueue_scan_job(
             batch_modes=batch_modes,
             rotations=requested_rotations,
             capture_geometry=requested_geometry,
+            capture_defaults=requested_defaults,
             binder_id=destination_id,
             before_commit=before_commit,
         )
@@ -549,6 +811,55 @@ async def enqueue_scan_job(
 
     background_tasks.add_task(drain_scan_queue, max_items=len(files))
     return _job_payload(db, job)
+
+
+@router.post("/recognize/jobs/{job_id}/items")
+async def append_scan_job_items(
+    job_id: int,
+    background_tasks: BackgroundTasks,
+    files: List[UploadFile] = File(...),
+    rotations: str | None = Form(None),
+    capture_geometry: str | None = Form(None),
+    capture_defaults: str | None = Form(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    request: Request = None,
+):
+    """Add captures to one of the caller's jobs: a Live scan sitting appends each
+    capture as it is taken, so recognition runs while the collector scans. Each
+    is recognised alone. Returns the job and the new items' ids and positions."""
+    from services.scan_providers import get_provider, require_scanner_capability_mode
+
+    headers = request.headers if request is not None else None
+    check_expected_user(current_user, headers)
+    requested_rotations = _requested_rotations(rotations, len(files))
+    requested_geometry = _requested_capture_geometry(capture_geometry, len(files))
+    requested_defaults = _requested_capture_defaults(capture_defaults, len(files))
+    job = _get_own_job(db, job_id, current_user)
+    if job.expires_at is not None and job.expires_at <= datetime.datetime.utcnow():
+        raise HTTPException(status_code=409, detail="This scan session has expired.")
+    provider = get_provider(db, current_user.id)
+    require_scanner_capability_mode(db, current_user.id, provider.name, provider.model())
+    if provider.requires_credential() and not provider.credential(db, current_user.id):
+        raise HTTPException(status_code=400, detail=provider.missing_credential_message())
+    try:
+        created = await append_scan_items(
+            db,
+            current_user.id,
+            job,
+            files,
+            rotations=requested_rotations,
+            capture_geometry=requested_geometry,
+            capture_defaults=requested_defaults,
+        )
+    except ScanUploadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    background_tasks.add_task(drain_scan_queue, max_items=len(files))
+    db.refresh(job)
+    return {
+        **_job_payload(db, job),
+        "appended": [{"id": item.id, "position": item.position} for item in created],
+    }
 
 
 @router.get("/recognize/jobs")
@@ -674,6 +985,7 @@ def resolve_scan_job_item(
     if item.status not in {"done", "failed"}:
         raise HTTPException(status_code=409, detail="This scan is still being processed.")
     card_id = str((data.card_id if data else "") or "").strip() or None
+    confirmed_card_id = None
     if card_id:
         allowed_ids = {
             str(match.get("tcg_card_id") or "")
@@ -684,8 +996,10 @@ def resolve_scan_job_item(
             raise HTTPException(status_code=422, detail="Confirmed card is not a scan candidate.")
         from services.scan_trace import record_ground_truth
 
+        confirmed_card_id = _confirmed_card_db_id(db, card_id, item.matches)
         record_ground_truth(current_user.id, job_id, item_id, card_id)
-    return _item_payload(resolve_scan_item(db, item))
+    dismiss_reason = data.dismiss_reason if data and not confirmed_card_id else None
+    return _item_payload(resolve_scan_item(db, item, confirmed_card_id, dismiss_reason=dismiss_reason))
 
 
 @router.post(
@@ -713,7 +1027,10 @@ def resolve_and_add_scan_job_item(
     from services import pokemon_api
     from services.scan_trace import record_ground_truth
 
-    collection_data = CollectionItemCreate(**data.model_dump(exclude={"confirmed_card_id"}))
+    collection_data = CollectionItemCreate(**data.model_dump(exclude={"confirmed_card_id", "binder_id"}))
+    destination_override = "binder_id" in data.model_fields_set
+    if destination_override and data.binder_id is not None:
+        _get_scan_destination(db, current_user, int(data.binder_id))
     confirmed_card_id = str(data.confirmed_card_id or "").strip()
     submitted_tcg_card_id, _ = pokemon_api.strip_lang_suffix(collection_data.card_id)
 
@@ -774,18 +1091,29 @@ def resolve_and_add_scan_job_item(
     binder_allocation = _allocate_scan_item_to_binder(
         db,
         current_user,
-        item.job.binder_id,
+        data.binder_id if destination_override else item.job.binder_id,
         collection_item,
         int(collection_data.quantity or 1),
     )
     relative_path = item.image_path
     item.resolved = True
     item.image_path = None
+    # The collection row was just created/updated from the confirmed candidate,
+    # so its card_id is the stored ground truth for this scan.
+    item.confirmed_card_id = collection_item.card_id
+    item.confirmed_at = datetime.datetime.utcnow()
     item.updated_at = datetime.datetime.utcnow()
     record_ground_truth(current_user.id, job_id, item_id, confirmed_card_id)
     db.commit()
     db.refresh(item)
     db.refresh(collection_item)
+    # Instances keeping a labelled corpus (SCAN_CORPUS_DIR) copy it first.
+    archive_item(db, item, "confirmed", relative_path=relative_path, collection={
+        "condition": collection_item.condition,
+        "variant": collection_item.variant,
+        "lang": collection_item.lang,
+        "quantity": int(collection_data.quantity or 1),
+    })
     delete_scan_image(relative_path)
     return {
         "item": _item_payload(item),
@@ -878,6 +1206,8 @@ def create_custom_card_from_scan_item(
     # There is no TCGdex id to record as ground truth, and the stored scan
     # photo stays available for the client's private-photo upload.
     item.resolved = True
+    item.confirmed_card_id = card.id
+    item.confirmed_at = datetime.datetime.utcnow()
     item.updated_at = datetime.datetime.utcnow()
     db.commit()
     db.refresh(item)
@@ -887,6 +1217,70 @@ def create_custom_card_from_scan_item(
         "card": _card_to_dict(card, current_user.id),
         "collection_item": _annotate_collection_item(db, current_user, collection_item),
     }
+
+
+class AddScanCandidateRequest(BaseModel):
+    card_id: str
+
+
+def _item_language(item: ScanJobItem) -> str:
+    """The card language a pick defaults to: the scanner's top match, else its reading."""
+    for match in item.matches or []:
+        if isinstance(match, dict) and (match.get("lang") or match.get("_lang")):
+            return str(match.get("lang") or match.get("_lang"))
+    language = (item.recognized or {}).get("language") if isinstance(item.recognized, dict) else None
+    return str(language or "en")
+
+
+@router.get("/recognize/jobs/{job_id}/items/{item_id}/lookup")
+def lookup_scan_cards(
+    job_id: int,
+    item_id: int,
+    set_id: str,
+    number: str,
+    lang: str | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Catalogue cards in one set with this number, to pick when no candidate is right.
+
+    The scanner can misread a card (a Pokédex number taken for the card number)
+    and never offer it; review then looks it up by set and number.
+    """
+    from services.scan_candidates import candidate_from_card, lookup_cards
+
+    item = _get_own_item(db, job_id, item_id, current_user)
+    cards = lookup_cards(db, set_id.strip(), number.strip(), (lang or _item_language(item)).strip().lower())
+    return {"cards": [candidate_from_card(db, card, "manual") for card in cards]}
+
+
+@router.post("/recognize/jobs/{job_id}/items/{item_id}/candidates")
+def add_scan_candidate(
+    job_id: int,
+    item_id: int,
+    data: AddScanCandidateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Add the reviewer's pick to the candidates (first place), so the ordinary
+    confirm and add flow can take it. Idempotent: a card already offered stays
+    where it is."""
+    from services.scan_candidates import add_candidate
+
+    item = _get_own_item(db, job_id, item_id, current_user)
+    if item.resolved:
+        raise HTTPException(status_code=409, detail="This scan has already been handled.")
+    if item.status != "done":
+        raise HTTPException(status_code=409, detail="This scan is still being processed.")
+    card = db.get(Card, data.card_id)
+    if card is None or card.is_custom:
+        raise HTTPException(status_code=404, detail="That card is not in the catalogue.")
+    if add_candidate(db, item, card, "manual", position=0):
+        item.no_candidates = False
+        item.updated_at = datetime.datetime.utcnow()
+        db.commit()
+        db.refresh(item)
+    return _item_payload(item)
 
 
 @router.post("/recognize/jobs/{job_id}/items/{item_id}/retry")
@@ -913,7 +1307,32 @@ def delete_scan_job(
     current_user: User = Depends(get_current_user),
 ):
     job = _get_own_job(db, job_id, current_user)
+    archive_items(db, job.items, "job-deleted")
     db.delete(job)
     db.commit()
     delete_job_directory(job_id)
     return {"deleted": job_id}
+
+
+@router.delete("/recognize/jobs/{job_id}/items/{item_id}")
+def withdraw_scan_job_item(
+    job_id: int,
+    item_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Take back one capture that has not been reviewed (Live scan: the
+    collector removed it from the tray after it went up). Its photo is
+    deleted; a recognition still running for it is discarded when it finishes."""
+    item = _get_own_item(db, job_id, item_id, current_user, for_update=True)
+    if item.resolved:
+        raise HTTPException(status_code=409, detail="This scan has already been handled.")
+    relative_path = item.image_path
+    archive_item(db, item, "withdrawn", relative_path=relative_path)
+    job = item.job
+    db.delete(item)
+    db.flush()
+    _refresh_job_status(db, job, datetime.datetime.utcnow())
+    db.commit()
+    delete_scan_image(relative_path)
+    return {"withdrawn": item_id}

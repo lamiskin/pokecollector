@@ -34,7 +34,7 @@ export function ScanCustomCardModal({ jobId, item, onClose, onCreated }) {
   const { t, settings } = useSettings()
   const queryClient = useQueryClient()
   const recognized = item?.recognized || {}
-  const photoUrl = useScanItemPhoto(jobId, item)
+  const { url: photoUrl } = useScanItemPhoto(jobId, item)
 
   const [name, setName] = useState(() => recognized.name_en || recognized.name || '')
   const [number, setNumber] = useState(() => recognized.number_local || recognized.number || '')

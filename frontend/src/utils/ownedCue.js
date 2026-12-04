@@ -1,0 +1,112 @@
+// Live scan's "already own it" cue (docs/FORK_LIVE_CAPTURE_PLAN.md).
+//
+// When a captured card is named, the page asks the server whether the
+// collector already owns it (POST /api/live-scan/owned, services/owned_cards.py)
+// at the levels chosen on the setup sheet, and in the chosen scope. A hit
+// becomes a violet cue: never green (captured) or gold (already got this one),
+// strong for the exact printing and softer for the looser levels. The capture
+// itself always happens; the cue only says which pile the card belongs on.
+//
+// Pure and DOM-free: scripts/check-owned-cue.mjs drives it.
+
+// How long after a capture its naming may still raise the cue. Later than this
+// the card has usually left the hand, and a cue would describe the next one.
+export const OWNED_CUE_WINDOW_MS = 2500
+// How long the cue stays up.
+export const OWNED_CUE_SHOW_MS = 2600
+export const OWNED_VIOLET = '#8b5cf6'
+
+/** Is the cue on at all? Only with a level chosen, and for lists, a list. */
+export function ownedCueEnabled(owned) {
+  if (!owned || !Array.isArray(owned.levels) || owned.levels.length === 0) return false
+  return owned.scope !== 'lists' || (Array.isArray(owned.binderIds) && owned.binderIds.length > 0)
+}
+
+/**
+ * The request for one captured match, or null when it cannot be asked (cue
+ * off, no match, a language the server does not map).
+ */
+export function ownedRequestBody(match, owned) {
+  if (!ownedCueEnabled(owned) || !match) return null
+  const lang = match.lang === 'ja' ? 'ja' : (match.lang == null || match.lang === 'en' ? 'en' : null)
+  if (!lang || !match.number) return null
+  const text = (value, max) => (value == null ? null : String(value).slice(0, max))
+  return {
+    match: {
+      id: text(match.id, 64),
+      name: text(match.name, 200),
+      set: text(match.set, 200),
+      number: text(match.number, 40),
+      lang,
+    },
+    levels: [...owned.levels],
+    scope: owned.scope === 'lists' ? 'lists' : 'collection',
+    binder_ids: owned.scope === 'lists'
+      ? owned.binderIds.map(Number).filter(id => Number.isInteger(id) && id > 0)
+      : [],
+  }
+}
+
+/**
+ * May this capture still raise the cue? Once per capture, and only within the
+ * window after it was taken.
+ */
+export function ownedCueDue({ attemptId, capturedAt, now, asked }) {
+  if (!attemptId || !Number.isFinite(capturedAt) || !Number.isFinite(now)) return false
+  if (asked instanceof Set && asked.has(attemptId)) return false
+  return now - capturedAt <= OWNED_CUE_WINDOW_MS
+}
+
+/**
+ * The cue for a server answer: `{ level, strong, title, detail }`, or null when
+ * nothing is owned at a chosen level (or the card did not map).
+ */
+export function ownedCue(result) {
+  if (!result || !result.card || !result.level) return null
+  if (result.level === 'exact') {
+    const count = Number(result.exact?.count) || 0
+    const lists = Array.isArray(result.exact?.lists) ? result.exact.lists : []
+    const where = lists.length
+      ? `In ${lists[0]}${lists.length > 1 ? ` +${lists.length - 1}` : ''}`
+      : 'Already own'
+    return { level: 'exact', strong: true, title: `${where} ×${count}`, detail: null }
+  }
+  if (result.level === 'reprint') {
+    const place = [result.reprint?.set, result.reprint?.number].filter(Boolean).join(' ')
+    return { level: 'reprint', strong: false, title: 'Own another printing', detail: place || null }
+  }
+  if (result.level === 'species') {
+    const count = Number(result.species?.count) || 0
+    return {
+      level: 'species',
+      strong: false,
+      title: `Own ${count} ${count === 1 ? 'card' : 'cards'} of this Pokémon`,
+      detail: null,
+    }
+  }
+  return null
+}
+
+/** A short line for the tray badge's label and the screen reader. */
+export function ownedCueText(cue) {
+  if (!cue) return ''
+  return cue.detail ? `${cue.title} · ${cue.detail}` : cue.title
+}
+
+/**
+ * The review page's "Already own" group: unreviewed scans whose best match is a
+ * printing the collector already owns (`quantityOwned` from the collection
+ * defaults the page already loads). Order is kept within each group. The
+ * looser levels are live-only for now: review knows ownership per printing.
+ */
+export function splitOwnedScanItems(items = [], collectionDefaults = {}) {
+  const owned = []
+  const rest = []
+  for (const item of Array.isArray(items) ? items : []) {
+    const top = !item?.resolved && Array.isArray(item?.matches) ? item.matches[0] : null
+    const quantity = top?.id != null ? Number(collectionDefaults?.[String(top.id)]?.quantityOwned) || 0 : 0
+    if (quantity > 0) owned.push({ item, quantity })
+    else rest.push(item)
+  }
+  return { owned, rest }
+}

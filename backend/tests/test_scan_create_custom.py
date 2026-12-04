@@ -131,6 +131,24 @@ class ScanCreateCustomCardTests(unittest.TestCase):
         # The client still needs the photo to attach it as the private copy.
         self.assertEqual(stored.image_path, "jobs/1/card.jpg")
 
+    def test_records_the_created_custom_card_as_the_confirmed_card(self):
+        job = self._job()
+        item = self._matcher_miss_item(job)
+
+        response = self._create_custom(job.id, item.id)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        card_id = response.json()["card"]["id"]
+        stored = self.db.get(ScanJobItem, item.id)
+        self.assertEqual(stored.confirmed_card_id, card_id)
+        self.assertIsNotNone(stored.confirmed_at)
+        # The id is a real card row, not a dangling reference.
+        self.assertIsNotNone(self.db.get(Card, stored.confirmed_card_id))
+        self.assertEqual(
+            self.db.query(CollectionItem).one().card_id,
+            stored.confirmed_card_id,
+        )
+
     def test_creates_a_stub_set_when_the_set_is_unknown(self):
         job = self._job()
         item = self._matcher_miss_item(job)

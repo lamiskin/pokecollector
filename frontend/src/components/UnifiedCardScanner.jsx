@@ -2,7 +2,7 @@ import WindowedCardGrid from './WindowedCardGrid'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Camera, Check, HelpCircle, ImagePlus, Loader2, Trash2, Upload, Video, X } from 'lucide-react'
+import { Camera, Check, HelpCircle, ImagePlus, Loader2, ScanLine, Trash2, Upload, Video, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import { enqueueScanJob, getBinders, getScannerConfiguration } from '../api/client'
@@ -11,6 +11,7 @@ import { useSettings } from '../contexts/SettingsContext'
 import { MAX_PHOTO_BYTES } from '../offline/constants'
 import { submitScanBatch } from '../offline/ops/scanSubmit'
 import { useOutbox } from '../offline/useOutbox'
+import { useLiveScanStatus } from '../hooks/useLiveScanStatus'
 import { addUpdateGuard } from '../pwa/register'
 import { isSupportedScannerImage, SCANNER_IMAGE_ACCEPT } from '../utils/scannerImages'
 import { scanSubmitLabel } from '../utils/scanSubmitLabel'
@@ -68,6 +69,8 @@ export default function UnifiedCardScanner({ isOpen, onClose }) {
   const [photoGuideHovered, setPhotoGuideHovered] = useState(false)
   const [mode, setMode] = useState('staging')
   const [webcamSupported] = useState(isWebcamSupported)
+  // Live scan is offered only where the instance enables it (a 404 hides it).
+  const liveScan = useLiveScanStatus()
   const cameraRef = useRef()
   const galleryRef = useRef()
   const singlePhotoRef = useRef()
@@ -438,12 +441,40 @@ export default function UnifiedCardScanner({ isOpen, onClose }) {
                     {!webcamSupported && <span className="mt-1 block">{t('scanner.webcamUnsupported')}</span>}
                   </p>
                 </div>
+                {liveScan.available && webcamSupported && (
+                  <div className="space-y-2 sm:col-span-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/scan/live')}
+                      aria-describedby="scanner-live-scan-help"
+                      className="btn-primary flex w-full items-center justify-center gap-2"
+                    >
+                      <ScanLine size={16} />
+                      <span>{t('liveScan.option')}</span>
+                    </button>
+                    <p id="scanner-live-scan-help" className="text-xs text-text-secondary">{t('liveScan.optionDescription')}</p>
+                  </div>
+                )}
               </div>
               <button type="button" className="btn-ghost" onClick={() => {
                 setMode('staging')
                 requestAnimationFrame(() => takePhotosRef.current?.focus())
               }}>{t('common.cancel')}</button>
             </div>
+          )}
+
+          {/* Live scan on the first screen too: under Take photos alone it was
+              three taps deep and went unfound (2026-12-03). */}
+          {mode === 'staging' && liveScan.available && webcamSupported && (
+            <button
+              type="button"
+              onClick={() => navigate('/scan/live')}
+              aria-describedby="scanner-live-scan-first-help"
+              className="btn-primary flex w-full flex-col items-center justify-center gap-0.5 py-3"
+            >
+              <span className="flex items-center gap-2"><ScanLine size={16} />{t('liveScan.option')}</span>
+              <span id="scanner-live-scan-first-help" className="text-[11px] font-normal opacity-80">{t('liveScan.optionShort')}</span>
+            </button>
           )}
 
           {mode === 'staging' && (

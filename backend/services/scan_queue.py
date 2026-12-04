@@ -14,6 +14,8 @@ from sqlalchemy.orm import Session
 
 from models import ScanJob, ScanJobItem, ScanQueueUserState, User
 from services.scan_providers import ProcessWideAsyncSemaphore as _ProcessWideAsyncSemaphore
+from services.scan_corpus import archive_item, archive_items
+from services.scan_candidates import add_cv_candidate, apply_set_hint, record_agreement
 from services.scan_storage import (
     ScanUploadError,
     delete_job_directory,
@@ -267,6 +269,16 @@ def complete_claim(db: Session, claim: ClaimedScanItem, result: dict) -> bool:
     item.matches = result.get("matches")
     item.no_candidates = result.get("_no_candidates")
     item.recovery_hint = result.get("_recovery_hint")
+    # Live scan's set hint first: the hinted set's card leads the candidates.
+    if apply_set_hint(db, item):
+        item.no_candidates = False
+    # CollectorVision's own answer (from the upload) joins the candidates when
+    # the scanner did not offer that card (services/scan_candidates.py).
+    if add_cv_candidate(db, item):
+        item.no_candidates = False
+    # Whether both recognisers name the same printing (review's Auto-approved
+    # group); computed after the camera's answer may have joined.
+    record_agreement(db, item, scanner_confident=result.get("_identity_confident"))
     item.error = None
     item.lease_token = None
     item.lease_expires_at = None
@@ -305,6 +317,11 @@ def complete_claim_group(
             item.matches = result.get("matches")
             item.no_candidates = result.get("_no_candidates")
             item.recovery_hint = result.get("_recovery_hint")
+            if apply_set_hint(db, item):
+                item.no_candidates = False
+            if add_cv_candidate(db, item):
+                item.no_candidates = False
+            record_agreement(db, item, scanner_confident=result.get("_identity_confident"))
             item.next_attempt_at = None
             item.retry_reason = None
         item.error = None
@@ -556,6 +573,7 @@ async def default_composite_processor(
         CompositeRecognitionError,
         match_composite_card_info,
         recognize_composite_card_info,
+        scanner_stamp,
     )
     from services.scan_providers import (
         SCANNER_CAPABILITY_DEGRADED,
@@ -642,6 +660,10 @@ async def default_composite_processor(
                     for trace in traces:
                         trace.record_error(str(exc))
                     recognized_by_position = {}
+            stamp = scanner_stamp(provider)
+            for card_info in recognized_by_position.values():
+                if isinstance(card_info, dict):
+                    card_info.setdefault("_scanner", {**stamp, "composite": True})
             _persist_recognition_cache(
                 {
                     trace_item_ids[position]: card_info
@@ -832,14 +854,35 @@ async def drain_scan_queue(
     return processed
 
 
-def resolve_scan_item(db: Session, item: ScanJobItem) -> ScanJobItem:
-    """Mark one review complete and immediately remove its stored photo."""
+def resolve_scan_item(
+    db: Session,
+    item: ScanJobItem,
+    confirmed_card_id: str | None = None,
+    *,
+    dismiss_reason: str | None = None,
+) -> ScanJobItem:
+    """Mark one review complete and immediately remove its stored photo.
+
+    ``confirmed_card_id`` is the stored ``cards.id`` the reviewer chose. It is
+    recorded together with the confirmation time so accuracy can be measured
+    later; a dismissal passes None and leaves both columns null.
+    """
     relative_path = item.image_path
     item.resolved = True
     item.image_path = None
+    item.confirmed_card_id = confirmed_card_id or None
+    item.confirmed_at = (
+        datetime.datetime.utcnow() if item.confirmed_card_id else None
+    )
     item.updated_at = datetime.datetime.utcnow()
     db.commit()
     db.refresh(item)
+    # Instances that keep a labelled corpus (SCAN_CORPUS_DIR) copy the photo
+    # first: a review is when it learns which card it shows.
+    archive_item(
+        db, item, "confirmed" if item.confirmed_card_id else "dismissed",
+        relative_path=relative_path, dismiss_reason=dismiss_reason,
+    )
     delete_scan_image(relative_path)
     return item
 
@@ -882,6 +925,8 @@ def purge_expired_scan_jobs(db: Session, *, now: datetime.datetime | None = None
     now = now or datetime.datetime.utcnow()
     jobs = db.query(ScanJob).filter(ScanJob.expires_at <= now).all()
     job_ids = [job.id for job in jobs]
+    for job in jobs:
+        archive_items(db, job.items, "expired")
     for job in jobs:
         db.delete(job)
     db.commit()

@@ -1,5 +1,9 @@
 // Pixel-level focus proxy for capture diagnostics. Annotation only: this is not
 // a gate, and its scale is not the backend's calibrated 500 threshold.
+//
+// The lab also records where the metric was measured, because a score taken over
+// background is not comparable to one taken over the card. `projectDetailSamples`
+// is the bounded projection the session report carries for that comparison.
 
 // Convert RGBA ImageData-like input to a flat grayscale array.
 export function toGrayscale(imageData) {
@@ -34,4 +38,37 @@ export function edgeVariance(gray, width, height) {
   if (count === 0) return 0
   const mean = sum / count
   return sumSquares / count - mean * mean
+}
+
+// Newest N detail samples the session report carries. The report is already a
+// bounded POST; this keeps the added block small while still spanning a typical
+// session's captures.
+export const DETAIL_SAMPLE_LIMIT = 120
+
+// One report sample per attempt that measured the metric, oldest first, capped
+// to the newest `limit`. Attempts that never measured it (a geometry refusal
+// before any frame was cropped) are skipped rather than reported as zero.
+export function projectDetailSamples(attempts = [], limit = DETAIL_SAMPLE_LIMIT) {
+  const samples = []
+  for (const entry of attempts) {
+    if (!entry || entry.detailScore == null) continue
+    samples.push({
+      score: entry.detailScore,
+      threshold: entry.detailThreshold ?? null,
+      regionArea: entry.detailRegionArea ?? null,
+      outcome: entry.outcome ?? null,
+      at: entry.at ?? null,
+    })
+  }
+  const cap = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : DETAIL_SAMPLE_LIMIT
+  return samples.slice(-cap)
+}
+
+// Advisory flag for an automatic capture whose detail score fell below the
+// threshold. It is recorded so the user can see afterwards that the frame was
+// low-detail; it never refuses, deletes or blocks a capture. A manual tap is
+// not gated, and an unmeasured score is unknown rather than low.
+export function isLowDetail({ auto = false, score = null, threshold = null } = {}) {
+  if (!auto || score == null || threshold == null) return false
+  return score < threshold
 }

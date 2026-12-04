@@ -297,6 +297,8 @@ class GeminiFallbackTests(unittest.IsolatedAsyncioTestCase):
             result = await recognize_sanitized_card(object(), 7, b"image-bytes", "image/jpeg")
 
         self.assertTrue(result["recognized"]["_gemini_fallback_used"])
+        # Which reader produced the kept fields, for the scan corpus.
+        self.assertEqual(result["recognized"]["_scanner"]["provider"], "gemini")
 
     async def test_does_not_mark_fallback_used_when_it_was_never_attempted(self):
         provider = self._openai_provider()
@@ -307,6 +309,7 @@ class GeminiFallbackTests(unittest.IsolatedAsyncioTestCase):
             result = await recognize_sanitized_card(object(), 7, b"image-bytes", "image/jpeg")
 
         self.assertFalse(result["recognized"]["_gemini_fallback_used"])
+        self.assertEqual(result["recognized"]["_scanner"], {"provider": "openai", "model": "local-model"})
 
     async def test_skipped_without_a_configured_gemini_key(self):
         provider = self._openai_provider()

@@ -1,4 +1,4 @@
-// Capture Lab earcons, synthesised with WebAudio so there is no asset to ship.
+// Live scan's earcons, synthesised with WebAudio so there is no asset to ship.
 //
 // Both cues are deliberately quiet and short: the phone is held a hand's width
 // from the user's face, so a bright notification chime would be startling and
@@ -19,16 +19,12 @@
 // The AudioContext is only ever created or resumed from a user gesture. If the
 // browser has no WebAudio, or denies it, every cue is a silent no-op.
 
-const STORAGE_KEY = 'capture-lab-sound'
-const REFUSAL_GAP_MS = 1000
+const STORAGE_KEY = 'live-scan-sound'
 
 let context = null
 let enabled = null
 let lastRefusalAt = -Infinity
 
-function clockNow() {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now()
-}
 
 function soundEnabled() {
   if (enabled == null) {
@@ -151,25 +147,47 @@ export function playCaptureSuccess() {
   }
 }
 
-export function playCaptureRefusal() {
+// "Already own it" (utils/ownedCue.js): a different voice from the capture's
+// F4→C5. The exact printing gets a bright rising A major arpeggio; the looser
+// levels (another printing, the same Pokémon) a softer two-note version, so the
+// ear can tell "this very card" from "something like it" without looking.
+export function playOwnedCue(level = 'exact') {
   if (!soundEnabled()) return
-  const now = clockNow()
-  if (now - lastRefusalAt < REFUSAL_GAP_MS) return
   const ctx = audioContext()
   if (!ctx) return
-  lastRefusalAt = now
   if (ctx.state === 'suspended') ctx.resume().catch(() => {})
   try {
-    playTone(ctx, {
-      at: 0,
-      frequency: 164.81,
-      toFrequency: 130.81,
-      duration: 0.14,
-      peak: 0.04,
-      cutoff: 480,
-      attack: 0.01,
+    // Starts just after the capture chime, so the two never blur together.
+    const strong = level === 'exact'
+    const notes = strong ? [440, 554.37, 659.25] : [440, 554.37]
+    notes.forEach((frequency, index) => {
+      playTone(ctx, {
+        at: 0.05 + index * 0.085,
+        frequency,
+        duration: 0.11,
+        peak: strong ? 0.075 : 0.04,
+        cutoff: strong ? 2400 : 1400,
+        attack: 0.01,
+      })
     })
   } catch {
-    // See above: a refused capture must still follow its normal path.
+    // Audio is feedback, never a prerequisite.
+  }
+}
+
+// Felt as three quick taps, unlike the capture's double buzz.
+export const OWNED_VIBRATION_PATTERN = Object.freeze([20, 40, 20, 40, 20])
+
+// A short double buzz on capture where the device can vibrate (Android
+// browsers). It is felt in the hand holding the phone, so it is on regardless
+// of the sound toggle; a browser without the Vibration API ignores it.
+export const CAPTURE_VIBRATION_PATTERN = Object.freeze([16, 45, 26])
+
+export function vibrateCaptureSuccess(nav = typeof navigator === 'undefined' ? null : navigator) {
+  try {
+    if (typeof nav?.vibrate !== 'function') return false
+    return Boolean(nav.vibrate([...CAPTURE_VIBRATION_PATTERN]))
+  } catch {
+    return false
   }
 }

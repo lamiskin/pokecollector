@@ -4,9 +4,11 @@ import {
   containedRotatedBox,
   isQuarterTurn,
   isRailAtEnd,
+  previewRotationDegrees,
   railEdges,
   rotationDegrees,
 } from '../utils/captureTray'
+import { OWNED_VIOLET } from '../utils/ownedCue'
 
 // Slots keep the card's full frame: the padding and sleeve edge are part of what
 // the collector is judging, so the thumbnail is contained, never cropped, and
@@ -36,10 +38,15 @@ function videoContentRect(video, resizeMode) {
 }
 
 function TraySlotThumb({ item }) {
-  const rotated = isQuarterTurn(item.rotationCW)
-  const degrees = rotationDegrees(item.rotationCW)
+  // The corrected crop is already upright (CollectorVision finds the card's own
+  // corners and which way up it is); the phone capture is raw.
+  const degrees = previewRotationDegrees({
+    rotationCW: item.rotationCW,
+    previewSource: item.previewSource,
+  })
+  const rotated = isQuarterTurn(degrees)
   return (
-    <span className="flex h-full w-full items-center justify-center">
+    <span className="relative flex h-full w-full items-center justify-center">
       <span
         className="block shrink-0"
         style={{
@@ -55,6 +62,11 @@ function TraySlotThumb({ item }) {
           alt=""
           draggable={false}
           className="h-full w-full object-contain"
+          // The photo stands in, blurred, until its corrected crop arrives.
+          style={{
+            filter: item.previewPending && item.previewSource !== 'cv' ? 'blur(3px) brightness(0.85)' : undefined,
+            transition: 'filter 250ms ease-out',
+          }}
         />
       </span>
     </span>
@@ -66,9 +78,11 @@ export default function CaptureDock({
   count = 0,
   full = false,
   canUndo = false,
+  canRetake = false,
   canReview = false,
   reviewBusy = false,
   onUndo,
+  onRetake,
   onReview,
   onInspect,
   flight = null,
@@ -347,7 +361,11 @@ export default function CaptureDock({
         <div
           ref={railRef}
           onScroll={onRailScroll}
-          className="no-scrollbar relative flex h-16 items-center overflow-x-auto overflow-y-hidden capture-tray-rail"
+          // 80px, not 64: the hover treatment lifts a slot 8px and scales it
+          // 1.12, so a 60px card needs ~12px of headroom above it. `overflow-y`
+          // cannot be `visible` beside `overflow-x: auto` (CSS computes it to
+          // auto), so the room has to be inside the scroller.
+          className="no-scrollbar relative flex h-[80px] items-end overflow-x-auto overflow-y-hidden capture-tray-rail"
           style={{
             scrollSnapType: 'none',
             scrollBehavior: 'auto',
@@ -359,7 +377,10 @@ export default function CaptureDock({
             <p className="px-1 text-[11px] text-text-muted">Captured cards appear here.</p>
           ) : (
             items.map((item, index) => {
-              const rotation = rotationDegrees(item.rotationCW)
+              const rotation = previewRotationDegrees({
+                rotationCW: item.rotationCW,
+                previewSource: item.previewSource,
+              })
               // An inset ring rather than a border: the slot's content box stays
               // exactly 54×60, so the swapped rotated image is never clipped by
               // the edge line.
@@ -369,8 +390,8 @@ export default function CaptureDock({
                   ref={node => setSlotNode(item.id, node)}
                   type="button"
                   onClick={() => onInspect?.(item.id)}
-                  aria-label={`Capture ${item.sequence}${rotation ? `, rotated ${rotation} degrees` : ''}. Tap to inspect.`}
-                  className="capture-tray-slot relative shrink-0 overflow-hidden rounded-[3px] bg-black shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red"
+                  aria-label={`Capture ${item.sequence}${rotation ? `, rotated ${rotation} degrees` : ''}${item.owned?.text ? `, ${item.owned.text}` : ''}. Tap to inspect.`}
+                  className="capture-tray-slot relative mb-1 shrink-0 overflow-hidden rounded-[3px] bg-black shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red"
                   style={{
                     width: SLOT_WIDTH,
                     height: SLOT_HEIGHT,
@@ -380,6 +401,18 @@ export default function CaptureDock({
                   }}
                 >
                   <TraySlotThumb item={item} />
+                  {item.owned ? (
+                    // "Already own it": a violet corner dot, solid for the exact
+                    // printing and a ring for the looser levels.
+                    <span
+                      aria-hidden="true"
+                      title={item.owned.text || undefined}
+                      className="capture-owned-badge absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full shadow-[0_0_0_1.5px_rgba(0,0,0,.7)]"
+                      style={item.owned.level === 'exact'
+                        ? { backgroundColor: OWNED_VIOLET }
+                        : { backgroundColor: 'rgba(0,0,0,.55)', boxShadow: `inset 0 0 0 2px ${OWNED_VIOLET}, 0 0 0 1.5px rgba(0,0,0,.7)` }}
+                    />
+                  ) : null}
                 </button>
               )
             })
@@ -439,6 +472,19 @@ export default function CaptureDock({
           className="btn-ghost-sm h-9 shrink-0 px-2 text-[11px]"
         >
           Undo last
+        </button>
+        {/* Same newest unsent item as Undo, different outcome: retake replaces
+            that slot's photo and keeps its place in the tray; undo removes the
+            item altogether. Neither action reaches a capture that has been
+            sent. */}
+        <button
+          type="button"
+          onClick={onRetake}
+          disabled={!canRetake}
+          className="btn-ghost-sm h-9 shrink-0 px-2 text-[11px]"
+          title="Retake replaces the newest unsent capture's photo in its own tray slot. Undo last removes it instead."
+        >
+          Retake last
         </button>
         <button
           type="button"

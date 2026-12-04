@@ -1,0 +1,243 @@
+"""Tests for candidates the scanner did not offer (services/scan_candidates.py).
+
+CollectorVision's upload answer joining the candidates, the reviewer's pick by
+set and number, and the two review endpoints. SQLite in memory.
+"""
+
+import datetime
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+try:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from api.auth import get_current_user
+    from api.scan_jobs import router
+    from database import Base, get_db
+    from models import Card, ScanJob, ScanJobItem, Set, User
+    from services import cv_crop, owned_cards, scan_candidates
+
+    DEPS_AVAILABLE = True
+except ModuleNotFoundError:
+    DEPS_AVAILABLE = False
+
+# The scanner's picks for the 2026-12-03 Gumshoos (it read "No. 0735" as the number).
+WRONG = [
+    {"id": "sm1-110_en", "tcg_card_id": "sm1-110", "name": "Gumshoos GX", "set": "Sun & Moon", "number": "110", "lang": "en"},
+    {"id": "sm5-113_en", "tcg_card_id": "sm5-113", "name": "Gumshoos", "set": "Ultra Prism", "number": "113", "lang": "en"},
+]
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend test dependencies are not installed")
+class ScanCandidateTests(unittest.TestCase):
+    def setUp(self):
+        owned_cards.clear_caches()
+        self.temp = tempfile.TemporaryDirectory()
+        self.env = patch.dict(os.environ, {"SCAN_UPLOAD_DIR": self.temp.name, "SCAN_STRAIGHTEN": "off"})
+        self.env.start()
+        self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(self.engine)
+        self.db = sessionmaker(bind=self.engine)()
+        self.user = User(username="owner", hashed_password="x", is_active=True)
+        self.other = User(username="other", hashed_password="x", is_active=True)
+        self.db.add_all([
+            self.user, self.other,
+            Set(id="sv03_en", tcg_set_id="sv03", name="Obsidian Flames", abbreviation="OBF", printed_total=197, lang="en"),
+            Set(id="sm1_en", tcg_set_id="sm1", name="Sun & Moon", lang="en"),
+            Card(id="sv03-177_en", tcg_card_id="sv03-177", name="Gumshoos", set_id="sv03", number="177", lang="en",
+                 images_small="https://assets.tcgdex.net/en/sv/sv03/177/low.webp"),
+            Card(id="sv03-017_en", tcg_card_id="sv03-017", name="Larvesta", set_id="sv03", number="017", lang="en"),
+            Card(id="sm1-110_en", tcg_card_id="sm1-110", name="Gumshoos GX", set_id="sm1", number="110", lang="en"),
+        ])
+        self.db.flush()
+        self.job = ScanJob(user_id=self.user.id, status="done", expires_at=datetime.datetime(2099, 1, 1))
+        self.db.add(self.job)
+        self.db.flush()
+        stem = "a" * 32
+        folder = Path(self.temp.name) / str(self.job.id)
+        folder.mkdir(parents=True)
+        (folder / f"{stem}.jpg").write_bytes(b"jpeg")
+        (folder / f"{stem}.straighten.json").write_text(json.dumps({"identification": {"id": "509730", "name": "Gumshoos", "score": 0.78}}))
+        self.item = ScanJobItem(job_id=self.job.id, user_id=self.user.id, position=0, image_path=f"{self.job.id}/{stem}.jpg",
+                                image_stem=stem, byte_size=4, status="done", resolved=False, matches=list(WRONG),
+                                recognized={"name": "Gumshoos", "number": "0735/197", "set_code": "STK", "language": "en"})
+        self.db.add(self.item)
+        self.db.commit()
+
+        app = FastAPI()
+        app.include_router(router, prefix="/api/cards")
+        app.dependency_overrides[get_db] = lambda: self.db
+        app.dependency_overrides[get_current_user] = lambda: self.user
+        self.app = app
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.client.close()
+        self.db.close()
+        self.engine.dispose()
+        self.env.stop()
+        self.temp.cleanup()
+        owned_cards.clear_caches()
+
+    def record(self, record_id):
+        return {"id": record_id, "name": "Gumshoos", "set": "SV03: Obsidian Flames", "number": "177/197", "lang": "en"} if record_id == "509730" else None
+
+    def test_camera_answer_joins_in_second_place(self):
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            self.assertTrue(scan_candidates.add_cv_candidate(self.db, self.item))
+        ids = [match["id"] for match in self.item.matches]
+        self.assertEqual(ids, ["sm1-110_en", "sv03-177_en", "sm5-113_en"])
+        added = self.item.matches[1]
+        self.assertEqual((added["_source"], added["set"], added["number"], added["set_abbreviation"]), ("cv", "Obsidian Flames", "177", "OBF"))
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            self.assertFalse(scan_candidates.add_cv_candidate(self.db, self.item), "never twice")
+
+    def test_no_camera_answer_changes_nothing(self):
+        for record in (None, {"id": "1", "name": "Nobody", "set": "XX: Nowhere", "number": "1", "lang": "en"}):
+            with patch.object(cv_crop, "catalog_record", return_value=record):
+                self.assertFalse(scan_candidates.add_cv_candidate(self.db, self.item))
+        self.assertEqual([m["id"] for m in self.item.matches], ["sm1-110_en", "sm5-113_en"])
+
+    def test_a_failure_never_raises(self):
+        with patch.object(cv_crop, "catalog_record", side_effect=RuntimeError("engine")):
+            self.assertFalse(scan_candidates.add_cv_candidate(self.db, self.item))
+
+    def test_backfill_adds_to_unreviewed_scans(self):
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            self.assertEqual(scan_candidates.backfill_cv_candidates(self.db, job_id=self.job.id), 1)
+        self.db.refresh(self.item)
+        self.assertIn("sv03-177_en", [m["id"] for m in self.item.matches])
+
+    def test_lookup_by_set_and_number_ignores_leading_zeros(self):
+        self.assertEqual([c.id for c in scan_candidates.lookup_cards(self.db, "sv03", "177", "en")], ["sv03-177_en"])
+        self.assertEqual([c.id for c in scan_candidates.lookup_cards(self.db, "sv03", "17", "en")], ["sv03-017_en"])
+        self.assertEqual(scan_candidates.lookup_cards(self.db, "sv03", "999", "en"), [])
+        self.assertEqual(scan_candidates.lookup_cards(self.db, "sv03", "177", "ja"), [])
+
+    def url(self, tail):
+        return f"/api/cards/recognize/jobs/{self.job.id}/items/{self.item.id}/{tail}"
+
+    def test_review_can_look_up_and_pick_a_card_then_add_it(self):
+        found = self.client.get(self.url("lookup"), params={"set_id": "sv03", "number": "0177"})
+        self.assertEqual(found.status_code, 200, found.text)
+        self.assertEqual([c["id"] for c in found.json()["cards"]], ["sv03-177_en"])
+        picked = self.client.post(self.url("candidates"), json={"card_id": "sv03-177_en"})
+        self.assertEqual(picked.status_code, 200, picked.text)
+        self.assertEqual(picked.json()["matches"][0]["id"], "sv03-177_en")
+        self.assertEqual(picked.json()["matches"][0]["_source"], "manual")
+        again = self.client.post(self.url("candidates"), json={"card_id": "sv03-177_en"})
+        self.assertEqual([m["id"] for m in again.json()["matches"]].count("sv03-177_en"), 1)
+        added = self.client.post(self.url("resolve-and-add"), json={
+            "confirmed_card_id": "sv03-177", "card_id": "sv03-177", "lang": "en",
+        })
+        self.assertEqual(added.status_code, 200, added.text)
+        self.db.refresh(self.item)
+        self.assertEqual(self.item.confirmed_card_id, "sv03-177_en")
+
+    def test_a_pick_must_be_a_catalogue_card_on_an_open_scan_of_the_caller(self):
+        self.assertEqual(self.client.post(self.url("candidates"), json={"card_id": "nope_en"}).status_code, 404)
+        self.app.dependency_overrides[get_current_user] = lambda: self.other
+        self.assertEqual(self.client.post(self.url("candidates"), json={"card_id": "sv03-177_en"}).status_code, 404)
+        self.assertEqual(self.client.get(self.url("lookup"), params={"set_id": "sv03", "number": "177"}).status_code, 404)
+        self.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.item.resolved = True
+        self.db.commit()
+        self.assertEqual(self.client.post(self.url("candidates"), json={"card_id": "sv03-177_en"}).status_code, 409)
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend test dependencies are not installed")
+class AgreementTests(ScanCandidateTests):
+    """Phase 2: do the scanner and CollectorVision name the same printing?"""
+
+    RIGHT = {"id": "sv03-177_en", "tcg_card_id": "sv03-177", "name": "Gumshoos", "set": "Obsidian Flames", "number": "177", "lang": "en"}
+
+    def verdict(self, *, confident=True, matches=None, score=None):
+        if matches is not None:
+            self.item.matches = matches
+        if score is not None:
+            folder = Path(self.temp.name) / str(self.job.id)
+            (folder / f"{'a' * 32}.straighten.json").write_text(json.dumps({"identification": {"id": "509730", "score": score}}))
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            return scan_candidates.agreement_for_item(self.db, self.item, scanner_confident=confident)
+
+    def test_same_printing_and_a_sure_camera_agree(self):
+        verdict = self.verdict(matches=[dict(self.RIGHT), WRONG[0]])
+        self.assertEqual((verdict["agrees"], verdict["reason"], verdict["cardId"]), (True, "agree", "sv03-177_en"))
+        self.assertEqual(verdict["cvScore"], 0.78)
+
+    def test_anything_less_is_not_an_agreement(self):
+        self.assertEqual(self.verdict()["reason"], "different-card", "the scanner's top pick is another card")
+        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)], score=0.6)["reason"], "camera-unsure")
+        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)], score=0.9, confident=False)["reason"], "scanner-unsure")
+        reprint = dict(self.RIGHT, id="sv03.5-177_en", tcg_card_id="sv03.5-177", set="Elsewhere", number="0177")
+        self.assertEqual(self.verdict(matches=[dict(self.RIGHT), reprint])["reason"], "close-second")
+        self.assertEqual(self.verdict(matches=[dict(self.RIGHT, _source="cv")])["reason"], "no-scanner-answer",
+                         "the camera's own candidate in first place agrees with nothing")
+        self.assertFalse(any(self.verdict(matches=m)["agrees"] for m in ([], None) if m is not None))
+
+    def test_no_camera_answer_or_a_failure_is_not_an_agreement(self):
+        (Path(self.temp.name) / str(self.job.id) / f"{'a' * 32}.straighten.json").unlink()
+        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)])["reason"], "no-camera-answer")
+        with patch.object(scan_candidates, "_sidecar_identification", side_effect=RuntimeError("disk")):
+            verdict = scan_candidates.agreement_for_item(self.db, self.item, scanner_confident=True)
+        self.assertEqual((verdict["agrees"], verdict["reason"]), (False, "error"))
+
+    def test_the_verdict_is_kept_on_the_reading(self):
+        self.item.matches = [dict(self.RIGHT)]
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            scan_candidates.record_agreement(self.db, self.item, scanner_confident=True)
+        self.db.commit()
+        self.db.refresh(self.item)
+        self.assertTrue(self.item.recognized["_agreement"]["agrees"])
+        self.assertTrue(self.item.recognized["_identity_confident"])
+        self.assertEqual(self.item.recognized["name"], "Gumshoos", "the scanner's reading is kept")
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            self.assertEqual(scan_candidates.backfill_agreement(self.db, job_id=self.job.id), 1)
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend test dependencies are not installed")
+class SetHintTests(ScanCandidateTests):
+    """Live scan's set hint: the hinted set's card leads the candidates."""
+
+    def test_no_hint_changes_nothing(self):
+        self.assertFalse(scan_candidates.apply_set_hint(self.db, self.item))
+        self.assertEqual([m["id"] for m in self.item.matches], ["sm1-110_en", "sm5-113_en"])
+
+    def test_a_candidate_from_the_set_moves_first(self):
+        self.item.capture_defaults = {"setId": "sm1"}
+        self.item.matches = [WRONG[1], WRONG[0]]
+        self.assertTrue(scan_candidates.apply_set_hint(self.db, self.item))
+        self.assertEqual(self.item.matches[0]["id"], "sm1-110_en")
+
+    def test_the_card_is_looked_up_by_the_number_read_when_not_offered(self):
+        self.item.capture_defaults = {"setId": "sv03"}
+        self.item.recognized = {"name": "Gumshoos", "number": "177/197", "language": "en"}
+        self.assertTrue(scan_candidates.apply_set_hint(self.db, self.item))
+        self.assertEqual((self.item.matches[0]["id"], self.item.matches[0]["_source"]), ("sv03-177_en", "set"))
+        self.assertFalse(scan_candidates.apply_set_hint(self.db, self.item), "never twice")
+
+    def test_no_card_with_that_number_changes_nothing(self):
+        self.item.capture_defaults = {"setId": "sv03"}
+        self.item.recognized = {"name": "Gumshoos", "number": "0735/197", "language": "en"}
+        self.assertFalse(scan_candidates.apply_set_hint(self.db, self.item))
+        self.assertEqual([m["id"] for m in self.item.matches], ["sm1-110_en", "sm5-113_en"])
+
+    def test_a_looked_up_card_can_agree_with_the_camera(self):
+        self.item.capture_defaults = {"setId": "sv03"}
+        self.item.recognized = {"name": "Gumshoos", "number": "177/197", "language": "en"}
+        scan_candidates.apply_set_hint(self.db, self.item)
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            verdict = scan_candidates.agreement_for_item(self.db, self.item, scanner_confident=True)
+        self.assertEqual((verdict["agrees"], verdict["cardId"]), (True, "sv03-177_en"))
+
+
+if __name__ == "__main__":
+    unittest.main()

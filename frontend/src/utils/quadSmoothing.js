@@ -353,6 +353,11 @@ export function createQuadSmoother(options = {}) {
     get jumpCount() {
       return jumpCount
     },
+    // The filtered target (before the per-frame follower), as fresh corners.
+    // The compositor ring glides to this itself, so it must not also follow.
+    get target() {
+      return [[value[0], value[1]], [value[2], value[3]], [value[4], value[5]], [value[6], value[7]]]
+    },
   }
 }
 

@@ -234,19 +234,22 @@ assert.equal(isPatchMatchAcceptable(676, 300), false)
   )
 }
 
-// Auto-capture hold: positional drift is free because the warp uses the same
-// frame's geometry; only speed (motion blur) and a large pan reset the window.
+// Auto-capture hold: positional drift is bounded (6 % of the frame since the
+// mid-hold-slide defect), and only speed (motion blur) and a pan past that bound
+// reset the window.
 {
   const quadAt = dx => [
     [0.2 + dx, 0.2], [0.8 + dx, 0.2], [0.8 + dx, 0.8], [0.2 + dx, 0.8],
   ]
   const base = quadAt(0)
-  const run = (observations, stepMs = 33) => {
+  const run = (observations, stepMs = 33, { ignorePan = false } = {}) => {
     let t = 0
     let anchor = base
     let last = base
     let lastSource = 'tracked'
+    let strikes = 0
     let decision = null
+    const restarts = []
     for (const observation of observations) {
       t += stepMs
       const corners = quadAt(observation.dx)
@@ -259,35 +262,55 @@ assert.equal(isPatchMatchAcceptable(676, 300), false)
         lastQualifyingTs: t - stepMs,
         source,
         lastSource,
+        stepStrikes: strikes,
+        ...(ignorePan ? { panBaseline: { tracked: corners, model: null } } : {}),
       })
-      if (decision.action === 'restart') anchor = corners
+      strikes = decision.strikes || 0
+      if (decision.action === 'restart') {
+        restarts.push(decision)
+        anchor = corners
+      }
       last = corners
       lastSource = source
     }
-    return decision
+    return { decision, restarts }
   }
 
-  // 0.7 %/frame for 800 ms is the real hand-tremor case: it must keep.
-  const creep = Array.from({ length: 24 }, (_, i) => ({ dx: 0.007 * (i + 1) }))
-  assert.equal(run(creep).action, 'keep')
+  // 0.7 %/frame of hand tremor for 800 ms is a wobble, not a slide: it must
+  // keep. Tremor alternates direction; the same 0.7 %/frame carried one way is
+  // 16.8 % of the frame and the anchor bound now cancels it.
+  const creep = Array.from({ length: 24 }, (_, i) => ({ dx: i % 2 === 0 ? 0.007 : 0 }))
+  assert.equal(run(creep).decision.action, 'keep')
+  const slide = Array.from({ length: 24 }, (_, i) => ({ dx: 0.007 * (i + 1) }))
+  assert.equal(run(slide).restarts[0].reason, 'total')
 
-  // 3 % in one tracked-to-tracked step at 33 ms is fast movement and cancels.
-  const fast = [...Array.from({ length: 5 }, () => ({ dx: 0 })), { dx: 0.03 }]
-  assert.equal(run(fast).reason, 'step')
+  // 3 % in two consecutive tracked steps at 33 ms is fast movement and cancels
+  // on the second strike. One such step alone is tracker jitter; check-auto-hold
+  // owns that rule. 2.8 % keeps the 5.6 % total inside the anchor bound, so the
+  // strike rule is what is being measured here.
+  const fast = [
+    ...Array.from({ length: 5 }, () => ({ dx: 0 })),
+    { dx: 0.028 },
+    { dx: 0.056 },
+  ]
+  assert.equal(run(fast).restarts[0].reason, 'step')
 
   // The same movement over 122 ms is a slow creep, not blur: it must keep. A
   // large move over the slower interval is still fast and must cancel — the
-  // threshold is a speed, not a per-observation distance.
-  assert.equal(run(fast, 122).action, 'keep')
+  // threshold is a speed, not a per-observation distance. That case holds the
+  // pan baseline at the current quad: a 22 % move is also a pan, and the anchor
+  // bound would otherwise fire before the speed rule is reached.
+  assert.equal(run(fast.slice(0, 6), 122).decision.action, 'keep')
   const slowCadenceFast = [
     ...Array.from({ length: 5 }, () => ({ dx: 0 })),
     { dx: 0.11 },
+    { dx: 0.22 },
   ]
-  assert.equal(run(slowCadenceFast, 122).reason, 'step')
+  assert.equal(run(slowCadenceFast, 122, { ignorePan: true }).restarts[0].reason, 'step')
 
   // A 26 % pan built from 2 % steps cancels on the cumulative guard, not speed.
   const pan = Array.from({ length: 13 }, (_, i) => ({ dx: 0.02 * (i + 1) }))
-  assert.equal(run(pan).reason, 'total')
+  assert.equal(run(pan).restarts[0].reason, 'total')
 
   // A model result neither enters the step comparison nor restarts the window,
   // even when its quad is far from the tracked one.
@@ -296,7 +319,7 @@ assert.equal(isPatchMatchAcceptable(676, 300), false)
     { dx: 0.2, source: 'model' },
     { dx: 0.2, source: 'tracked' },
   ]
-  assert.equal(run(modelJump).action, 'keep')
+  assert.equal(run(modelJump).decision.action, 'keep')
 
   // No window yet, and a stalled loop, both restart the clock.
   assert.equal(
@@ -320,10 +343,11 @@ assert.equal(isPatchMatchAcceptable(676, 300), false)
     'gap',
   )
 
-  // The constants themselves are the reported contract.
+  // The constants themselves are the reported contract. 6 % is the corrected
+  // anchor bound: 25 % never enforced "hold still" (see autoHold.js).
   assert.equal(AUTO_STEP_SPEED, 0.75)
   assert.equal(AUTO_STEP_DT_MAX_MS, 250)
-  assert.equal(AUTO_TOTAL_MOVE, 0.25)
+  assert.equal(AUTO_TOTAL_MOVE, 0.06)
 }
 
 // Capture geometry may not outlive the frame it is applied to. A stale tracked
@@ -510,6 +534,33 @@ assert.equal(isPatchMatchAcceptable(676, 300), false)
     isCorroborated({ lastConfirmTs: 1000, now: 1200, quadAgreement: null }),
     false,
   )
+}
+
+// A card whose corners sit within a patch radius of the frame edge still seeds
+// and tracks: the patch is matched just inside the frame and the corner rides
+// along at its offset (2026-12-02 webcam: a detected corner 3 px from the
+// bottom of a 480x253 frame never seeded the tracker, so the card was never
+// captured).
+{
+  // Near the left and bottom edges, like the webcam card (bottom-left corner
+  // 2 px from the bottom).
+  const edge = [[3, 40], [120, 36], [128, 156], [1, 158]]
+  const edgeNormalized = edge.map(([x, y]) => [x / width, y / height])
+  const tracker = createTracker()
+  tracker.setReference(base, width, height, edgeNormalized)
+  const still = tracker.track(base, width, height)
+  assert.ok(still, 'corners at the frame edge seed the tracker')
+  for (let i = 0; i < 4; i += 1) {
+    assert.ok(Math.abs(still[i][0] * width - edge[i][0]) < 0.51 && Math.abs(still[i][1] * height - edge[i][1]) < 0.51,
+      `edge corner ${i} stays put on a still frame`)
+  }
+  // The card slides along the bottom edge: the corners follow by the same shift.
+  const moved = tracker.track(shiftedFrame(2, 0), width, height)
+  assert.ok(moved, 'edge corners follow a small shift')
+  for (let i = 0; i < 4; i += 1) {
+    assert.ok(Math.abs(moved[i][0] * width - (edge[i][0] + 2)) < 0.51 && Math.abs(moved[i][1] * height - edge[i][1]) < 0.51,
+      `edge corner ${i} moves with the scene`)
+  }
 }
 
 console.log('corner tracker sanity check passed')
