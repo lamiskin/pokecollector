@@ -1463,6 +1463,10 @@
     "clearTray": "Wyczyść tacę",
     "clearTrayTitle": "Wyczyścić tacę?",
     "clearTrayMessage": "Usunąć wszystkie {count} przechwycenia z tacy? Te, które nie zostały jeszcze wysłane, nie da się odzyskać; wysłane pozostaną w Twoich skanowaniach.",
-    "trayCleared": "Taca wyczyszczona"
+    "trayCleared": "Taca wyczyszczona",
+    "alertMatchedAs": "Rozpoznano jako {card}",
+    "pauseScan": "Wstrzymaj",
+    "resumeScan": "Wznów",
+    "pausedTapToResume": "Wstrzymano · dotknij, aby wznowić"
   }
 }

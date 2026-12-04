@@ -806,7 +806,9 @@ belongs on. Pure logic in `frontend/src/utils/setAside.js`, driven by
   price and artist fields). A match shows the teal pill ("Set-aside cue on" in
   the session chip), plays its own chime (`playSetAsideCue`, after the owned
   chime when both fire), adds a tray badge, and records a `set-aside` diag event.
-  Both cues can show together.
+  Both cues can show together. The alerts are bells, not the capture's short
+  blip: own-it is a falling two-bell "ding-dong" (one bell for the looser
+  levels), set aside a quick rising three-bell sparkle.
 - **Review.** With the rules on and Live scan available, the scan queue asks
   `POST /api/live-scan/card-facts` (up to 200 ids, visible cards only; unknown ids
   are left out) for each unreviewed item's top match. Matches go to a "Set aside
@@ -818,6 +820,35 @@ belongs on. Pure logic in `frontend/src/utils/setAside.js`, driven by
   count only through their EUR equivalent. The camera cannot tell holo from
   reverse, so the value uses the highest finish, which can overstate a
   non-holo card.
+
+## Alerts that arrive late, why a dot is there, and pause (2026-12-04)
+
+- **Late and corrected alerts.** A capture is asked about once per card, not
+  once per capture (`ownedAskMode` in `utils/ownedCue.js`). Named within
+  `OWNED_CUE_WINDOW_MS` (2.5 s) it gets the full cue: pill, chime, buzz and
+  tray dot. Named later it is still asked, but quietly: the tray dot only, no
+  chime, since the card has usually left the hand. When the scanner's
+  recognition finishes, its top match is checked too, by app card id
+  (`card_id` on `POST /api/live-scan/owned`, a visible card only, no mapping),
+  and quietly replaces the tray marks if it names a different card than live
+  identity did. Found on Dev: a Raticate (artist rule "sowsow") captured right
+  after the same card was never asked about, because its name arrived after
+  the window.
+- **Why a dot is there.** Tapping a tray thumbnail opens its sheet, which now
+  lists each alert in its dot's colour with its reason ("Set aside · Over A$20 ·
+  sowsow", "Already own ×1") and the card it was worked out for ("Matched as
+  Raticate · sv03.5 020"), so a wrong live name is visible at a glance.
+- **Sounds.** Every cue is scheduled 30 ms ahead of the audio clock (a cue at
+  exactly `currentTime` can lose its start) and plays only on a running
+  context: a suspended or interrupted one is woken first, and a cue that could
+  not start within 600 ms is dropped. Any tap on the page re-wakes the audio,
+  since only a gesture may resume it and captures are usually automatic. The
+  `capture` diag event records `audio` (the context state, or `off`).
+- **Pause.** A Pause button beside the sound toggle stops detection, tracking,
+  live naming and auto-capture (`stopLiveDetection`); the camera stays on so
+  resuming is instant. The preview is greyed under a pause icon, and tapping it
+  resumes, as does the button. Manual Capture is disabled while paused.
+  Stopping the camera ends a pause.
 
 ## Deliberately not changed
 

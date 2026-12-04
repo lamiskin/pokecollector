@@ -1463,6 +1463,10 @@
     "clearTray": "Limpar tabuleiro",
     "clearTrayTitle": "Limpar o tabuleiro?",
     "clearTrayMessage": "Remover todas as {count} capturas do tabuleiro? As que ainda não foram enviadas não podem ser recuperadas; as já enviadas permanecem nas suas digitalizações.",
-    "trayCleared": "Tabuleiro limpo"
+    "trayCleared": "Tabuleiro limpo",
+    "alertMatchedAs": "Reconhecida como {card}",
+    "pauseScan": "Pausar",
+    "resumeScan": "Retomar",
+    "pausedTapToResume": "Em pausa · toque para retomar"
   }
 }

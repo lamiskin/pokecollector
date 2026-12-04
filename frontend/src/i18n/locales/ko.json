@@ -1463,6 +1463,10 @@
     "clearTray": "트레이 비우기",
     "clearTrayTitle": "트레이를 비울까요?",
     "clearTrayMessage": "트레이의 촬영 {count}건을 모두 제거할까요? 아직 전송되지 않은 항목은 복구할 수 없고, 이미 전송된 항목은 스캔에 남습니다.",
-    "trayCleared": "트레이를 비웠습니다"
+    "trayCleared": "트레이를 비웠습니다",
+    "alertMatchedAs": "{card}(으)로 인식됨",
+    "pauseScan": "일시정지",
+    "resumeScan": "재개",
+    "pausedTapToResume": "일시정지됨 · 탭하여 재개"
   }
 }

@@ -1463,6 +1463,10 @@
     "clearTray": "清空托盤",
     "clearTrayTitle": "清空托盤？",
     "clearTrayMessage": "從托盤中移除全部 {count} 筆拍攝內容？尚未傳送的內容無法復原；已傳送的內容會保留在你的掃描中。",
-    "trayCleared": "托盤已清空"
+    "trayCleared": "托盤已清空",
+    "alertMatchedAs": "辨識為 {card}",
+    "pauseScan": "暫停",
+    "resumeScan": "繼續",
+    "pausedTapToResume": "已暫停 · 輕觸以繼續"
   }
 }

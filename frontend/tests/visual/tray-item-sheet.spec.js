@@ -79,4 +79,23 @@ test.describe('tray item sheet', () => {
     await expect(page.getByRole('button', { name: 'Show upload' })).toBeVisible()
     expect(await calls(page)).toEqual([])
   })
+
+  test('an alerted capture says why, in each dot\'s colour, and for which card', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await open(page, {
+      ...phone,
+      owned: { level: 'exact', text: 'Already own ×1', card: 'Raticate · sv03.5 020', source: 'live' },
+      setAside: { text: 'Over A$20 · sowsow', card: 'Raticate · sv03.5 020', source: 'scanner' },
+    })
+    const alerts = page.locator('.tray-item-alerts')
+    await expect(alerts).toContainText('Set aside · Over A$20 · sowsow')
+    await expect(alerts).toContainText('Already own ×1')
+    await expect(alerts).toContainText('Matched as Raticate · sv03.5 020')
+    if (process.env.SHOT_DIR) await page.getByRole('dialog').screenshot({ path: `${process.env.SHOT_DIR}/tray-sheet-alerts.png` })
+  })
+
+  test('a capture with no alert shows no alerts block', async ({ page }) => {
+    await open(page, phone)
+    await expect(page.locator('.tray-item-alerts')).toHaveCount(0)
+  })
 })

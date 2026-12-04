@@ -5,6 +5,8 @@ import {
   ArrowRight,
   Camera,
   Loader2,
+  Pause,
+  Play,
   RefreshCw,
   Trash2,
   Undo2,
@@ -81,7 +83,7 @@ import {
 import {
   OWNED_CUE_SHOW_MS,
   ownedCue,
-  ownedCueDue,
+  ownedAskMode,
   ownedCueText,
   ownedRequestBody,
 } from '../utils/ownedCue'
@@ -98,12 +100,14 @@ import {
   retakeReplacement,
 } from '../utils/captureRecovery'
 import {
+  captureAudioState,
   isCaptureSoundEnabled,
   playCaptureSuccess,
   primeCaptureAudio,
   playOwnedCue,
   playSetAsideCue,
   OWNED_VIBRATION_PATTERN,
+  SET_ASIDE_AFTER_OWNED,
   setCaptureSoundEnabled,
   vibrateCaptureSuccess,
 } from '../utils/captureSound'
@@ -1156,6 +1160,10 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     return edgeAdvisoryLogRef.current
   }
   const [soundOn, setSoundOn] = useState(isCaptureSoundEnabled)
+  // Paused: the camera stays on but nothing is tracked, named or captured;
+  // the preview is greyed under a pause icon until the collector resumes.
+  const [scanPaused, setScanPaused] = useState(false)
+  const scanPausedRef = useRef(false)
   const [receiptCorners, setReceiptCorners] = useState(null)
   const [dockAnnouncement, setDockAnnouncement] = useState('')
   const [flight, setFlight] = useState(null)
@@ -1234,6 +1242,17 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     }
   }, [sheetOpen])
 
+
+  // Any tap on the page re-wakes the capture sounds. The phone can suspend
+  // the audio (screen lock, a call, another app's sound) and only a gesture
+  // may resume it; the capture itself is usually automatic, so without this
+  // the blip could stay silent for the rest of the sitting.
+  useEffect(() => {
+    if (!soundOn) return undefined
+    const wake = () => primeCaptureAudio()
+    document.addEventListener('pointerdown', wake, { passive: true })
+    return () => document.removeEventListener('pointerdown', wake)
+  }, [soundOn])
 
   useEffect(() => {
     mountedRef.current = true
@@ -1962,11 +1981,11 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   }
   const captureLabelRef = useRef(null)
   // "Already own it": the violet cue on screen, when each capture was taken,
-  // and the captures already asked about (once each).
+  // and each capture's card already asked about (capture id → card id).
   const [ownedNotice, setOwnedNotice] = useState(null)
   const ownedNoticeTimerRef = useRef(null)
   const captureTimesRef = useRef(new Map())
-  const ownedAskedRef = useRef(new Set())
+  const ownedAskedRef = useRef(new Map())
   const showOwnedNotice = notice => {
     window.clearTimeout(ownedNoticeTimerRef.current)
     setOwnedNotice(notice)
@@ -2187,31 +2206,43 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     return keys
   }
 
-  // "Already own it" (utils/ownedCue.js): once a capture is named, within
-  // OWNED_CUE_WINDOW_MS of it, ask whether the collector owns the card at the
-  // levels chosen on the setup sheet. A hit is a violet cue, its own chime and
-  // a badge on the tray thumbnail; the capture already happened either way.
+  // "Already own it" (utils/ownedCue.js): once a capture is named, ask whether
+  // the collector owns the card at the levels chosen on the setup sheet. A hit
+  // is a violet cue, its own chime and a badge on the tray thumbnail; the
+  // capture already happened either way.
   //
   // "Set aside" (utils/setAside.js) rides the same question: with its rules on,
   // the request asks for the card's facts too (price and artist), even with the
   // own-it cue off. A match is a teal cue beside the violet one, with its own
   // chime and tray badge; both can show together.
-  const maybeCheckOwned = attemptId => {
+  //
+  // Named within OWNED_CUE_WINDOW_MS of the capture, the cue is shown and heard.
+  // Named later, or answered by the scanner (`scannerMatch`, once recognition
+  // finishes) with a different card than live identity named, the answer only
+  // marks the tray item, replacing what an earlier answer marked.
+  const maybeCheckOwned = (attemptId, { scannerMatch = null } = {}) => {
     const session = liveSessionRef.current
     const owned = session?.owned ?? null
     const setAside = session?.setAside ?? null
     if (!owned && !setAside) return
-    const due = ownedCueDue({
+    const match = scannerMatch ?? capturedMatchFor(attemptId)
+    if (!match) return
+    const mode = ownedAskMode({
       attemptId,
       capturedAt: captureTimesRef.current.get(attemptId),
       now: performance.now(),
       asked: ownedAskedRef.current,
+      cardId: scannerMatch ? (scannerMatch.id ?? null) : null,
     })
-    if (!due) return
-    const match = capturedMatchFor(attemptId)
-    const body = ownedRequestBody(match, owned, { facts: Boolean(setAside) })
+    if (!mode) return
+    const body = ownedRequestBody(match, owned, {
+      facts: Boolean(setAside),
+      cardId: scannerMatch ? scannerMatch.id : null,
+    })
     if (!body) return
-    ownedAskedRef.current.add(attemptId)
+    ownedAskedRef.current.set(attemptId, match.id ?? null)
+    const quiet = mode === 'quiet'
+    const source = scannerMatch ? 'scanner' : 'live'
     const askedAt = performance.now()
     checkOwnedCard(body)
       .then(result => {
@@ -2226,6 +2257,8 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
             card: result?.card?.id ?? null,
             level: result?.level ?? null,
             ms,
+            quiet,
+            source,
           })
         }
         if (setAside) {
@@ -2236,25 +2269,36 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
             matched: reasons.length > 0,
             kinds: [...new Set(reasons.map(reason => reason.kind))].join(',') || null,
             ms,
+            quiet,
+            source,
           })
         }
-        if (cue) {
-          for (const [itemId, record] of attemptByItemIdRef.current) {
-            if (record?.attemptId === attemptId) updatePending(itemId, { owned: { level: cue.level, text: ownedCueText(cue) } })
-          }
-          showOwnedNotice({ ...cue, token: attemptId })
-        }
-        if (reasons.length) {
-          const text = setAsideCueText(
+        // The card the answer was worked out for, shown in the tray sheet.
+        const matchedCard = result?.card
+          ? [result.card.name, [result.card.set, result.card.number].filter(Boolean).join(' ')].filter(Boolean).join(' · ')
+          : null
+        const setAsideText = reasons.length
+          ? setAsideCueText(
             reasons,
             (amount, code) => formatSelectedCurrency(amount, code, 1, language),
             value => t('liveScan.setAsideReasonValue').replace('{amount}', value),
           )
-          for (const [itemId, record] of attemptByItemIdRef.current) {
-            if (record?.attemptId === attemptId) updatePending(itemId, { setAside: { text } })
-          }
-          showSetAsideNotice({ token: attemptId, title: t('liveScan.setAsideCue'), detail: text })
+          : null
+        // A later answer (another card) replaces the tray marks of an earlier
+        // one; the first answer only adds marks.
+        const replacing = source === 'scanner'
+        for (const [itemId, record] of attemptByItemIdRef.current) {
+          if (record?.attemptId !== attemptId) continue
+          const patch = {}
+          if (cue) patch.owned = { level: cue.level, text: ownedCueText(cue), card: matchedCard, source }
+          else if (replacing && owned) patch.owned = null
+          if (setAsideText) patch.setAside = { text: setAsideText, card: matchedCard, source }
+          else if (replacing && setAside) patch.setAside = null
+          if (Object.keys(patch).length) updatePending(itemId, patch)
         }
+        if (quiet) return
+        if (cue) showOwnedNotice({ ...cue, token: attemptId })
+        if (setAsideText) showSetAsideNotice({ token: attemptId, title: t('liveScan.setAsideCue'), detail: setAsideText })
         if (cue) {
           playOwnedCue(cue.level)
           try {
@@ -2264,12 +2308,12 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           }
         }
         // Two chimes at once would blur: the set-aside one follows the owned one.
-        if (reasons.length) playSetAsideCue({ after: cue ? 0.45 : 0 })
+        if (setAsideText) playSetAsideCue({ after: cue ? SET_ASIDE_AFTER_OWNED : 0 })
       })
       .catch(error => {
         const failure = String(error?.message || error).slice(0, 120)
-        if (owned) recordDiagEvent('already-owned', { attemptId, error: failure })
-        if (setAside) recordDiagEvent('set-aside', { attemptId, error: failure })
+        if (owned) recordDiagEvent('already-owned', { attemptId, error: failure, source })
+        if (setAside) recordDiagEvent('set-aside', { attemptId, error: failure, source })
       })
   }
 
@@ -2610,6 +2654,9 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
 
 
   const stopCamera = useCallback(() => {
+    // Stopping the camera ends a pause: starting it again starts scanning.
+    scanPausedRef.current = false
+    setScanPaused(false)
     autoLiveRef.current = false
     stopLiveDetection()
     const stream = streamRef.current
@@ -3298,6 +3345,9 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         vibrateCaptureSuccess()
         recordDiagEvent('capture', {
           mode,
+          // Whether the blip could play: 'running' plays at once; anything
+          // else waits on a wake (captureSound.js).
+          audio: soundOn ? captureAudioState() : 'off',
           // When this capture actually staged, on the same clock the manual
           // clearance marks use, so the report can measure capture 2192 clearance.
           stagedAtMs: lastCaptureAtRef.current == null
@@ -4372,6 +4422,9 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         })
         recordDiagEvent('capture', {
           mode,
+          // Whether the blip could play: 'running' plays at once; anything
+          // else waits on a wake (captureSound.js).
+          audio: soundOn ? captureAudioState() : 'off',
           // When this capture actually staged, on the same clock the manual
           // clearance marks use, so the report can measure capture 2192 clearance.
           stagedAtMs: lastCaptureAtRef.current == null
@@ -4763,6 +4816,8 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   }
 
   const captureFrame = () => {
+    // Paused means nothing is captured, whichever control asks.
+    if (scanPausedRef.current) return
     primeCaptureAudio()
     // One manual attempt spans the geometry capture and its full-frame fallback:
     // the tap is the attempt, not each internal step.
@@ -5979,6 +6034,31 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     liveScheduleRef.current?.(0)
   }
 
+  // Pause scanning: detection, tracking, live naming and auto-capture all stop
+  // (stopLiveDetection), the camera keeps running so resuming is instant.
+  // Nothing captured is touched, and a card already captured stays disarmed.
+  const pauseScan = () => {
+    if (scanPausedRef.current) return
+    recordDiagEvent('scan-paused', {})
+    scanPausedRef.current = true
+    setScanPaused(true)
+    setLiveDetectionEnabled(false)
+  }
+
+  const resumeScan = () => {
+    if (!scanPausedRef.current) return
+    scanPausedRef.current = false
+    setScanPaused(false)
+    primeCaptureAudio()
+    if (status === 'live' && detectorStatus === 'ready') {
+      setLiveDetectionEnabled(true)
+    } else {
+      // The camera or detector is still starting: start once both are ready.
+      autoLiveRef.current = true
+    }
+    recordDiagEvent('scan-resumed', {})
+  }
+
   // Every render's cost (render + commit), for the perf samples.
   useLayoutEffect(() => {
     renderStatsRef.current.count += 1
@@ -6027,6 +6107,8 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   // and the detector are both ready, whichever finishes last.
   useEffect(() => {
     if (!autoLiveRef.current || liveDetection) return
+    // A camera restarted while paused stays paused: Resume starts detection.
+    if (scanPausedRef.current) return
     if (status !== 'live' || detectorStatus !== 'ready') return
     autoLiveRef.current = false
     setLiveDetectionEnabled(true)
@@ -6384,6 +6466,11 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
             recordDiagEvent('capture-recognition', { ...record.recognition })
           }
           const terminal = item.status === 'done' || item.status === 'failed'
+          // The scanner's answer is the better one: when it names a different
+          // card than live identity did (or live identity never named it), the
+          // alerts are worked out again for the scanner's card, quietly.
+          const scannerTop = item.status === 'done' && Array.isArray(item.matches) ? item.matches[0] : null
+          if (scannerTop?.id && record.attemptId) maybeCheckOwned(record.attemptId, { scannerMatch: scannerTop })
           if (!terminal) pending += 1
           else if (item.resolved !== true) unresolved += 1
         }
@@ -6882,7 +6969,13 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           <h2 className="mr-auto text-sm font-semibold text-text-primary">Camera</h2>
           {status === 'live' ? (
             <>
-              <button type="button" className="btn-primary-sm" onClick={captureFrame}>
+              <button
+                type="button"
+                className="btn-primary-sm"
+                disabled={scanPaused}
+                title={scanPaused ? t('liveScan.pausedTapToResume') : undefined}
+                onClick={captureFrame}
+              >
                 <Camera size={15} aria-hidden />
                 Capture
               </button>
@@ -6939,8 +7032,21 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
               autoPlay
               playsInline
               muted
-              className={`block h-auto w-auto max-h-[38vh] max-w-full rounded bg-black object-contain ${status === 'live' ? '' : 'invisible'}`}
+              className={`block h-auto w-auto max-h-[38vh] max-w-full rounded bg-black object-contain transition-[filter] duration-200 ${status === 'live' ? '' : 'invisible'} ${scanPaused ? 'live-scan-paused-video grayscale brightness-50' : ''}`}
             />
+            {status === 'live' && scanPaused ? (
+              <button
+                type="button"
+                className="live-scan-paused-overlay absolute inset-0 flex flex-col items-center justify-center gap-2 rounded text-white"
+                aria-label={t('liveScan.resumeScan')}
+                onClick={resumeScan}
+              >
+                <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/60 ring-2 ring-white/80">
+                  <Pause size={30} aria-hidden />
+                </span>
+                <span className="rounded bg-black/60 px-2 py-0.5 text-xs font-semibold">{t('liveScan.pausedTapToResume')}</span>
+              </button>
+            ) : null}
             {status === 'live' && liveDetection ? (
               <CaptureOverlay
                 ref={overlayRef}
@@ -7133,6 +7239,10 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         {inspectedItem ? (
           <TrayItemSheet
             item={inspectedItem}
+            alertLabels={{
+              setAside: t('liveScan.setAsideCue'),
+              matchedAs: t('liveScan.alertMatchedAs'),
+            }}
             sessionRotation={sessionRotation}
             onClose={closeInspector}
             onRotate={rotateInspected}
@@ -7159,6 +7269,17 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           >
             {soundOn ? <Volume2 size={18} aria-hidden /> : <VolumeX size={18} aria-hidden />}
           </button>
+          {status === 'live' ? (
+            <button
+              type="button"
+              className={`live-scan-pause-toggle btn-ghost-sm h-12 gap-1.5 ${scanPaused ? 'text-brand-red' : ''}`}
+              aria-pressed={scanPaused}
+              onClick={scanPaused ? resumeScan : pauseScan}
+            >
+              {scanPaused ? <Play size={18} aria-hidden /> : <Pause size={18} aria-hidden />}
+              {scanPaused ? t('liveScan.resumeScan') : t('liveScan.pauseScan')}
+            </button>
+          ) : null}
           {pending.some(item => item.scanStatus !== 'uploading') ? (
             <button
               type="button"

@@ -1464,6 +1464,10 @@
     "clearTray": "Kosongkan baki",
     "clearTrayTitle": "Kosongkan baki?",
     "clearTrayMessage": "Hapus semua {count} tangkapan dari baki? Yang belum terkirim tidak dapat dipulihkan; yang sudah terkirim tetap ada di pindaian Anda.",
-    "trayCleared": "Baki dikosongkan"
+    "trayCleared": "Baki dikosongkan",
+    "alertMatchedAs": "Dikenali sebagai {card}",
+    "pauseScan": "Jeda",
+    "resumeScan": "Lanjutkan",
+    "pausedTapToResume": "Dijeda · ketuk untuk melanjutkan"
   }
 }

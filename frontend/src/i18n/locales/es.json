@@ -1463,6 +1463,10 @@
     "clearTray": "Vaciar bandeja",
     "clearTrayTitle": "¿Vaciar la bandeja?",
     "clearTrayMessage": "¿Quitar las {count} capturas de la bandeja? Las que aún no se han enviado no se pueden recuperar; las ya enviadas siguen en tus escaneos.",
-    "trayCleared": "Bandeja vaciada"
+    "trayCleared": "Bandeja vaciada",
+    "alertMatchedAs": "Reconocida como {card}",
+    "pauseScan": "Pausar",
+    "resumeScan": "Reanudar",
+    "pausedTapToResume": "En pausa · toca para reanudar"
   }
 }

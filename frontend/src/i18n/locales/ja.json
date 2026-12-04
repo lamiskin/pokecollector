@@ -1463,6 +1463,10 @@
     "clearTray": "トレイをクリア",
     "clearTrayTitle": "トレイをクリアしますか？",
     "clearTrayMessage": "トレイ内の {count} 件の撮影データをすべて削除しますか？ 未送信のものは復元できません。送信済みのものはスキャンに残ります。",
-    "trayCleared": "トレイをクリアしました"
+    "trayCleared": "トレイをクリアしました",
+    "alertMatchedAs": "{card} として認識",
+    "pauseScan": "一時停止",
+    "resumeScan": "再開",
+    "pausedTapToResume": "一時停止中 · タップで再開"
   }
 }

@@ -6,7 +6,7 @@ import {
   OWNED_CUE_WINDOW_MS,
   OWNED_VIOLET,
   ownedCue,
-  ownedCueDue,
+  ownedAskMode,
   ownedCueEnabled,
   ownedCueText,
   ownedRequestBody,
@@ -62,14 +62,18 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
   equal('no match, no request', ownedRequestBody(null, owned), null)
 }
 
-// ── once per capture, soon after it ──────────────────────────────────────
+// ── once per capture (and card), loud only soon after it ─────────────────
 {
-  const asked = new Set(['a1'])
-  check('a fresh capture is due', ownedCueDue({ attemptId: 'a2', capturedAt: 1000, now: 1800, asked }))
-  check('named at the edge of the window is still due', ownedCueDue({ attemptId: 'a2', capturedAt: 1000, now: 1000 + OWNED_CUE_WINDOW_MS, asked }))
-  check('named later is not (the card has left the hand)', !ownedCueDue({ attemptId: 'a2', capturedAt: 1000, now: 1001 + OWNED_CUE_WINDOW_MS, asked }))
-  check('a capture is asked about once', !ownedCueDue({ attemptId: 'a1', capturedAt: 1000, now: 1100, asked }))
-  check('an unknown capture time is not due', !ownedCueDue({ attemptId: 'a3', capturedAt: undefined, now: 1100, asked }))
+  const asked = new Map([['a1', 'live-1']])
+  equal('a fresh capture is cued', ownedAskMode({ attemptId: 'a2', capturedAt: 1000, now: 1800, asked }), 'cue')
+  equal('named at the edge of the window is still cued', ownedAskMode({ attemptId: 'a2', capturedAt: 1000, now: 1000 + OWNED_CUE_WINDOW_MS, asked }), 'cue')
+  equal('named later is asked quietly (tray badge only)', ownedAskMode({ attemptId: 'a2', capturedAt: 1000, now: 1001 + OWNED_CUE_WINDOW_MS, asked }), 'quiet')
+  equal('a capture is asked about once per card', ownedAskMode({ attemptId: 'a1', capturedAt: 1000, now: 1100, asked }), null)
+  equal('the scanner naming the same card asks nothing', ownedAskMode({ attemptId: 'a1', capturedAt: 1000, now: 9000, asked, cardId: 'live-1' }), null)
+  equal('the scanner naming another card asks again, quietly', ownedAskMode({ attemptId: 'a1', capturedAt: 1000, now: 1100, asked, cardId: 'sv03.5-020_en' }), 'quiet')
+  equal('the scanner answering a never-named capture asks quietly', ownedAskMode({ attemptId: 'a3', capturedAt: undefined, now: 9000, asked, cardId: 'x' }), 'quiet')
+  equal('an unknown capture time with no card is not asked', ownedAskMode({ attemptId: 'a3', capturedAt: undefined, now: 1100, asked }), null)
+  equal('the scanner card goes by id', ownedRequestBody({ id: 'sv03.5-020_en', name: 'Raticate', set: '151', number: '020', lang: 'en' }, null, { facts: true, cardId: 'sv03.5-020_en' }).card_id, 'sv03.5-020_en')
 }
 
 // ── what the cue says ────────────────────────────────────────────────────
@@ -119,14 +123,15 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
   check('the capture asks once it is named', page.includes('maybeCheckOwned(record.attemptId)'))
   check('... or when the name arrives later', page.includes('if (label?.attemptId) {\n      noteCapturedCard(label.attemptId)\n      maybeCheckOwned(label.attemptId)'))
   check('a hit plays the owned cue and buzzes', page.includes('playOwnedCue(cue.level)') && page.includes('navigator.vibrate?.([...OWNED_VIBRATION_PATTERN])'))
-  check('a hit marks the tray item', page.includes("updatePending(itemId, { owned: { level: cue.level, text: ownedCueText(cue) } })"))
+  check('a hit marks the tray item', page.includes("patch.owned = { level: cue.level, text: ownedCueText(cue), card: matchedCard, source }"))
   check('every answer is recorded', page.includes("recordDiagEvent('already-owned'"))
   check('the overlay gets the cue', page.includes('owned={ownedNotice}'))
   check('the overlay glows violet around the preview', overlay.includes('ref={ownedGlowRef}') && overlay.includes('capture-owned-pill'))
   check('reduced motion gets a steady glow', overlay.includes("node.style.opacity = '0.8'"))
   check('the cue is announced', overlay.includes('aria-live="assertive"'))
   check('the tray thumbnail gets a badge', dock.includes('capture-owned-badge'))
-  check('the exact printing has its own brighter chime', sound.includes('export function playOwnedCue') && sound.includes('[440, 554.37, 659.25]'))
+  check('the exact printing rings both bells, the looser levels one', sound.includes('export function playOwnedCue') && sound.includes('strong ? OWNED_BELLS : OWNED_BELLS.slice(1)'))
+  check('alerts are bells, not the capture blip', sound.includes('function playBell(') && !/playTone\(ctx, \{\s*at: (?:start \+ )?0\.05/.test(sound) && (sound.match(/\bplayBell\(ctx, \{\n/g) || []).length === 2)
   check('the sheet offers three levels and two scopes', sheet.includes("['exact', 'liveScan.ownedExact']") && sheet.includes("'liveScan.ownedLists'"))
   check('the cue follows the session only when on', live.includes('owned: ownedCueEnabled(session.owned) ? session.owned : null'))
   check('review groups the owned scans', queue.includes('groupScanItems(items, collectionDefaults')
@@ -134,11 +139,15 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
   check('skip all asks first', queue.includes("setConfirmation({ type: 'skipOwned'"))
   // Set aside rides the same question: facts on, own-it cue optional.
   const live2 = read('../src/pages/LiveScan.jsx')
-  check('set aside asks with facts, own-it cue or not', page.includes('ownedRequestBody(match, owned, { facts: Boolean(setAside) })')
+  check('set aside asks with facts, own-it cue or not', page.includes('ownedRequestBody(match, owned, {\n      facts: Boolean(setAside),')
     && page.includes('const setAside = session?.setAside ?? null'))
-  check('set aside gets its own cue, chime and tray badge', page.includes('showSetAsideNotice({') && page.includes('playSetAsideCue({ after: cue ? 0.45 : 0 })')
-    && page.includes('updatePending(itemId, { setAside: { text } })') && overlay.includes('capture-set-aside-pill')
+  check('set aside gets its own cue, chime and tray badge', page.includes('showSetAsideNotice({') && page.includes('if (setAsideText) playSetAsideCue({ after: cue ? SET_ASIDE_AFTER_OWNED : 0 })')
+    && page.includes('patch.setAside = { text: setAsideText, card: matchedCard, source }') && overlay.includes('capture-set-aside-pill')
     && dock.includes('capture-set-aside-badge'))
+  const sheetSrc = read('../src/components/TrayItemSheet.jsx')
+  check('the tray sheet says why it was alerted, and for which card', sheetSrc.includes('<TrayItemAlerts item={item} labels={alertLabels} />')
+    && page.includes("matchedAs: t('liveScan.alertMatchedAs')"))
+  check('the scanner answer re-asks quietly', page.includes('maybeCheckOwned(record.attemptId, { scannerMatch: scannerTop })') && page.includes("if (quiet) return"))
   check('set aside is diagnosed', page.includes("recordDiagEvent('set-aside'"))
   check('the session carries set aside to the capture', live2.includes('setAside: setAsideEnabled(session.setAside) ? session.setAside : null'))
   check('the sheet remembers set aside', live2.includes('setAside: values.setAside') && sheet.includes('setSetAside'))

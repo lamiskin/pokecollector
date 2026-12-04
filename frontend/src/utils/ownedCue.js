@@ -28,11 +28,11 @@ export function ownedCueEnabled(owned) {
  * also asks for the card's facts for the set-aside rules; with the own-it cue
  * off the request then has no levels, so the answer carries the facts only.
  */
-export function ownedRequestBody(match, owned, { facts = false } = {}) {
+export function ownedRequestBody(match, owned, { facts = false, cardId = null } = {}) {
   const cueOn = ownedCueEnabled(owned)
   if ((!cueOn && !facts) || !match) return null
   const lang = match.lang === 'ja' ? 'ja' : (match.lang == null || match.lang === 'en' ? 'en' : null)
-  if (!lang || !match.number) return null
+  if (!lang || (!match.number && !cardId)) return null
   const text = (value, max) => (value == null ? null : String(value).slice(0, max))
   const listScope = cueOn && owned.scope === 'lists'
   return {
@@ -50,17 +50,31 @@ export function ownedRequestBody(match, owned, { facts = false } = {}) {
       : [],
     // The set-aside rules read the card's price and artist (services/card_facts.py).
     ...(facts ? { facts: true } : {}),
+    // An app card already known (the scanner's answer): the server takes it
+    // instead of mapping the match.
+    ...(cardId ? { card_id: String(cardId).slice(0, 64) } : {}),
   }
 }
 
 /**
- * May this capture still raise the cue? Once per capture, and only within the
- * window after it was taken.
+ * How to ask about a capture's card, or null when it was already asked about
+ * that card. `asked` maps each capture to the card id it was asked about.
+ *
+ * - 'cue': named within the window of the capture: the full cue (pill, chime,
+ *   buzz) and the tray badge.
+ * - 'quiet': named later, or a different card than first asked about (the
+ *   scanner's answer, `cardId`): the tray badge only. The card has usually left
+ *   the hand, and a chime now would describe the next one; but an alert that
+ *   never shows at all is worse (2026-12-04: a Raticate named late, or named
+ *   as the card before it, raised no set-aside cue for its artist).
  */
-export function ownedCueDue({ attemptId, capturedAt, now, asked }) {
-  if (!attemptId || !Number.isFinite(capturedAt) || !Number.isFinite(now)) return false
-  if (asked instanceof Set && asked.has(attemptId)) return false
-  return now - capturedAt <= OWNED_CUE_WINDOW_MS
+export function ownedAskMode({ attemptId, capturedAt, now, asked, cardId = null }) {
+  if (!attemptId || !Number.isFinite(now)) return null
+  const before = asked instanceof Map && asked.has(attemptId) ? asked.get(attemptId) : undefined
+  if (before !== undefined && (cardId == null || before === cardId)) return null
+  if (before !== undefined) return 'quiet'
+  if (!Number.isFinite(capturedAt)) return cardId == null ? null : 'quiet'
+  return now - capturedAt <= OWNED_CUE_WINDOW_MS ? 'cue' : 'quiet'
 }
 
 /**

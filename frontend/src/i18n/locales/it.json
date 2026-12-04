@@ -1463,6 +1463,10 @@
     "clearTray": "Svuota vassoio",
     "clearTrayTitle": "Svuotare il vassoio?",
     "clearTrayMessage": "Rimuovere tutte le {count} acquisizioni dal vassoio? Quelle non ancora inviate non si potranno recuperare; quelle già inviate restano nelle tue scansioni.",
-    "trayCleared": "Vassoio svuotato"
+    "trayCleared": "Vassoio svuotato",
+    "alertMatchedAs": "Riconosciuta come {card}",
+    "pauseScan": "Pausa",
+    "resumeScan": "Riprendi",
+    "pausedTapToResume": "In pausa · tocca per riprendere"
   }
 }

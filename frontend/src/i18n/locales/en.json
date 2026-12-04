@@ -2161,7 +2161,11 @@
     "clearTray": "Clear tray",
     "clearTrayTitle": "Clear the tray?",
     "clearTrayMessage": "Remove all {count} captures from the tray? Any not sent yet can't be recovered; ones already sent stay in your scans.",
-    "trayCleared": "Tray cleared"
+    "trayCleared": "Tray cleared",
+    "alertMatchedAs": "Matched as {card}",
+    "pauseScan": "Pause",
+    "resumeScan": "Resume",
+    "pausedTapToResume": "Paused · tap to resume"
   },
   "lang": {
     "de": "DE",

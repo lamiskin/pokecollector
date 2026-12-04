@@ -124,6 +124,28 @@ class CardFactsRouteTests(unittest.TestCase):
         body = self.owned({"match": INKAY, "levels": []}).json()
         self.assertEqual(body, {"card": None, "level": None})
 
+    # ── /owned with the scanner's card id ────────────────────────────────
+    def test_card_id_is_used_instead_of_mapping_the_match(self):
+        # The scanner's match carries a set name the CV mapping would not know.
+        scanner = {"id": "sv03-137_en", "name": "Inkay", "set": "Obsidian Flames", "number": "137", "lang": "en"}
+        body = self.owned({"match": scanner, "levels": ["exact"], "facts": True, "card_id": "sv03-137_en"}).json()
+        self.assertEqual(body["card"]["id"], "sv03-137_en")
+        self.assertEqual(body["level"], "exact")
+        self.assertEqual(body["facts"]["artist"], "Ken Sugimori")
+
+    def test_card_id_of_a_card_the_caller_may_not_see_is_unmapped(self):
+        body = self.owned({"match": INKAY, "levels": [], "facts": True, "card_id": "custom-theirs"}).json()
+        self.assertEqual(body, {"card": None, "level": None, "facts": None})
+
+    def test_unknown_card_id_does_not_fall_back_to_the_match(self):
+        body = self.owned({"match": INKAY, "levels": [], "facts": True, "card_id": "no-such-card"}).json()
+        self.assertEqual(body, {"card": None, "level": None, "facts": None})
+
+    def test_own_custom_card_id_is_answered(self):
+        body = self.owned({"match": {"name": "Mine", "lang": "en"}, "levels": [], "facts": True, "card_id": "custom-mine"}).json()
+        self.assertEqual(body["card"]["id"], "custom-mine")
+        self.assertEqual(body["facts"]["price_market"], 3.0)
+
     # ── /card-facts ──────────────────────────────────────────────────────
     def test_card_facts_returns_only_the_cards_the_caller_may_see(self):
         response = self.card_facts(["sv03-137_en", "custom-mine", "custom-theirs", "custom-shared", "no-such-card"])

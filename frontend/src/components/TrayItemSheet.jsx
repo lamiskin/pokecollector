@@ -5,6 +5,8 @@ import {
   normalizeRotation,
   previewRotationDegrees,
 } from '../utils/captureTray'
+import { OWNED_VIOLET } from '../utils/ownedCue'
+import { SET_ASIDE_TEAL } from '../utils/setAside'
 
 // The capture's contained photo, previewed with CSS rotation. At 90°/270° the
 // contained box is swapped before rotating so no corner is clipped; the layout
@@ -110,8 +112,55 @@ export function RotatedCardPreview({ item, maxHeight = '46vh', viewingUpload = f
 
 const FOCUSABLE = 'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
+// Why the tray thumbnail carries a dot: one line per alert, in the dot's own
+// colour, and the card the alert was worked out for. A capture named as the
+// wrong card shows it here, so a surprising alert can be checked at a glance.
+export function TrayItemAlerts({ item, labels = {} }) {
+  const owned = item?.owned ?? null
+  const setAside = item?.setAside ?? null
+  if (!owned && !setAside) return null
+  const card = owned?.card || setAside?.card || null
+  return (
+    <div className="tray-item-alerts mt-2 rounded border border-border bg-bg-elevated/60 p-2 text-xs">
+      <ul className="space-y-1.5">
+        {setAside ? (
+          <li className="flex items-start gap-2">
+            <span
+              aria-hidden="true"
+              className="mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: SET_ASIDE_TEAL }}
+            />
+            <span className="text-text-primary">
+              <span className="font-semibold">{labels.setAside || 'Set aside'}</span>
+              {setAside.text ? <span className="text-text-secondary">{` · ${setAside.text}`}</span> : null}
+            </span>
+          </li>
+        ) : null}
+        {owned ? (
+          <li className="flex items-start gap-2">
+            <span
+              aria-hidden="true"
+              className="mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full"
+              style={owned.level === 'exact'
+                ? { backgroundColor: OWNED_VIOLET }
+                : { boxShadow: `inset 0 0 0 2px ${OWNED_VIOLET}` }}
+            />
+            <span className="font-semibold text-text-primary">{owned.text || labels.owned || 'Already own'}</span>
+          </li>
+        ) : null}
+      </ul>
+      {card ? (
+        <p className="mt-1.5 text-[11px] text-text-muted">
+          {(labels.matchedAs || 'Matched as {card}').replace('{card}', card)}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 export default function TrayItemSheet({
   item,
+  alertLabels = {},
   sessionRotation = null,
   onClose,
   onRotate,
@@ -206,6 +255,8 @@ export default function TrayItemSheet({
         <div className="mt-2">
           <RotatedCardPreview item={item} viewingUpload={viewingUpload} />
         </div>
+
+        <TrayItemAlerts item={item} labels={alertLabels} />
 
         {item.previewSource === 'cv' ? (
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-text-muted">

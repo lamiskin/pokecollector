@@ -1463,6 +1463,10 @@
     "clearTray": "Lade leegmaken",
     "clearTrayTitle": "Lade leegmaken?",
     "clearTrayMessage": "Alle {count} opnames uit de lade verwijderen? Opnames die nog niet zijn verzonden, kunnen niet worden hersteld; die al zijn verzonden blijven in je scans.",
-    "trayCleared": "Lade leeggemaakt"
+    "trayCleared": "Lade leeggemaakt",
+    "alertMatchedAs": "Herkend als {card}",
+    "pauseScan": "Pauzeren",
+    "resumeScan": "Hervatten",
+    "pausedTapToResume": "Gepauzeerd · tik om te hervatten"
   }
 }

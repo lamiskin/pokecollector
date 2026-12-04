@@ -1463,6 +1463,10 @@
     "clearTray": "Töm facket",
     "clearTrayTitle": "Töm facket?",
     "clearTrayMessage": "Ta bort alla {count} fångster från facket? De som ännu inte skickats kan inte återställas; de som redan skickats finns kvar i dina skanningar.",
-    "trayCleared": "Facket tömt"
+    "trayCleared": "Facket tömt",
+    "alertMatchedAs": "Igenkänd som {card}",
+    "pauseScan": "Pausa",
+    "resumeScan": "Fortsätt",
+    "pausedTapToResume": "Pausad · tryck för att fortsätta"
   }
 }

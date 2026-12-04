@@ -16,6 +16,9 @@
 // gain. Lower and duller, so it reads as "nothing happened" without sounding
 // like an error.
 //
+// The alerts (already own it, set aside) are bells, not triangle notes; see
+// playBell below.
+//
 // The AudioContext is only ever created or resumed from a user gesture. If the
 // browser has no WebAudio, or denies it, every cue is a silent no-op.
 
@@ -76,9 +79,51 @@ function audioContext() {
 export function primeCaptureAudio() {
   const ctx = audioContext()
   if (!ctx) return
-  if (ctx.state === 'suspended') {
+  // 'interrupted' is Safari's state after a call or another app's audio.
+  if (ctx.state !== 'running') {
     ctx.resume().catch(() => {})
   }
+}
+
+// Every cue starts this far ahead of the audio clock. Scheduled at exactly
+// `currentTime`, the first render quantum can already be past the start, so the
+// attack (and on a short blip, most of the note) is lost.
+const SCHEDULE_LEAD_S = 0.03
+// A cue that could only start this long after it was asked for (the context
+// had to be woken) describes a moment that has passed: it is dropped.
+const LATE_CUE_MS = 600
+
+// Run `play` on a running context. A suspended context (the screen was locked,
+// another app took the audio) is woken first and the cue plays once it runs;
+// scheduling on a suspended context would leave the cue queued on a stopped
+// clock until some later wake, or lost.
+function withRunningContext(play) {
+  const ctx = audioContext()
+  if (!ctx) return
+  if (ctx.state === 'running') {
+    try {
+      play(ctx)
+    } catch {
+      // Audio is feedback, never a prerequisite.
+    }
+    return
+  }
+  const askedAt = Date.now()
+  ctx.resume()
+    .then(() => {
+      if (ctx.state !== 'running' || Date.now() - askedAt > LATE_CUE_MS) return
+      try {
+        play(ctx)
+      } catch {
+        // Audio is feedback, never a prerequisite.
+      }
+    })
+    .catch(() => {})
+}
+
+/** The audio context's state, for diagnostics: running, suspended, interrupted, closed or none. */
+export function captureAudioState() {
+  return context ? context.state : 'none'
 }
 
 function playTone(ctx, {
@@ -90,7 +135,7 @@ function playTone(ctx, {
   cutoff,
   attack,
 }) {
-  const start = ctx.currentTime + at
+  const start = ctx.currentTime + SCHEDULE_LEAD_S + at
   const end = start + duration
   const oscillator = ctx.createOscillator()
   const filter = ctx.createBiquadFilter()
@@ -121,10 +166,7 @@ function playTone(ctx, {
 
 export function playCaptureSuccess() {
   if (!soundEnabled()) return
-  const ctx = audioContext()
-  if (!ctx) return
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {})
-  try {
+  withRunningContext(ctx => {
     // F4 → C5, a perfect fifth: consonant and low enough to stay warm.
     playTone(ctx, {
       at: 0,
@@ -142,62 +184,87 @@ export function playCaptureSuccess() {
       cutoff: 1600,
       attack: 0.012,
     })
-  } catch {
-    // Audio is feedback, never a prerequisite for a capture.
-  }
+  })
 }
 
-// "Already own it" (utils/ownedCue.js): a different voice from the capture's
-// F4→C5. The exact printing gets a bright rising A major arpeggio; the looser
-// levels (another printing, the same Pokémon) a softer two-note version, so the
+// The alerts use a different instrument from the capture blip: a struck bell.
+// The capture is a short, filtered triangle note that stops almost at once; a
+// bell is a sine with inharmonic partials (×2, ×2.76, ×5.4, the classic struck-
+// bar ratios) and a long ring. So the ear hears "an alert" and not "another
+// capture" even before it hears which alert. Higher partials die faster, as on
+// a real bell, and a 5 kHz lowpass keeps the strike from turning shrill.
+const BELL_PARTIALS = Object.freeze([
+  { ratio: 1, gain: 1, decay: 1 },
+  { ratio: 2, gain: 0.3, decay: 0.6 },
+  { ratio: 2.76, gain: 0.22, decay: 0.4 },
+  { ratio: 5.4, gain: 0.08, decay: 0.2 },
+])
+
+function playBell(ctx, { at, frequency, duration, peak }) {
+  const start = ctx.currentTime + SCHEDULE_LEAD_S + at
+  const filter = ctx.createBiquadFilter()
+  filter.type = 'lowpass'
+  filter.frequency.setValueAtTime(5000, start)
+  filter.connect(ctx.destination)
+
+  BELL_PARTIALS.forEach(({ ratio, gain: level, decay }) => {
+    const end = start + duration * decay
+    const oscillator = ctx.createOscillator()
+    const gain = ctx.createGain()
+    oscillator.type = 'sine'
+    oscillator.frequency.setValueAtTime(frequency * ratio, start)
+    gain.gain.setValueAtTime(0.0001, start)
+    gain.gain.exponentialRampToValueAtTime(peak * level, start + 0.005)
+    gain.gain.exponentialRampToValueAtTime(0.0001, end)
+    oscillator.connect(gain)
+    gain.connect(filter)
+    oscillator.start(start)
+    oscillator.stop(end + 0.03)
+  })
+}
+
+// "Already own it" (utils/ownedCue.js): a falling two-bell "ding-dong" (G5 then
+// E5), like a doorbell, read as "you've got this one". The looser levels
+// (another printing, the same Pokémon) ring only the second, softer bell, so the
 // ear can tell "this very card" from "something like it" without looking.
+export const OWNED_BELLS = Object.freeze([783.99, 659.25])
+
 export function playOwnedCue(level = 'exact') {
   if (!soundEnabled()) return
-  const ctx = audioContext()
-  if (!ctx) return
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {})
-  try {
-    // Starts just after the capture chime, so the two never blur together.
+  withRunningContext(ctx => {
     const strong = level === 'exact'
-    const notes = strong ? [440, 554.37, 659.25] : [440, 554.37]
+    const notes = strong ? OWNED_BELLS : OWNED_BELLS.slice(1)
     notes.forEach((frequency, index) => {
-      playTone(ctx, {
-        at: 0.05 + index * 0.085,
+      playBell(ctx, {
+        at: 0.05 + index * 0.17,
         frequency,
-        duration: 0.11,
-        peak: strong ? 0.075 : 0.04,
-        cutoff: strong ? 2400 : 1400,
-        attack: 0.01,
+        duration: 0.7,
+        peak: strong ? 0.07 : 0.04,
       })
     })
-  } catch {
-    // Audio is feedback, never a prerequisite.
-  }
+  })
 }
 
-// "Set aside" (utils/setAside.js): a third voice, a rising open fifth (D5 then
-// A5) that is neither the capture's F4→C5 nor the owned arpeggio. `after` delays
-// it in seconds, so it does not blur into an owned cue that lands at the same time.
+// "Set aside" (utils/setAside.js): a quick rising three-bell sparkle (C6, E6,
+// G6), brighter and faster than the owned ding-dong, read as "this one is
+// special". `after` delays it in seconds so it follows an owned cue that lands
+// at the same time instead of ringing over it.
+export const SET_ASIDE_BELLS = Object.freeze([1046.5, 1318.51, 1567.98])
+export const SET_ASIDE_AFTER_OWNED = 0.6
+
 export function playSetAsideCue({ after = 0 } = {}) {
   if (!soundEnabled()) return
-  const ctx = audioContext()
-  if (!ctx) return
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {})
-  try {
-    const start = Math.max(0, Number(after) || 0)
-    ;[587.33, 880].forEach((frequency, index) => {
-      playTone(ctx, {
-        at: start + 0.05 + index * 0.09,
+  const start = Math.max(0, Number(after) || 0)
+  withRunningContext(ctx => {
+    SET_ASIDE_BELLS.forEach((frequency, index) => {
+      playBell(ctx, {
+        at: start + 0.05 + index * 0.075,
         frequency,
-        duration: 0.13,
-        peak: 0.06,
-        cutoff: 1800,
-        attack: 0.01,
+        duration: 0.55,
+        peak: 0.045,
       })
     })
-  } catch {
-    // Audio is feedback, never a prerequisite.
-  }
+  })
 }
 
 // Felt as three quick taps, unlike the capture's double buzz.

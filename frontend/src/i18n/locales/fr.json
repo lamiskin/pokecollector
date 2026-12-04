@@ -1554,6 +1554,10 @@
     "clearTray": "Vider le plateau",
     "clearTrayTitle": "Vider le plateau ?",
     "clearTrayMessage": "Retirer les {count} captures du plateau ? Celles non encore envoyées ne pourront pas être récupérées ; celles déjà envoyées restent dans vos scans.",
-    "trayCleared": "Plateau vidé"
+    "trayCleared": "Plateau vidé",
+    "alertMatchedAs": "Reconnue comme {card}",
+    "pauseScan": "Pause",
+    "resumeScan": "Reprendre",
+    "pausedTapToResume": "En pause · touchez pour reprendre"
   }
 }

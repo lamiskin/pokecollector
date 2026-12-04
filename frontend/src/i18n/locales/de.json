@@ -2297,6 +2297,10 @@
     "clearTray": "Ablage leeren",
     "clearTrayTitle": "Ablage leeren?",
     "clearTrayMessage": "Alle {count} Aufnahmen aus der Ablage entfernen? Noch nicht gesendete können nicht wiederhergestellt werden; bereits gesendete bleiben in deinen Scans.",
-    "trayCleared": "Ablage geleert"
+    "trayCleared": "Ablage geleert",
+    "alertMatchedAs": "Erkannt als {card}",
+    "pauseScan": "Pause",
+    "resumeScan": "Fortsetzen",
+    "pausedTapToResume": "Pausiert · zum Fortsetzen tippen"
   }
 }

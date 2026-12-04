@@ -2159,6 +2159,10 @@
     "clearTray": "Ryd bakken",
     "clearTrayTitle": "Ryd bakken?",
     "clearTrayMessage": "Fjern alle {count} optagelser fra bakken? Dem, der endnu ikke er sendt, kan ikke gendannes; dem, der allerede er sendt, forbliver i dine scanninger.",
-    "trayCleared": "Bakken er ryddet"
+    "trayCleared": "Bakken er ryddet",
+    "alertMatchedAs": "Genkendt som {card}",
+    "pauseScan": "Pause",
+    "resumeScan": "Fortsæt",
+    "pausedTapToResume": "Sat på pause · tryk for at fortsætte"
   }
 }

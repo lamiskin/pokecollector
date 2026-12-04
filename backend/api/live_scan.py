@@ -147,6 +147,10 @@ class OwnedRequest(BaseModel):
     # Also map the card when no level is asked, and return its price and artist
     # facts for the set-aside rules.
     facts: bool = False
+    # The app card itself, when the page already knows it (the scanner's answer
+    # for a capture). Taken instead of mapping `match`; a card the caller may
+    # not see answers as unmapped.
+    card_id: str | None = Field(default=None, max_length=64)
 
 
 @limiter.exempt
@@ -160,8 +164,16 @@ def owned_check(
 
     Live scan asks once per capture when "already own it" is on. ``card`` is
     null when the match maps to no single app card: the page then says
-    nothing. Only the caller's own collection and lists are read.
+    nothing. With ``card_id`` (the scanner's answer) that card is used instead
+    of mapping the match. Only the caller's own collection and lists are read.
     """
+    card = None
+    if body.card_id:
+        card = (
+            db.query(Card)
+            .filter(Card.id == body.card_id, visible_any_card_filter(db, user.id, "all"))
+            .first()
+        )
     result = owned_cards.check(
         db,
         user.id,
@@ -170,6 +182,8 @@ def owned_check(
         scope=body.scope,
         binder_ids=body.binder_ids,
         facts=body.facts,
+        card=card,
+        by_id=bool(body.card_id),
     )
     return JSONResponse(result, headers=NO_STORE)
 
