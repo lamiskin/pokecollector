@@ -80,12 +80,55 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   equal('back to the job\'s list sends nothing', destinationPayload(destinations, 1), {})
 }
 
+// ── set aside (utils/setAside.js rules, precedence in scanGroups.js) ─────
+{
+  const EUR = { pricePrimary: 'trend', currency: 'EUR', exchangeRate: 1 }
+  const RULES = { minValue: 20, artists: ['Mitsuhiro Arita'] }
+  const facts = (id, artist, price) => ({ id, lang: 'en', artist, price_trend: price })
+  const factsById = {
+    a_en: facts('a_en', 'Mitsuhiro Arita', 5),
+    b_en: facts('b_en', 'Ken Sugimori', 30),
+    c_en: facts('c_en', 'Ken Sugimori', 3),
+    d_en: facts('d_en', 'Ken Sugimori', 30),
+  }
+  const items = [
+    agreed(1, 'b_en'),                       // auto-approved, worth over: stays auto
+    agreed(2, 'a_en'),                       // auto-approved, by the artist: stays auto
+    open(3, { matches: [card('b_en')] }),    // worth over: set aside
+    open(4, { matches: [card('e_en')] }),    // no facts: needs review
+    open(5, { matches: [card('c_en')] }),    // owned, nothing to set aside: owned
+    agreed(6, 'a_en'),            // taken out of auto-approved, by the artist: set aside
+    open(7, { matches: [card('d_en')] }),    // owned and worth over: set aside, not owned
+  ]
+  const owned = { c_en: { quantityOwned: 1 }, d_en: { quantityOwned: 1 } }
+  const options = { excluded: new Set([6]), factsById, setAside: RULES, priceSettings: EUR }
+  const groups = groupScanItems(items, owned, options)
+  equal('auto-approved stays put even when a rule matches', groups.autoApproved.map(i => i.id), [1, 2])
+  equal('set aside: worth over or by an artist, in display order, owned or not',
+    groups.setAside.map(entry => [entry.item.id, entry.reasons.map(reason => reason.kind)]),
+    [[3, ['value']], [6, ['artist']], [7, ['value']]])
+  equal('set aside wins over already own', groups.owned.map(entry => [entry.item.id, entry.quantity]), [[5, 1]])
+  equal('an unmatched card still needs review', groups.needsReview.map(i => i.id), [4])
+  equal('the set-aside group is in the display order', displayOrder(groups).map(i => i.id), [1, 2, 3, 6, 7, 5, 4])
+
+  const off = groupScanItems(items, owned, { excluded: new Set([6]), factsById, priceSettings: EUR })
+  equal('rules off: nothing moves', [off.setAside, off.owned.map(e => e.item.id), off.needsReview.map(i => i.id)], [[], [5, 7], [3, 4, 6]])
+  const noFacts = groupScanItems(items, owned, { setAside: RULES, priceSettings: EUR })
+  equal('no facts yet: nothing is set aside', noFacts.setAside, [])
+}
+
 // ── wiring ───────────────────────────────────────────────────────────────
 {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
   const queue = read('../src/pages/ScanQueue.jsx')
   const panel = read('../src/components/ScanReview.jsx')
-  check('the page groups with this module', queue.includes('groupScanItems(items, collectionDefaults, { excluded: autoExcluded })'))
+  check('the page groups with this module', queue.includes('groupScanItems(items, collectionDefaults, {'))
+  check('set aside reads the remembered rules and asks for facts only when Live scan is offered',
+    queue.includes('readLiveScanSetup().setAside')
+    && queue.includes('enabled: setAsideCardIds.length > 0 && liveScan.available')
+    && queue.includes('fetchCardFacts(setAsideCardIds)'))
+  check('a 404 from card-facts is no facts, not an error', queue.includes("error?.response?.status === 404) return {}"))
+  check('the set-aside group has its heading, hint and no bulk add', queue.includes("t('scanner.setAsideGroup')") && queue.includes("t('scanner.setAsideGroupHint')"))
   check('Add all adds exactly the auto-approved group, on one tap', queue.includes('onClick={() => addItems(groups.autoApproved'))
   check('every add path sends the scan\'s list override: the shared add and the add form',
     (queue.match(/\.\.\.destinationPayload\(itemDestinations, /g) || []).length === 2

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import CaptureOverlay from './CaptureOverlay'
 import { OWNED_VIOLET } from '../utils/ownedCue'
+import { SET_ASIDE_TEAL } from '../utils/setAside'
 
 // The first paint of the camera overlay. The status pill's guidance sentences
 // appear after a short delay in the browser (tests/visual/capture-overlay.spec.js
@@ -94,6 +95,38 @@ describe('CaptureOverlay first paint', () => {
     expect(soft).toContain('You have another printing')
     expect(soft).toContain('background-color:rgba(76,29,149,.88)')
     expect(soft).not.toContain(`background-color:${OWNED_VIOLET}`)
+  })
+
+  it('shows a teal set-aside pill on its own', () => {
+    const markup = overlay({
+      phase: 'captured',
+      setAsideNotice: { token: 's1', title: 'Set aside', detail: 'Over $20 · Mitsuhiro Arita' },
+    })
+    expect(markup).toContain('capture-set-aside-pill')
+    expect(markup).toContain('Set aside')
+    expect(markup).toContain('Over $20 · Mitsuhiro Arita')
+    expect(markup).toContain(`background-color:${SET_ASIDE_TEAL}`)
+    expect(markup).not.toContain('capture-owned-pill')
+    expect(markup).toContain('Set aside, Over $20 · Mitsuhiro Arita.')
+  })
+
+  it('shows the teal and the violet pills together, neither hiding the other', () => {
+    const markup = overlay({
+      phase: 'captured',
+      owned: { token: 't3', level: 'exact', strong: true, title: 'Already own it', detail: 'Obsidian Flames' },
+      setAsideNotice: { token: 't3', title: 'Set aside', detail: 'Over $20' },
+    })
+    expect(markup).toContain('capture-owned-pill')
+    expect(markup).toContain('capture-set-aside-pill')
+    expect(markup).toContain(`background-color:${OWNED_VIOLET}`)
+    expect(markup).toContain(`background-color:${SET_ASIDE_TEAL}`)
+    expect(markup).toContain('Already own it, Obsidian Flames. Set aside, Over $20.')
+  })
+
+  it('draws no set-aside pill when nothing matched', () => {
+    const markup = overlay({ phase: 'captured', setAsideNotice: null })
+    expect(markup).not.toContain('capture-set-aside-pill')
+    expect(markup).not.toContain(SET_ASIDE_TEAL)
   })
 
   it('counts the tray in singular and plural, and hides the count when empty', () => {

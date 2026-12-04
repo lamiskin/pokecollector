@@ -49,6 +49,16 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
   equal('a language the server does not map is not asked', ownedRequestBody({ ...match, lang: 'de' }, owned), null)
   equal('no number, no request', ownedRequestBody({ ...match, number: null }, owned), null)
   equal('cue off, no request', ownedRequestBody(match, { levels: [] }), null)
+  equal('cue off, facts wanted: facts only, no levels or lists',
+    ownedRequestBody(match, { levels: [], scope: 'lists', binderIds: ['3'] }, { facts: true }),
+    { match: { id: '512', name: 'Inkay', set: 'SV03: Obsidian Flames', number: '137/197', lang: 'en' }, levels: [], scope: 'collection', binder_ids: [], facts: true })
+  equal('set-aside alone (no owned settings) still asks for facts',
+    ownedRequestBody(match, null, { facts: true }).facts, true)
+  equal('both cues: levels, lists and facts',
+    ownedRequestBody(match, { levels: ['exact'], scope: 'lists', binderIds: ['3'] }, { facts: true }),
+    { match: { id: '512', name: 'Inkay', set: 'SV03: Obsidian Flames', number: '137/197', lang: 'en' }, levels: ['exact'], scope: 'lists', binder_ids: [3], facts: true })
+  equal('own-it only has no facts key', 'facts' in ownedRequestBody(match, { levels: ['exact'], scope: 'collection', binderIds: [] }), false)
+  equal('facts wanted without a number, no request', ownedRequestBody({ ...match, number: null }, null, { facts: true }), null)
   equal('no match, no request', ownedRequestBody(null, owned), null)
 }
 
@@ -122,6 +132,17 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
   check('review groups the owned scans', queue.includes('groupScanItems(items, collectionDefaults')
     && read('../src/utils/scanGroups.js').includes('splitOwnedScanItems(open, collectionDefaults)'))
   check('skip all asks first', queue.includes("setConfirmation({ type: 'skipOwned'"))
+  // Set aside rides the same question: facts on, own-it cue optional.
+  const live2 = read('../src/pages/LiveScan.jsx')
+  check('set aside asks with facts, own-it cue or not', page.includes('ownedRequestBody(match, owned, { facts: Boolean(setAside) })')
+    && page.includes('const setAside = session?.setAside ?? null'))
+  check('set aside gets its own cue, chime and tray badge', page.includes('showSetAsideNotice({') && page.includes('playSetAsideCue({ after: cue ? 0.45 : 0 })')
+    && page.includes('updatePending(itemId, { setAside: { text } })') && overlay.includes('capture-set-aside-pill')
+    && dock.includes('capture-set-aside-badge'))
+  check('set aside is diagnosed', page.includes("recordDiagEvent('set-aside'"))
+  check('the session carries set aside to the capture', live2.includes('setAside: setAsideEnabled(session.setAside) ? session.setAside : null'))
+  check('the sheet remembers set aside', live2.includes('setAside: values.setAside') && sheet.includes('setSetAside'))
+  check('the set-aside chip sits with the own-it chip', live2.includes("t('liveScan.setAsideChip')"))
 }
 
 if (failures) {

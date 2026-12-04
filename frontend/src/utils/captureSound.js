@@ -175,6 +175,31 @@ export function playOwnedCue(level = 'exact') {
   }
 }
 
+// "Set aside" (utils/setAside.js): a third voice, a rising open fifth (D5 then
+// A5) that is neither the capture's F4→C5 nor the owned arpeggio. `after` delays
+// it in seconds, so it does not blur into an owned cue that lands at the same time.
+export function playSetAsideCue({ after = 0 } = {}) {
+  if (!soundEnabled()) return
+  const ctx = audioContext()
+  if (!ctx) return
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {})
+  try {
+    const start = Math.max(0, Number(after) || 0)
+    ;[587.33, 880].forEach((frequency, index) => {
+      playTone(ctx, {
+        at: start + 0.05 + index * 0.09,
+        frequency,
+        duration: 0.13,
+        peak: 0.06,
+        cutoff: 1800,
+        attack: 0.01,
+      })
+    })
+  } catch {
+    // Audio is feedback, never a prerequisite.
+  }
+}
+
 // Felt as three quick taps, unlike the capture's double buzz.
 export const OWNED_VIBRATION_PATTERN = Object.freeze([20, 40, 20, 40, 20])
 

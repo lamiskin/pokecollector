@@ -1,14 +1,20 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Play } from 'lucide-react'
+import { ChevronDown, Play, X } from 'lucide-react'
 
-import { getSets } from '../api/client'
+import { getArtistsIndex, getSets } from '../api/client'
 import { setOptions } from '../utils/findCardPrefill'
 
 import { ScanDestinationField } from './CardScanner'
 import { useSettings } from '../contexts/SettingsContext'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { CARD_VARIANTS } from '../utils/cardVariants'
+import { formatSelectedCurrency } from '../utils/currencyFormatting'
+import { normalizeSetAside, setAsideEnabled } from '../utils/setAside'
 import { SCAN_CONDITIONS } from '../utils/scanDefaults'
+
+// How many artist names the set-aside filter suggests at once.
+const ARTIST_SUGGESTIONS = 8
 
 const OWNED_LEVEL_OPTIONS = [
   ['exact', 'liveScan.ownedExact'],
@@ -26,12 +32,67 @@ const LANGUAGE_OPTIONS = [
 // was used last time, so an unchanged session is one tap. `editing` reuses the
 // sheet mid-session: the answers apply to the cards sent from then on.
 export default function LiveScanSetup({ binders = [], initial, editing = false, onSubmit, onCancel, identityLanguages = null }) {
-  const { t } = useSettings()
+  const { t, currency, language } = useSettings()
   const [values, setValues] = useState(initial)
   const set = (field, value) => setValues(current => ({ ...current, [field]: value }))
   const owned = values.owned || { levels: [], scope: 'collection', binderIds: [] }
   const setOwned = patch => setValues(current => ({ ...current, owned: { ...owned, ...patch } }))
   const toggle = (list, value) => (list.includes(value) ? list.filter(entry => entry !== value) : [...list, value])
+
+  // "Tell me to set it aside" (utils/setAside.js): worth over an amount, or by
+  // these artists. Rules are OR'd; off by default. `change` may be a patch or a
+  // function of the rules as they are now, and the result is normalised.
+  const setAside = normalizeSetAside(values.setAside)
+  const setSetAside = change => setValues(current => {
+    const previous = normalizeSetAside(current.setAside)
+    const patch = typeof change === 'function' ? change(previous) : change
+    return { ...current, setAside: normalizeSetAside({ ...previous, ...patch }) }
+  })
+  const [setAsideOpen, setSetAsideOpen] = useState(false)
+  // The amount as typed: "2." must not be rewritten while the collector types it.
+  const [minText, setMinText] = useState(() => (setAside.minValue == null ? '' : String(setAside.minValue)))
+  const [artistFilter, setArtistFilter] = useState('')
+  const debouncedArtistFilter = useDebouncedValue(artistFilter.trim(), 200)
+  // Artist names come from the same index as the Artists page, fetched only
+  // once the section is opened.
+  const { data: artistIndex } = useQuery({
+    queryKey: ['set-aside-artists', debouncedArtistFilter],
+    queryFn: () => getArtistsIndex({
+      q: debouncedArtistFilter || undefined,
+      lang: 'all',
+      sort_by: 'name',
+      sort_order: 'asc',
+      page_size: 200,
+    }).then(r => r.data),
+    enabled: setAsideOpen,
+    staleTime: 10 * 60 * 1000,
+  })
+  const chosenArtists = new Set(setAside.artists.map(name => name.toLowerCase()))
+  const artistSuggestions = (Array.isArray(artistIndex?.artists) ? artistIndex.artists : [])
+    .map(artist => artist?.name)
+    .filter(name => typeof name === 'string' && name && !chosenArtists.has(name.toLowerCase()))
+    .slice(0, ARTIST_SUGGESTIONS)
+  const addArtist = name => {
+    const trimmed = String(name || '').trim()
+    if (!trimmed) return
+    setSetAside(previous => ({ artists: [...previous.artists, trimmed] }))
+    setArtistFilter('')
+  }
+  const removeArtist = name => setSetAside(previous => ({ artists: previous.artists.filter(entry => entry !== name) }))
+  const onMinValueChange = text => {
+    setMinText(text)
+    setSetAside({ minValue: text.trim() === '' ? null : Number(text) })
+  }
+  const setAsideSummary = setAsideEnabled(setAside)
+    ? [
+      setAside.minValue != null
+        ? t('liveScan.setAsideSummaryValue').replace('{amount}', formatSelectedCurrency(setAside.minValue, currency, 1, language))
+        : null,
+      setAside.artists.length === 1
+        ? t('liveScan.setAsideSummaryArtist')
+        : (setAside.artists.length > 1 ? t('liveScan.setAsideSummaryArtists').replace('{count}', String(setAside.artists.length)) : null),
+    ].filter(Boolean).join(' · ')
+    : t('liveScan.setAsideOff')
   // Copies are filed in collection binders and real decks; wish lists hold none.
   const ownedLists = binders.filter(binder => ['collection', 'physical_deck'].includes(binder.binder_type || 'collection'))
   // Optional set hint: "these are all from one set". The candidates of that set
@@ -199,6 +260,88 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
             {owned.scope === 'lists' && ownedLists.length && !owned.binderIds.length ? (
               <p className="mt-2 text-xs text-text-muted">{t('liveScan.ownedPickList')}</p>
             ) : null}
+          </div>
+        ) : null}
+      </fieldset>
+
+      <fieldset className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+        <legend className="sr-only">{t('liveScan.setAsideTitle')}</legend>
+        <button
+          type="button"
+          aria-expanded={setAsideOpen}
+          aria-controls="live-scan-set-aside"
+          onClick={() => setSetAsideOpen(open => !open)}
+          className="flex w-full items-center justify-between gap-3 text-left"
+        >
+          <span className="min-w-0">
+            <span className="block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+              {t('liveScan.setAsideTitle')}
+            </span>
+            <span className="mt-1 block truncate text-sm text-text-primary">{setAsideSummary}</span>
+          </span>
+          <ChevronDown size={16} aria-hidden className={`shrink-0 text-text-muted transition-transform ${setAsideOpen ? 'rotate-180' : ''}`} />
+        </button>
+        {setAsideOpen ? (
+          <div id="live-scan-set-aside" className="mt-3 space-y-4 border-t border-white/10 pt-3">
+            <p className="text-xs text-text-muted">{t('liveScan.setAsideHint')}</p>
+            <label className="block">
+              <span className="mb-1 block text-sm text-text-primary">{t('liveScan.setAsideMinValue')}</span>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={minText}
+                onChange={event => onMinValueChange(event.target.value)}
+                className="input w-full sm:w-48"
+              />
+              <span className="mt-1 block text-xs text-text-muted">{t('liveScan.setAsideMinValueHint')}</span>
+            </label>
+            <div>
+              <label htmlFor="live-scan-set-aside-artist" className="mb-1 block text-sm text-text-primary">
+                {t('liveScan.setAsideArtists')}
+              </label>
+              <input
+                id="live-scan-set-aside-artist"
+                type="search"
+                value={artistFilter}
+                placeholder={t('liveScan.setAsideArtistFilter')}
+                onChange={event => setArtistFilter(event.target.value)}
+                onKeyDown={event => {
+                  // Enter adds the typed name rather than submitting the sheet.
+                  if (event.key !== 'Enter') return
+                  event.preventDefault()
+                  addArtist(artistFilter)
+                }}
+                className="input mb-2 w-full"
+              />
+              {artistSuggestions.length ? (
+                <ul className="mb-2 flex flex-wrap gap-1.5">
+                  {artistSuggestions.map(name => (
+                    <li key={name}>
+                      <button type="button" className="btn-ghost-sm" onClick={() => addArtist(name)}>{name}</button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {setAside.artists.length ? (
+                <ul className="flex flex-wrap gap-1.5">
+                  {setAside.artists.map(name => (
+                    <li key={name} className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] py-0.5 pl-2.5 pr-1 text-xs text-text-primary">
+                      <span>{name}</span>
+                      <button
+                        type="button"
+                        aria-label={t('liveScan.setAsideRemoveArtist').replace('{name}', name)}
+                        onClick={() => removeArtist(name)}
+                        className="rounded-full p-0.5 text-text-muted hover:text-text-primary"
+                      >
+                        <X size={12} aria-hidden />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </fieldset>

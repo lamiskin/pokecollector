@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { createQuadSmoother, QUAD_GLIDE_MS } from '../utils/quadSmoothing'
 import { EDGE_ADVISORY_COPY } from '../utils/edgeAdvisory'
 import { OWNED_VIOLET } from '../utils/ownedCue'
+import { SET_ASIDE_TEAL } from '../utils/setAside'
 import {
   homographyToMatrix3d,
   nextSampleGapMs,
@@ -202,6 +203,10 @@ const CaptureOverlay = forwardRef(function CaptureOverlay({
   // "Already own it": { token, level, strong, title, detail } for a moment after
   // a captured card turned out to be owned (utils/ownedCue.js).
   owned = null,
+  // "Set aside": { token, title, detail } for a moment after a captured card
+  // matches the collector's set-aside rules (utils/setAside.js). Shown beside
+  // the own-it cue, never instead of it.
+  setAsideNotice = null,
   // The staged photo of the capture just taken (an object URL), for the flight
   // into the tray count.
   captureThumb = null,
@@ -1038,6 +1043,17 @@ const CaptureOverlay = forwardRef(function CaptureOverlay({
           ) : null}
         </div>
       ) : null}
+      {setAsideNotice ? (
+        <div
+          className="capture-set-aside-pill inline-flex max-w-full flex-wrap items-baseline justify-center gap-x-1.5 gap-y-0.5 rounded-2xl px-3 py-1.5 text-center text-white shadow-[0_6px_22px_rgba(0,0,0,.55)]"
+          style={{ backgroundColor: SET_ASIDE_TEAL, border: `1px solid ${SET_ASIDE_TEAL}` }}
+        >
+          <span className="text-[13px] font-extrabold leading-none tracking-tight">{setAsideNotice.title}</span>
+          {setAsideNotice.detail ? (
+            <span className="text-[11px] font-semibold leading-none opacity-90">{setAsideNotice.detail}</span>
+          ) : null}
+        </div>
+      ) : null}
       {duplicate ? (
         <div className="flex justify-center">
           <div
@@ -1097,7 +1113,10 @@ const CaptureOverlay = forwardRef(function CaptureOverlay({
             : hint}
       </span>
       <span className="sr-only" role="status" aria-live="assertive" aria-atomic="true">
-        {owned ? `${owned.title}${owned.detail ? `, ${owned.detail}` : ''}.` : ''}
+        {[owned, setAsideNotice]
+          .filter(Boolean)
+          .map(cue => `${cue.title}${cue.detail ? `, ${cue.detail}` : ''}.`)
+          .join(' ')}
       </span>
     </div>
   )

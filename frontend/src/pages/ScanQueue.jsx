@@ -10,6 +10,7 @@ import {
   getCard,
   getScanJob,
   getScanJobs,
+  fetchCardFacts,
   resolveAndAddScanJobItem,
   resolveScanJobItem,
   retryScanJobItem,
@@ -60,6 +61,10 @@ import {
 } from '../utils/scanSelection'
 import { normalizeTcgdexLanguage } from '../utils/tcgdexLanguages'
 import { OWNED_VIOLET } from '../utils/ownedCue'
+import { SET_ASIDE_TEAL, setAsideCueText, setAsideEnabled } from '../utils/setAside'
+import { readLiveScanSetup } from '../utils/liveScanSetup'
+import { formatSelectedCurrency } from '../utils/currencyFormatting'
+import { useLiveScanStatus } from '../hooks/useLiveScanStatus'
 import {
   DESTINATION_JOB,
   DESTINATION_NONE,
@@ -167,7 +172,7 @@ const SELECT_DRAG_SCROLL_PX = 24
 const DISMISS_REASONS = ['bad_photo', 'duplicate', 'not_wanted', 'other']
 
 function JobDetail({ jobId, onObscuredChange }) {
-  const { t, settings } = useSettings()
+  const { t, settings, language, pricePrimary, currency, exchangeRate } = useSettings()
   const debugMode = settings?.debug_mode === 'true'
   const [dismissReason, setDismissReason] = useState('')
   const navigate = useNavigate()
@@ -397,10 +402,49 @@ function JobDetail({ jobId, onObscuredChange }) {
     retry: false,
   })
 
-  // Review groups (utils/scanGroups.js): Auto-approved, Already own, Needs
-  // review, Still recognising, Failed, Done; and the order they are shown in,
-  // which a shift-click range follows.
-  const groups = groupScanItems(items, collectionDefaults, { excluded: autoExcluded })
+  // Set aside (utils/setAside.js): the rules are read once per page visit. With
+  // them off, or Live scan not offered here, there is no card-facts request.
+  const [setAsideRules] = useState(() => readLiveScanSetup().setAside)
+  const setAsideOn = setAsideEnabled(setAsideRules)
+  const liveScan = useLiveScanStatus()
+  const setAsideCardIds = useMemo(() => {
+    if (!setAsideOn) return []
+    const ids = new Set()
+    for (const item of job?.items || []) {
+      const top = !item?.resolved && Array.isArray(item?.matches) ? item.matches[0] : null
+      if (top?.id != null) ids.add(String(top.id))
+    }
+    return [...ids].sort().slice(0, 200)
+  }, [job?.items, setAsideOn])
+  const { data: setAsideFacts = {} } = useQuery({
+    queryKey: ['live-scan-card-facts', setAsideCardIds.join('|')],
+    queryFn: async () => {
+      try {
+        const response = await fetchCardFacts(setAsideCardIds)
+        return response?.facts && typeof response.facts === 'object' ? response.facts : {}
+      } catch (error) {
+        // Not offered on this server: no facts, no group, no error.
+        if (error?.response?.status === 404) return {}
+        throw error
+      }
+    },
+    enabled: setAsideCardIds.length > 0 && liveScan.available,
+    staleTime: 60000,
+    retry: false,
+    // Keep the last facts while a changed item set loads: the group does not blink.
+    placeholderData: previous => previous,
+  })
+  const setAsideFormat = (amount, code) => formatSelectedCurrency(amount, code, 1, language)
+
+  // Review groups (utils/scanGroups.js): Auto-approved, Set aside, Already own,
+  // Needs review, Still recognising, Failed, Done; and the order they are shown
+  // in, which a shift-click range follows.
+  const groups = groupScanItems(items, collectionDefaults, {
+    excluded: autoExcluded,
+    factsById: setAsideFacts,
+    setAside: setAsideRules,
+    priceSettings: { pricePrimary, currency, exchangeRate },
+  })
   const orderedItems = displayOrder(groups)
   const setOptionsForSelect = scanSetOptions(items)
 
@@ -1165,6 +1209,35 @@ function JobDetail({ jobId, onObscuredChange }) {
         </section>
       ) : null}
 
+      {groups.setAside.length > 0 ? (
+        <section
+          className="space-y-3 rounded-2xl border p-3"
+          style={{ borderColor: `${SET_ASIDE_TEAL}66`, backgroundColor: `${SET_ASIDE_TEAL}12` }}
+          aria-labelledby="scan-set-aside-heading"
+        >
+          <h2 id="scan-set-aside-heading" className="text-sm font-bold text-text-primary">
+            {t('scanner.setAsideGroup').replace('{count}', String(groups.setAside.length))}
+          </h2>
+          <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupHint')}</p>
+          {groups.setAside.map(({ item, reasons }) => (
+            <div key={item.id} className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                  style={{ backgroundColor: SET_ASIDE_TEAL }}
+                >
+                  {t('scanner.setAsideBadge')}
+                </span>
+                <span className="text-xs text-text-secondary">
+                  {setAsideCueText(reasons, setAsideFormat, text => t('liveScan.setAsideReasonValue').replace('{amount}', text))}
+                </span>
+              </div>
+              {renderScanItem(item)}
+            </div>
+          ))}
+        </section>
+      ) : null}
+
       {groups.owned.length > 0 ? (
         <section
           className="space-y-3 rounded-2xl border p-3"
@@ -1209,7 +1282,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       ].map(([key, label]) => {
         const list = groups[key]
         if (!list.length) return null
-        const several = [groups.autoApproved, groups.owned, groups.needsReview, groups.processing, groups.failed, groups.done]
+        const several = [groups.autoApproved, groups.setAside, groups.owned, groups.needsReview, groups.processing, groups.failed, groups.done]
           .filter(group => group.length).length > 1
         return (
           <div key={key} className="space-y-3">

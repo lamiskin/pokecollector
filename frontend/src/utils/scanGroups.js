@@ -5,6 +5,9 @@
 //   autoApproved  the scanner and CollectorVision name the same printing
 //                 (recognized._agreement, set by the server when recognition
 //                 completed). Added with one "Add all" tap, never silently.
+//   setAside      matches the collector's set-aside rules (utils/setAside.js):
+//                 worth over an amount, or by a chosen artist. Only when the
+//                 rules are on; the facts come from the page's card-facts request.
 //   owned         already in the collection (utils/ownedCue.js), agreed or not:
 //                 "Add all" never adds a card the collector already has.
 //   needsReview   recognised, with candidates, not agreed
@@ -12,6 +15,7 @@
 //   failed        recognition failed, or found no candidates
 //   done          already reviewed
 import { splitOwnedScanItems } from './ownedCue.js'
+import { splitSetAsideScanItems } from './setAside.js'
 
 const ACTIVE = new Set(['pending', 'processing', 'retrying'])
 
@@ -34,9 +38,25 @@ export function isAutoApproved(item) {
 /**
  * `excluded`: items the collector took out of Auto-approved ("Not this one"),
  * which then wait in Needs review like any other.
+ *
+ * Set aside (`factsById`, `setAside`, `priceSettings`, see utils/setAside.js):
+ * precedence, most important first:
+ *   1. Auto-approved stays there. An agreed, unexcluded card is never moved to
+ *      the set-aside pile, even when it matches a rule: the scanner and the
+ *      camera agree, so "Add all" keeps its one-tap meaning.
+ *   2. Set aside beats Already own. A card the collector owns that is also worth
+ *      over the amount, or by a chosen artist, goes to Set aside, since that is
+ *      the pile that needs a decision. Its "Skip all" never reaches it.
+ *   3. Already own beats Needs review, as before.
+ * With the rules off (the default), no item moves and `groups.setAside` is empty.
  */
-export function groupScanItems(items = [], collectionDefaults = {}, { excluded = new Set() } = {}) {
-  const groups = { autoApproved: [], owned: [], needsReview: [], processing: [], failed: [], done: [] }
+export function groupScanItems(items = [], collectionDefaults = {}, {
+  excluded = new Set(),
+  factsById = {},
+  setAside = null,
+  priceSettings = {},
+} = {}) {
+  const groups = { autoApproved: [], setAside: [], owned: [], needsReview: [], processing: [], failed: [], done: [] }
   const open = []
   for (const item of Array.isArray(items) ? items : []) {
     if (!item) continue
@@ -46,9 +66,18 @@ export function groupScanItems(items = [], collectionDefaults = {}, { excluded =
     else open.push(item)
   }
   const { owned, rest } = splitOwnedScanItems(open, collectionDefaults)
-  groups.owned = owned
+  const autoItems = new Set(rest.filter(item => isAutoApproved(item) && !excluded.has(item.id)))
+
+  // Set aside considers owned cards and every unagreed card; never the auto-approved ones.
+  const candidates = open.filter(item => !autoItems.has(item))
+  const { setAside: matched } = splitSetAsideScanItems(candidates, factsById, setAside, priceSettings)
+  const setAsideItems = new Set(matched.map(entry => entry.item))
+
+  groups.setAside = matched
+  groups.owned = owned.filter(entry => !setAsideItems.has(entry.item))
   for (const item of rest) {
-    if (isAutoApproved(item) && !excluded.has(item.id)) groups.autoApproved.push(item)
+    if (setAsideItems.has(item)) continue
+    if (autoItems.has(item)) groups.autoApproved.push(item)
     else groups.needsReview.push(item)
   }
   return groups
@@ -57,6 +86,7 @@ export function groupScanItems(items = [], collectionDefaults = {}, { excluded =
 /** Every item in the order the page shows them, for range selection. */
 export const displayOrder = groups => [
   ...groups.autoApproved,
+  ...(groups.setAside || []).map(entry => entry.item),
   ...groups.owned.map(entry => entry.item),
   ...groups.needsReview,
   ...groups.processing,

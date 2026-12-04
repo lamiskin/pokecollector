@@ -9,6 +9,7 @@ import {
   rotationDegrees,
 } from '../utils/captureTray'
 import { OWNED_VIOLET } from '../utils/ownedCue'
+import { SET_ASIDE_TEAL } from '../utils/setAside'
 
 // Slots keep the card's full frame: the padding and sleeve edge are part of what
 // the collector is judging, so the thumbnail is contained, never cropped, and
@@ -390,7 +391,7 @@ export default function CaptureDock({
                   ref={node => setSlotNode(item.id, node)}
                   type="button"
                   onClick={() => onInspect?.(item.id)}
-                  aria-label={`Capture ${item.sequence}${rotation ? `, rotated ${rotation} degrees` : ''}${item.owned?.text ? `, ${item.owned.text}` : ''}. Tap to inspect.`}
+                  aria-label={`Capture ${item.sequence}${rotation ? `, rotated ${rotation} degrees` : ''}${item.owned?.text ? `, ${item.owned.text}` : ''}${item.setAside?.text ? `, ${item.setAside.text}` : ''}. Tap to inspect.`}
                   className="capture-tray-slot relative mb-1 shrink-0 overflow-hidden rounded-[3px] bg-black shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red"
                   style={{
                     width: SLOT_WIDTH,
@@ -411,6 +412,16 @@ export default function CaptureDock({
                       style={item.owned.level === 'exact'
                         ? { backgroundColor: OWNED_VIOLET }
                         : { backgroundColor: 'rgba(0,0,0,.55)', boxShadow: `inset 0 0 0 2px ${OWNED_VIOLET}, 0 0 0 1.5px rgba(0,0,0,.7)` }}
+                    />
+                  ) : null}
+                  {item.setAside ? (
+                    // "Set aside": a teal corner dot at the top left, so it sits
+                    // apart from the violet own-it dot at the top right.
+                    <span
+                      aria-hidden="true"
+                      title={item.setAside.text || undefined}
+                      className="capture-set-aside-badge absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full shadow-[0_0_0_1.5px_rgba(0,0,0,.7)]"
+                      style={{ backgroundColor: SET_ASIDE_TEAL }}
                     />
                   ) : null}
                 </button>

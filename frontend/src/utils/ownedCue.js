@@ -23,14 +23,18 @@ export function ownedCueEnabled(owned) {
 }
 
 /**
- * The request for one captured match, or null when it cannot be asked (cue
- * off, no match, a language the server does not map).
+ * The request for one captured match, or null when it cannot be asked (no cue
+ * and no facts wanted, no match, a language the server does not map). `facts`
+ * also asks for the card's facts for the set-aside rules; with the own-it cue
+ * off the request then has no levels, so the answer carries the facts only.
  */
-export function ownedRequestBody(match, owned) {
-  if (!ownedCueEnabled(owned) || !match) return null
+export function ownedRequestBody(match, owned, { facts = false } = {}) {
+  const cueOn = ownedCueEnabled(owned)
+  if ((!cueOn && !facts) || !match) return null
   const lang = match.lang === 'ja' ? 'ja' : (match.lang == null || match.lang === 'en' ? 'en' : null)
   if (!lang || !match.number) return null
   const text = (value, max) => (value == null ? null : String(value).slice(0, max))
+  const listScope = cueOn && owned.scope === 'lists'
   return {
     match: {
       id: text(match.id, 64),
@@ -39,11 +43,13 @@ export function ownedRequestBody(match, owned) {
       number: text(match.number, 40),
       lang,
     },
-    levels: [...owned.levels],
-    scope: owned.scope === 'lists' ? 'lists' : 'collection',
-    binder_ids: owned.scope === 'lists'
+    levels: cueOn ? [...owned.levels] : [],
+    scope: listScope ? 'lists' : 'collection',
+    binder_ids: listScope
       ? owned.binderIds.map(Number).filter(id => Number.isInteger(id) && id > 0)
       : [],
+    // The set-aside rules read the card's price and artist (services/card_facts.py).
+    ...(facts ? { facts: true } : {}),
   }
 }
 

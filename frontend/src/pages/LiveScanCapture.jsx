@@ -86,6 +86,11 @@ import {
   ownedRequestBody,
 } from '../utils/ownedCue'
 import {
+  setAsideCueText,
+  setAsideReasons,
+} from '../utils/setAside'
+import { formatSelectedCurrency } from '../utils/currencyFormatting'
+import {
   STALL_FALLBACK_MS,
   createStallFallback,
   retakeDecision,
@@ -97,6 +102,7 @@ import {
   playCaptureSuccess,
   primeCaptureAudio,
   playOwnedCue,
+  playSetAsideCue,
   OWNED_VIBRATION_PATTERN,
   setCaptureSoundEnabled,
   vibrateCaptureSuccess,
@@ -671,7 +677,7 @@ function IdentityStatusText({ store, identityOn, liveDetection }) {
 
 // Live scan's capture page (/scan/live, pages/LiveScan.jsx): automatic capture
 // into a tray, sent to review with the session's destination. `liveSession`: { binderId,
-// summary, identityAllowed, onChange, lang, finish, condition, owned }.
+// summary, identityAllowed, onChange, lang, finish, condition, owned, setAside }.
 export default function LiveScanCapture({ liveSession = null } = {}) {
   const liveSessionRef = useRef(liveSession)
   liveSessionRef.current = liveSession
@@ -697,7 +703,11 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   const detectorPrepRef = useRef([])
   const detectorGrantRef = useRef(null)
   const confirm = useConfirmDialog()
-  const { t, settings } = useSettings()
+  const { t, settings, pricePrimary, currency, exchangeRate, language } = useSettings()
+  // The set-aside rules' price settings (utils/setAside.js), read when an answer
+  // lands, so a settings change mid-session is judged with the new values.
+  const priceSettingsRef = useRef(null)
+  priceSettingsRef.current = { pricePrimary, currency, exchangeRate }
   // The admin's Debug Mode (Settings) turns on the debug data a capture carries
   // for the scan corpus: its capture context, its place in the full frame and,
   // in Live scan, the full frames sent with each batch. Off, a capture sends
@@ -1963,6 +1973,16 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     if (notice) ownedNoticeTimerRef.current = window.setTimeout(() => setOwnedNotice(null), OWNED_CUE_SHOW_MS)
   }
   useEffect(() => () => window.clearTimeout(ownedNoticeTimerRef.current), [])
+  // "Set aside" (utils/setAside.js): the teal cue, on its own timer so the two
+  // cues never hide one another.
+  const [setAsideNotice, setSetAsideNotice] = useState(null)
+  const setAsideNoticeTimerRef = useRef(null)
+  const showSetAsideNotice = notice => {
+    window.clearTimeout(setAsideNoticeTimerRef.current)
+    setSetAsideNotice(notice)
+    if (notice) setAsideNoticeTimerRef.current = window.setTimeout(() => setSetAsideNotice(null), OWNED_CUE_SHOW_MS)
+  }
+  useEffect(() => () => window.clearTimeout(setAsideNoticeTimerRef.current), [])
   // An identity advance that had to wait (a capture still staging, the review
   // sheet open, a full tray). Card motion retries every frame; identity speaks
   // once per capture, so the waiting advance is retried with each answer.
@@ -2171,9 +2191,16 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   // OWNED_CUE_WINDOW_MS of it, ask whether the collector owns the card at the
   // levels chosen on the setup sheet. A hit is a violet cue, its own chime and
   // a badge on the tray thumbnail; the capture already happened either way.
+  //
+  // "Set aside" (utils/setAside.js) rides the same question: with its rules on,
+  // the request asks for the card's facts too (price and artist), even with the
+  // own-it cue off. A match is a teal cue beside the violet one, with its own
+  // chime and tray badge; both can show together.
   const maybeCheckOwned = attemptId => {
-    const owned = liveSessionRef.current?.owned
-    if (!owned) return
+    const session = liveSessionRef.current
+    const owned = session?.owned ?? null
+    const setAside = session?.setAside ?? null
+    if (!owned && !setAside) return
     const due = ownedCueDue({
       attemptId,
       capturedAt: captureTimesRef.current.get(attemptId),
@@ -2182,35 +2209,67 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     })
     if (!due) return
     const match = capturedMatchFor(attemptId)
-    const body = ownedRequestBody(match, owned)
+    const body = ownedRequestBody(match, owned, { facts: Boolean(setAside) })
     if (!body) return
     ownedAskedRef.current.add(attemptId)
     const askedAt = performance.now()
     checkOwnedCard(body)
       .then(result => {
         if (!mountedRef.current) return
-        const cue = ownedCue(result)
-        recordDiagEvent('already-owned', {
-          attemptId,
-          mapped: Boolean(result?.card),
-          card: result?.card?.id ?? null,
-          level: result?.level ?? null,
-          ms: Math.round(performance.now() - askedAt),
-        })
-        if (!cue) return
-        for (const [itemId, record] of attemptByItemIdRef.current) {
-          if (record?.attemptId === attemptId) updatePending(itemId, { owned: { level: cue.level, text: ownedCueText(cue) } })
+        const cue = owned ? ownedCue(result) : null
+        const reasons = setAside ? setAsideReasons(result?.facts, setAside, priceSettingsRef.current) : []
+        const ms = Math.round(performance.now() - askedAt)
+        if (owned) {
+          recordDiagEvent('already-owned', {
+            attemptId,
+            mapped: Boolean(result?.card),
+            card: result?.card?.id ?? null,
+            level: result?.level ?? null,
+            ms,
+          })
         }
-        showOwnedNotice({ ...cue, token: attemptId })
-        playOwnedCue(cue.level)
-        try {
-          navigator.vibrate?.([...OWNED_VIBRATION_PATTERN])
-        } catch {
-          // Vibration is a nicety.
+        if (setAside) {
+          recordDiagEvent('set-aside', {
+            attemptId,
+            mapped: Boolean(result?.card),
+            card: result?.card?.id ?? null,
+            matched: reasons.length > 0,
+            kinds: [...new Set(reasons.map(reason => reason.kind))].join(',') || null,
+            ms,
+          })
         }
+        if (cue) {
+          for (const [itemId, record] of attemptByItemIdRef.current) {
+            if (record?.attemptId === attemptId) updatePending(itemId, { owned: { level: cue.level, text: ownedCueText(cue) } })
+          }
+          showOwnedNotice({ ...cue, token: attemptId })
+        }
+        if (reasons.length) {
+          const text = setAsideCueText(
+            reasons,
+            (amount, code) => formatSelectedCurrency(amount, code, 1, language),
+            value => t('liveScan.setAsideReasonValue').replace('{amount}', value),
+          )
+          for (const [itemId, record] of attemptByItemIdRef.current) {
+            if (record?.attemptId === attemptId) updatePending(itemId, { setAside: { text } })
+          }
+          showSetAsideNotice({ token: attemptId, title: t('liveScan.setAsideCue'), detail: text })
+        }
+        if (cue) {
+          playOwnedCue(cue.level)
+          try {
+            navigator.vibrate?.([...OWNED_VIBRATION_PATTERN])
+          } catch {
+            // Vibration is a nicety.
+          }
+        }
+        // Two chimes at once would blur: the set-aside one follows the owned one.
+        if (reasons.length) playSetAsideCue({ after: cue ? 0.45 : 0 })
       })
       .catch(error => {
-        recordDiagEvent('already-owned', { attemptId, error: String(error?.message || error).slice(0, 120) })
+        const failure = String(error?.message || error).slice(0, 120)
+        if (owned) recordDiagEvent('already-owned', { attemptId, error: failure })
+        if (setAside) recordDiagEvent('set-aside', { attemptId, error: failure })
       })
   }
 
@@ -6903,6 +6962,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
                 charging={(overlayHolding && !duplicateNotice) || verifyPhase === 'checking' || captureInFlight}
                 duplicate={duplicateNotice}
                 owned={ownedNotice}
+                setAsideNotice={setAsideNotice}
                 captureThumb={pending[0]?.previewUrl ?? null}
                 onRingJump={payload => recordDiagEvent('ring-jump', {
                   ...payload,

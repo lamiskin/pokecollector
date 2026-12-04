@@ -15,6 +15,7 @@ import {
   writeLiveScanSetup,
 } from '../utils/liveScanSetup'
 import { ownedCueEnabled } from '../utils/ownedCue'
+import { setAsideEnabled } from '../utils/setAside'
 import { SCAN_CONDITIONS, readScanDefaults, writeScanDefaults } from '../utils/scanDefaults'
 import { CARD_VARIANTS } from '../utils/cardVariants'
 
@@ -41,7 +42,7 @@ export default function LiveScan() {
 
   const initial = useMemo(() => (
     session
-      ? { binderId: session.binderId, lang: session.lang, condition: session.condition, variant: session.variant, owned: session.owned, setHint: session.setHint, setHintName: session.setHintName }
+      ? { binderId: session.binderId, lang: session.lang, condition: session.condition, variant: session.variant, owned: session.owned, setAside: session.setAside, setHint: session.setHint, setHintName: session.setHintName }
       : initialSheetValues({
         setup: readLiveScanSetup(),
         scanDefaults: readScanDefaults(),
@@ -59,11 +60,11 @@ export default function LiveScan() {
   }
 
   const apply = values => {
-    const saved = writeLiveScanSetup({ binderId: values.binderId, lang: values.lang, owned: values.owned })
+    const saved = writeLiveScanSetup({ binderId: values.binderId, lang: values.lang, owned: values.owned, setAside: values.setAside })
     // The finish and condition become the review page's defaults for this
     // session's cards; "mixed" leaves them to review.
     writeScanDefaults(scanDefaultsForSession(readScanDefaults(), values))
-    setSession({ ...values, owned: saved.owned })
+    setSession({ ...values, owned: saved.owned, setAside: saved.setAside })
     setEditing(false)
   }
 
@@ -84,6 +85,7 @@ export default function LiveScan() {
     ...(session.setHint ? [t('liveScan.setHintChip').replace('{name}', session.setHintName || session.setHint)] : []),
     { en: t('liveScan.languageEnglish'), ja: t('liveScan.languageJapanese') }[session.lang] || t('liveScan.languageMixed'),
     ...(ownedCueEnabled(session.owned) ? [t('liveScan.ownedChip')] : []),
+    ...(setAsideEnabled(session.setAside) ? [t('liveScan.setAsideChip')] : []),
   ] : []
 
   return (
@@ -136,6 +138,8 @@ export default function LiveScan() {
               setHint: session.setHint || null,
               // The owned cue needs a live name, so it follows identity.
               owned: ownedCueEnabled(session.owned) ? session.owned : null,
+              // Set-aside rules: judged on the same live name, with their own facts request.
+              setAside: setAsideEnabled(session.setAside) ? session.setAside : null,
               onChange: () => setEditing(true),
             }}
           />
