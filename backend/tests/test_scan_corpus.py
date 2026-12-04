@@ -178,6 +178,32 @@ class CaptureContextTests(unittest.TestCase):
         self.assertNotIn("secret", out["capture"])
         self.assertEqual(out["capture"]["versions"], {"detector": "cornelius-2.12", "identityRule": "identity-v2"})
 
+    def test_the_late_name_and_the_alerts_are_kept(self):
+        from api.scan_jobs import _normalise_capture_geometry
+
+        capture = {"trigger": "auto",
+                   "identity": {"name": "Kakuna", "score": 0.89, "accepted": True, "ageMs": 1400},
+                   "named": {"key": "beedrill|7", "name": "Beedrill", "set": "XY12", "number": "7/108",
+                             "lang": "en", "score": 0.9, "afterMs": 820, "extra": "dropped"},
+                   "alerts": {"asked": True, "owned": "exact", "setAside": "value,artist", "card": "xy12-7_en",
+                              "quiet": False, "source": "live", "extra": "dropped"}}
+        out = _normalise_capture_geometry(self.base(capture=capture))["capture"]
+        self.assertEqual(out["identity"]["ageMs"], 1400)
+        self.assertEqual(out["named"], {"key": "beedrill|7", "name": "Beedrill", "set": "XY12", "number": "7/108",
+                                        "lang": "en", "score": 0.9, "afterMs": 820})
+        self.assertEqual(out["alerts"], {"owned": "exact", "setAside": "value,artist", "card": "xy12-7_en",
+                                         "quiet": False, "source": "live", "asked": True})
+
+    def test_bad_late_name_and_alerts_are_dropped(self):
+        from api.scan_jobs import _normalise_capture_geometry
+
+        capture = {"trigger": "auto", "named": {"afterMs": -5, "score": 3}, "alerts": {"owned": 7, "card": "x" * 200},
+                   "identity": {"name": "Inkay", "ageMs": 10_000_000}}
+        out = _normalise_capture_geometry(self.base(capture=capture))["capture"]
+        self.assertNotIn("named", out)
+        self.assertNotIn("alerts", out)
+        self.assertEqual(out["identity"], {"name": "Inkay"})
+
     def test_bad_blocks_are_left_out_without_losing_the_geometry(self):
         from api.scan_jobs import _normalise_capture_geometry
 

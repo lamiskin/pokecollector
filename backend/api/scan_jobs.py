@@ -576,6 +576,7 @@ def _normalise_capture_frame(raw) -> dict | None:
 _CAPTURE_TEXT_LIMITS = {
     "trigger": 16, "key": 80, "name": 120, "set": 120, "number": 32, "lang": 8,
     "mode": 8, "finish": 32, "condition": 16, "facing": 16,
+    "owned": 16, "setAside": 32, "card": 64, "source": 16,
 }
 
 
@@ -630,9 +631,30 @@ def _normalise_capture_context(raw) -> dict | None:
     identity = _capture_block(raw.get("identity"), {
         "key": "text", "name": "text", "set": "text", "number": "text", "lang": "text",
         "score": (0.0, 1.0), "margin": (-1.0, 1.0), "accepted": "bool",
+        # How old that answer was at the shutter: an old one may name the card
+        # before this one.
+        "ageMs": (0, 600_000),
     })
     if identity:
         context["identity"] = identity
+    # The card live identity gave this capture once it was named, which can be
+    # after the shutter, and how long after (2026-12-04).
+    named = _capture_block(raw.get("named"), {
+        "key": "text", "name": "text", "set": "text", "number": "text", "lang": "text",
+        "score": (0.0, 1.0), "afterMs": (0, 600_000),
+    })
+    if named:
+        context["named"] = named
+    # Which Live scan alerts fired for this capture before it was sent: the
+    # own-it level, the set-aside reasons ("value", "artist"), the app card
+    # they were worked out for, whether only the tray was marked (quiet), and
+    # whose answer it was ("live" or "scanner").
+    alerts = _capture_block(raw.get("alerts"), {
+        "owned": "text", "setAside": "text", "card": "text", "quiet": "bool", "source": "text",
+        "asked": "bool",
+    })
+    if alerts:
+        context["alerts"] = alerts
     session = _capture_block(raw.get("session"), {
         "mode": "text", "lang": "text", "finish": "text", "condition": "text", "listId": "int",
     })

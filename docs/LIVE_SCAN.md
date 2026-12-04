@@ -639,14 +639,16 @@ Captures are sent quietly as they are taken: the page sends them into the
 sitting's one scan job, and they stay in the tray marked as sent. The send
 excludes already-sent captures, so a second press cannot submit the same images
 again. A send that fails keeps its captures in the tray; they go up again on
-"Try sending again" or "Review & send".
+"Try sending again" or "Finish & review".
 
 The tray holds at most 50 unsent captures (`TRAY_CAPACITY`, `frontend/src/utils/captureTray.js`).
 At that count capture pauses with a "Tray full" notice while the batch is
 uploaded ("Capture carries on as soon as they are sent"), and the notice offers
 "Try sending again" and "Stop and review". "Stop and review" ends the sitting.
-"Review & send" sends what is left and opens the one batch, or the scan queue when
-the sitting sent several. A failed upload keeps the tray and offers a retry.
+"Finish & review" (formerly "Review & send") sends what is left and opens the one batch, or the scan queue when
+the sitting sent several. It stays enabled once anything has been sent: captures
+go up on their own after 6 s, so at the end of a sitting there is usually nothing
+left to send, and that is exactly when review is wanted. A failed upload keeps the tray and offers a retry.
 
 ## The labelled scan corpus (2026-12-03)
 
@@ -671,7 +673,11 @@ was captured and each entry can be judged later:
   photo's rectangle in it (`cropRect`) and the card's corners normalised to it
   (`quad`), which apply to the full-frame snapshot too (same aspect, scaled).
 - `capture`: automatic or manual, hold time, CollectorVision's answer at that
-  moment (name, set, number, language, score, lead, accepted), the Live scan
+  moment (name, set, number, language, score, lead, accepted, and `ageMs`, how
+  old that answer was: an old one can name the card before this one), what
+  happened by the time it was sent (`named`: the card live identity gave this
+  capture and `afterMs` after the shutter; `alerts`: the own-it level, the
+  set-aside reasons, the card they were for, `quiet` and `source`), the Live scan
   session (mode, language, finish, condition, list), the device (phone, camera
   facing and size) and the perf switches. Validated and bounded on upload
   (`_normalise_capture_frame`, `_normalise_capture_context`); a malformed block

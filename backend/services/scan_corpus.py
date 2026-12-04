@@ -377,6 +377,13 @@ def _index_row(label: dict) -> dict:
         "truthSource": review.get("candidateSource"),
         "liveName": identity.get("name"),
         "liveScore": identity.get("score"),
+        "liveAgeMs": identity.get("ageMs"),
+        # The name live identity gave this capture, which may come after the
+        # shutter (and differ from liveName when that was the previous card).
+        "namedName": (capture.get("named") or {}).get("name"),
+        "namedAfterMs": (capture.get("named") or {}).get("afterMs"),
+        "alertOwned": (capture.get("alerts") or {}).get("owned"),
+        "alertSetAside": (capture.get("alerts") or {}).get("setAside"),
         "trigger": capture.get("trigger"),
         "mode": (capture.get("session") or {}).get("mode"),
         "phone": (capture.get("device") or {}).get("phone"),

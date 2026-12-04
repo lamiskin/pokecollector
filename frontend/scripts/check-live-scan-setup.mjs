@@ -216,7 +216,7 @@ check('nothing is named without a catalogue', !identityAllowedFor('mixed', []) &
     capture.includes("window.addEventListener('offline', down)")
       && capture.includes('void scanAllPendingRef.current?.({ auto: true, retryFailed: true })')
       && capture.includes("{t('liveScan.offline')}"))
-  check('... Review & send waits for a send in flight', capture.includes('if (!auto) finishAfterSendRef.current = true'))
+  check('... Finish & review waits for a send in flight', capture.includes('if (!auto) finishAfterSendRef.current = true'))
   check('finish and condition can change mid-sitting from the header',
     livePage.includes("onChange={event => changeQuick({ variant: event.target.value })}")
       && livePage.includes("onChange={event => changeQuick({ condition: event.target.value })}")

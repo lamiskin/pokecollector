@@ -46,6 +46,21 @@ test.describe('Live scan capture lifecycle', () => {
     expect(server.errors).toEqual([])
   })
 
+  test('Finish & review stays on once everything has gone up, and opens the review', async ({ page }) => {
+    const server = await installServer(page)
+    await startSitting(page)
+    const finish = page.getByRole('button', { name: 'Finish & review' })
+    await expect(finish).toBeDisabled()
+    await capture(page)
+    await expect.poll(() => server.posts.length, { timeout: SENT_WITHIN_MS }).toBe(1)
+    // Nothing is left to send, and the sitting can still be finished.
+    await expect(finish).toBeEnabled()
+    await finish.click()
+    await expect(page).toHaveURL(/\/scans\/[^/]+$/, { timeout: 15_000 })
+    expect(server.posts).toEqual([200])
+    expect(server.errors).toEqual([])
+  })
+
   test('later captures join the same sitting job', async ({ page }) => {
     const server = await installServer(page)
     await startSitting(page)
@@ -80,7 +95,7 @@ test.describe('Live scan capture lifecycle', () => {
     expect(server.errors).toEqual([])
   })
 
-  test('a failed send (503) keeps the capture, and Review & send tries again', async ({ page }) => {
+  test('a failed send (503) keeps the capture, and Finish & review tries again', async ({ page }) => {
     const server = await installServer(page, { enqueue: [503] })
     await startSitting(page)
     await capture(page)
@@ -89,7 +104,7 @@ test.describe('Live scan capture lifecycle', () => {
     await trayCount(page, 1)
     await page.waitForTimeout(7000)
     expect(server.posts, 'a failed send is not retried on its own while online').toEqual([503])
-    await page.getByRole('button', { name: 'Review & send' }).click()
+    await page.getByRole('button', { name: 'Finish & review' }).click()
     await expect(page).toHaveURL(/\/scans\/9$/, { timeout: 15_000 })
     expect(server.posts).toEqual([503, 200])
     expect(server.errors).toEqual([])

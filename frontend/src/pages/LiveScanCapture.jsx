@@ -1986,6 +1986,10 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   const ownedNoticeTimerRef = useRef(null)
   const captureTimesRef = useRef(new Map())
   const ownedAskedRef = useRef(new Map())
+  // What became known about each capture after its shutter, for the labelled
+  // corpus (Debug Mode): the name live identity gave it and the alerts that
+  // fired. Added to the capture context when the capture is sent.
+  const captureLateFactsRef = useRef(new Map())
   const showOwnedNotice = notice => {
     window.clearTimeout(ownedNoticeTimerRef.current)
     setOwnedNotice(notice)
@@ -2128,6 +2132,8 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           score: Number.isFinite(confident.score) ? confident.score : null,
           margin: Number.isFinite(confident.margin) ? confident.margin : null,
           accepted: status?.accepted?.key === confident.key,
+          // An old answer can name the card before this one.
+          ageMs: Number.isFinite(confident.at) ? Math.max(0, Math.round(performance.now() - confident.at)) : null,
         },
       } : {}),
       session: {
@@ -2156,8 +2162,27 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   // restored tray), so "Already got this one" covers the whole unsent tray,
   // not only the last few captures.
   const noteCapturedCard = attemptId => {
-    const key = cardKey(capturedMatchFor(attemptId))
+    const match = capturedMatchFor(attemptId)
+    const key = cardKey(match)
     if (!key) return
+    if (debugCaptureRef.current) {
+      const facts = captureLateFactsRef.current.get(attemptId) || {}
+      if (!facts.named) {
+        const capturedAt = captureTimesRef.current.get(attemptId)
+        captureLateFactsRef.current.set(attemptId, {
+          ...facts,
+          named: {
+            key,
+            name: match.name ?? null,
+            set: match.set ?? null,
+            number: match.number ?? null,
+            lang: match.lang ?? null,
+            score: Number.isFinite(match.score) ? match.score : null,
+            afterMs: Number.isFinite(capturedAt) ? Math.max(0, Math.round(performance.now() - capturedAt)) : null,
+          },
+        })
+      }
+    }
     for (const [itemId, record] of attemptByItemIdRef.current) {
       if (record?.attemptId !== attemptId) continue
       const item = pendingRef.current.find(entry => entry.id === itemId)
@@ -2175,7 +2200,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   // each later one is appended (POST …/jobs/{id}/items), so recognition runs
   // while the collector scans. A full or expired job starts another.
   const sessionJobRef = useRef(null)
-  // "Review & send" tapped while a capture was going up: finish after it.
+  // "Finish & review" tapped while a capture was going up: finish after it.
   const finishAfterSendRef = useRef(false)
   const scanAllPendingRef = useRef(null)
   const withdrawSentRef = useRef(null)
@@ -2271,6 +2296,20 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
             ms,
             quiet,
             source,
+          })
+        }
+        if (debugCaptureRef.current) {
+          const facts = captureLateFactsRef.current.get(attemptId) || {}
+          captureLateFactsRef.current.set(attemptId, {
+            ...facts,
+            alerts: {
+              asked: true,
+              owned: cue?.level ?? null,
+              setAside: reasons.length ? [...new Set(reasons.map(reason => reason.kind))].join(',') : null,
+              card: result?.card?.id ?? null,
+              quiet,
+              source,
+            },
           })
         }
         // The card the answer was worked out for, shown in the tray sheet.
@@ -3267,7 +3306,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           return
         }
         if (trayBlocked()) {
-          setCaptureNote(`Tray full · Review & send ${TRAY_CAPACITY}`)
+          setCaptureNote(`Tray full · Finish & review ${TRAY_CAPACITY}`)
           finalizeCaptureAttempt(record, {
             outcome: 'refused',
             refusalReason: refusalReasonText('tray-full'),
@@ -4288,7 +4327,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         attempt.edgeVariance = focusVariance
 
         if (trayBlocked()) {
-          setCaptureNote(`Tray full · Review & send ${TRAY_CAPACITY}`)
+          setCaptureNote(`Tray full · Finish & review ${TRAY_CAPACITY}`)
           // Nothing was staged, so the presentation is still owed a capture:
           // re-arm exactly like the other refusals. Disarming here would keep
           // the card locked out after the batch has been sent.
@@ -6503,10 +6542,32 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   // Files, rotations and ids all come from one frozen snapshot in sequence
   // order. Nothing here derives from the rail's visible order.
   // `auto` (Live scan): the quiet send of captures as they are taken, into the
-  // sitting's one job; they stay in the tray marked sent. "Review & send" then
+  // sitting's one job; they stay in the tray marked sent. "Finish & review" then
   // sends what is left and ends the sitting in review.
   // `retryFailed`: the full-tray notice's "Try sending again" also resends
   // captures whose send failed (the quiet send leaves those alone).
+  // The capture context was written at the shutter; by the time the capture is
+  // sent, live identity has usually named it and its alerts have fired. Both
+  // join the context here, for the corpus only (nothing else reads them).
+  const withLateCaptureFacts = item => {
+    const capture = item?.geometry?.capture
+    if (!capture) return item
+    const attemptId = attemptByItemIdRef.current.get(item.id)?.attemptId
+    const facts = attemptId ? captureLateFactsRef.current.get(attemptId) : null
+    if (!facts) return item
+    return {
+      ...item,
+      geometry: {
+        ...item.geometry,
+        capture: {
+          ...capture,
+          ...(facts.named ? { named: facts.named } : {}),
+          ...(facts.alerts ? { alerts: facts.alerts } : {}),
+        },
+      },
+    }
+  }
+
   const scanAllPending = async ({ auto = false, retryFailed = false } = {}) => {
     if (batchScanRef.current) {
       if (!auto) finishAfterSendRef.current = true
@@ -6514,9 +6575,9 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     }
     const submission = buildTraySubmission(pendingRef.current.filter(item => (
       item.scanStatus !== 'done' && item.scanStatus !== 'uploading'
-      // A failed send waits for the collector's own "Review & send".
+      // A failed send waits for the collector's own "Finish & review".
       && !(auto && !retryFailed && item.scanStatus === 'error')
-    )))
+    )).map(withLateCaptureFacts))
     const { items, files } = submission
     if (items.length === 0) {
       if (auto) return
@@ -7216,7 +7277,12 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           full={scannablePending.length >= TRAY_CAPACITY}
           canUndo={Boolean(latestUnsentItem(pending) || latestSentItem(pending))}
           canRetake={Boolean(latestUnsentItem(pending))}
-          canReview={scannablePending.length > 0}
+          // Finish & review ends the sitting: enabled while anything is still
+          // to send, and once anything has been sent, since everything goes up
+          // on its own and the end of a sitting is when review is wanted.
+          canReview={scannablePending.length > 0
+            || pending.some(item => item.scanJobId)
+            || sittingJobsRef.current.length > 0}
           reviewBusy={batchScanning}
           onUndo={undoLastCapture}
           onRetake={retakeLastCapture}

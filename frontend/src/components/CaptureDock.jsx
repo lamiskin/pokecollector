@@ -503,7 +503,7 @@ export default function CaptureDock({
           disabled={!canReview || reviewBusy}
           className="btn-primary-sm h-9 shrink-0 px-2 text-[11px]"
         >
-          {reviewBusy ? 'Sending…' : 'Review & send'}
+          {reviewBusy ? 'Sending…' : 'Finish & review'}
         </button>
       </div>
 
