@@ -23,7 +23,7 @@ Routers are registered centrally in `backend/main.py` via
   `recognize.router` (single-card recognition, kept for API compatibility),
   `scan_jobs.router` (persistent scan queue).
 - **Live scan routers.** `live_scan.py` (`/status`, `/identify`, `/preview-crop`,
-  `/owned`, `/queue-cards`), `live_scan_witness.py` (`/witness`) and
+  `/owned`, `/card-facts`, `/queue-cards`), `live_scan_witness.py` (`/witness`) and
   `live_scan_crops.py` (`/proposals/{stem}/crop`) are mounted by `main.py` under
   `/api/live-scan`. Their shared gate, `live_scan_common.py`, answers 404
   unless `LIVE_SCAN_ENABLED` is set, before authentication runs.

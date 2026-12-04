@@ -215,7 +215,8 @@ fork's destination Card List) commit atomically.
   and the corrected tray/review crops, loaded in-process on first use),
   `cv_catalog` (the catalogue cache: seeded from the image, refreshed by the
   scheduler's 24-hour job), `owned_cards` (already-owned checks behind
-  `/api/live-scan/owned`), `scan_corpus` (labelled corpus kept under
+  `/api/live-scan/owned`), `card_facts` (price and artist fields for the
+  set-aside rules, via `/owned` `facts` and `/card-facts`), `scan_corpus` (labelled corpus kept under
   `SCAN_CORPUS_DIR` while Debug Mode is on; also reads Debug Mode witness frames
   from `LIVE_SCAN_DIR`).
 - **Valuation / products**: `portfolio_valuation`, `product_ledger`,

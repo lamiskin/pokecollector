@@ -16,13 +16,15 @@ and the same rule is applied identically everywhere.
   retryable name errors without rendering provider/server detail text.
 
 - `scanGroups.js`: the scan queue's review groups for one job (Auto-approved,
-  Already own, Needs review, Still recognising, Failed, Done), the Add-all and
+  Set aside, Already own, Needs review, Still recognising, Failed, Done), the Add-all and
   set/range selections, and per-item capture destinations. Pure; drives
   `pages/ScanQueue.jsx`.
 - Live scan helpers: `liveScanSetup.js` (setup sheet defaults, saved in
   localStorage), `captureTray.js` (the tray's pure order, rotation and capacity
   rules) with `captureTrayStore.js` (its on-device store), `cardIdentity.js`
-  (`/api/live-scan/identify` answers) and `ownedCue.js` (`/api/live-scan/owned`
+  (`/api/live-scan/identify` answers), `setAside.js` (set-aside rules: worth over an
+  amount in the display currency, artist match, review split; pure, checked by
+  `frontend/scripts/check-set-aside.mjs`), `captureSound.js` (`playSetAsideCue`) and `ownedCue.js` (`/api/live-scan/owned`
   answers, used when grouping a job).
 
 - `diagEvent.js`: assembles one recorded Live scan diagnostics event. The transport-owned

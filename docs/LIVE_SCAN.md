@@ -783,6 +783,42 @@ server only accepts a candidate). `backend/services/scan_candidates.py`:
   The set starts from CollectorVision's pick, else the scanner's set code, else
   the one set with the printed total it read (`frontend/src/utils/findCardPrefill.js`).
 
+## Set aside (2026-12-04)
+
+Optional, on the setup sheet ("Tell me to set it aside"): mark captured cards
+that belong on a set-aside pile. Two rules, OR'd: worth over an amount, or by
+chosen artists. The capture always happens; a teal cue says which pile the card
+belongs on. Pure logic in `frontend/src/utils/setAside.js`, driven by
+`frontend/scripts/check-set-aside.mjs`. Card facts come from
+`backend/services/card_facts.py`.
+
+- **Rules.** Remembered with the Live scan setup in local storage
+  (`live-scan-setup-v1`), so per device; off by default. "Worth over" compares
+  the card's highest price across Normal, Holo and Reverse Holo, converted to the
+  display currency (`>=`, so a price exactly on the amount counts). "By these
+  artists" matches a chosen name exactly after normalising case, accents and
+  spaces, against the whole artist credit or one person in a split credit
+  ("A & B", "A, B", "A / B", "A and B", "A、B"). "Arita" does not match
+  "Mitsuhiro Arita". Up to 20 artists, names up to 100 characters; suggestions
+  come from the existing artists index.
+- **Capture.** `POST /api/live-scan/owned` takes `facts: true` when the rules are
+  on, even with the own-it cue off; the response then gains `facts` (the card's
+  price and artist fields). A match shows the teal pill ("Set-aside cue on" in
+  the session chip), plays its own chime (`playSetAsideCue`, after the owned
+  chime when both fire), adds a tray badge, and records a `set-aside` diag event.
+  Both cues can show together.
+- **Review.** With the rules on and Live scan available, the scan queue asks
+  `POST /api/live-scan/card-facts` (up to 200 ids, visible cards only; unknown ids
+  are left out) for each unreviewed item's top match. Matches go to a "Set aside
+  (n)" group. Precedence: Auto-approved > Set aside > Already own > Needs review.
+  So Add all never moves a set-aside card, and "Skip all" on Already own never
+  reaches one. The rules are read once per review page visit.
+- **Limits.** The live identity is a guess, so review is the reliable list and
+  the cue is a hint. A card with no price data never matches. Yen-only prices
+  count only through their EUR equivalent. The camera cannot tell holo from
+  reverse, so the value uses the highest finish, which can overstate a
+  non-holo card.
+
 ## Deliberately not changed
 
 - CollectorVision crops are still unverified proposals; recognition still reads

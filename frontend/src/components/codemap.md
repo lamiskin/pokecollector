@@ -31,8 +31,8 @@ orchestration.
   own-photo attach). `CardScanner` retains the single-shot inline scan flow.
 - **Live scan** (`/scan/live`, `pages/LiveScan*.jsx`) — `LiveScanSetup` (the
   start-of-session questions, pre-filled from the last session, also reused
-  mid-session), `CaptureDock` (the tray's card slots, each keeping the full
-  card frame), `CaptureOverlay` (the capture ring and status pill) and
+  mid-session, including the set-aside rules row), `CaptureDock` (the tray's card slots, each keeping the full
+  card frame, with a set-aside badge), `CaptureOverlay` (the capture ring, status pill and the teal set-aside pill beside the own-it pill) and
   `TrayItemSheet` (one tray capture, previewed with rotation). The scanner opens
   it through `UnifiedCardScanner`, which offers it only when status allows.
 - **Navigation chrome** — `Layout` (route shell + `<Outlet/>`, offline strips),

@@ -495,6 +495,12 @@ captures until the connection returns. The review groups in `pages/ScanQueue.jsx
 come from `utils/scanGroups.js`; **Add all** adds only the Auto-approved group,
 and an item the collector already owns is never added by it.
 
+The set-aside rules (the setup sheet's "Tell me to set it aside" row, stored per
+device in `live-scan-setup-v1`) are judged by `utils/setAside.js` twice: on capture
+in `LiveScanCapture.jsx` (teal pill, `playSetAsideCue` in `utils/captureSound.js`)
+and in review, where `utils/scanGroups.js` puts matches in a "Set aside" group
+using facts from `fetchCardFacts` (`api/client.js`).
+
 Live scan strings are new English keys. Other languages are translated through
 Weblate ([CONTRIBUTING.md](../CONTRIBUTING.md#translations)).
 

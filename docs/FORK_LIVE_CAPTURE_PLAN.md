@@ -1,6 +1,6 @@
 # Live scan: moving the capture lab into the app
 
-Status: phases 1-4 built on Dev (2026-12-04); phase 3's precision gate not yet met, phases 2-4 not yet tried on a phone. Built on `personal/*` first, but meant
+Status: phases 1-4 built on Dev (2026-12-04), plus the set-aside alert (2026-12-04); phase 3's precision gate not yet met, phases 2-4 not yet tried on a phone, set-aside not yet tried on a phone. Built on `personal/*` first, but meant
 for upstream eventually, so keep it upstreamable. This replaces the 2026-11-28
 version of this plan (see git history); "Changed from the 2026-11-28 plan" below
 says what moved and why.
@@ -245,6 +245,17 @@ its level, sits beside New, Needs review and Failed, with **Skip all** and
   it dismisses them, which deletes their stored photos). Review knows
   ownership per printing only, so the looser levels are live-only for now.
   There is no "Add all" yet for owned cards to be excluded from.
+
+## Set aside (built 2026-12-04 on `personal/capture-lab`)
+
+Optional, chosen on the setup sheet: tell me when a captured card should go on
+a set-aside pile, by worth (over an amount, in my display currency) or by chosen
+artists. The capture still happens. Built like the own-it cue: a teal pill, its
+own chime and a tray badge, and a "Set aside" group in review that sits above
+Already own. Details and limits: [LIVE_SCAN.md](LIVE_SCAN.md#set-aside-2026-12-04).
+
+- Follow-up: check the pill and the group on a phone; the value uses the highest
+  finish because the camera cannot tell holo from reverse.
 
 ## Phases
 

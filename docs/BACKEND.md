@@ -315,7 +315,8 @@ through the `/api/cards/recognize/jobs` routes above.
 | GET | `/api/live-scan/status` | `{live_scan, identity, identity_languages, catalogues}`: whether CollectorVision can name cards in this instance's synced languages |
 | POST | `/api/live-scan/identify` | Name the card in one frame with CollectorVision. Nothing is stored. One identification runs per process; a concurrent request gets 503 |
 | POST | `/api/live-scan/preview-crop` | Tray thumbnail: CollectorVision's upright crop of the card. Nothing is stored; 204 when no card is found |
-| POST | `/api/live-scan/owned` | Whether the collector already owns a matched card (collection or lists) |
+| POST | `/api/live-scan/owned` | Whether the collector already owns a matched card (collection or lists). With `facts: true`, also returns the card's price and artist facts (`services/card_facts.py`) for the set-aside rules |
+| POST | `/api/live-scan/card-facts` | Price and artist facts of up to 200 visible cards (`{card_ids}`), for the review page's set-aside group. Unknown ids are left out |
 | GET | `/api/live-scan/queue-cards` | Cards already waiting in the caller's scan queue, so a card already sent is held back |
 | POST | `/api/live-scan/witness` | Store one downscaled full-frame snapshot per staged capture (sent only while Debug Mode is on) |
 | GET | `/api/live-scan/proposals/{stem}/crop` | Straightened review crop of a stored scan, recomputed from the stored image |

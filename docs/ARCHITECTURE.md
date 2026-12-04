@@ -277,6 +277,9 @@ its finish and condition defaults in the nullable `scan_job_items.capture_defaul
 column.
 
 Ownership checks go through `POST /api/live-scan/owned` (`services/owned_cards.py`).
+Set-aside rules (worth over an amount, or by artist) are evaluated in the browser
+(`utils/setAside.js`); the card prices and artists they read come from `/owned`
+(with `facts: true`) or `POST /api/live-scan/card-facts` (`services/card_facts.py`).
 Crops of stored scans for review come from `GET /api/live-scan/proposals/{stem}/crop`
 (`api/live_scan_crops.py`). With Debug Mode on, `api/live_scan_witness.py` stores
 one full-frame snapshot per capture under `LIVE_SCAN_DIR`, and
