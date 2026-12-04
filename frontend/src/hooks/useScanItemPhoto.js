@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchScanCrop, fetchScanJobItemImage } from '../api/client'
+import { fetchScanCrop, fetchScanJobItemImage, fetchScanJobItemImageBlob } from '../api/client'
 import { SCAN_PHOTO_COLLECTORVISION, SCAN_PHOTO_PHONE, cropSourceFromHeaders } from '../utils/scanPhotoSource'
 
 // `status` is what separates "still loading" from "this scan has no photo":
@@ -183,4 +183,19 @@ export function useScanItemPhoto(jobId, item) {
     originalStatus: currentOriginal.status,
     loadOriginal,
   }
+}
+
+// The picture a scan leaves on the card it was added as (attachScanFallbackPhoto):
+// the same choice review shows by default. The straightened, upright crop when
+// CollectorVision derived one with the whole card inside the photo, otherwise
+// the raw upload. Null when the scan has no photo or neither could be fetched.
+// Resolving a scan deletes its photo, so callers fetch this before resolving.
+export async function fetchScanPhotoToKeep(jobId, item) {
+  if (!item?.has_image) return null
+  const stem = item.imageStem || null
+  if (stem) {
+    const crop = await fetchScanCrop(stem).catch(() => null)
+    if (crop && cropSourceFromHeaders(crop) === SCAN_PHOTO_COLLECTORVISION && crop.blob) return crop.blob
+  }
+  return fetchScanJobItemImageBlob(jobId, item.id).catch(() => null)
 }

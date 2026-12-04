@@ -147,6 +147,11 @@ pages and product links re-fetch. `BulkRemovalToolbar` renders its
 DeckEditor.
 
 **Scan photo (read path).**
+`fetchScanPhotoToKeep(jobId, item)` (same file) makes the same choice for the
+photo a scan leaves on the card it is added as (`attachScanFallbackPhoto`, from
+the review page and the custom-card form): the straightened crop under the same
+headers, else the raw upload.
+
 `useScanItemPhoto(jobId, item)` fetches the authenticated scan image as a blob
 and exposes `{ url, source, originalUrl, originalStatus, loadOriginal }`,
 revoking the object URLs on cleanup. Because the fetch is re-done, the photo

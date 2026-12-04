@@ -5,7 +5,6 @@ import { ArrowLeft, BookOpen, Check, Clock3, Download, Loader2, PackageCheck, Pl
 import toast from 'react-hot-toast'
 import {
   deleteScanJob,
-  fetchScanJobItemImageBlob,
   getBinders,
   getCard,
   getScanJob,
@@ -18,6 +17,7 @@ import {
 import { ScanAddModal, attachScanFallbackPhoto } from '../components/CardScanner'
 import PrintingDetailSelector from '../components/PrintingDetailSelector'
 import { CardZoomModal, ScanItemPanel, useScanItemPhoto } from '../components/ScanReview'
+import { fetchScanPhotoToKeep } from '../hooks/useScanItemPhoto'
 import { ScanCustomCardModal } from '../components/ScanCustomCardModal'
 import FindCardDialog from '../components/FindCardDialog'
 import CardImage from '../components/CardImage'
@@ -707,9 +707,8 @@ function JobDetail({ jobId, onObscuredChange }) {
       snapshot: stagedSnapshots[String(item.id)],
       apiDefault: { condition: DEFAULT_SCAN_CONDITION, variant, printingDetails: [], lang },
     })
-    const photo = item.has_image
-      ? await fetchScanJobItemImageBlob(jobId, item.id).catch(() => null)
-      : null
+    // The straightened crop review shows, else the raw upload.
+    const photo = await fetchScanPhotoToKeep(jobId, item)
     const result = await resolveAndAddScanJobItem(jobId, item.id, {
       card_id: catalogueId,
       confirmed_card_id: card.tcg_card_id,
@@ -1398,9 +1397,7 @@ function JobDetail({ jobId, onObscuredChange }) {
         <ScanAddModal
           match={addSelection.match}
           defaultLang={addSelection.item.recognized?.language || addSelection.match.lang || 'en'}
-          getPhoto={() => addSelection.item.has_image
-            ? fetchScanJobItemImageBlob(job.id, addSelection.item.id)
-            : Promise.resolve(null)}
+          getPhoto={() => fetchScanPhotoToKeep(job.id, addSelection.item)}
           preservePhotoBeforeAdd
           addCard={async payload => {
             // Apply the item's per-field decisions to the submitted payload, so
