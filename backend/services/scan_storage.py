@@ -252,6 +252,32 @@ def geometry_sidecar_path(image_path: Path) -> Path:
     return image_path.with_name(f"{image_path.stem}{GEOMETRY_SIDECAR_SUFFIX}")
 
 
+def capture_session_language(geometry: dict | None) -> str | None:
+    """The card language the collector chose for the Live scan session, if any.
+
+    Live scan records it in the capture geometry as ``capture.session.lang``.
+    A gallery upload has no geometry, and an older capture may have no session
+    block; both answer ``None``, meaning no language was chosen.
+    """
+    if not isinstance(geometry, dict):
+        return None
+    capture = geometry.get("capture")
+    session = capture.get("session") if isinstance(capture, dict) else None
+    lang = session.get("lang") if isinstance(session, dict) else None
+    lang = str(lang).strip().lower() if isinstance(lang, str) else ""
+    return lang or None
+
+
+def stored_capture_language(image_path: Path) -> str | None:
+    """``capture_session_language`` read from a stored scan's geometry sidecar."""
+    path = geometry_sidecar_path(image_path)
+    try:
+        geometry = json.loads(path.read_text()) if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+    return capture_session_language(geometry)
+
+
 def write_geometry_sidecar(
     relative_path: str | None,
     geometry: dict | None,
@@ -503,7 +529,14 @@ def derive_straight_image(
             # failed identification still returns the crop, so it does not.
             proposal = None
             if source_pref == "collectorvision" and sanitized.rgb is not None:
-                proposal = cv_crop.propose_with_collectorvision(sanitized.rgb)
+                # Identify within the session's card language when Live scan
+                # recorded one, so an English scan is not answered with the
+                # Japanese release of the same artwork.
+                session_lang = capture_session_language(geometry)
+                proposal = cv_crop.propose_with_collectorvision(
+                    sanitized.rgb,
+                    languages=[session_lang] if session_lang else None,
+                )
             if proposal is not None:
                 manifest["source"] = "collectorvision"
                 manifest["cropRaster"] = proposal.crop_raster

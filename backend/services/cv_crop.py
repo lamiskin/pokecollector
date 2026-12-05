@@ -1711,7 +1711,9 @@ def _number(value: Any) -> float | None:
 
 
 def propose_with_collectorvision(
-    rgb_image: Image.Image | None, reference: Image.Image | None = None
+    rgb_image: Image.Image | None,
+    reference: Image.Image | None = None,
+    languages: list[str] | None = None,
 ) -> ProposalCrop | None:
     """Detect, warp and identify a crop; identify it when that is possible.
 
@@ -1725,6 +1727,12 @@ def propose_with_collectorvision(
     identity is a bonus. The proposal also carries the detected corners its warp
     was built from (``quad``), so a caller measures edge clearance from the same
     detection instead of running a second one. This function never raises.
+
+    ``languages`` limits identification to those card languages' catalogues,
+    like ``identify_with_collectorvision``. Without it every loaded catalogue is
+    searched, and a modern English card can come back as its Japanese release,
+    which has the same artwork (37 of 42 camera answers on English Dev scans,
+    2026-12-05). The crop does not depend on it.
     """
     if rgb_image is None:
         return None
@@ -1816,8 +1824,11 @@ def propose_with_collectorvision(
         upright_embedding = engine.embedder.embed(square)
         turned_square = engine.rotate_180(square)
         turned_embedding = engine.embedder.embed(turned_square)
-        upright_hits = _search(engine, upright_embedding, 1)
-        turned_hits = _search(engine, turned_embedding, 1)
+        from services.cv_catalog import games_for_languages
+
+        games = games_for_languages(languages) if languages else None
+        upright_hits = _search(engine, upright_embedding, 1, games)
+        turned_hits = _search(engine, turned_embedding, 1, games)
 
         upright_score = _score(upright_hits)
         turned_score = _score(turned_hits)

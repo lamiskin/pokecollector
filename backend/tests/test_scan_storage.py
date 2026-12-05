@@ -984,6 +984,41 @@ class ScanJobStorageTests(unittest.IsolatedAsyncioTestCase):
         with Image.open(artifacts[0]) as output:
             self.assertEqual(output.size, (189, 264))
 
+    async def test_identification_stays_in_the_session_language(self):
+        # An English Live scan must not be answered with the Japanese release
+        # of the same artwork, so the session's language limits the search.
+        from services import cv_crop
+
+        proposal = cv_crop.ProposalCrop(
+            image=Image.new("RGB", (189, 264), "#c8c8c8"),
+            width=189,
+            height=264,
+            identification=cv_crop.CvIdentification(id="sv1", name="Charizard", score=0.91),
+            turned_cw=0,
+            detection="auto",
+        )
+        env = {"SCAN_STRAIGHTEN": "shadow", "SCAN_CROP_SOURCE": "collectorvision"}
+        english = dict(_card_geometry(), capture={"session": {"mode": "live", "lang": "en"}})
+        with patch.dict(os.environ, env), patch.object(
+            scan_storage.cv_crop, "propose_with_collectorvision", return_value=proposal
+        ) as propose, patch.object(scan_storage.cv_crop, "cv_identity", return_value={}):
+            await create_scan_job(
+                self.db,
+                self.user.id,
+                [_upload(_card_canvas_bytes()), _upload(_card_canvas_bytes())],
+                capture_geometry=[english, _card_geometry()],
+            )
+        languages = [call.kwargs.get("languages") for call in propose.call_args_list]
+        self.assertEqual(languages, [["en"], None], "no session language searches every catalogue")
+
+    def test_capture_session_language_reads_only_a_real_choice(self):
+        read = scan_storage.capture_session_language
+        self.assertEqual(read({"capture": {"session": {"lang": " JA "}}}), "ja")
+        for geometry in (None, {}, {"capture": None}, {"capture": {"session": {}}},
+                         {"capture": {"session": {"lang": ""}}}, {"capture": {"session": {"lang": 3}}}):
+            with self.subTest(geometry=geometry):
+                self.assertIsNone(read(geometry))
+
     async def test_identification_failure_keeps_the_collectorvision_crop(self):
         """A failed identification must not discard a good crop.
 

@@ -108,6 +108,29 @@ def _sidecar_identification(item: ScanJobItem) -> dict | None:
     return identification if isinstance(identification, dict) and identification.get("id") else None
 
 
+def scan_language(item: ScanJobItem) -> str | None:
+    """The card language this scan is in, as far as anyone said.
+
+    The Live scan session's language comes first: the collector chose it. A
+    gallery upload has none, so the scanner's own reading of the card is next.
+    ``None`` when neither is known.
+    """
+    from services.scan_storage import resolve_scan_path, stored_capture_language
+
+    if item.image_path:
+        try:
+            session_lang = stored_capture_language(resolve_scan_path(item.image_path))
+        except Exception:  # noqa: BLE001 - a missing sidecar is just no session language
+            session_lang = None
+        if session_lang:
+            return session_lang
+    recognized = item.recognized if isinstance(item.recognized, dict) else {}
+    lang = recognized.get("language")
+    if not isinstance(lang, str):
+        return None
+    return lang.strip().lower() or None
+
+
 def cv_card_for_item(db: Session, item: ScanJobItem) -> Card | None:
     """The one app card CollectorVision's upload answer names, or None."""
     from services import cv_crop, owned_cards
@@ -121,11 +144,22 @@ def cv_card_for_item(db: Session, item: ScanJobItem) -> Card | None:
     return owned_cards.map_match(db, record)
 
 
+def _other_language(item: ScanJobItem, card: Card) -> bool:
+    """True when the camera's card is in a different language from the scan.
+
+    An English card and its Japanese release share artwork, so CollectorVision
+    can name the wrong one. That answer is never offered as a candidate and
+    never counts as agreement.
+    """
+    lang = scan_language(item)
+    return bool(lang and card.lang and str(card.lang).lower() != lang)
+
+
 def add_cv_candidate(db: Session, item: ScanJobItem) -> bool:
     """Offer CollectorVision's answer when the scanner did not. Never raises."""
     try:
         card = cv_card_for_item(db, item)
-        if card is None:
+        if card is None or _other_language(item, card):
             return False
         # Second place: the scanner's own pick stays first, and the camera's
         # different answer sits right beside it.
@@ -206,7 +240,8 @@ def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: boo
     Agreement needs all of: the scanner was confident in its own reading; its
     top candidate is the one app card CollectorVision's upload answer maps to
     (same set and number, so Base Set and Base Set 2 differ); that answer scored
-    at least ``AGREEMENT_MIN_CV_SCORE``; and no other candidate has the same name
+    at least ``AGREEMENT_MIN_CV_SCORE``; it is in the scan's language
+    (``camera-other-language`` otherwise); and no other candidate has the same name
     and number (a reprint the scanner could not tell apart). Anything missing or
     ambiguous is not an agreement. Never raises.
     """
@@ -231,6 +266,9 @@ def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: boo
             verdict["reason"] = "camera-answer-unmapped"
             return verdict
         verdict["cardId"] = card.id
+        if _other_language(item, card):
+            verdict["reason"] = "camera-other-language"
+            return verdict
         if str(top.get("id")) != card.id:
             verdict["reason"] = "different-card"
             return verdict
@@ -280,3 +318,71 @@ def backfill_agreement(db: Session, *, job_id: int | None = None) -> int:
         agreeing += bool(verdict.get("agrees"))
     db.commit()
     return agreeing
+
+
+def reidentify_in_scan_language(db: Session, item: ScanJobItem) -> str:
+    """Redo CollectorVision's upload answer within the scan's language.
+
+    For scans uploaded before the upload-time match was limited to the Live
+    scan session's language: when the stored answer is a card in another
+    language, identify the stored photo again within the session's language,
+    replace the answer's id, name and score in the straighten sidecar (keeping
+    the old answer as ``previousIdentification``), drop the
+    camera candidate it added, offer the new one and record agreement again.
+    The crop and its orientation are left alone. Returns what happened:
+    ``no-session-language``, ``no-camera-answer``, ``same-language`` or
+    ``reidentified``. The caller commits.
+    """
+    from services import cv_crop
+    from services.scan_storage import (
+        _write_straighten_manifest,
+        resolve_scan_path,
+        straighten_manifest_path,
+        stored_capture_language,
+    )
+
+    if not item.image_path:
+        return "no-camera-answer"
+    image_path = resolve_scan_path(item.image_path)
+    lang = stored_capture_language(image_path)
+    if not lang:
+        return "no-session-language"
+    manifest_path = straighten_manifest_path(image_path)
+    if not manifest_path.is_file():
+        return "no-camera-answer"
+    manifest = json.loads(manifest_path.read_text())
+    identification = manifest.get("identification")
+    if not isinstance(identification, dict) or not identification.get("id"):
+        return "no-camera-answer"
+    record = cv_crop.catalog_record(str(identification["id"]))
+    if record is not None and str(record.get("lang") or "").lower() == lang:
+        return "same-language"
+
+    from PIL import Image
+
+    with Image.open(image_path) as opened:
+        rgb = opened.convert("RGB")
+    proposal = cv_crop.propose_with_collectorvision(rgb, languages=[lang])
+    fresh = proposal.identification if proposal is not None else None
+    # The answer it replaces stays in the sidecar, so the change is traceable.
+    manifest["previousIdentification"] = identification
+    manifest["identification"] = (
+        {
+            **identification,
+            **fresh.as_dict(),
+            "languages": [lang],
+        }
+        if fresh is not None
+        else None
+    )
+    _write_straighten_manifest(image_path, manifest)
+
+    item.matches = [
+        match
+        for match in (item.matches or [])
+        if not (isinstance(match, dict) and match.get("_source") == "cv")
+    ]
+    add_cv_candidate(db, item)
+    recognized = item.recognized if isinstance(item.recognized, dict) else {}
+    record_agreement(db, item, scanner_confident=recognized.get("_identity_confident"))
+    return "reidentified"

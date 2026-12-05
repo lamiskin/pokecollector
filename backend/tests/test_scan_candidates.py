@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -201,6 +202,93 @@ class AgreementTests(ScanCandidateTests):
         self.assertEqual(self.item.recognized["name"], "Gumshoos", "the scanner's reading is kept")
         with patch.object(cv_crop, "catalog_record", side_effect=self.record):
             self.assertEqual(scan_candidates.backfill_agreement(self.db, job_id=self.job.id), 1)
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend test dependencies are not installed")
+class ScanLanguageTests(ScanCandidateTests):
+    """A camera answer in another language from the scan is never offered.
+
+    English cards and their Japanese releases share artwork, so CollectorVision
+    could name the Japanese one on an English Live scan (Hawlucha, job 424).
+    """
+
+    RIGHT = AgreementTests.RIGHT
+
+    def setUp(self):
+        super().setUp()
+        self.japanese = Card(id="SV3-050_ja", tcg_card_id="SV3-050", name="ラッタ", set_id="SV3", number="050", lang="ja")
+        self.db.add(self.japanese)
+        self.db.commit()
+        self.folder = Path(self.temp.name) / str(self.job.id)
+        self.stem = "a" * 32
+
+    def session(self, lang):
+        (self.folder / f"{self.stem}.geometry.json").write_text(json.dumps({"capture": {"session": {"lang": lang}}}))
+
+    def test_the_session_language_wins_over_the_scanner_reading(self):
+        self.assertEqual(scan_candidates.scan_language(self.item), "en", "the scanner's reading without a session")
+        self.session("ja")
+        self.assertEqual(scan_candidates.scan_language(self.item), "ja")
+
+    def test_a_camera_answer_in_another_language_is_not_offered(self):
+        self.session("en")
+        with patch.object(scan_candidates, "cv_card_for_item", return_value=self.japanese):
+            self.assertFalse(scan_candidates.add_cv_candidate(self.db, self.item))
+        self.assertEqual([m["id"] for m in self.item.matches], ["sm1-110_en", "sm5-113_en"])
+        # The same answer on a Japanese session is offered as before.
+        self.session("ja")
+        with patch.object(scan_candidates, "cv_card_for_item", return_value=self.japanese):
+            self.assertTrue(scan_candidates.add_cv_candidate(self.db, self.item))
+        self.assertEqual(self.item.matches[1]["id"], "SV3-050_ja")
+
+    def test_a_camera_answer_in_another_language_is_not_an_agreement(self):
+        self.session("en")
+        self.item.matches = [dict(self.RIGHT)]
+        with patch.object(scan_candidates, "cv_card_for_item", return_value=self.japanese):
+            verdict = scan_candidates.agreement_for_item(self.db, self.item, scanner_confident=True)
+        self.assertEqual((verdict["agrees"], verdict["reason"]), (False, "camera-other-language"))
+
+    def _jpeg(self):
+        from PIL import Image
+        import io
+        buffer = io.BytesIO()
+        Image.new("RGB", (63, 88), "#888").save(buffer, format="JPEG")
+        (self.folder / f"{self.stem}.jpg").write_bytes(buffer.getvalue())
+
+    def test_reidentify_redoes_an_answer_in_another_language(self):
+        self._jpeg()
+        self.session("en")
+        (self.folder / f"{self.stem}.straighten.json").write_text(json.dumps(
+            {"identification": {"id": "999", "name": "Gumshoos", "score": 0.81, "detection": "auto", "turnedCw": 0}}))
+        self.item.matches = [dict(self.RIGHT), {"id": "SV3-050_ja", "name": "ラッタ", "lang": "ja", "_source": "cv"}]
+        self.item.recognized = dict(self.item.recognized, _identity_confident=True)
+        records = {"999": {"id": "999", "name": "Gumshoos", "set": "SV3", "number": "050", "lang": "ja"}}
+        fresh = types.SimpleNamespace(identification=cv_crop.CvIdentification(id="509730", name="Gumshoos", score=0.88))
+        with patch.object(cv_crop, "catalog_record", side_effect=lambda rid: records.get(rid) or self.record(rid)), \
+                patch.object(cv_crop, "propose_with_collectorvision", return_value=fresh) as propose:
+            outcome = scan_candidates.reidentify_in_scan_language(self.db, self.item)
+
+        self.assertEqual(outcome, "reidentified")
+        self.assertEqual(propose.call_args.kwargs["languages"], ["en"])
+        manifest = json.loads((self.folder / f"{self.stem}.straighten.json").read_text())
+        self.assertEqual((manifest["identification"]["id"], manifest["identification"]["score"]), ("509730", 0.88))
+        self.assertEqual(manifest["identification"]["languages"], ["en"])
+        self.assertEqual(manifest["identification"]["detection"], "auto", "the crop's own fields are kept")
+        self.assertEqual(manifest["previousIdentification"]["id"], "999")
+        self.assertNotIn("SV3-050_ja", [m["id"] for m in self.item.matches], "the old camera candidate is gone")
+        self.assertTrue(self.item.recognized["_agreement"]["agrees"], self.item.recognized["_agreement"])
+
+    def test_reidentify_leaves_an_answer_in_the_right_language(self):
+        self.session("en")
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record), \
+                patch.object(cv_crop, "propose_with_collectorvision") as propose:
+            self.assertEqual(scan_candidates.reidentify_in_scan_language(self.db, self.item), "same-language")
+        propose.assert_not_called()
+
+    def test_reidentify_needs_a_session_language(self):
+        with patch.object(cv_crop, "propose_with_collectorvision") as propose:
+            self.assertEqual(scan_candidates.reidentify_in_scan_language(self.db, self.item), "no-session-language")
+        propose.assert_not_called()
 
 
 @unittest.skipUnless(DEPS_AVAILABLE, "backend test dependencies are not installed")
