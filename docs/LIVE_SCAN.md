@@ -800,8 +800,16 @@ belongs on. Pure logic in `frontend/src/utils/setAside.js`, driven by
 `frontend/scripts/check-set-aside.mjs`. Card facts come from
 `backend/services/card_facts.py`.
 
-- **Rules.** Remembered with the Live scan setup in local storage
-  (`live-scan-setup-v1`), so per device; off by default. "Worth over" compares
+- **Rules.** Remembered with the Live scan setup, per user on the server
+  (`GET`/`PUT /api/live-scan/setup`, user setting `live_scan_setup`,
+  normalised the same way on both sides) since 2026-12-06, so a session
+  started on the phone is reviewed with the same rules on the desktop. The
+  browser keeps a copy (`live-scan-setup-v1`) for when the server cannot be
+  reached; the server's copy wins, and a browser's rules saved before the
+  server kept them are uploaded the first time it opens the setup sheet or a
+  review page (`syncLiveScanSetup`). The rules in force are the collector's
+  current ones, not a copy taken when the session started. Off by default.
+  "Worth over" compares
   the card's highest price across Normal, Holo and Reverse Holo, converted to the
   display currency (`>=`, so a price exactly on the amount counts). "By these
   artists" matches a chosen name exactly after normalising case, accents and
@@ -820,9 +828,12 @@ belongs on. Pure logic in `frontend/src/utils/setAside.js`, driven by
 - **Review.** With the rules on and Live scan available, the scan queue asks
   `POST /api/live-scan/card-facts` (up to 200 ids, visible cards only; unknown ids
   are left out) for each unreviewed item's top match. Matches go to a "Set aside
-  (n)" group. Precedence: Auto-approved > Set aside > Already own > Needs review.
-  So Add all never moves a set-aside card, and "Skip all" on Already own never
-  reaches one. The rules are read once per review page visit.
+  (n)" group. Precedence: Set aside > Already own > Auto-approved > Needs
+  review (2026-12-06; Auto-approved used to come first). So Add all never adds
+  a card worth over the amount or by a chosen artist, even when the scanner and
+  the camera agree, and "Skip all" on Already own never reaches one. Add all
+  waits while the rules and their facts load, so a card bound for Set aside is
+  never added in the moment before it moves.
 - **Limits.** The live identity is a guess, so review is the reliable list and
   the cue is a hint. A card with no price data never matches. Yen-only prices
   count only through their EUR equivalent. The camera cannot tell holo from

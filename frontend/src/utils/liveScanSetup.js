@@ -7,7 +7,10 @@
 // with them and shows them as "session" values it can still change. A blank
 // answer means "mixed": the field is left to the review page as before.
 //
-// Destination and language are remembered here. The destination goes on the
+// Destination, language, the owned cue and the set-aside rules are remembered
+// per user on the server (GET/PUT /api/live-scan/setup), so a session started on
+// the phone is reviewed with the same rules on the desktop, and cached in this
+// browser (`syncLiveScanSetup`). The destination goes on the
 // scan batch (`binder_id`); the language decides whether CollectorVision may
 // name cards: its catalogue is English only (TCGplayer category 3, 2026-12-03),
 // so a Japanese session runs without identity rather than with wrong names.
@@ -65,6 +68,36 @@ export function readLiveScanSetup(storage = defaultStorage()) {
   } catch {
     return normalizeLiveScanSetup({})
   }
+}
+
+/** The untouched default: nothing worth keeping on the server. */
+export function isDefaultLiveScanSetup(setup) {
+  return JSON.stringify(normalizeLiveScanSetup(setup)) === JSON.stringify(normalizeLiveScanSetup({}))
+}
+
+/**
+ * The collector's remembered setup. The server's copy wins and is cached here;
+ * when the server has none, this browser's own answers (saved before the server
+ * kept them) are uploaded once. Without the server (offline, or Live scan not
+ * offered) this browser's copy. Never throws.
+ */
+export async function syncLiveScanSetup({ fetchSetup, saveSetup, storage = defaultStorage() } = {}) {
+  const local = readLiveScanSetup(storage)
+  let server
+  try {
+    server = (await fetchSetup())?.setup ?? null
+  } catch {
+    return local
+  }
+  if (server && typeof server === 'object') return writeLiveScanSetup(server, storage)
+  if (!isDefaultLiveScanSetup(local)) {
+    try {
+      await saveSetup(local)
+    } catch {
+      // Uploaded on the next visit instead.
+    }
+  }
+  return local
 }
 
 export function writeLiveScanSetup(setup, storage = defaultStorage()) {

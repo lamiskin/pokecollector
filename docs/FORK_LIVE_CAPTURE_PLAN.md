@@ -254,6 +254,10 @@ artists. The capture still happens. Built like the own-it cue: a teal pill, its
 own chime and a tray badge, and a "Set aside" group in review that sits above
 Already own. Details and limits: [LIVE_SCAN.md](LIVE_SCAN.md#set-aside-2026-12-04).
 
+- 2026-12-06: a set-aside card leaves Auto-approved too (Add all never adds
+  it), and the rules are kept per user on the server, so scanning on the phone
+  and reviewing on the desktop uses the same rules.
+
 - Follow-up: check the pill and the group on a phone; the value uses the highest
   finish because the camera cannot tell holo from reverse.
 

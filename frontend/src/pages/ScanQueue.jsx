@@ -64,6 +64,7 @@ import { normalizeTcgdexLanguage } from '../utils/tcgdexLanguages'
 import { OWNED_VIOLET } from '../utils/ownedCue'
 import { SET_ASIDE_TEAL, setAsideCueText, setAsideEnabled } from '../utils/setAside'
 import { readLiveScanSetup } from '../utils/liveScanSetup'
+import { useLiveScanSetup } from '../hooks/useLiveScanSetup'
 import { formatSelectedCurrency } from '../utils/currencyFormatting'
 import { useLiveScanStatus } from '../hooks/useLiveScanStatus'
 import {
@@ -408,11 +409,17 @@ function JobDetail({ jobId, onObscuredChange }) {
     retry: false,
   })
 
-  // Set aside (utils/setAside.js): the rules are read once per page visit. With
-  // them off, or Live scan not offered here, there is no card-facts request.
-  const [setAsideRules] = useState(() => readLiveScanSetup().setAside)
-  const setAsideOn = setAsideEnabled(setAsideRules)
+  // Set aside (utils/setAside.js): the rules are the collector's, kept on the
+  // server (the phone that scanned and this page share them); this browser's
+  // copy only without the server. With them off, or Live scan not offered here,
+  // there is no card-facts request.
   const liveScan = useLiveScanStatus()
+  const rememberedSetup = useLiveScanSetup(liveScan.available)
+  const setAsideRules = useMemo(
+    () => (rememberedSetup.setup || readLiveScanSetup()).setAside,
+    [rememberedSetup.setup],
+  )
+  const setAsideOn = setAsideEnabled(setAsideRules)
   const setAsideCardIds = useMemo(() => {
     if (!setAsideOn) return []
     const ids = new Set()
@@ -422,7 +429,7 @@ function JobDetail({ jobId, onObscuredChange }) {
     }
     return [...ids].sort().slice(0, 200)
   }, [job?.items, setAsideOn])
-  const { data: setAsideFacts = {} } = useQuery({
+  const { data: setAsideFacts = {}, isFetching: setAsideFactsFetching } = useQuery({
     queryKey: ['live-scan-card-facts', setAsideCardIds.join('|')],
     queryFn: async () => {
       try {
@@ -441,6 +448,10 @@ function JobDetail({ jobId, onObscuredChange }) {
     placeholderData: previous => previous,
   })
   const setAsideFormat = (amount, code) => formatSelectedCurrency(amount, code, 1, language)
+  // Until the rules and their facts are in, a card that should be set aside may
+  // still sit in Auto-approved: "Add all" waits rather than add it.
+  const setAsidePending = liveScan.loading || rememberedSetup.loading
+    || (setAsideOn && liveScan.available && setAsideCardIds.length > 0 && setAsideFactsFetching)
 
   // Review groups (utils/scanGroups.js): Auto-approved, Set aside, Already own,
   // Needs review, Still recognising, Failed, Done; and the order they are shown
@@ -1184,7 +1195,7 @@ function JobDetail({ jobId, onObscuredChange }) {
             <button
               type="button"
               className="btn-primary justify-center disabled:cursor-default disabled:opacity-60"
-              disabled={Boolean(adding)}
+              disabled={Boolean(adding) || setAsidePending}
               onClick={() => addItems(groups.autoApproved)}
             >
               <Check size={14} aria-hidden /> {t('scanner.autoAddAll').replace('{count}', String(groups.autoApproved.length))}

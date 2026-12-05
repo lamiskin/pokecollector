@@ -4,10 +4,12 @@
 // Groups, in the order the page shows them:
 //   autoApproved  the scanner and CollectorVision name the same printing
 //                 (recognized._agreement, set by the server when recognition
-//                 completed). Added with one "Add all" tap, never silently.
+//                 completed), and no set-aside rule matches it. Added with one
+//                 "Add all" tap, never silently.
 //   setAside      matches the collector's set-aside rules (utils/setAside.js):
-//                 worth over an amount, or by a chosen artist. Only when the
-//                 rules are on; the facts come from the page's card-facts request.
+//                 worth over an amount, or by a chosen artist, agreed or not.
+//                 Only when the rules are on; the facts come from the page's
+//                 card-facts request.
 //   owned         already in the collection (utils/ownedCue.js), agreed or not:
 //                 "Add all" never adds a card the collector already has.
 //   needsReview   recognised, with candidates, not agreed
@@ -41,13 +43,13 @@ export function isAutoApproved(item) {
  *
  * Set aside (`factsById`, `setAside`, `priceSettings`, see utils/setAside.js):
  * precedence, most important first:
- *   1. Auto-approved stays there. An agreed, unexcluded card is never moved to
- *      the set-aside pile, even when it matches a rule: the scanner and the
- *      camera agree, so "Add all" keeps its one-tap meaning.
- *   2. Set aside beats Already own. A card the collector owns that is also worth
- *      over the amount, or by a chosen artist, goes to Set aside, since that is
- *      the pile that needs a decision. Its "Skip all" never reaches it.
- *   3. Already own beats Needs review, as before.
+ *   1. Set aside beats everything. A card worth over the amount, or by a chosen
+ *      artist, is the one the collector asked to stop for: "Add all" never adds
+ *      it, even when the scanner and the camera agree (2026-12-06), and an owned
+ *      one is not reachable by Already own's "Skip all".
+ *   2. Already own beats Auto-approved: "Add all" never adds a card the
+ *      collector already has.
+ *   3. Auto-approved beats Needs review.
  * With the rules off (the default), no item moves and `groups.setAside` is empty.
  */
 export function groupScanItems(items = [], collectionDefaults = {}, {
@@ -66,12 +68,9 @@ export function groupScanItems(items = [], collectionDefaults = {}, {
     else open.push(item)
   }
   const { owned, rest } = splitOwnedScanItems(open, collectionDefaults)
-  const autoItems = new Set(rest.filter(item => isAutoApproved(item) && !excluded.has(item.id)))
-
-  // Set aside considers owned cards and every unagreed card; never the auto-approved ones.
-  const candidates = open.filter(item => !autoItems.has(item))
-  const { setAside: matched } = splitSetAsideScanItems(candidates, factsById, setAside, priceSettings)
+  const { setAside: matched } = splitSetAsideScanItems(open, factsById, setAside, priceSettings)
   const setAsideItems = new Set(matched.map(entry => entry.item))
+  const autoItems = new Set(rest.filter(item => isAutoApproved(item) && !excluded.has(item.id) && !setAsideItems.has(item)))
 
   groups.setAside = matched
   groups.owned = owned.filter(entry => !setAsideItems.has(entry.item))

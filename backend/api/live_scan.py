@@ -1,5 +1,5 @@
 """Live scan's routes: status, live card identification, the tray's corrected
-crop, "already own it" and the scan queue's cards.
+crop, "already own it", the scan queue's cards and the collector's setup.
 
 While the camera is live the capture page sends a small crop around the card it
 is tracking, at most a few times a second and one request at a time, and asks
@@ -22,6 +22,8 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import io
+import json
+import math
 import threading
 import time
 
@@ -36,7 +38,7 @@ from sqlalchemy.orm import Session
 from api.auth import get_current_user
 from api.live_scan_common import _read_bounded_body, _require_enabled, current_user_released
 from database import get_db
-from models import Card, User
+from models import Card, User, UserSetting
 from services import cv_crop, owned_cards
 from services.card_facts import card_facts
 from services.card_visibility import visible_any_card_filter
@@ -212,6 +214,113 @@ def card_facts_for(
         .all()
     )
     return JSONResponse({"facts": {card.id: card_facts(card) for card in cards}}, headers=NO_STORE)
+
+
+# ── the collector's setup, kept per user ──────────────────────────────────
+#
+# The setup sheet's remembered answers: destination, language, the "already own
+# it" cue and the set-aside rules. Kept on the server so a session started on
+# the phone is reviewed with the same rules on the desktop
+# (frontend/src/utils/liveScanSetup.js has the same shape and normalisation).
+
+LIVE_SCAN_SETUP_KEY = "live_scan_setup"
+SETUP_LANGUAGES = ("en", "ja", "mixed")
+OWNED_LEVELS = ("exact", "reprint", "species")
+OWNED_SCOPES = ("collection", "lists")
+SET_ASIDE_MAX_ARTISTS = 20
+SET_ASIDE_MAX_ARTIST_LENGTH = 100
+SET_ASIDE_MAX_VALUE = 10_000_000
+
+
+def _list_id(value) -> str:
+    if isinstance(value, bool):
+        return ""
+    if isinstance(value, int) and value > 0:
+        return str(value)
+    if isinstance(value, str) and value.strip().isdigit() and int(value.strip()) > 0:
+        return str(int(value.strip()))
+    return ""
+
+
+def normalize_live_scan_setup(raw) -> dict:
+    """Only known values, bounded; anything else falls back to the default (off)."""
+    source = raw if isinstance(raw, dict) else {}
+    owned = source.get("owned") if isinstance(source.get("owned"), dict) else {}
+    levels = owned.get("levels") if isinstance(owned.get("levels"), list) else []
+    binder_ids: list[str] = []
+    for value in owned.get("binderIds") if isinstance(owned.get("binderIds"), list) else []:
+        list_id = _list_id(value)
+        if list_id and list_id not in binder_ids and len(binder_ids) < 200:
+            binder_ids.append(list_id)
+    set_aside = source.get("setAside") if isinstance(source.get("setAside"), dict) else {}
+    min_value = set_aside.get("minValue")
+    if isinstance(min_value, bool) or not isinstance(min_value, (int, float)) or not math.isfinite(min_value) \
+            or min_value <= 0 or min_value > SET_ASIDE_MAX_VALUE:
+        min_value = None
+    artists: list[str] = []
+    seen: set[str] = set()
+    for value in set_aside.get("artists") if isinstance(set_aside.get("artists"), list) else []:
+        name = " ".join(value.split()) if isinstance(value, str) else ""
+        if not name or len(name) > SET_ASIDE_MAX_ARTIST_LENGTH or name.casefold() in seen:
+            continue
+        seen.add(name.casefold())
+        artists.append(name)
+        if len(artists) >= SET_ASIDE_MAX_ARTISTS:
+            break
+    lang = source.get("lang")
+    return {
+        "binderId": _list_id(source.get("binderId")),
+        "lang": lang if lang in SETUP_LANGUAGES else "en",
+        "owned": {
+            "levels": [level for level in OWNED_LEVELS if level in levels],
+            "scope": owned.get("scope") if owned.get("scope") in OWNED_SCOPES else "collection",
+            "binderIds": binder_ids,
+        },
+        "setAside": {"minValue": min_value, "artists": artists},
+    }
+
+
+def _setup_row(db: Session, user_id: int) -> UserSetting | None:
+    return db.query(UserSetting).filter(
+        UserSetting.user_id == user_id, UserSetting.key == LIVE_SCAN_SETUP_KEY
+    ).first()
+
+
+@limiter.exempt
+@router.get("/setup")
+def get_live_scan_setup(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """``{"setup": {...}}``, or ``{"setup": null}`` when this collector never saved one."""
+    row = _setup_row(db, user.id)
+    setup = None
+    if row is not None:
+        try:
+            setup = normalize_live_scan_setup(json.loads(row.value))
+        except (TypeError, ValueError):
+            setup = None
+    return JSONResponse({"setup": setup}, headers=NO_STORE)
+
+
+class LiveScanSetupBody(BaseModel):
+    setup: dict
+
+
+@limiter.exempt
+@router.put("/setup")
+def put_live_scan_setup(
+    body: LiveScanSetupBody,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Remember the setup sheet's answers for this collector, normalised."""
+    setup = normalize_live_scan_setup(body.setup)
+    value = json.dumps(setup, separators=(",", ":"))
+    row = _setup_row(db, user.id)
+    if row is None:
+        db.add(UserSetting(user_id=user.id, key=LIVE_SCAN_SETUP_KEY, value=value))
+    else:
+        row.value = value
+    db.commit()
+    return JSONResponse({"setup": setup}, headers=NO_STORE)
 
 
 # The tray preview: the card's own corrected crop, a thumbnail's worth.

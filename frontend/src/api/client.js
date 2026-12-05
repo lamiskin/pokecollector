@@ -635,6 +635,14 @@ export const checkOwnedCard = body =>
 export const fetchCardFacts = cardIds =>
   api.post('/live-scan/card-facts', { card_ids: cardIds }, { timeout: 15 * 1000 }).then(r => r.data)
 
+// The collector's remembered Live scan setup, kept per user on the server:
+// `{ setup }`, `setup` null until one is saved (api/live_scan.py).
+export const fetchLiveScanSetup = () =>
+  api.get('/live-scan/setup', { timeout: 10 * 1000 }).then(r => r.data)
+
+export const saveLiveScanSetup = setup =>
+  api.put('/live-scan/setup', { setup }, { timeout: 10 * 1000 }).then(r => r.data)
+
 export const identifyLiveScanCrop = (blob, { lang } = {}) =>
   api.post('/live-scan/identify', blob, {
     headers: { 'Content-Type': blob?.type || 'image/jpeg' },

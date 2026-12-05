@@ -1,12 +1,13 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 
-import { getBinders } from '../api/client'
+import { getBinders, saveLiveScanSetup } from '../api/client'
 import LiveScanSetup from '../components/LiveScanSetup'
 import { useSettings } from '../contexts/SettingsContext'
 import { useLiveScanStatus } from '../hooks/useLiveScanStatus'
+import { LIVE_SCAN_SETUP_QUERY_KEY, useLiveScanSetup } from '../hooks/useLiveScanSetup'
 import {
   identityAllowedFor,
   initialSheetValues,
@@ -32,6 +33,9 @@ const Spinner = () => (
 export default function LiveScan() {
   const { t } = useSettings()
   const status = useLiveScanStatus()
+  const queryClient = useQueryClient()
+  // The remembered answers, from the server so every device starts from the same.
+  const remembered = useLiveScanSetup(status.available)
   const { data: binderData, isLoading: bindersLoading } = useQuery({
     queryKey: ['binders'],
     queryFn: () => getBinders().then(r => r.data),
@@ -44,12 +48,12 @@ export default function LiveScan() {
     session
       ? { binderId: session.binderId, lang: session.lang, condition: session.condition, variant: session.variant, owned: session.owned, setAside: session.setAside, setHint: session.setHint, setHintName: session.setHintName }
       : initialSheetValues({
-        setup: readLiveScanSetup(),
+        setup: remembered.setup || readLiveScanSetup(),
         scanDefaults: readScanDefaults(),
         binderIds: bindersLoading ? null : binders.map(binder => binder.id),
       })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [session, bindersLoading, binderData])
+  ), [session, bindersLoading, binderData, remembered.setup])
 
   // The header's finish and condition pickers: changed mid-sitting, they
   // apply to the cards captured from now on (each capture records its own).
@@ -61,6 +65,11 @@ export default function LiveScan() {
 
   const apply = values => {
     const saved = writeLiveScanSetup({ binderId: values.binderId, lang: values.lang, owned: values.owned, setAside: values.setAside })
+    // Kept per user, so review on another device applies the same rules.
+    queryClient.setQueryData(LIVE_SCAN_SETUP_QUERY_KEY, saved)
+    saveLiveScanSetup(saved).catch(() => {
+      // Offline: this browser keeps the answers; the next Start saves them.
+    })
     // The finish and condition become the review page's defaults for this
     // session's cards; "mixed" leaves them to review.
     writeScanDefaults(scanDefaultsForSession(readScanDefaults(), values))
@@ -68,7 +77,7 @@ export default function LiveScan() {
     setEditing(false)
   }
 
-  if (status.loading || bindersLoading) return <Spinner />
+  if (status.loading || bindersLoading || remembered.loading) return <Spinner />
   if (!status.available) {
     return (
       <div className="mx-auto max-w-xl space-y-3 px-4 py-6">

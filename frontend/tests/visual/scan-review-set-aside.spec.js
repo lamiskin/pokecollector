@@ -1,10 +1,12 @@
 // The scan review page's "Set aside (n)" group (docs/FORK_LIVE_CAPTURE_PLAN.md,
 // Live scan set-aside rules): a scan worth over the collector's amount, or by
-// one of their artists, waits in its own group. Auto-approved scans stay there.
+// one of their artists, waits in its own group, even when the scanner and the
+// camera agree (2026-12-06): "Add all" never adds it.
 //
-// Uses the sitting from scan-review-groups.spec.js. The rules come from the
-// live scan setup storage (utils/liveScanSetup.js); the prices and artists come
-// from POST /api/live-scan/card-facts, which only Live scan servers answer.
+// Uses the sitting from scan-review-groups.spec.js. The rules are the
+// collector's, kept on the server (GET /api/live-scan/setup), or this browser's
+// copy without it (utils/liveScanSetup.js); the prices and artists come from
+// POST /api/live-scan/card-facts, which only Live scan servers answer.
 import { expect, test } from '@playwright/test'
 
 const USER = { id: 1, username: 'admin', role: 'admin', is_active: true, must_change_password: false }
@@ -69,7 +71,7 @@ const FACTS = {
   'me05-044_en': { id: 'me05-044_en', lang: 'en', name: 'Cranidos', artist: 'Ken Sugimori', price_trend: 3 },
 }
 
-async function installSitting(page, { setup = null, factsStatus = 200 } = {}) {
+async function installSitting(page, { setup = null, serverSetup = null, factsStatus = 200 } = {}) {
   await page.addInitScript(([user, key, stored]) => {
     localStorage.setItem('token', 'scan-review-set-aside-token')
     localStorage.setItem('user', JSON.stringify(user))
@@ -77,7 +79,7 @@ async function installSitting(page, { setup = null, factsStatus = 200 } = {}) {
     if (stored) localStorage.setItem(key, JSON.stringify(stored))
   }, [USER, SETUP_KEY, setup])
   const items = sitting()
-  const evidence = { facts: [], adds: [] }
+  const evidence = { facts: [], adds: [], setupSaves: [] }
   const job = () => ({
     id: 377, total: items.length, processed: items.length - 1, pending: 0, processing: 1, retrying: 0,
     failed: 1, active: 1, attention: items.filter(item => !item.resolved).length,
@@ -97,6 +99,13 @@ async function installSitting(page, { setup = null, factsStatus = 200 } = {}) {
       return route.fulfill({ json: [{ id: 4, name: 'Sitting binder', binder_type: 'collection' }] })
     }
     if (path === '/api/live-scan/status') return route.fulfill({ json: { live_scan: true, identity_languages: ['en'] } })
+    if (path === '/api/live-scan/setup') {
+      if (request.method() === 'PUT') {
+        evidence.setupSaves.push(request.postDataJSON().setup)
+        return route.fulfill({ json: { setup: request.postDataJSON().setup } })
+      }
+      return route.fulfill({ json: { setup: serverSetup } })
+    }
     if (path === '/api/live-scan/card-facts' && request.method() === 'POST') {
       const body = request.postDataJSON()
       evidence.facts.push(body)
@@ -130,14 +139,17 @@ test('scans worth over the amount, or by a chosen artist, are set aside with the
   const evidence = await installSitting(page, { setup: RULES })
   await page.goto('/scans/377')
   const section = setAsideSection(page)
-  await expect(section.getByRole('heading', { name: 'Set aside (1)' })).toBeVisible({ timeout: 20_000 })
+  await expect(section.getByRole('heading', { name: 'Set aside (3)' })).toBeVisible({ timeout: 20_000 })
   await expect(section.locator('article').filter({ hasText: 'Gumshoos' })).toBeVisible()
-  await expect(section.getByText('Set aside', { exact: true })).toBeVisible()
-  await expect(section.getByText(/Over €20/)).toBeVisible()
-  await expect(section.getByText(/Mitsuhiro Arita/)).toBeVisible()
+  // Pawmot (worth €40) and Vikavolt (by the artist) leave Auto-approved though both agree.
+  await expect(section.locator('article').filter({ hasText: 'Pawmot' })).toBeVisible()
+  await expect(section.locator('article').filter({ hasText: 'Vikavolt' })).toBeVisible()
+  await expect(section.getByText('Set aside', { exact: true })).toHaveCount(3)
+  await expect(section.getByText(/Over €20/).first()).toBeVisible()
+  await expect(section.getByText(/Mitsuhiro Arita/).first()).toBeVisible()
 
-  // Auto-approved keeps its three, even Vikavolt, which matches an artist rule.
-  await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Add all 1/ })).toBeEnabled()
   await expect(page.getByRole('heading', { name: 'Needs review' })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath(`set-aside-${testInfo.project.name}.png`), fullPage: false })
 
@@ -145,6 +157,17 @@ test('scans worth over the amount, or by a chosen artist, are set aside with the
   expect(evidence.facts).toHaveLength(1)
   expect(evidence.facts[0].card_ids).toEqual(['me05-026_en', 'me05-044_en', 'me06-039_en', 'sm1-110_en'])
   expect(evidence.adds).toHaveLength(0)
+  // This browser's rules, saved before the server kept them, are uploaded once.
+  expect(evidence.setupSaves.map(setup => setup.setAside)).toEqual([RULES.setAside])
+})
+
+test('rules saved on another device (the phone) apply on this one', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, { serverSetup: RULES })
+  await page.goto('/scans/377')
+  await expect(setAsideSection(page).getByRole('heading', { name: 'Set aside (3)' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
+  expect(evidence.setupSaves).toHaveLength(0)
 })
 
 test('with the rules off there is no set-aside group and no card-facts request', async ({ page }) => {
@@ -154,6 +177,7 @@ test('with the rules off there is no set-aside group and no card-facts request',
   await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
   await expect(page.getByRole('heading', { name: /^Set aside/ })).toHaveCount(0)
+  expect(evidence.setupSaves).toHaveLength(0)
   await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
   expect(evidence.facts).toHaveLength(0)
 })

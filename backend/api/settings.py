@@ -123,6 +123,10 @@ DEDICATED_ENDPOINT_KEYS = {
         "label": "Multi-user mode",
         "endpoint": "/api/auth/mode",
     },
+    "live_scan_setup": {
+        "label": "Live scan setup",
+        "endpoint": "/api/live-scan/setup",
+    },
 }
 
 
@@ -245,7 +249,7 @@ def _get_user_settings(db: Session, user_id: int) -> dict:
 
     # Load this user's own settings
     for row in db.query(UserSetting).filter(UserSetting.user_id == user_id).all():
-        if row.key not in MANAGED_SCANNER_KEYS:
+        if row.key not in MANAGED_SCANNER_KEYS and row.key not in DEDICATED_ENDPOINT_KEYS:
             result[row.key] = row.value
 
     # Env var fallback ONLY for admin — other users get empty defaults

@@ -7,10 +7,12 @@ import {
   LIVE_SCAN_SETUP_KEY,
   identityAllowedFor,
   initialSheetValues,
+  isDefaultLiveScanSetup,
   normalizeLiveScanSetup,
   normalizeOwnedSetup,
   readLiveScanSetup,
   scanDefaultsForSession,
+  syncLiveScanSetup,
   writeLiveScanSetup,
 } from '../src/utils/liveScanSetup.js'
 import {
@@ -234,6 +236,64 @@ check('nothing is named without a catalogue', !identityAllowedFor('mixed', []) &
   check('... with the session\'s finish and condition', livePage.includes('finish: session.variant || null,'))
   check('every Live scan string exists in English', ['option', 'optionDescription', 'title', 'setupTitle', 'start', 'unavailable']
     .every(key => typeof en.liveScan?.[key] === 'string' && en.liveScan[key].length > 0))
+}
+
+// ── kept per user on the server (syncLiveScanSetup) ──────────────────────
+{
+  const memory = (initial = {}) => {
+    const data = { ...initial }
+    return { getItem: key => data[key] ?? null, setItem: (key, value) => { data[key] = value } }
+  }
+  const RULES = { setAside: { minValue: 20, artists: ['Mitsuhiro Arita'] } }
+  check('the default setup is recognised', isDefaultLiveScanSetup({}) && !isDefaultLiveScanSetup(RULES))
+
+  // The server's copy wins, and is cached in this browser.
+  const desktop = memory()
+  const saved = []
+  const fromServer = await syncLiveScanSetup({
+    fetchSetup: async () => ({ setup: { lang: 'en', ...RULES } }),
+    saveSetup: async setup => { saved.push(setup) },
+    storage: desktop,
+  })
+  equal('the server copy is used', fromServer.setAside, { minValue: 20, artists: ['Mitsuhiro Arita'] })
+  equal('... cached in this browser', readLiveScanSetup(desktop).setAside, fromServer.setAside)
+  equal('... and nothing is uploaded', saved, [])
+
+  // A phone's rules saved before the server kept them are uploaded once.
+  const phone = memory()
+  writeLiveScanSetup(RULES, phone)
+  const uploaded = []
+  const fromPhone = await syncLiveScanSetup({
+    fetchSetup: async () => ({ setup: null }),
+    saveSetup: async setup => { uploaded.push(setup) },
+    storage: phone,
+  })
+  equal('a browser-only setup is kept', fromPhone.setAside, { minValue: 20, artists: ['Mitsuhiro Arita'] })
+  equal('... and uploaded when the server has none', uploaded.map(setup => setup.setAside), [fromPhone.setAside])
+
+  const untouched = []
+  await syncLiveScanSetup({ fetchSetup: async () => ({ setup: null }), saveSetup: async setup => { untouched.push(setup) }, storage: memory() })
+  equal('the default is never uploaded', untouched, [])
+
+  const offline = await syncLiveScanSetup({
+    fetchSetup: async () => { throw new Error('offline') },
+    saveSetup: async () => { throw new Error('unreachable') },
+    storage: phone,
+  })
+  equal('without the server, this browser\'s copy', offline.setAside, fromPhone.setAside)
+  const failedUpload = await syncLiveScanSetup({
+    fetchSetup: async () => ({ setup: null }),
+    saveSetup: async () => { throw new Error('offline') },
+    storage: phone,
+  })
+  equal('a failed upload still answers', failedUpload.setAside, fromPhone.setAside)
+
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const livePage = read('../src/pages/LiveScan.jsx')
+  check('Start saves the setup on the server', livePage.includes('saveLiveScanSetup(saved).catch(')
+    && livePage.includes('queryClient.setQueryData(LIVE_SCAN_SETUP_QUERY_KEY, saved)'))
+  check('the sheet starts from the server copy', livePage.includes('setup: remembered.setup || readLiveScanSetup(),'))
+  check('review uses the server copy', read('../src/pages/ScanQueue.jsx').includes('useLiveScanSetup(liveScan.available)'))
 }
 
 if (failures) {
