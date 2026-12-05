@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from api.auth import get_current_user
-from api.live_scan_common import _read_bounded_body, _require_enabled
+from api.live_scan_common import _read_bounded_body, _require_enabled, current_user_released
 from database import get_db
 from models import Card, User
 from services import cv_crop, owned_cards
@@ -235,7 +235,7 @@ def _preview_crop_exclusive(image: Image.Image):
 
 @limiter.exempt
 @router.post("/preview-crop")
-async def preview_crop(request: Request, user: User = Depends(get_current_user)):
+async def preview_crop(request: Request, user: User = Depends(current_user_released)):
     """The tray thumbnail for a capture: CollectorVision's corrected crop.
 
     The same crop the scanner's proposals use (``propose_with_collectorvision``):
@@ -332,7 +332,7 @@ def queue_cards(user: User = Depends(get_current_user), db: Session = Depends(ge
 
 @limiter.exempt
 @router.post("/identify")
-async def identify_live_crop(request: Request, user: User = Depends(get_current_user)):
+async def identify_live_crop(request: Request, user: User = Depends(current_user_released)):
     """Identify the card in a live crop; the frame is not kept."""
     content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if content_type not in IDENTIFY_TYPES:

@@ -47,8 +47,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from PIL import Image
 
-from api.auth import get_current_user
-from api.live_scan_common import _read_bounded_body, _require_enabled, _storage_dir
+from api.live_scan_common import _read_bounded_body, _require_enabled, current_user_released, _storage_dir
 from models import User
 from services.rate_limit import limiter
 
@@ -263,7 +262,7 @@ def _conflict(name: str, index: int) -> HTTPException:
 
 @limiter.exempt
 @router.post("/witness")
-async def upload_witness(request: Request, user: User = Depends(get_current_user)):
+async def upload_witness(request: Request, user: User = Depends(current_user_released)):
     """Store one small full-frame witness per staged capture.
 
     The body is ``{ "captures": [{ "attemptId", "frameKey", "capturedAt",

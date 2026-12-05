@@ -9,7 +9,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from api.auth import get_current_user
+from database import get_db
+from models import User
 
 ENABLED_VALUES = {"1", "true", "yes"}
 NO_STORE = {"Cache-Control": "no-store"}
@@ -27,6 +32,25 @@ def _require_enabled() -> None:
     """
     if not live_scan_enabled():
         raise HTTPException(status_code=404, detail="Not found")
+
+
+def current_user_released(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> User:
+    """The signed-in user, with the request's database connection handed back.
+
+    For the async routes that then spend seconds reading an upload or waiting
+    on CollectorVision without touching the database. ``get_db`` is shared
+    within a request, so this closes the session ``get_current_user`` just
+    used: its connection returns to the pool instead of sitting idle in a
+    transaction for the whole request. A phone sending frames quickly
+    otherwise holds one connection per request in flight, and once the pool
+    runs dry every other route waits on it. The user's columns are already
+    loaded, so reading ``user.id`` and ``user.username`` afterwards is safe.
+    """
+    db.close()
+    return user
 
 
 def _storage_dir() -> Path:
