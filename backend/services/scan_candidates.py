@@ -262,7 +262,9 @@ def _number_core(value) -> str:
 def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: bool | None) -> dict[str, Any]:
     """Do the scanner and CollectorVision name the same printing?
 
-    Agreement needs all of: the scanner was confident in its own reading; its
+    Agreement needs all of: the scanner was confident in its own reading (or unsure only
+    because it misread the regulation mark, ``_sure_but_for_regulation``, which
+    reports ``agree-regulation-misread``); its
     top candidate is the one app card CollectorVision's upload answer maps to
     (same set and number, so Base Set and Base Set 2 differ); that answer scored
     at least ``AGREEMENT_MIN_CV_SCORE``; it is in the scan's language
@@ -300,9 +302,12 @@ def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: boo
         if verdict["cvScore"] is None or verdict["cvScore"] < AGREEMENT_MIN_CV_SCORE:
             verdict["reason"] = "camera-unsure"
             return verdict
+        regulation_misread = False
         if scanner_confident is False:
-            verdict["reason"] = "scanner-unsure"
-            return verdict
+            if not _sure_but_for_regulation(item, matches):
+                verdict["reason"] = "scanner-unsure"
+                return verdict
+            regulation_misread = True
         name = str(top.get("name") or "").strip().lower()
         number = _number_core(top.get("number"))
         for other in matches[1:]:
@@ -310,12 +315,53 @@ def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: boo
                 verdict["reason"] = "close-second"
                 return verdict
         verdict["agrees"] = True
-        verdict["reason"] = "agree"
+        verdict["reason"] = "agree-regulation-misread" if regulation_misread else "agree"
         return verdict
     except Exception:  # noqa: BLE001 - agreement is advisory and must not fail recognition
         logger.warning("scan item %s: agreement not computed", getattr(item, "id", None), exc_info=True)
         verdict["reason"] = "error"
         return verdict
+
+
+def _sure_but_for_regulation(item: ScanJobItem, matches: list[dict]) -> bool:
+    """Whether the scanner was unsure only because it misread the regulation mark.
+
+    The local model reads the small regulation letter badly: on 381 confirmed
+    scans (2026-12-05), 31 were held back only by a regulation mark that
+    contradicted the top candidate (read as "G", "EN", "E", "1" or "0" for an
+    "I"), and the top candidate was right in all 31. Set and number already
+    name one printing, which has one regulation mark, so the mark adds nothing
+    once they match.
+
+    True when the scanner's top candidate contradicts the read regulation mark
+    and nothing else, its number and its set or printed total are confirmed,
+    and the scanner's own decision, rerun without the regulation mark, is sure
+    of that same candidate. Agreement still needs the camera to name it too.
+    """
+    try:
+        from api import recognize
+
+        recognized = item.recognized if isinstance(item.recognized, dict) else {}
+        if not str(recognized.get("regulation_mark") or "").strip() or not matches:
+            return False
+        candidates = [{**match, "_lang": match.get("_lang") or match.get("lang")} for match in matches]
+        top = candidates[0]
+        key = recognize._candidate_rank_key(recognized, top)
+        regulation = 4  # recognize._candidate_rank_key's order
+        if key[regulation] != 2 or any(score == 2 for index, score in enumerate(key) if index != regulation):
+            return False
+        without = {name: value for name, value in recognized.items() if name != "regulation_mark"}
+        signals = recognize._confirmed_identity_signals(without, top)
+        if "number" not in signals or not signals.intersection({"set", "total"}):
+            return False
+        sure, _decision = recognize._metadata_decision(without, candidates)
+        if not sure:
+            return False
+        ranked = sorted(candidates, key=lambda card: recognize._candidate_rank_key(without, card))
+        return str(ranked[0].get("id")) == str(top.get("id"))
+    except Exception:  # noqa: BLE001 - advisory: an error keeps the scan in review
+        logger.warning("scan item %s: regulation check failed", getattr(item, "id", None), exc_info=True)
+        return False
 
 
 def record_agreement(db: Session, item: ScanJobItem, *, scanner_confident: bool | None) -> dict[str, Any]:

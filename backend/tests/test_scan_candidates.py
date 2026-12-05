@@ -207,6 +207,41 @@ class AgreementTests(ScanCandidateTests):
                          "the camera's own candidate in first place agrees with nothing")
         self.assertFalse(any(self.verdict(matches=m)["agrees"] for m in ([], None) if m is not None))
 
+    # Punk Helmet, job 423 photo 3: everything matched except the regulation
+    # mark, which the model read as "1" for the card's "I".
+    PRINTED = dict(RIGHT, set_abbreviation="OBF", printed_total=197, regulation_mark="G")
+
+    def read(self, **changes):
+        self.item.recognized = {
+            "name": "Gumshoos", "number": "177/197", "number_local": "177", "number_total": "197",
+            "set_code": "OBF", "language": "en", "regulation_mark": "1", **changes,
+        }
+
+    def test_a_misread_regulation_mark_alone_still_agrees(self):
+        self.read()
+        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.9, confident=False)
+        self.assertEqual((verdict["agrees"], verdict["reason"]), (True, "agree-regulation-misread"))
+
+    def test_a_regulation_mark_never_excuses_another_contradiction(self):
+        self.read(number_total="198")
+        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.9, confident=False)
+        self.assertEqual(verdict["reason"], "scanner-unsure")
+
+    def test_the_number_must_be_confirmed(self):
+        self.read(number="", number_local="")
+        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.9, confident=False)
+        self.assertEqual(verdict["reason"], "scanner-unsure")
+
+    def test_an_unsure_scanner_without_a_regulation_contradiction_stays_unsure(self):
+        self.read(regulation_mark="G")
+        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.9, confident=False)
+        self.assertEqual(verdict["reason"], "scanner-unsure")
+
+    def test_the_camera_must_still_agree(self):
+        self.read()
+        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.6, confident=False)
+        self.assertEqual(verdict["reason"], "camera-unsure")
+
     def test_no_camera_answer_or_a_failure_is_not_an_agreement(self):
         (Path(self.temp.name) / str(self.job.id) / f"{'a' * 32}.straighten.json").unlink()
         self.assertEqual(self.verdict(matches=[dict(self.RIGHT)])["reason"], "no-camera-answer")
