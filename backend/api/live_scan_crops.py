@@ -39,7 +39,7 @@ from api.auth import get_current_user
 from api.live_scan_common import _require_enabled
 from database import get_db
 from models import Card, ScanJob, ScanJobItem, User
-from services import cv_crop
+from services import card_tone, cv_crop
 from services.card_artwork import _card_image_url, card_image_cache_key, get_or_fetch_card_image
 from services.rate_limit import limiter
 from services.scan_storage import (
@@ -471,6 +471,26 @@ def _read_source(image_path: Path) -> tuple[bytes, Image.Image, str]:
     return data, rgb, hashlib.sha256(data).hexdigest()
 
 
+# ``photo`` keeps the photo's own colour (review); ``catalogue`` matches it to
+# the card's catalogue image (card_tone), for the photo kept on a collection card.
+CROP_TONES = ("photo", "catalogue")
+
+
+def _catalogue_toned(crop: bytes, reference: Image.Image | None) -> tuple[bytes, bool]:
+    """The crop recoloured to its catalogue image, or unchanged."""
+    if reference is None:
+        return crop, False
+    try:
+        with Image.open(io.BytesIO(crop)) as image:
+            image.load()
+            matched = card_tone.match_to_reference(image.convert("RGB"), reference)
+    except Exception:  # noqa: BLE001 - colour matching is optional
+        matched = None
+    if matched is None:
+        return crop, False
+    return _jpeg_bytes(matched), True
+
+
 def _reference_card_id(db: Session, owned_job_ids: frozenset[int], stem: str) -> str | None:
     """The app card this stored scan is of, when one is known.
 
@@ -754,6 +774,7 @@ def _load_geometry(
 def proposal_crop(
     stem: str,
     source: str = "auto",
+    tone: str = "photo",
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -792,7 +813,8 @@ def proposal_crop(
         raise HTTPException(
             status_code=400, detail="Invalid crop source", headers=NO_STORE
         )
-
+    if tone not in CROP_TONES:
+        raise HTTPException(status_code=400, detail="Invalid crop tone", headers=NO_STORE)
     owned = _owned_job_ids(db, user.id)
     image_path, geometry_path, geometry = _load_geometry(
         stem, owned, allow_missing_geometry=True
@@ -807,11 +829,16 @@ def proposal_crop(
         reference_card_id=card_id,
         load_reference=lambda: _reference_image(db, card_id),
     )
+    content, toned = proposal.crop, False
+    if tone == "catalogue" and proposal.refine == "reference":
+        content, toned = _catalogue_toned(proposal.crop, _reference_image(db, card_id))
     return Response(
-        content=proposal.crop,
+        content=content,
         media_type="image/jpeg",
         headers={
             **NO_STORE,
+            # ``catalogue`` when the colour was matched to the catalogue image.
+            "X-Crop-Tone": "catalogue" if toned else "photo",
             "X-Crop-Source": proposal.source,
             "X-Crop-Edge": proposal.edge_state,
             # How the crop was tightened: reference, edges or none.

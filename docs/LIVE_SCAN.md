@@ -873,6 +873,18 @@ original photo so it is not resampled twice:
   side, chosen as a card-shaped set whose border colour matches round the card,
   then widened past the printed frame by one border width.
 
+- **Colour** (`services/card_tone.py`), for the photo kept on a card only:
+  `?tone=catalogue` on a crop matched to its catalogue image fits a 3x3 colour
+  matrix plus offset (robust to glare and holo) and a smooth tone curve per
+  channel against the aligned catalogue pixels, so white balance, brightness,
+  contrast and saturation match the catalogue. Global only: the card's own
+  wear and holo stay. `X-Crop-Tone` says whether it was applied. Review never
+  asks for it: matching colours there would hide a real printing difference.
+  **Fork-only, not for upstream:** where a catalogue image exists to match
+  against, upstream would sooner show that image than recolour the photo to
+  imitate it. The crop and straightening (catalogue match and edges) are
+  independent of this and remain upstream candidates.
+
 Either abstains rather than guess; the margin crop is then used as before. The
 response says which with `X-Crop-Refine` (`reference`, `edges`, `none`). Both
 rule versions are part of the crop identity (`cropRefine`, `cropRegister`), so

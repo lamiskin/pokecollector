@@ -648,14 +648,21 @@ export const identifyLiveScanCrop = (blob, { lang } = {}) =>
 // which say whether CollectorVision recognised the card and how sure it was.
 // Callers decide with `cropSourceFromHeaders`; this function only carries the
 // headers.
-export const fetchScanCrop = stem =>
-  api.get(`/live-scan/proposals/${encodeURIComponent(stem)}/crop`, { responseType: 'blob' })
+// `tone: 'catalogue'` matches the crop's colour to the card's catalogue image
+// (only when the crop was matched to it): for the photo kept on a card, never
+// for review's comparison.
+export const fetchScanCrop = (stem, { tone } = {}) =>
+  api.get(`/live-scan/proposals/${encodeURIComponent(stem)}/crop`, {
+    responseType: 'blob',
+    ...(tone ? { params: { tone } } : {}),
+  })
     .then(r => ({
       blob: r.data,
       source: String(r.headers?.['x-crop-source'] || ''),
       edge: String(r.headers?.['x-crop-edge'] || ''),
       identified: String(r.headers?.['x-crop-identified'] || ''),
       score: String(r.headers?.['x-crop-score'] || ''),
+      tone: String(r.headers?.['x-crop-tone'] || ''),
     }))
 
 export default api

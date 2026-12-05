@@ -656,6 +656,59 @@ class LiveScanProposalTests(unittest.TestCase):
         self.assertIs(propose.call_args.kwargs["reference"], reference)
         self.assertEqual(load.call_args.args[1], "sv1-1_en")
 
+    def _reference_proposal(self, refine):
+        return live_scan_crops.cv_crop.ProposalCrop(
+            image=Image.open(io.BytesIO(_card_jpeg((120, 168)))).convert("RGB"),
+            width=120,
+            height=168,
+            identification=None,
+            turned_cw=0,
+            detection="auto",
+            refine=refine,
+        )
+
+    def _get_toned(self, refine, tone):
+        _write_proposal(self.root, 320, STEM_A)
+        self._scan_item(320, STEM_A, matches=[{"id": "sv1-1_en"}])
+        reference = Image.new("RGB", (60, 84), (200, 50, 50))
+        toned = Image.new("RGB", (120, 168), (10, 200, 10))
+        env = {"SCAN_CROP_SOURCE": "collectorvision"}
+        with self._enabled_env(), patch.dict(os.environ, env), patch.object(
+            live_scan_crops.cv_crop, "propose_with_collectorvision", return_value=self._reference_proposal(refine)
+        ), patch.object(
+            live_scan_crops.cv_crop, "cv_identity", return_value={}
+        ), patch.object(
+            live_scan_crops, "_reference_image", return_value=reference
+        ), patch.object(
+            live_scan_crops.card_tone, "match_to_reference", return_value=toned
+        ) as match:
+            response = self.client.get(f"/api/live-scan/proposals/{STEM_A}/crop?tone={tone}")
+        return response, match
+
+    def test_catalogue_tone_recolours_a_reference_matched_crop(self):
+        response, match = self._get_toned("reference", "catalogue")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["x-crop-tone"], "catalogue")
+        match.assert_called_once()
+        with Image.open(io.BytesIO(response.content)) as image:
+            self.assertGreater(image.convert("RGB").getpixel((60, 84))[1], 150)
+
+    def test_review_crops_keep_the_photo_colour(self):
+        response, match = self._get_toned("reference", "photo")
+        self.assertEqual(response.headers["x-crop-tone"], "photo")
+        match.assert_not_called()
+
+    def test_an_edge_refined_crop_is_never_recoloured(self):
+        response, match = self._get_toned("edges", "catalogue")
+        self.assertEqual(response.headers["x-crop-tone"], "photo")
+        match.assert_not_called()
+
+    def test_an_unknown_tone_is_rejected(self):
+        _write_proposal(self.root, 320, STEM_A)
+        with self._enabled_env():
+            response = self.client.get(f"/api/live-scan/proposals/{STEM_A}/crop?tone=vivid")
+        self.assertEqual(response.status_code, 400)
+
     def test_the_phone_crop_asks_for_no_reference(self):
         _write_proposal(self.root, 320, STEM_A)
         self._scan_item(320, STEM_A, matches=[{"id": "sv1-1_en"}])

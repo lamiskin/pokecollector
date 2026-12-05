@@ -22,7 +22,7 @@ describe('fetchScanPhotoToKeep', () => {
   it('keeps the straightened crop when CollectorVision made it with the card clear of the edge', async () => {
     client.fetchScanCrop.mockResolvedValue({ blob: crop, source: 'collectorvision', edge: 'clear' })
     await expect(fetchScanPhotoToKeep(3, item)).resolves.toBe(crop)
-    expect(client.fetchScanCrop).toHaveBeenCalledWith('abc')
+    expect(client.fetchScanCrop).toHaveBeenCalledWith('abc', { tone: 'catalogue' })
     expect(client.fetchScanJobItemImageBlob).not.toHaveBeenCalled()
   })
 

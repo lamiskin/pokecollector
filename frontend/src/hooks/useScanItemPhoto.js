@@ -186,7 +186,8 @@ export function useScanItemPhoto(jobId, item) {
 }
 
 // The picture a scan leaves on the card it was added as (attachScanFallbackPhoto):
-// the same choice review shows by default. The straightened, upright crop when
+// the same choice review shows by default, with its colour matched to the card's
+// catalogue image where the server could match the crop to it. The straightened, upright crop when
 // CollectorVision derived one with the whole card inside the photo, otherwise
 // the raw upload. Null when the scan has no photo or neither could be fetched.
 // Resolving a scan deletes its photo, so callers fetch this before resolving.
@@ -194,7 +195,8 @@ export async function fetchScanPhotoToKeep(jobId, item) {
   if (!item?.has_image) return null
   const stem = item.imageStem || null
   if (stem) {
-    const crop = await fetchScanCrop(stem).catch(() => null)
+    // Its colour matched to the catalogue image when the crop was matched to it.
+    const crop = await fetchScanCrop(stem, { tone: 'catalogue' }).catch(() => null)
     if (crop && cropSourceFromHeaders(crop) === SCAN_PHOTO_COLLECTORVISION && crop.blob) return crop.blob
   }
   return fetchScanJobItemImageBlob(jobId, item.id).catch(() => null)
