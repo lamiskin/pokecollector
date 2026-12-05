@@ -969,6 +969,8 @@
     "photoView": "Widok zdjęcia",
     "rectifiedCropNote": "Wyprostowany wycinek · przesłane zdjęcie jest oryginałem",
     "processedCropHint": "Sprawdź numer; użyj Oryginału, jeśli obszar wygląda błędnie.",
+    "cardCutOff": "Ucięta",
+    "cardCutOffHint": "Część karty jest ucięta przy krawędzi tego zdjęcia. Jeśli brakuje nazwy lub numeru, odrzuć skan i zeskanuj kartę ponownie.",
     "reviewStudyDefaultView": "Otwórz na oryginale",
     "reviewStudyDefaultViewHint": "Ustawienie nauki: nowe porównania otwierają się na oryginalnym zdjęciu zamiast przetworzonego wycinka. Obowiązuje od następnego zdjęcia.",
     "downloadReviewLog": "Pobierz dziennik przeglądu",

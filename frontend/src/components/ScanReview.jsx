@@ -237,7 +237,7 @@ const zoomStyle = ({ scale, x, y }) => scale === 1 ? undefined : {
 }
 
 export function CardZoomModal({
-  card, photoUrl, photoSource = null, photoStatus = null, onClose, t, matches, index = 0, onIndex, onAccept, onQuickAdd, quickAddPending = false,
+  card, photoUrl, photoSource = null, photoStatus = null, photoCutOff = false, onClose, t, matches, index = 0, onIndex, onAccept, onQuickAdd, quickAddPending = false,
   quickAddVariant = null, quickAddLoading = false,
   photoOriginalUrl = null, photoOriginalStatus = 'idle', onLoadOriginal = null,
   jobId, itemId, itemPosition = null, nameEn, footer,
@@ -970,6 +970,15 @@ export function CardZoomModal({
                   say so, or the reviewer cannot tell which picture they are
                   comparing set numbers against. */}
               <figcaption className="mt-2 w-full text-center text-sm font-semibold text-white/85">{t(display.labelKey)}</figcaption>
+              {/* The server measured the card running off the photo's edge, so
+                  part of it is missing from the upload itself and neither view
+                  can show it. Say so beside the picture, with what to do. */}
+              {photoCutOff && (
+                <p role="note" className="mt-1.5 flex w-full items-start justify-center gap-1.5 text-center text-[11px] font-semibold leading-snug text-amber-200">
+                  <AlertTriangle size={13} className="mt-px flex-shrink-0" aria-hidden />
+                  <span>{t('scanner.cardCutOffHint')}</span>
+                </p>
+              )}
               {/* Provenance, not a second caption: the picture above may be the
                   rectified crop rather than what the phone uploaded, and a
                   reviewer deciding on a match should know which they see. */}
@@ -1405,7 +1414,7 @@ function ProvenanceFields({ provenance, t }) {
 // `originalUrl` is the lazily fetched upload when the comparison already loaded
 // one; it then joins the download as a second, explicitly named choice.
 export function PhotoThumb({
-  url, status = url ? 'ready' : 'missing', source = null, originalUrl = null,
+  url, status = url ? 'ready' : 'missing', source = null, originalUrl = null, cutOff = false,
   onZoom, onSearchPhoto, t,
 }) {
   // Load state is keyed to the URL so a new photo starts "not loaded" instead
@@ -1456,6 +1465,14 @@ export function PhotoThumb({
             className="flex flex-col items-center gap-1 px-1 text-center text-text-muted">
             <AlertTriangle size={20} aria-hidden />
             <span className="text-[9px] font-semibold leading-tight">{t('scanner.photoUnavailable')}</span>
+          </span>
+        )}
+        {/* Part of the card is missing from the photo itself: flag it on the
+            thumbnail so a cut scan stands out before it is opened. */}
+        {cutOff && loaded && (
+          <span title={t('scanner.cardCutOffHint')}
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-amber-500/90 px-1 py-0.5 text-[9px] font-black uppercase leading-tight tracking-wide text-black">
+            <AlertTriangle size={10} aria-hidden />{t('scanner.cardCutOff')}
           </span>
         )}
       </button>
@@ -1559,6 +1576,7 @@ export function ScanItemPanel({
     <article className="rounded-2xl border border-white/10 bg-white/[0.04] p-4" data-scan-item-id={item.id}>
       {photoExpanded && (
         <CardZoomModal card={null} photoUrl={photo.url} photoSource={photo.source} photoStatus={photo.status}
+          photoCutOff={photo.cutOff}
           photoOriginalUrl={photo.originalUrl} photoOriginalStatus={photo.originalStatus}
           onLoadOriginal={photo.loadOriginal}
           jobId={jobId} itemId={item.id}
@@ -1591,6 +1609,7 @@ export function ScanItemPanel({
           status={photo.status}
           source={photo.source}
           originalUrl={photo.originalUrl}
+          cutOff={photo.cutOff}
           onZoom={() => {
             if (!photo.url) return
             setPhotoExpanded(true)

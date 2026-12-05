@@ -969,6 +969,8 @@
     "photoView": "写真表示",
     "rectifiedCropNote": "補正済みの切り抜き · アップロードした写真が元画像です",
     "processedCropHint": "番号を確認してください。領域が正しくない場合は元画像を使用してください。",
+    "cardCutOff": "見切れ",
+    "cardCutOffHint": "この写真の端でカードの一部が切れています。名前や番号が写っていない場合は、破棄してもう一度スキャンしてください。",
     "reviewStudyDefaultView": "元画像で開く",
     "reviewStudyDefaultViewHint": "学習用設定：新しい比較は処理済みの切り抜きではなく元画像で開きます。次の写真から適用されます。",
     "downloadReviewLog": "レビューログをダウンロード",

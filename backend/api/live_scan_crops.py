@@ -124,6 +124,18 @@ EDGE_CLEAR = "clear"
 # review must keep the raw upload rather than show an unverified crop.
 EDGE_UNKNOWN = "unknown"
 
+# A card that *touches* the photo's edge, as opposed to one that is merely close
+# to it. ``flush`` errs wide on purpose: it only decides whether review may show
+# the crop, and falling back to the raw upload costs nothing. The cut-off
+# warning asks the collector to rescan, so false alarms would teach them to
+# ignore it. Measured on 468 Dev captures (2026-12-05): ``flush`` flagged 16, 12
+# of them complete cards that were just near the edge. A corner within 0.6 % of
+# the photo's side flagged 4, and every one was a card that ran off, or right up
+# to, the photo's edge. CollectorVision detects at roughly 384 px, so 0.6 % is
+# about two of its pixels, which is where it puts a corner that is clamped to
+# the border.
+CUT_OFF_EDGE_FRACTION = 0.006
+
 logger = logging.getLogger(__name__)
 
 
@@ -371,6 +383,47 @@ def crop_edge_state_from_quad(quad) -> str | None:
     if any(room < EDGE_QUAD_MARGIN_FRACTION * side for room, side in rooms):
         return EDGE_FLUSH
     return EDGE_CLEAR
+
+
+def crop_cut_off_from_quad(quad) -> bool | None:
+    """Whether the detected card touches the edge of the source photo.
+
+    ``quad`` is four ``(u, v)`` points in 0..1 of the stored image. True when
+    any corner lies within ``CUT_OFF_EDGE_FRACTION`` of a side (or beyond it),
+    which means part of the card is probably missing from the photo itself, so
+    no crop can recover it. ``None`` when the quad cannot be measured: no
+    verdict either way. Pure, like ``crop_edge_state_from_quad``.
+    """
+    if not isinstance(quad, (list, tuple)) or len(quad) != 4:
+        return None
+    try:
+        points = [(float(u), float(v)) for u, v in quad]
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(u) and math.isfinite(v) for u, v in points):
+        return None
+    us = [u for u, _ in points]
+    vs = [v for _, v in points]
+    if max(us) - min(us) <= 0.0 or max(vs) - min(vs) <= 0.0:
+        return None
+    low, high = CUT_OFF_EDGE_FRACTION, 1.0 - CUT_OFF_EDGE_FRACTION
+    return any(value <= low or value >= high for value in (*us, *vs))
+
+
+def _cut_off_headers(proposal: "_Proposal") -> dict[str, str]:
+    """``X-Crop-Cut-Off`` for a CollectorVision crop whose quad was measured.
+
+    Only CollectorVision's quad is the detected card. The phone fallback's quad
+    is the phone's own outline, which sits inside the photo's padding by
+    construction, so it cannot say whether the card ran off the photo. With no
+    measurable quad the header is left out rather than sent as ``0``.
+    """
+    if proposal.source != "collectorvision":
+        return {}
+    cut_off = crop_cut_off_from_quad(proposal.detection_quad)
+    if cut_off is None:
+        return {}
+    return {"X-Crop-Cut-Off": "1" if cut_off else "0"}
 
 
 def _edge_state(quad, crop_bytes: bytes, reason: str) -> str:
@@ -870,6 +923,12 @@ async def proposal_crop(
     clearance was not verified either way; review must treat it as "keep the
     raw upload", never as ``clear``. Like the other two headers it changes
     neither the bytes, the source selection nor the status code.
+
+    ``X-Crop-Cut-Off`` is the stricter companion: ``1`` when CollectorVision's
+    detected card touches the photo's edge, so part of the card is probably
+    missing from the upload itself and review should suggest a rescan, ``0``
+    when it does not. It is sent only for a CollectorVision crop with a
+    measurable quad (see ``_cut_off_headers``).
     """
     if source not in CROP_SOURCES:
         raise HTTPException(
@@ -893,5 +952,6 @@ async def proposal_crop(
             # How the crop was tightened: reference, edges or none.
             "X-Crop-Refine": proposal.refine or "none",
             **_confidence_headers(proposal),
+            **_cut_off_headers(proposal),
         },
     )

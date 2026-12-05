@@ -970,6 +970,8 @@
     "photoView": "Tampilan foto",
     "rectifiedCropNote": "Potongan yang diluruskan · foto yang diunggah adalah aslinya",
     "processedCropHint": "Periksa nomornya; gunakan Asli jika area tampak salah.",
+    "cardCutOff": "Terpotong",
+    "cardCutOffHint": "Sebagian kartu terpotong di tepi foto ini. Jika nama atau nomornya tidak terlihat, abaikan lalu pindai ulang kartunya.",
     "reviewStudyDefaultView": "Buka di foto asli",
     "reviewStudyDefaultViewHint": "Pengaturan studi: perbandingan baru dibuka pada foto asli, bukan potongan yang diproses. Berlaku untuk foto berikutnya.",
     "downloadReviewLog": "Unduh log tinjauan",

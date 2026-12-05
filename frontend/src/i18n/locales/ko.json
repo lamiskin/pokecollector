@@ -969,6 +969,8 @@
     "photoView": "사진 보기",
     "rectifiedCropNote": "보정된 잘라내기 · 업로드한 사진이 원본입니다",
     "processedCropHint": "번호를 확인하고, 영역이 잘못 보이면 원본을 사용하세요.",
+    "cardCutOff": "잘림",
+    "cardCutOffHint": "이 사진의 가장자리에서 카드 일부가 잘렸습니다. 이름이나 번호가 보이지 않으면 버리고 카드를 다시 스캔하세요.",
     "reviewStudyDefaultView": "원본으로 열기",
     "reviewStudyDefaultViewHint": "학습 설정: 새 비교는 처리된 잘라내기 대신 원본 사진으로 열립니다. 다음 사진부터 적용됩니다.",
     "downloadReviewLog": "검토 로그 다운로드",

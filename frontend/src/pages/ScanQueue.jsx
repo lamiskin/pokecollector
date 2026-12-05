@@ -1300,6 +1300,7 @@ function JobDetail({ jobId, onObscuredChange }) {
           photoUrl={reviewPhoto.url}
           photoSource={reviewPhoto.source}
           photoStatus={reviewPhoto.status}
+          photoCutOff={reviewPhoto.cutOff}
           photoOriginalUrl={reviewPhoto.originalUrl}
           photoOriginalStatus={reviewPhoto.originalStatus}
           onLoadOriginal={reviewPhoto.loadOriginal}
@@ -1346,6 +1347,7 @@ function JobDetail({ jobId, onObscuredChange }) {
           photoUrl={reviewPhoto.url}
           photoSource={reviewPhoto.source}
           photoStatus={reviewPhoto.status}
+          photoCutOff={reviewPhoto.cutOff}
           photoOriginalUrl={reviewPhoto.originalUrl}
           photoOriginalStatus={reviewPhoto.originalStatus}
           onLoadOriginal={reviewPhoto.loadOriginal}

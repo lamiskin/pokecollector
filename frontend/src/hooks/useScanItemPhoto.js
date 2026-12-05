@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchScanCrop, fetchScanJobItemImage, fetchScanJobItemImageBlob } from '../api/client'
-import { SCAN_PHOTO_COLLECTORVISION, SCAN_PHOTO_PHONE, cropSourceFromHeaders } from '../utils/scanPhotoSource'
+import { SCAN_PHOTO_COLLECTORVISION, SCAN_PHOTO_PHONE, cropCutOffFromHeaders, cropSourceFromHeaders } from '../utils/scanPhotoSource'
 
 // `status` is what separates "still loading" from "this scan has no photo":
 // 'loading' | 'ready' | 'missing' (the item never had one) | 'failed' (the
 // fetch or the decode did not produce a picture). `url` alone cannot, because
 // it is null in three of those states.
-const NO_PHOTO = { url: null, source: null, status: 'missing' }
-const LOADING_PHOTO = { url: null, source: null, status: 'loading' }
-const FAILED_PHOTO = { url: null, source: null, status: 'failed' }
+const NO_PHOTO = { url: null, source: null, status: 'missing', cutOff: false }
+const LOADING_PHOTO = { url: null, source: null, status: 'loading', cutOff: false }
+const FAILED_PHOTO = { url: null, source: null, status: 'failed', cutOff: false }
 const IDLE_ORIGINAL = { url: null, status: 'idle' }
 
 // The stored photo for a queued item, as an object URL.
@@ -19,7 +19,10 @@ const IDLE_ORIGINAL = { url: null, status: 'idle' }
 // the full-screen comparison and the manual-card dialog can share it without
 // importing each other.
 //
-// Returns `{ url, source, status, originalUrl, originalStatus, loadOriginal }`.
+// Returns `{ url, source, status, cutOff, originalUrl, originalStatus, loadOriginal }`.
+// `cutOff` is true when the crop route measured the card running off the edge
+// of the stored photo (`X-Crop-Cut-Off: 1`), whichever picture is shown: the
+// upload itself is missing part of the card, so review suggests a rescan.
 // `status` is 'loading' | 'ready' | 'missing' | 'failed' and is already keyed
 // to the item, so a thumbnail never shows the previous item's picture while the
 // next one is in flight.
@@ -58,7 +61,7 @@ export function useScanItemPhoto(jobId, item) {
   const key = itemId == null ? null : `${jobId}:${itemId}`
   const current = photo.key === key
     ? photo
-    : { key, url: null, source: null, status: hasImage ? 'loading' : 'missing' }
+    : { key, url: null, source: null, status: hasImage ? 'loading' : 'missing', cutOff: false }
   // The original is keyed the same way; leaving an item therefore drops its
   // lazy picture immediately rather than after the next effect commit.
   const currentOriginal = original.key === key ? original : { key, ...IDLE_ORIGINAL }
@@ -126,6 +129,10 @@ export function useScanItemPhoto(jobId, item) {
     let disposed = false
     let settled = false
 
+    // The crop route's cut-off verdict travels with whichever picture settles:
+    // a cut card is cut in the upload too.
+    let cutOff = false
+
     const settle = (nextUrl, source) => {
       // A late response for a superseded item, or a second one, is dropped
       // without leaking the object URL it created.
@@ -135,7 +142,7 @@ export function useScanItemPhoto(jobId, item) {
       }
       settled = true
       urls.add(nextUrl)
-      setPhoto({ key, url: nextUrl, source, status: 'ready' })
+      setPhoto({ key, url: nextUrl, source, status: 'ready', cutOff })
     }
 
     const useUpload = () => fetchScanJobItemImage(jobId, itemId)
@@ -152,11 +159,12 @@ export function useScanItemPhoto(jobId, item) {
     // leaves the upload to be fetched instead.
     const tryCrop = stem
       ? fetchScanCrop(stem)
-        .then(headers => (
-          cropSourceFromHeaders(headers) === SCAN_PHOTO_COLLECTORVISION
+        .then(headers => {
+          cutOff = cropCutOffFromHeaders(headers)
+          return cropSourceFromHeaders(headers) === SCAN_PHOTO_COLLECTORVISION
             ? headers.blob
             : null
-        ))
+        })
         .catch(() => null)
       : Promise.resolve(null)
 
@@ -179,6 +187,7 @@ export function useScanItemPhoto(jobId, item) {
     url: current.url,
     source: current.source,
     status: current.status,
+    cutOff: Boolean(current.cutOff),
     originalUrl: currentOriginal.url,
     originalStatus: currentOriginal.status,
     loadOriginal,

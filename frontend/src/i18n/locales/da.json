@@ -1631,6 +1631,8 @@
     "photoView": "Fotovisning",
     "rectifiedCropNote": "Rettet udsnit · det uploadede foto er originalen",
     "processedCropHint": "Tjek nummeret; brug Original, hvis området virker forkert.",
+    "cardCutOff": "Beskåret",
+    "cardCutOffHint": "En del af kortet er skåret af i kanten af billedet. Hvis navnet eller nummeret mangler, så afvis det og scan kortet igen.",
     "reviewStudyDefaultView": "Åbn på original",
     "reviewStudyDefaultViewHint": "Studieindstilling: nye sammenligninger åbner på originalfoto i stedet for det behandlede udsnit. Træder i kraft ved næste foto.",
     "downloadReviewLog": "Download gennemgangslog",

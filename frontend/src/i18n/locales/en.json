@@ -1926,6 +1926,8 @@
     "photoView": "Photo view",
     "rectifiedCropNote": "Rectified crop · the uploaded photo is the original",
     "processedCropHint": "Check the number; use Original if the region looks wrong.",
+    "cardCutOff": "Cut off",
+    "cardCutOffHint": "Part of the card is cut off at the edge of this photo. If the name or number is missing, dismiss it and scan the card again.",
     "reviewStudyDefaultView": "Open on original",
     "reviewStudyDefaultViewHint": "Study setting: new comparisons open on the original photo instead of the processed crop. Takes effect on the next photo.",
     "downloadReviewLog": "Download review log",

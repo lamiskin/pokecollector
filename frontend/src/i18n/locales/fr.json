@@ -1006,6 +1006,8 @@
     "photoView": "Affichage de la photo",
     "rectifiedCropNote": "Recadrage redressé · la photo importée est l'original",
     "processedCropHint": "Vérifiez le numéro ; utilisez Original si la zone semble incorrecte.",
+    "cardCutOff": "Coupée",
+    "cardCutOffHint": "Une partie de la carte est coupée au bord de cette photo. Si le nom ou le numéro manque, ignorez-la et scannez de nouveau la carte.",
     "reviewStudyDefaultView": "Ouvrir sur l'original",
     "reviewStudyDefaultViewHint": "Réglage d'étude : les nouvelles comparaisons s'ouvrent sur la photo originale au lieu du recadrage traité. Effectif à partir de la photo suivante.",
     "downloadReviewLog": "Télécharger le journal de vérification",

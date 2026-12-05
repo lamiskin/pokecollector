@@ -32,6 +32,7 @@ const readState = () => {
     itemId: Number(node.dataset.item),
     status: node.dataset.status,
     source: node.dataset.source,
+    cutOff: node.dataset.cutOff,
     originalStatus: node.dataset.originalStatus,
     originalUrl: node.dataset.originalUrl,
   }
@@ -163,6 +164,30 @@ try {
   const ownedRevoked = await page.evaluate(url => window.__photoApi.revoked.includes(url), ownedUrl)
   check('leaving an item revokes the original it owned', ownedRevoked,
     'the previous item\'s original was kept')
+
+  // ── A card the photo cut off ───────────────────────────────────────────
+  // The crop route measured the card touching the photo's edge, so review keeps
+  // the upload (the edge is not clear) and still carries the warning with it.
+  check('a complete card carries no cut-off warning', (await page.evaluate(readState)).cutOff === 'no')
+  await page.evaluate(() => {
+    window.__photoApi.crops['stem-5'] = { source: 'collectorvision', edge: 'flush', cutOff: '1' }
+  })
+  await page.evaluate(() => window.__setItem(5))
+  await waitItem(5, "d.status === 'loading'")
+  const loadingCut = await page.evaluate(readState)
+  check('the warning waits for the picture', loadingCut.cutOff === 'no', JSON.stringify(loadingCut))
+  await page.evaluate(() => {
+    const requests = window.__photoApi.requests.filter(entry => entry.itemId === 5)
+    requests[requests.length - 1].resolve(URL.createObjectURL(new Blob(['upload-5'])))
+  })
+  await waitItem(5)
+  const cut = await page.evaluate(readState)
+  check('a cut-off card shows the upload with the warning', cut.source === 'phone' && cut.cutOff === 'yes',
+    JSON.stringify(cut))
+  await page.evaluate(() => window.__setItem(6))
+  await waitItem(6)
+  const next = await page.evaluate(readState)
+  check('the warning does not follow onto the next item', next.cutOff === 'no', JSON.stringify(next))
 
   check('no page errors', pageErrors.length === 0, pageErrors.join('; '))
   await page.close()

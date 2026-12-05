@@ -969,6 +969,8 @@
     "photoView": "Vista de foto",
     "rectifiedCropNote": "Recorte rectificado · la foto subida es la original",
     "processedCropHint": "Comprueba el número; usa Original si la zona parece incorrecta.",
+    "cardCutOff": "Recortada",
+    "cardCutOffHint": "Parte de la carta queda cortada en el borde de esta foto. Si falta el nombre o el número, descártala y vuelve a escanear la carta.",
     "reviewStudyDefaultView": "Abrir en original",
     "reviewStudyDefaultViewHint": "Ajuste de estudio: las nuevas comparaciones se abren con la foto original en lugar del recorte procesado. Se aplica a la siguiente foto.",
     "downloadReviewLog": "Descargar registro de revisión",

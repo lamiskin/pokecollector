@@ -969,6 +969,8 @@
     "photoView": "Fotovisning",
     "rectifiedCropNote": "Rätat beskuret foto · det uppladdade fotot är originalet",
     "processedCropHint": "Kontrollera numret; använd Original om området ser fel ut.",
+    "cardCutOff": "Beskuren",
+    "cardCutOffHint": "En del av kortet är avskuret vid kanten av fotot. Om namnet eller numret saknas, avfärda det och skanna kortet igen.",
     "reviewStudyDefaultView": "Öppna på original",
     "reviewStudyDefaultViewHint": "Studieinställning: nya jämförelser öppnas på originalfotot i stället för det bearbetade beskurna fotot. Gäller från nästa foto.",
     "downloadReviewLog": "Ladda ner granskningslogg",

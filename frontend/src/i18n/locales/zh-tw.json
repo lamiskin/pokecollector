@@ -969,6 +969,8 @@
     "photoView": "照片檢視",
     "rectifiedCropNote": "校正後的裁切圖 · 上傳的照片為原圖",
     "processedCropHint": "請核對編號；若區域看起來不對，請使用原圖。",
+    "cardCutOff": "被裁切",
+    "cardCutOffHint": "這張照片的邊緣截掉了部分卡牌。如果名稱或編號缺失，請放棄此掃描並重新掃描該卡牌。",
     "reviewStudyDefaultView": "預設開啟原圖",
     "reviewStudyDefaultViewHint": "學習設定：新的比較將預設開啟原始照片，而非處理後的裁切圖。從下一張照片起生效。",
     "downloadReviewLog": "下載審核紀錄",

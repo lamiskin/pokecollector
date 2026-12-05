@@ -36,7 +36,7 @@ const photoZoomStyleOf = image => image.evaluate(node => {
   return { transform: wrapper.style.transform, origin: wrapper.style.transformOrigin }
 })
 
-async function installScanReviewApi(page, { failAtomic = false } = {}) {
+async function installScanReviewApi(page, { failAtomic = false, cropHeaders = null } = {}) {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'scan-review-token')
     localStorage.setItem('user', JSON.stringify(user))
@@ -87,6 +87,8 @@ async function installScanReviewApi(page, { failAtomic = false } = {}) {
       matches: [],
     },
   ]
+  // A crop is only requested for an item with a stored image stem.
+  if (cropHeaders) for (const item of items) if (item.has_image) item.imageStem = `stem-${item.id}`
   const resolvedCards = []
   const addedPayloads = []
 
@@ -112,6 +114,11 @@ async function installScanReviewApi(page, { failAtomic = false } = {}) {
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (!path.startsWith('/api/')) return route.continue()
+    // The Live scan crop route, only when a test asks for it: its headers say
+    // which picture review shows and whether the photo cut the card.
+    if (cropHeaders && /^\/api\/live-scan\/proposals\/[^/]+\/crop$/.test(path)) {
+      return route.fulfill({ body: pixel, contentType: 'image/jpeg', headers: cropHeaders })
+    }
     if (path === '/api/auth/mode') return route.fulfill({ json: { multi_user: true, locked: false } })
     if (path === '/api/auth/me') return route.fulfill({ json: USER })
     if (path === '/api/settings/') return route.fulfill({ json: {
@@ -416,4 +423,36 @@ test('the comparison keeps the photo panel while the photo is still loading', as
   await expect(figures.first().getByAltText('Your photo')).toBeVisible()
   await expect(figures.first().locator('.unified-card-skeleton')).toHaveCount(0)
   await expect(figures).toHaveCount(2)
+})
+
+test('a card the photo cut off is flagged on the thumbnail and in the comparison', async ({ page }) => {
+  await installScanReviewApi(page, {
+    cropHeaders: { 'X-Crop-Source': 'collectorvision', 'X-Crop-Edge': 'flush', 'X-Crop-Cut-Off': '1' },
+  })
+  await page.goto('/scans/7')
+
+  const hint = 'Part of the card is cut off at the edge of this photo. If the name or number is missing, dismiss it and scan the card again.'
+  // Both stored photos are cut off; each thumbnail carries the badge.
+  const badges = page.getByText('Cut off', { exact: true })
+  await expect(badges.first()).toBeVisible()
+  await expect(badges.first()).toHaveAttribute('title', hint)
+
+  await page.getByRole('button', { name: 'Compare with your photo' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Compare with your photo' })
+  const note = dialog.getByRole('note').filter({ hasText: hint })
+  await expect(note).toBeVisible()
+  // The edge is not clear, so the comparison shows the upload, not the crop.
+  await expect(dialog.getByAltText('Your photo')).toBeVisible()
+})
+
+test('a complete card carries no cut-off flag', async ({ page }) => {
+  await installScanReviewApi(page, {
+    cropHeaders: { 'X-Crop-Source': 'collectorvision', 'X-Crop-Edge': 'clear', 'X-Crop-Cut-Off': '0' },
+  })
+  await page.goto('/scans/7')
+  await page.getByRole('button', { name: 'Compare with your photo' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Compare with your photo' })
+  await expect(dialog.getByAltText('Processed crop')).toBeVisible()
+  await expect(page.getByText('Cut off', { exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('note')).toHaveCount(0)
 })

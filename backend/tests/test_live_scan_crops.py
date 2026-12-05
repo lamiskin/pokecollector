@@ -105,6 +105,35 @@ def _quad(u0: float, v0: float, u1: float, v1: float):
 
 
 @unittest.skipUnless(DEPS_AVAILABLE, "Proposal API dependencies are not installed")
+class CropCutOffQuadTests(unittest.TestCase):
+    """The cut-off warning: the card touches the photo's edge, not just nears it."""
+
+    def test_a_card_clamped_to_the_photo_edge_is_cut_off(self):
+        # Spearow, job 419: CollectorVision clamped the right side to the border.
+        quad = [[0.146214, 0.10705], [0.997389, 0.112272], [1.0, 0.94517], [0.075718, 0.879896]]
+        self.assertIs(live_scan_crops.crop_cut_off_from_quad(quad), True)
+
+    def test_a_card_near_but_inside_the_edge_is_not_cut_off(self):
+        # About 1 % of the card's width from the edge: ``flush`` for review's
+        # crop choice, but a complete card, so no rescan prompt.
+        quad = _quad(0.01, 0.1, 0.8, 0.9)
+        self.assertEqual(
+            live_scan_crops.crop_edge_state_from_quad(quad), live_scan_crops.EDGE_FLUSH
+        )
+        self.assertIs(live_scan_crops.crop_cut_off_from_quad(quad), False)
+
+    def test_a_card_well_inside_is_not_cut_off(self):
+        self.assertIs(
+            live_scan_crops.crop_cut_off_from_quad(_quad(0.15, 0.12, 0.82, 0.86)), False
+        )
+
+    def test_an_unmeasurable_quad_gives_no_verdict(self):
+        self.assertIsNone(live_scan_crops.crop_cut_off_from_quad(None))
+        self.assertIsNone(live_scan_crops.crop_cut_off_from_quad([[0.1, 0.1]] * 4))
+        self.assertIsNone(live_scan_crops.crop_cut_off_from_quad([[0.1, "x"]] * 4))
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "Proposal API dependencies are not installed")
 class CropEdgeQuadTests(unittest.TestCase):
     """The crop-edge rule, measured from the quad against the source frame.
 
@@ -996,6 +1025,8 @@ class LiveScanProposalTests(unittest.TestCase):
         self.assertEqual(response.headers["x-crop-source"], "phone")
         self.assertEqual(response.headers["x-crop-identified"], "0")
         self.assertNotIn("x-crop-score", response.headers)
+        # The phone's outline is not the detected card, so no cut-off verdict.
+        self.assertNotIn("x-crop-cut-off", response.headers)
 
     def test_crop_headers_report_an_identification_without_a_score_as_unidentified(self):
         # ``identified`` is 1 exactly when a score is sent, so a caller can gate
@@ -1129,6 +1160,38 @@ class LiveScanProposalTests(unittest.TestCase):
         self.assertTrue(measured, "the edge rule never received a quad")
         self.assertIs(measured[0], quad)
         self.assertEqual(response.headers["x-crop-edge"], "clear")
+
+    def test_cut_off_header_flags_a_card_that_runs_off_the_photo(self):
+        _write_proposal(self.root, 320, STEM_A)
+        cut_quad = _normalised_quad(
+            pixels=[(0.0, 10.0), (230.0, 10.0), (230.0, 290.0), (0.0, 290.0)]
+        )
+        proposal = self._cv_crop_for_image(
+            _card_on_desk(flush=False), quad=cut_quad
+        )
+        response = self._cv_crop_response(proposal)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["x-crop-cut-off"], "1")
+
+    def test_cut_off_header_is_zero_for_a_complete_card(self):
+        _write_proposal(self.root, 320, STEM_A)
+        proposal = self._cv_crop_for_image(
+            _card_on_desk(flush=True), quad=_normalised_quad()
+        )
+        response = self._cv_crop_response(proposal)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["x-crop-cut-off"], "0")
+
+    def test_cut_off_header_is_absent_without_a_measurable_quad(self):
+        _write_proposal(self.root, 320, STEM_A)
+        proposal = self._cv_crop_for_image(_card_on_desk(flush=False))
+        with self.assertLogs(live_scan_crops.logger, level="INFO"):
+            response = self._cv_crop_response(proposal)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("x-crop-cut-off", response.headers)
 
     def test_crop_header_is_unknown_without_a_quad(self):
         # No readable detection means no clearance was verified. The old code

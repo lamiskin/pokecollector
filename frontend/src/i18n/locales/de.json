@@ -1669,6 +1669,8 @@
     "photoView": "Fotoansicht",
     "rectifiedCropNote": "Entzerrter Zuschnitt · das hochgeladene Foto ist das Original",
     "processedCropHint": "Prüfe die Nummer; verwende Original, wenn der Bereich falsch erscheint.",
+    "cardCutOff": "Abgeschnitten",
+    "cardCutOffHint": "Ein Teil der Karte ist am Rand dieses Fotos abgeschnitten. Fehlen Name oder Nummer, verwirf den Scan und scanne die Karte erneut.",
     "reviewStudyDefaultView": "Mit Original öffnen",
     "reviewStudyDefaultViewHint": "Studieneinstellung: Neue Vergleiche öffnen das Originalfoto statt des verarbeiteten Zuschnitts. Gilt ab dem nächsten Foto.",
     "downloadReviewLog": "Prüfprotokoll herunterladen",

@@ -969,6 +969,8 @@
     "photoView": "Vista foto",
     "rectifiedCropNote": "Ritaglio raddrizzato · la foto caricata è l'originale",
     "processedCropHint": "Controlla il numero; usa Originale se la zona sembra errata.",
+    "cardCutOff": "Tagliata",
+    "cardCutOffHint": "Una parte della carta è tagliata sul bordo di questa foto. Se mancano il nome o il numero, scartala e scansiona di nuovo la carta.",
     "reviewStudyDefaultView": "Apri sull'originale",
     "reviewStudyDefaultViewHint": "Impostazione di studio: i nuovi confronti si aprono sulla foto originale invece che sul ritaglio elaborato. Ha effetto dalla foto successiva.",
     "downloadReviewLog": "Scarica registro di verifica",

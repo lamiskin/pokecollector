@@ -16,6 +16,7 @@ import {
   SCAN_PHOTO_PHONE,
   SCAN_PHOTO_VIEW_CROP,
   SCAN_PHOTO_VIEW_ORIGINAL,
+  cropCutOffFromHeaders,
   cropEdgeIsClear,
   cropSourceFromHeader,
   cropSourceFromHeaders,
@@ -176,6 +177,13 @@ equal('the crop download label names the crop',
   SCAN_PHOTO_DOWNLOAD_LABEL_KEYS[SCAN_PHOTO_VIEW_CROP], 'scanner.downloadProcessedCropForSearch')
 equal('the original download label names the original',
   SCAN_PHOTO_DOWNLOAD_LABEL_KEYS[SCAN_PHOTO_VIEW_ORIGINAL], 'scanner.downloadOriginalForSearch')
+
+// ─── The cut-off warning ────────────────────────────────────────────────────
+equal('a CollectorVision cut-off verdict warns', cropCutOffFromHeaders({ source: 'collectorvision', edge: 'flush', cutOff: '1' }), true)
+equal('a complete card does not warn', cropCutOffFromHeaders({ source: 'collectorvision', edge: 'clear', cutOff: '0' }), false)
+equal('no verdict does not warn', cropCutOffFromHeaders({ source: 'collectorvision', edge: 'unknown', cutOff: '' }), false)
+equal('the phone fallback never warns', cropCutOffFromHeaders({ source: 'phone', edge: 'flush', cutOff: '1' }), false)
+equal('a missing header object does not warn', cropCutOffFromHeaders(), false)
 
 if (failures > 0) {
   console.error(`\n${failures} scan photo source check(s) failed.`)

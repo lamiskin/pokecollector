@@ -969,6 +969,8 @@
     "photoView": "Fotoweergave",
     "rectifiedCropNote": "Gecorrigeerd bijgesneden beeld · de geüploade foto is het origineel",
     "processedCropHint": "Controleer het nummer; gebruik Origineel als het gebied verkeerd lijkt.",
+    "cardCutOff": "Afgesneden",
+    "cardCutOffHint": "Een deel van de kaart valt buiten de rand van deze foto. Ontbreken de naam of het nummer, verwijder de scan dan en scan de kaart opnieuw.",
     "reviewStudyDefaultView": "Openen op origineel",
     "reviewStudyDefaultViewHint": "Studie-instelling: nieuwe vergelijkingen openen op de originele foto in plaats van het verwerkte bijgesneden beeld. Geldt vanaf de volgende foto.",
     "downloadReviewLog": "Beoordelingslogboek downloaden",

@@ -650,6 +650,9 @@ export const identifyLiveScanCrop = (blob, { lang } = {}) =>
 // "flush" or "unknown"), which says whether the card was measured inside the
 // source photo; and `identified`/`score` are X-Crop-Identified/X-Crop-Score,
 // which say whether CollectorVision recognised the card and how sure it was.
+// `cutOff` is X-Crop-Cut-Off: "1" when the detected card touches the photo's
+// edge (part of it is probably missing from the upload), "0" when it does not,
+// and empty when the server had no verdict.
 // Callers decide with `cropSourceFromHeaders`; this function only carries the
 // headers.
 // `tone: 'catalogue'` matches the crop's colour to the card's catalogue image
@@ -667,6 +670,7 @@ export const fetchScanCrop = (stem, { tone } = {}) =>
       identified: String(r.headers?.['x-crop-identified'] || ''),
       score: String(r.headers?.['x-crop-score'] || ''),
       tone: String(r.headers?.['x-crop-tone'] || ''),
+      cutOff: String(r.headers?.['x-crop-cut-off'] || ''),
     }))
 
 export default api

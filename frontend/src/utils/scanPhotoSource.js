@@ -58,6 +58,17 @@ export function cropSourceFromHeaders({ source, edge } = {}) {
   return SCAN_PHOTO_COLLECTORVISION
 }
 
+// Whether the server measured the card running off the edge of the photo
+// (`X-Crop-Cut-Off: 1`). Only a CollectorVision answer counts: its quad is the
+// detected card, while the phone fallback's quad is the phone's own outline.
+// Anything else — `0`, a missing header, another source — is no warning. The
+// stored photo is then missing part of the card, so no crop can recover it and
+// review suggests a rescan instead.
+export function cropCutOffFromHeaders({ source, cutOff } = {}) {
+  return cropSourceFromHeader(source) === SCAN_PHOTO_COLLECTORVISION
+    && String(cutOff ?? '').trim() === '1'
+}
+
 // ─── Which picture the comparison is showing ────────────────────────────────
 // The viewer's display state: the chosen view and a display-only rotation. It
 // is keyed by item so a state object left over from the previous card cannot
