@@ -294,6 +294,33 @@ class ScanLanguageTests(ScanCandidateTests):
         self.session("ja")
         self.assertEqual(scan_candidates.scan_language(self.item), "ja")
 
+    GERMAN = {"id": "sv03-177_de", "name": "Gumshoos", "number": "177", "lang": "de"}
+
+    def test_scanner_candidates_in_another_language_are_dropped(self):
+        # Punk Helmet, job 423 photo 3: the German Punk-Helm was listed too.
+        self.session("en")
+        self.item.matches = [dict(self.RIGHT), dict(self.GERMAN), dict(WRONG[0]), {"id": "x", "name": "Unknown"}]
+        self.assertEqual(scan_candidates.drop_other_language_candidates(self.item), 1)
+        self.assertEqual([m["id"] for m in self.item.matches], ["sv03-177_en", "sm1-110_en", "x"])
+
+    def test_other_language_candidates_stay_without_a_session_language(self):
+        self.item.matches = [dict(self.RIGHT), dict(self.GERMAN)]
+        self.assertEqual(scan_candidates.drop_other_language_candidates(self.item), 0)
+        self.assertEqual(len(self.item.matches), 2)
+
+    def test_they_stay_when_the_scanner_read_another_language(self):
+        # The collector may be scanning a German card in an English session.
+        self.session("en")
+        self.item.recognized = dict(self.item.recognized, language="de")
+        self.item.matches = [dict(self.GERMAN), dict(self.RIGHT)]
+        self.assertEqual(scan_candidates.drop_other_language_candidates(self.item), 0)
+
+    def test_they_stay_when_nothing_else_would_be_left(self):
+        self.session("en")
+        self.item.matches = [dict(self.GERMAN)]
+        self.assertEqual(scan_candidates.drop_other_language_candidates(self.item), 0)
+        self.assertEqual([m["id"] for m in self.item.matches], ["sv03-177_de"])
+
     def test_a_camera_answer_in_another_language_is_not_offered(self):
         self.session("en")
         with patch.object(scan_candidates, "cv_card_for_item", return_value=self.japanese):

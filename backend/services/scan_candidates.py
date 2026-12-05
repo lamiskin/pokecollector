@@ -151,6 +151,57 @@ def cv_card_for_item(db: Session, item: ScanJobItem) -> Card | None:
     return owned_cards.map_match(db, record)
 
 
+def _session_language(item: ScanJobItem) -> str | None:
+    """The language the collector chose for the Live scan session, if any."""
+    from services.scan_storage import resolve_scan_path, stored_capture_language
+
+    if not item.image_path:
+        return None
+    try:
+        return stored_capture_language(resolve_scan_path(item.image_path))
+    except Exception:  # noqa: BLE001 - a missing sidecar is just no session language
+        return None
+
+
+def drop_other_language_candidates(item: ScanJobItem) -> int:
+    """Remove the scanner's candidates in another language than the session's.
+
+    The scanner's search can add other-language printings of the card it read
+    (an English Punk Helmet came with the German Punk-Helm). In a Live scan
+    session the collector chose the language: across 444 English-session scans
+    in the corpus (2026-12-05), 102 had such candidates, none was ever the
+    card confirmed, and none was the scanner's top pick.
+
+    Only with a session language, only when the scanner did not read the card
+    as another language itself (then the collector may be scanning a card in
+    another language, and both stay), and never when it would leave no
+    candidate. Candidates whose language is unknown stay. Returns how many
+    were removed. Never raises.
+    """
+    try:
+        lang = _session_language(item)
+        if not lang:
+            return 0
+        recognized = item.recognized if isinstance(item.recognized, dict) else {}
+        read = str(recognized.get("language") or "").strip().lower()
+        if read and read != lang:
+            return 0
+        matches = [match for match in (item.matches or []) if isinstance(match, dict)]
+
+        def other(match: dict) -> bool:
+            card_lang = str(match.get("lang") or match.get("_lang") or "").strip().lower()
+            return bool(card_lang) and card_lang != lang
+
+        kept = [match for match in matches if not other(match)]
+        if not kept or len(kept) == len(matches):
+            return 0
+        item.matches = kept
+        return len(matches) - len(kept)
+    except Exception:  # noqa: BLE001 - filtering is a convenience; the list stays as it was
+        logger.warning("scan item %s: other-language candidates not removed", getattr(item, "id", None), exc_info=True)
+        return 0
+
+
 def _other_language(item: ScanJobItem, card: Card) -> bool:
     """True when the camera's card is in a different language from the scan.
 

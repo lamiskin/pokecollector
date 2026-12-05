@@ -15,7 +15,12 @@ from sqlalchemy.orm import Session
 from models import ScanJob, ScanJobItem, ScanQueueUserState, User
 from services.scan_providers import ProcessWideAsyncSemaphore as _ProcessWideAsyncSemaphore
 from services.scan_corpus import archive_item, archive_items
-from services.scan_candidates import add_cv_candidate, apply_set_hint, record_agreement
+from services.scan_candidates import (
+    add_cv_candidate,
+    apply_set_hint,
+    drop_other_language_candidates,
+    record_agreement,
+)
 from services.scan_storage import (
     ScanUploadError,
     delete_job_directory,
@@ -269,6 +274,8 @@ def complete_claim(db: Session, claim: ClaimedScanItem, result: dict) -> bool:
     item.matches = result.get("matches")
     item.no_candidates = result.get("_no_candidates")
     item.recovery_hint = result.get("_recovery_hint")
+    # In the Live scan session's language only (services/scan_candidates.py).
+    drop_other_language_candidates(item)
     # Live scan's set hint first: the hinted set's card leads the candidates.
     if apply_set_hint(db, item):
         item.no_candidates = False
@@ -317,6 +324,7 @@ def complete_claim_group(
             item.matches = result.get("matches")
             item.no_candidates = result.get("_no_candidates")
             item.recovery_hint = result.get("_recovery_hint")
+            drop_other_language_candidates(item)
             if apply_set_hint(db, item):
                 item.no_candidates = False
             if add_cv_candidate(db, item):
