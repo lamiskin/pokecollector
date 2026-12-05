@@ -1241,6 +1241,14 @@ const CANDIDATE_SOURCES = {
   },
 }
 
+// The badge a candidate wears. The camera's card is marked (`_camera`) even when
+// the scanner offered it too, including as its top pick, so the reviewer can
+// see what the camera said without a separate entry.
+export function candidateSource(match) {
+  if (match?._camera) return 'cv'
+  return match?._source
+}
+
 export function CandidateGrid({ matches, onSelect, onZoom, nameEn, t }) {  usePrefetchMatchImages(matches)
 
   if (!matches?.length) return null
@@ -1282,12 +1290,13 @@ export function CandidateGrid({ matches, onSelect, onZoom, nameEn, t }) {  usePr
                 ) : (
                   <div className="h-full w-full rounded-xl bg-bg-surface" />
                 )}
-                {/* Where a candidate came from when the scanner did not offer
-                    it: the camera (CollectorVision) or the reviewer's own pick.
+                {/* Where a candidate came from: the camera (CollectorVision),
+                    also when the scanner offered the same card, or the
+                    reviewer's own pick.
                     An icon on the card, with its words for the tooltip and
                     screen readers. */}
-                {CANDIDATE_SOURCES[match._source] && (() => {
-                  const { Icon, key, className, sparkle } = CANDIDATE_SOURCES[match._source]
+                {CANDIDATE_SOURCES[candidateSource(match)] && (() => {
+                  const { Icon, key, className, sparkle } = CANDIDATE_SOURCES[candidateSource(match)]
                   return (
                     <span
                       className={`absolute right-1 top-1 flex items-center justify-center rounded-full border-2 ${className}`}

@@ -98,8 +98,31 @@ class ScanCandidateTests(unittest.TestCase):
         self.assertEqual(ids, ["sm1-110_en", "sv03-177_en", "sm5-113_en"])
         added = self.item.matches[1]
         self.assertEqual((added["_source"], added["set"], added["number"], added["set_abbreviation"]), ("cv", "Obsidian Flames", "177", "OBF"))
+        self.assertTrue(added["_camera"])
         with patch.object(cv_crop, "catalog_record", side_effect=self.record):
             self.assertFalse(scan_candidates.add_cv_candidate(self.db, self.item), "never twice")
+
+    def test_a_listed_camera_card_moves_to_second_place_and_is_marked(self):
+        # Job 423 photos 5, 15, 16, 21: the camera's card was the scanner's
+        # third or fifth candidate, unmarked, so review could not tell.
+        listed = {"id": "sv03-177_en", "name": "Gumshoos", "set": "Obsidian Flames", "number": "177", "lang": "en"}
+        self.item.matches = list(WRONG) + [{"id": "x1_en", "name": "Other"}, listed]
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            self.assertTrue(scan_candidates.add_cv_candidate(self.db, self.item))
+            self.assertFalse(scan_candidates.add_cv_candidate(self.db, self.item), "never twice")
+        ids = [match["id"] for match in self.item.matches]
+        self.assertEqual(ids, ["sm1-110_en", "sv03-177_en", "sm5-113_en", "x1_en"])
+        moved = self.item.matches[1]
+        self.assertTrue(moved["_camera"])
+        self.assertNotIn("_source", moved, "still the scanner's own candidate")
+
+    def test_a_camera_card_that_is_the_top_pick_stays_first_and_is_marked(self):
+        top = {"id": "sv03-177_en", "name": "Gumshoos", "set": "Obsidian Flames", "number": "177", "lang": "en"}
+        self.item.matches = [top] + list(WRONG)
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            self.assertTrue(scan_candidates.add_cv_candidate(self.db, self.item))
+        self.assertEqual([m["id"] for m in self.item.matches], ["sv03-177_en", "sm1-110_en", "sm5-113_en"])
+        self.assertTrue(self.item.matches[0]["_camera"])
 
     def test_no_camera_answer_changes_nothing(self):
         for record in (None, {"id": "1", "name": "Nobody", "set": "XX: Nowhere", "number": "1", "lang": "en"}):

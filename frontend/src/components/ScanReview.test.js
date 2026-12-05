@@ -96,6 +96,25 @@ function renderPanel(item, extra = {}) {
   }))
 }
 
+describe('CandidateGrid camera badge', () => {
+  const card = (id, extra = {}) => ({ id, name: id, set: 'Set', number: '1', image: `https://x/${id}.webp`, ...extra })
+  const badges = html => (html.match(/scanner\.candidateFromCamera/g) || []).length / 2
+
+  it("marks the camera's card when the scanner offered it too", () => {
+    // Title and aria-label each name it once per badge.
+    expect(badges(renderGrid([card('top', { _camera: true }), card('b')]))).toBe(1)
+    expect(badges(renderGrid([card('top'), card('cam', { _camera: true })]))).toBe(1)
+  })
+
+  it("still marks the camera's own candidate from before the flag existed", () => {
+    expect(badges(renderGrid([card('top'), card('cam', { _source: 'cv' })]))).toBe(1)
+  })
+
+  it('marks nothing when the camera named no listed card', () => {
+    expect(badges(renderGrid([card('top'), card('b')]))).toBe(0)
+  })
+})
+
 describe('ScanItemPanel manual card fallback', () => {
   it('offers the manual card action for a photo with no matches', () => {
     const markup = renderPanel({ ...failedItem, status: 'done' }, { onCustomCard: () => {} })

@@ -8,7 +8,10 @@ retry or dismiss. Two ways in:
 * **CollectorVision's answer.** Every upload on an instance with CollectorVision
   already has its answer in the straighten sidecar. When that answer names
   exactly one app card the scanner did not offer, it joins the candidates
-  (second place, ``_source: "cv"``). Done when recognition completes, and by
+  (second place, ``_source: "cv"``). When the scanner did offer it, that
+  candidate moves to second place unless it is already first. Either way the
+  camera's card carries ``_camera: True``, so review can mark it, including on
+  the scanner's own top pick. Done when recognition completes, and by
   ``backfill_cv_candidates`` for scans recognised before.
 * **The reviewer's pick.** Review looks a card up by set and number
   (``lookup_cards``) and adds it in first place (``_source: "manual"``), after
@@ -155,15 +158,37 @@ def _other_language(item: ScanJobItem, card: Card) -> bool:
     return bool(lang and card.lang and str(card.lang).lower() != lang)
 
 
+def _place_camera_candidate(db: Session, item: ScanJobItem, card: Card) -> bool:
+    """Mark the camera's card and put it first or second; False if nothing changed.
+
+    Second place: the scanner's own pick stays first, and the camera's
+    different answer sits right beside it, whether the scanner listed it lower
+    down or not at all. When the camera named the scanner's top pick, that
+    candidate stays first and is only marked.
+    """
+    matches = [match for match in (item.matches or []) if isinstance(match, dict)]
+    for index, match in enumerate(matches):
+        if str(match.get("id")) != card.id:
+            continue
+        if match.get("_camera") and index <= 1:
+            return False
+        matches.pop(index)
+        matches.insert(min(index, 1), {**match, "_camera": True})
+        item.matches = matches
+        return True
+    candidate = {**candidate_from_card(db, card, "cv"), "_camera": True}
+    matches.insert(min(1, len(matches)), candidate)
+    item.matches = matches
+    return True
+
+
 def add_cv_candidate(db: Session, item: ScanJobItem) -> bool:
-    """Offer CollectorVision's answer when the scanner did not. Never raises."""
+    """Offer or mark CollectorVision's answer among the candidates. Never raises."""
     try:
         card = cv_card_for_item(db, item)
         if card is None or _other_language(item, card):
             return False
-        # Second place: the scanner's own pick stays first, and the camera's
-        # different answer sits right beside it.
-        return add_candidate(db, item, card, "cv", position=1)
+        return _place_camera_candidate(db, item, card)
     except Exception:  # noqa: BLE001 - a missing camera answer must not fail recognition
         logger.warning("scan item %s: CollectorVision candidate not added", getattr(item, "id", None), exc_info=True)
         return False
@@ -378,9 +403,9 @@ def reidentify_in_scan_language(db: Session, item: ScanJobItem) -> str:
     _write_straighten_manifest(image_path, manifest)
 
     item.matches = [
-        match
+        {key: value for key, value in match.items() if key != "_camera"}
         for match in (item.matches or [])
-        if not (isinstance(match, dict) and match.get("_source") == "cv")
+        if isinstance(match, dict) and match.get("_source") != "cv"
     ]
     add_cv_candidate(db, item)
     recognized = item.recognized if isinstance(item.recognized, dict) else {}
