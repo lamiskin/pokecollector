@@ -46,7 +46,9 @@ class LiveScanRouteTests(unittest.TestCase):
             self.assertEqual(self.status("/api/live-scan"), 200)
 
     def test_every_route_is_under_live_scan(self):
-        paths = {route.path for route in main.app.routes}
+        # The OpenAPI paths, not ``app.routes``: since FastAPI 0.16x an included
+        # router appears there as one ``_IncludedRouter`` without a path.
+        paths = set(main.app.openapi()["paths"])
         for tail in ("status", "identify", "preview-crop", "owned", "card-facts", "queue-cards", "witness", "proposals/{stem}/crop"):
             self.assertIn(f"/api/live-scan/{tail}", paths)
 
