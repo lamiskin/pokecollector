@@ -237,7 +237,7 @@ const zoomStyle = ({ scale, x, y }) => scale === 1 ? undefined : {
 }
 
 export function CardZoomModal({
-  card, photoUrl, photoSource = null, onClose, t, matches, index = 0, onIndex, onAccept, onQuickAdd, quickAddPending = false,
+  card, photoUrl, photoSource = null, photoStatus = null, onClose, t, matches, index = 0, onIndex, onAccept, onQuickAdd, quickAddPending = false,
   quickAddVariant = null, quickAddLoading = false,
   photoOriginalUrl = null, photoOriginalStatus = 'idle', onLoadOriginal = null,
   jobId, itemId, itemPosition = null, nameEn, footer,
@@ -270,9 +270,11 @@ export function CardZoomModal({
   const [photoDisplay, setPhotoDisplay] = useState(() => initialScanPhotoDisplay(photoItemKey, defaultView))
   const hasCrop = photoSource === SCAN_PHOTO_COLLECTORVISION
   // A source that has not resolved yet is still a photo on its way; the item's
-  // stored upload is always there when `hasImage` is. `photoPresent` below
-  // repeats this once the shown URL is known.
-  const hasPhoto = Boolean(photoUrl)
+  // stored upload is always there when `hasImage` is. A photo still loading (the
+  // crop takes a moment) or one that failed keeps its panel: laying the card out
+  // alone and then pushing the photo in beside it reads as the view jumping.
+  const photoPending = !photoUrl && (photoStatus === 'loading' || photoStatus === 'failed')
+  const hasPhoto = Boolean(photoUrl) || photoPending
   const display = resolveScanPhotoDisplay(photoItemKey, photoDisplay, {
     hasCrop, hasPhoto, hasCard: Boolean(card), defaultView,
   })
@@ -657,9 +659,11 @@ export function CardZoomModal({
   // when it is already the upload there is nothing to prefetch — and only for
   // the comparison, never for the queue's thumbnails.
   useEffect(() => {
-    if (!hasPhoto || photoSource === SCAN_PHOTO_PHONE) return
+    // Waits for the default picture: until it lands the source is unknown, and
+    // it may turn out to be the upload itself.
+    if (!photoUrl || photoSource === SCAN_PHOTO_PHONE) return
     onLoadOriginal?.()
-  }, [photoItemKey, hasPhoto, photoSource, onLoadOriginal])
+  }, [photoItemKey, photoUrl, photoSource, onLoadOriginal])
 
   // The shown picture is the crop unless the reviewer asked for the upload.
   const shownPhotoUrl = hasCrop && showingOriginal ? photoOriginalUrl : photoUrl
@@ -697,6 +701,7 @@ export function CardZoomModal({
   // A failed lazy fetch leaves no URL to key on, so it is reported by status.
   const photoFailed = (showingOriginal && hasCrop && photoOriginalStatus === 'failed')
     || (Boolean(shownPhotoUrl) && failedPhotoUrl === shownPhotoUrl)
+    || (!photoUrl && photoStatus === 'failed')
 
   // Study log: the item's picture (crop first, then the lazily fetched upload)
   // has decoded. The log keeps one entry per view per presentation, so toggling
@@ -1553,7 +1558,7 @@ export function ScanItemPanel({
   return (
     <article className="rounded-2xl border border-white/10 bg-white/[0.04] p-4" data-scan-item-id={item.id}>
       {photoExpanded && (
-        <CardZoomModal card={null} photoUrl={photo.url} photoSource={photo.source}
+        <CardZoomModal card={null} photoUrl={photo.url} photoSource={photo.source} photoStatus={photo.status}
           photoOriginalUrl={photo.originalUrl} photoOriginalStatus={photo.originalStatus}
           onLoadOriginal={photo.loadOriginal}
           jobId={jobId} itemId={item.id}

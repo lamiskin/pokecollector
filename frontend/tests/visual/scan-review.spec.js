@@ -384,3 +384,36 @@ test('quick add files the card as NM normal without opening the add form', async
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
+
+test('the comparison keeps the photo panel while the photo is still loading', async ({ page }) => {
+  await installScanReviewApi(page)
+  // Routes registered later win: hold the stored photo until the check is done.
+  let releasePhoto
+  const photoHeld = new Promise(resolve => { releasePhoto = resolve })
+  await page.route(/\/api\/cards\/recognize\/jobs\/7\/items\/\d+\/image$/, async route => {
+    await photoHeld
+    await route.fulfill({ body: pixel, contentType: 'image/png' })
+  })
+  await page.goto('/scans/7')
+
+  await page.getByRole('button', { name: 'Compare with your photo' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Compare with your photo' })
+  await expect(dialog.getByText('Bill', { exact: true })).toBeVisible()
+
+  // Both panels from the first frame, the photo's showing the loading shimmer
+  // where the picture will land, at the same height as the card beside it.
+  const figures = dialog.locator('figure')
+  await expect(figures).toHaveCount(2)
+  await expect(figures.first().locator('.unified-card-skeleton')).toHaveCount(1)
+  await expect(figures.first().getByAltText('Your photo')).toHaveCount(0)
+  const [photoFrame, cardFrame] = await figures.evaluateAll(nodes => nodes.map(
+    node => node.firstElementChild.getBoundingClientRect().height,
+  ))
+  expect(photoFrame).toBeGreaterThan(0)
+  expect(Math.abs(photoFrame - cardFrame)).toBeLessThan(1)
+
+  releasePhoto()
+  await expect(figures.first().getByAltText('Your photo')).toBeVisible()
+  await expect(figures.first().locator('.unified-card-skeleton')).toHaveCount(0)
+  await expect(figures).toHaveCount(2)
+})

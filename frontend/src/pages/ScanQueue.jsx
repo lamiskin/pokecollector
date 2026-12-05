@@ -1299,6 +1299,7 @@ function JobDetail({ jobId, onObscuredChange }) {
           card={reviewMatch}
           photoUrl={reviewPhoto.url}
           photoSource={reviewPhoto.source}
+          photoStatus={reviewPhoto.status}
           photoOriginalUrl={reviewPhoto.originalUrl}
           photoOriginalStatus={reviewPhoto.originalStatus}
           onLoadOriginal={reviewPhoto.loadOriginal}
@@ -1344,6 +1345,7 @@ function JobDetail({ jobId, onObscuredChange }) {
           card={null}
           photoUrl={reviewPhoto.url}
           photoSource={reviewPhoto.source}
+          photoStatus={reviewPhoto.status}
           photoOriginalUrl={reviewPhoto.originalUrl}
           photoOriginalStatus={reviewPhoto.originalStatus}
           onLoadOriginal={reviewPhoto.loadOriginal}
