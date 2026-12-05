@@ -324,7 +324,8 @@ def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: boo
     (same set and number, so Base Set and Base Set 2 differ); that answer scored
     at least ``AGREEMENT_MIN_CV_SCORE``; it is in the scan's language
     (``camera-other-language`` otherwise); and no other candidate has the same name
-    and number (a reprint the scanner could not tell apart). Anything missing or
+    and number (a reprint the scanner could not tell apart; one whose printed set
+    size contradicts the read total is told apart, ``_set_size_tells_apart``). Anything missing or
     ambiguous is not an agreement. Never raises.
     """
     verdict: dict[str, Any] = {"agrees": False, "cardId": None, "cvScore": None, "reason": None}
@@ -366,9 +367,12 @@ def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: boo
         name = str(top.get("name") or "").strip().lower()
         number = _number_core(top.get("number"))
         for other in matches[1:]:
-            if str(other.get("name") or "").strip().lower() == name and _number_core(other.get("number")) == number:
-                verdict["reason"] = "close-second"
-                return verdict
+            if str(other.get("name") or "").strip().lower() != name or _number_core(other.get("number")) != number:
+                continue
+            if _set_size_tells_apart(item, top, other):
+                continue
+            verdict["reason"] = "close-second"
+            return verdict
         verdict["agrees"] = True
         verdict["reason"] = "agree-regulation-misread" if regulation_misread else "agree"
         return verdict
@@ -376,6 +380,30 @@ def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: boo
         logger.warning("scan item %s: agreement not computed", getattr(item, "id", None), exc_info=True)
         verdict["reason"] = "error"
         return verdict
+
+
+def _set_size_tells_apart(item: ScanJobItem, top: dict, other: dict) -> bool:
+    """Whether the printed set size the scanner read rules ``other`` out.
+
+    A candidate with the top's name and number is only a close second when the
+    scanner could not tell them apart. Sandile PFL 064/094 against Sandile DEX
+    64/108: the read total 094 matches the first and contradicts the second.
+    On the confirmed scans (2026-12-05), 23 of 25 close seconds were told apart
+    this way, and the agreed card was right in all 23; the other 2 were real
+    reprints with the same set size, which stay close seconds.
+    """
+    try:
+        from api import recognize
+
+        recognized = item.recognized if isinstance(item.recognized, dict) else {}
+        total = 2  # recognize._candidate_rank_key's order: printed total
+        return (
+            recognize._candidate_rank_key(recognized, top)[total] == 0
+            and recognize._candidate_rank_key(recognized, other)[total] == 2
+        )
+    except Exception:  # noqa: BLE001 - when unsure, it stays a close second
+        logger.warning("scan item %s: set size check failed", getattr(item, "id", None), exc_info=True)
+        return False
 
 
 def _sure_but_for_regulation(item: ScanJobItem, matches: list[dict]) -> bool:

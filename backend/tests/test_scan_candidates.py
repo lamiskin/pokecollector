@@ -242,6 +242,21 @@ class AgreementTests(ScanCandidateTests):
         verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.6, confident=False)
         self.assertEqual(verdict["reason"], "camera-unsure")
 
+    def test_a_same_number_card_from_another_set_size_is_no_close_second(self):
+        # Sandile, job 420 photo 20: PFL 064/094 and DEX 64/108.
+        self.read(regulation_mark="G")
+        printed = dict(self.PRINTED)
+        other_set = dict(self.RIGHT, id="sv03.5-177_en", tcg_card_id="sv03.5-177", set="Elsewhere", number="0177", printed_total=108)
+        verdict = self.verdict(matches=[printed, other_set], score=0.9)
+        self.assertEqual((verdict["agrees"], verdict["reason"]), (True, "agree"))
+
+    def test_a_reprint_with_the_same_set_size_is_still_a_close_second(self):
+        self.read(regulation_mark="G")
+        reprint = dict(self.RIGHT, id="sv03.5-177_en", tcg_card_id="sv03.5-177", set="Elsewhere", number="0177", printed_total=197)
+        self.assertEqual(self.verdict(matches=[dict(self.PRINTED), reprint], score=0.9)["reason"], "close-second")
+        unknown = dict(reprint, printed_total=None)
+        self.assertEqual(self.verdict(matches=[dict(self.PRINTED), unknown], score=0.9)["reason"], "close-second")
+
     def test_a_camera_score_from_seventy_counts(self):
         # Team Rocket's Zapdos, job 420 photo 16: every scanner check matched
         # and the camera named the same card at 0.714.

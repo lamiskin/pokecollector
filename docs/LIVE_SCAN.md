@@ -932,6 +932,12 @@ Dev photos saved earlier were re-cropped this way (backups under
   alone says little (the camera was wrong 29 times in 284 at 0.75 and above),
   but when it names the scanner's top candidate it was right 254/254 at 0.75
   and above and 17/17 at 0.70-0.75.
+- **A close second must be one the scanner could not tell apart.** A
+  candidate with the top's name and number no longer blocks agreement when
+  its printed set size contradicts the total the scanner read and the top's
+  matches it (Sandile PFL 064/094 against DEX 64/108). 23 of 25 confirmed close
+  seconds were told apart this way, all right; real reprints with the same set
+  size still block.
 - **Add all fetches ahead.** The photo kept on each card (whose crop takes most
   of an add to build) and its catalogue entry are fetched up to three cards
   ahead (`utils/prefetchInOrder.js`); the adds stay in order, one at a time,

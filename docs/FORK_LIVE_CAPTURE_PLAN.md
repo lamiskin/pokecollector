@@ -279,7 +279,8 @@ Already own. Details and limits: [LIVE_SCAN.md](LIVE_SCAN.md#set-aside-2026-12-0
 Details in [LIVE_SCAN.md](LIVE_SCAN.md#cut-off-cards-languages-and-agreement-2026-12-05).
 Cut-off photos are flagged in review; the camera's answer and the scanner's
 candidates stay in the session's language; a misread regulation mark alone no
-longer blocks agreement; the camera score counts from 0.70; the camera's card
+longer blocks agreement; a same-number card the set size rules out is no
+close second; the camera score counts from 0.70; the camera's card
 is marked even when the scanner listed it; Add all fetches photos ahead.
 
 Still open:
