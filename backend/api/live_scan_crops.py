@@ -18,6 +18,8 @@ only in the bounded in-process cache below.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import hashlib
 import io
 import json
@@ -27,10 +29,12 @@ import os
 import re
 import threading
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from PIL import Image, ImageStat
 from sqlalchemy.orm import Session
@@ -769,9 +773,67 @@ def _load_geometry(
     return image_path, geometry_path, geometry
 
 
+# Crops are CPU-heavy (detection, catalogue registration, colour matching:
+# up to a few seconds each), and review asks for every photo's crop at once.
+# They run on their own few threads, so a burst queues here instead of filling
+# the server's request threads, and no request waits for a crop while holding a
+# database connection.
+CROP_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
+_crop_executor = ThreadPoolExecutor(max_workers=CROP_WORKERS, thread_name_prefix="live-scan-crop")
+
+
+@dataclass(frozen=True)
+class _CropLookup:
+    image_path: Path
+    geometry_path: Path | None
+    geometry: dict | None
+    card_id: str | None
+
+
+def _crop_lookup(db: Session, user_id: int, stem: str, source: str) -> _CropLookup:
+    """Everything a crop needs from the database, then the connection goes back."""
+    try:
+        owned = _owned_job_ids(db, user_id)
+        image_path, geometry_path, geometry = _load_geometry(
+            stem, owned, allow_missing_geometry=True
+        )
+        card_id = _reference_card_id(db, owned, stem) if source == "auto" else None
+        return _CropLookup(image_path, geometry_path, geometry, card_id)
+    finally:
+        db.close()
+
+
+def _crop_work(db: Session, stem: str, lookup: _CropLookup, source: str, tone: str):
+    """The crop itself, on a crop thread. The catalogue image, when one is
+    needed and not cached, is read on a short-lived connection."""
+    reference: list[Image.Image | None] = []
+
+    def load_reference():
+        if not reference:
+            try:
+                reference.append(_reference_image(db, lookup.card_id))
+            finally:
+                db.close()
+        return reference[0]
+
+    proposal = _proposal_for(
+        stem,
+        lookup.image_path,
+        lookup.geometry_path,
+        lookup.geometry,
+        source=source,
+        reference_card_id=lookup.card_id,
+        load_reference=load_reference,
+    )
+    content, toned = proposal.crop, False
+    if tone == "catalogue" and proposal.refine == "reference":
+        content, toned = _catalogue_toned(proposal.crop, load_reference())
+    return proposal, content, toned
+
+
 @limiter.exempt
 @router.get("/proposals/{stem}/crop")
-def proposal_crop(
+async def proposal_crop(
     stem: str,
     source: str = "auto",
     tone: str = "photo",
@@ -815,23 +877,10 @@ def proposal_crop(
         )
     if tone not in CROP_TONES:
         raise HTTPException(status_code=400, detail="Invalid crop tone", headers=NO_STORE)
-    owned = _owned_job_ids(db, user.id)
-    image_path, geometry_path, geometry = _load_geometry(
-        stem, owned, allow_missing_geometry=True
+    lookup = await run_in_threadpool(_crop_lookup, db, user.id, stem, source)
+    proposal, content, toned = await asyncio.get_running_loop().run_in_executor(
+        _crop_executor, functools.partial(_crop_work, db, stem, lookup, source, tone)
     )
-    card_id = _reference_card_id(db, owned, stem) if source == "auto" else None
-    proposal = _proposal_for(
-        stem,
-        image_path,
-        geometry_path,
-        geometry,
-        source=source,
-        reference_card_id=card_id,
-        load_reference=lambda: _reference_image(db, card_id),
-    )
-    content, toned = proposal.crop, False
-    if tone == "catalogue" and proposal.refine == "reference":
-        content, toned = _catalogue_toned(proposal.crop, _reference_image(db, card_id))
     return Response(
         content=content,
         media_type="image/jpeg",

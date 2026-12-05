@@ -8,6 +8,7 @@ event loop itself, so nothing could finish and hand one back.
 """
 
 import asyncio
+import inspect
 import threading
 import types
 import unittest
@@ -16,7 +17,7 @@ from unittest.mock import patch
 try:
     from fastapi.routing import APIRoute
 
-    from api import live_scan, live_scan_witness
+    from api import live_scan, live_scan_crops, live_scan_witness
     from api.live_scan_common import current_user_released
     from services import scan_queue
 
@@ -54,6 +55,43 @@ class ReleasedUserTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertIn(current_user_released, dependency_calls(router, path))
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend dependencies not installed")
+class CropRouteTests(unittest.TestCase):
+    """Review asks for every photo's crop at once, and a crop takes seconds."""
+
+    def test_the_lookup_hands_the_connection_back(self):
+        session = _Session()
+        with patch.object(live_scan_crops, "_owned_job_ids", return_value=frozenset({1})), \
+                patch.object(live_scan_crops, "_load_geometry", return_value=("img", None, None)), \
+                patch.object(live_scan_crops, "_reference_card_id", return_value="base1-4"):
+            lookup = live_scan_crops._crop_lookup(session, 3, "stem", "auto")
+        self.assertEqual(lookup.card_id, "base1-4")
+        self.assertEqual(session.closed, 1)
+
+    def test_the_catalogue_image_is_read_once_on_a_short_connection(self):
+        session = _Session()
+        reads = []
+        proposal = types.SimpleNamespace(crop=b"jpeg", refine="reference")
+
+        def proposal_for(*_args, load_reference, **_kwargs):
+            self.assertEqual(session.closed, 0)
+            load_reference()
+            self.assertEqual(session.closed, 1)
+            return proposal
+
+        lookup = live_scan_crops._CropLookup("img", None, None, "base1-4")
+        with patch.object(live_scan_crops, "_proposal_for", side_effect=proposal_for), \
+                patch.object(live_scan_crops, "_reference_image", side_effect=lambda db, card: reads.append(card) or "ref"), \
+                patch.object(live_scan_crops, "_catalogue_toned", return_value=(b"toned", True)):
+            result = live_scan_crops._crop_work(session, "stem", lookup, "auto", "catalogue")
+        self.assertEqual(result, (proposal, b"toned", True))
+        self.assertEqual(reads, ["base1-4"])
+
+    def test_crops_run_on_their_own_bounded_pool(self):
+        self.assertTrue(inspect.iscoroutinefunction(live_scan_crops.proposal_crop))
+        self.assertLessEqual(live_scan_crops._crop_executor._max_workers, 4)
 
 
 @unittest.skipUnless(DEPS_AVAILABLE, "backend dependencies not installed")
