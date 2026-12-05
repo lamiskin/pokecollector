@@ -81,6 +81,48 @@ class RegisterTests(unittest.TestCase):
 
 
 @unittest.skipUnless(DEPS_AVAILABLE, "OpenCV is not installed")
+class ShapeInSourceTests(unittest.TestCase):
+    """A card inside a framed sleeve: the wrong shape in the crop, right in the photo."""
+
+    # The Raikou case (job 424 photo 23): the margin warp stretched a sleeve
+    # to card shape, so the card inside measured 0.828 wide-to-tall against
+    # the reference's 0.727, a 13.9% error.
+    REF_ASPECT = 0.727
+    STRETCHED = np.float64([[100, 100], [928, 100], [928, 1100], [100, 1100]])
+
+    def test_the_stretched_outline_is_refused_in_the_crop(self):
+        self.assertFalse(
+            card_register._plausible(self.STRETCHED, 1100, 1300, self.REF_ASPECT)
+        )
+
+    def test_the_same_outline_is_accepted_once_mapped_to_the_photo(self):
+        # The margin warp's inverse undoes the stretch: x shrinks by 0.878.
+        to_source = np.diag([0.878, 1.0, 1.0])
+        self.assertTrue(
+            card_register._plausible(
+                self.STRETCHED, 1100, 1300, self.REF_ASPECT, to_source
+            )
+        )
+
+    def test_a_card_shaped_crop_outline_needs_no_rescue(self):
+        # A card photographed at an angle: card-shaped in the crop, whatever
+        # the perspective makes of it in the photo.
+        square = np.float64([[100, 100], [827, 100], [827, 1100], [100, 1100]])
+        self.assertTrue(
+            card_register._plausible(
+                square, 1100, 1300, self.REF_ASPECT, np.diag([1.4, 1.0, 1.0])
+            )
+        )
+
+    def test_a_wrong_shape_in_the_photo_is_still_refused(self):
+        self.assertFalse(
+            card_register._plausible(
+                self.STRETCHED, 1100, 1300, self.REF_ASPECT, np.eye(3)
+            )
+        )
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "OpenCV is not installed")
 class ReferenceCropTests(unittest.TestCase):
     """The margin crop redone onto the matched outline, from the original photo."""
 
@@ -101,6 +143,14 @@ class ReferenceCropTests(unittest.TestCase):
         expected = cv2.resize(self.reference, crop.size, interpolation=cv2.INTER_AREA).astype(np.float64)
         diff = np.abs(np.asarray(crop, dtype=np.float64) - expected).mean()
         self.assertLess(diff, 18.0)
+
+    def test_the_report_carries_the_card_outline_in_the_photo(self):
+        report = {}
+        cv_crop._native_crop_with_quad(
+            self.photo, self.quad, 0, reference=self.reference, report=report
+        )
+        found = [(u * 1200, v * 1500) for u, v in report["card_quad"]]
+        self.assertLess(_error(found, self.truth), 4.0)
 
     def test_without_a_match_the_edge_pass_or_the_margin_is_used(self):
         report = {}

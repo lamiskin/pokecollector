@@ -29,7 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 # Part of the crop identity (cv_crop): a crop made by another rule is remade.
-REGISTER_VERSION = "sift-ecc1"
+REGISTER_VERSION = "sift-ecc2"
 
 REFERENCE_HEIGHT = 900
 PHOTO_HEIGHT = 1100
@@ -69,19 +69,26 @@ def _grey(rgb, height: int):
     return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(grey), scale
 
 
-def register(photo, reference) -> Registration | None:
+def register(photo, reference, to_source=None) -> Registration | None:
     """Where the reference card lies in ``photo``, or ``None`` to abstain.
 
     Both are H x W x 3 RGB arrays (or anything ``numpy.asarray`` reads as one).
-    Never raises.
+    ``to_source`` is an optional 3x3 homography from ``photo``'s pixels to the
+    photo it was warped from (the margin crop's inverse). When given, an
+    outline whose shape fails in ``photo`` gets a second chance there: the
+    margin warp stretches what it framed to card shape, so a card inside a
+    framed sleeve is the wrong shape in the crop but the right shape in the
+    photo it came from. It only rescues, never refuses: a card photographed at
+    an angle is card-shaped in the crop (the warp removed the perspective) but
+    not in the photo, so the crop stays the first test. Never raises.
     """
     try:
-        return _register(photo, reference)
+        return _register(photo, reference, to_source)
     except Exception:  # noqa: BLE001 - registration is optional
         return None
 
 
-def _register(photo, reference) -> Registration | None:
+def _register(photo, reference, to_source=None) -> Registration | None:
     import cv2
     import numpy as np
 
@@ -143,7 +150,7 @@ def _register(photo, reference) -> Registration | None:
         np.float32([[0, 0], [ref_w - 1, 0], [ref_w - 1, ref_h - 1], [0, ref_h - 1]]).reshape(-1, 1, 2),
         full,
     ).reshape(-1, 2)
-    if not _plausible(corners, photo.shape[1], photo.shape[0], ref_w / float(ref_h)):
+    if not _plausible(corners, photo.shape[1], photo.shape[0], ref_w / float(ref_h), to_source):
         return None
     return Registration(
         corners=tuple((float(x), float(y)) for x, y in corners),
@@ -153,8 +160,13 @@ def _register(photo, reference) -> Registration | None:
     )
 
 
-def _plausible(corners, width: int, height: int, ref_aspect: float) -> bool:
-    """A convex, card-sized, card-shaped outline (nearly) inside the photo."""
+def _plausible(corners, width: int, height: int, ref_aspect: float, to_source=None) -> bool:
+    """A convex, card-sized, card-shaped outline (nearly) inside the photo.
+
+    Size and position are judged in ``photo``. Shape is judged there too, and,
+    when that fails and ``to_source`` is given, again after mapping the corners
+    through it (see ``register``).
+    """
     import cv2
     import numpy as np
 
@@ -172,6 +184,22 @@ def _plausible(corners, width: int, height: int, ref_aspect: float) -> bool:
         or corners[:, 0].max() > width - 1 + slack_x
         or corners[:, 1].max() > height - 1 + slack_y
     ):
+        return False
+    if _card_shaped(corners, ref_aspect):
+        return True
+    if to_source is None:
+        return False
+    mapped = np.column_stack([corners, np.ones(4)]) @ np.asarray(to_source, dtype=np.float64).T
+    if np.any(np.abs(mapped[:, 2]) < 1e-12):
+        return False
+    return _card_shaped(mapped[:, :2] / mapped[:, 2:3], ref_aspect)
+
+
+def _card_shaped(corners, ref_aspect: float) -> bool:
+    """Whether the outline's side ratio is within ``MAX_SHAPE_ERROR`` of the reference's."""
+    import numpy as np
+
+    if not np.all(np.isfinite(corners)):
         return False
     top = np.hypot(*(corners[1] - corners[0]))
     bottom = np.hypot(*(corners[2] - corners[3]))

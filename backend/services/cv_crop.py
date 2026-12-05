@@ -233,6 +233,11 @@ class ProposalCrop:
     # How the margin crop was tightened: ``reference`` (matched to the card's
     # catalogue image), ``edges`` (card_refine) or ``None`` (kept as warped).
     refine: str | None = None
+    # The tightened card's outline in 0..1 of the supplied image (unclamped),
+    # when tightening succeeded. The detected ``quad`` can be a sleeve or
+    # toploader around the card; this is the card itself, so edge clearance is
+    # measured from it when present.
+    card_quad: list[list[float]] | None = None
 
 
 @dataclass(frozen=True)
@@ -1579,9 +1584,16 @@ def _native_crop_with_quad(
         Image.Resampling.BICUBIC,
     )
     if refine:
-        crop, method = _tightened(rgb, crop, inverse, reference)
+        crop, method, card_points = _tightened(rgb, crop, inverse, reference)
         if report is not None:
             report["refine"] = method
+            if card_points is not None:
+                # The tightened card's own outline in 0..1 of ``rgb``, not
+                # clamped: a corner past the frame means the photo cut the card.
+                report["card_quad"] = [
+                    [round(float(x) / width, 6), round(float(y) / height, 6)]
+                    for x, y in card_points
+                ]
     return crop, quad
 
 
@@ -1601,7 +1613,7 @@ def _perspective_coefficients(inverse) -> tuple[float, ...]:
 
 def _tightened(
     rgb: Image.Image, crop: Image.Image, inverse, reference: Any = None
-) -> tuple[Image.Image, str | None]:
+) -> tuple[Image.Image, str | None, Any]:
     """The crop redone onto the card's real outline, and how it was found.
 
     The margin warp keeps background around a card that may lean slightly. The
@@ -1611,7 +1623,9 @@ def _tightened(
     into the original photo through the margin warp's inverse and the card is
     warped again from the original pixels, so the tight crop is resampled once,
     not twice. Its size follows the card's own size in the margin crop, so it
-    is never an upscale of it. Returns ``(crop, None)`` when neither is sure.
+    is never an upscale of it. The third value is the card's corners in the
+    original photo's pixels. Returns ``(crop, None, None)`` when neither is
+    sure.
     """
     import numpy as np
 
@@ -1619,26 +1633,30 @@ def _tightened(
     found = None
     method = None
     if reference is not None:
-        found = card_register.register(pixels, np.asarray(reference))
+        found = card_register.register(pixels, np.asarray(reference), to_source=inverse)
         method = "reference" if found is not None else None
     if found is None:
         found = card_refine.find_card(pixels)
         method = "edges" if found is not None else None
     if found is None:
-        return crop, None
-    tight = _warp_onto(rgb, crop, inverse, found.corners)
-    return (tight, method) if tight is not None else (crop, None)
+        return crop, None, None
+    tight, source = _warp_onto(rgb, crop, inverse, found.corners)
+    return (tight, method, source) if tight is not None else (crop, None, None)
 
 
-def _warp_onto(rgb: Image.Image, crop: Image.Image, inverse, crop_corners) -> Image.Image | None:
-    """Warp the original photo onto corners given in the margin crop's pixels."""
+def _warp_onto(rgb: Image.Image, crop: Image.Image, inverse, crop_corners):
+    """Warp the original photo onto corners given in the margin crop's pixels.
+
+    Returns ``(image, corners)``: the corners mapped into the original photo's
+    pixels, or ``(None, None)`` when the warp is refused.
+    """
     import numpy as np
 
     try:
         corners = np.array(crop_corners, dtype=np.float64)
         mapped = (inverse @ np.column_stack([corners, np.ones(4)]).T).T
         if np.any(np.abs(mapped[:, 2]) < 1e-12):
-            return None
+            return None, None
         source = mapped[:, :2] / mapped[:, 2:3]
         side = (
             float(np.hypot(*(corners[3] - corners[0])))
@@ -1647,7 +1665,7 @@ def _warp_onto(rgb: Image.Image, crop: Image.Image, inverse, crop_corners) -> Im
         out_height = int(round(min(side, crop.height)))
         out_width = int(round(out_height * CARD_ASPECT_WIDTH / CARD_ASPECT_HEIGHT))
         if out_height < 64 or out_width < 46:
-            return None
+            return None, None
         destination = np.array(
             [
                 [0.0, 0.0],
@@ -1660,16 +1678,17 @@ def _warp_onto(rgb: Image.Image, crop: Image.Image, inverse, crop_corners) -> Im
         tight_inverse = np.linalg.inv(_homography(source, destination))
         divisor = float(tight_inverse[2, 2])
         if not math.isfinite(divisor) or abs(divisor) < 1e-12:
-            return None
+            return None, None
         tight_inverse = tight_inverse / divisor
-        return rgb.transform(
+        image = rgb.transform(
             (out_width, out_height),
             Image.Transform.PERSPECTIVE,
             _perspective_coefficients(tight_inverse),
             Image.Resampling.BICUBIC,
         )
+        return image, source
     except (ValueError, TypeError, np.linalg.LinAlgError):
-        return None
+        return None, None
 
 
 def _native_crop(
@@ -1780,6 +1799,7 @@ def propose_with_collectorvision(
         logger.debug("native CollectorVision crop failed: %s: %s", type(exc).__name__, exc)
         crop, quad = None, None
     refine_method = report.get("refine") if crop is not None else None
+    card_quad = report.get("card_quad") if refine_method else None
     crop_raster = CROP_RASTER_NATIVE if crop is not None else None
     try:
         square = detection.dewarp(frame)
@@ -1819,6 +1839,7 @@ def propose_with_collectorvision(
             crop_raster=crop_raster,
             quad=quad,
             refine=refine_method,
+            card_quad=card_quad,
         )
     try:
         upright_embedding = engine.embedder.embed(square)
@@ -1881,6 +1902,7 @@ def propose_with_collectorvision(
         crop_raster=crop_raster,
         quad=quad,
         refine=refine_method,
+        card_quad=card_quad,
     )
 
 

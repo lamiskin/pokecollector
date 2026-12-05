@@ -410,6 +410,24 @@ def crop_cut_off_from_quad(quad) -> bool | None:
     return any(value <= low or value >= high for value in (*us, *vs))
 
 
+def _rescued_edge_state(proposal) -> str:
+    """The edge verdict for a CollectorVision crop, rescued by the card outline.
+
+    Measured on the detected quad, as the rule above describes. Detection can
+    frame a sleeve or toploader around the card, whose outline runs to the
+    photo's edge while the card inside is clear; when tightening matched the
+    card itself and that outline is clear, the crop of it is shown. It only
+    rescues: the matched outline is off by a percent or two of card width
+    often enough that letting it turn a ``clear`` into ``flush`` hid more
+    complete crops than it caught (corpus, 2026-12-05).
+    """
+    state = _detection_edge_state(proposal.quad, "CollectorVision proposal carried no quad")
+    card_quad = getattr(proposal, "card_quad", None)
+    if state != EDGE_CLEAR and card_quad and crop_edge_state_from_quad(card_quad) == EDGE_CLEAR:
+        return EDGE_CLEAR
+    return state
+
+
 def _cut_off_headers(proposal: "_Proposal") -> dict[str, str]:
     """``X-Crop-Cut-Off`` for a CollectorVision crop whose quad was measured.
 
@@ -663,9 +681,7 @@ def _build_proposal(
                 source_quad=source_quad,
                 source_rotation_cw=rotation,
                 detection_quad=proposal.quad,
-                edge_state=_detection_edge_state(
-                    proposal.quad, "CollectorVision proposal carried no quad"
-                ),
+                edge_state=_rescued_edge_state(proposal),
                 refine=getattr(proposal, "refine", None),
             )
 

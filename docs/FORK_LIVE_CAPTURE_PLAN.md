@@ -259,15 +259,20 @@ Already own. Details and limits: [LIVE_SCAN.md](LIVE_SCAN.md#set-aside-2026-12-0
 
 ## Crop follow-ups (2026-12-05)
 
-- TODO: tightening refuses good catalogue matches on sleeved cards. When
-  CollectorVision frames the sleeve rather than the card, the margin crop is
-  stretched to card shape, so the card inside it is the wrong shape. Example:
-  job 424 photo 23 (Raikou). card_register matched strongly (932 inliers), but
-  `_plausible` measured aspect 0.828 against the reference's 0.727, a 13.9%
-  error over `MAX_SHAPE_ERROR` (0.12), and card_refine abstained too. Fix:
-  measure the shape after mapping the registered corners back to the original
-  photo, not in the stretched margin crop. Then re-run the corpus and check
-  every newly tightened crop by eye.
+- Done: sleeved cards. When CollectorVision frames the sleeve rather than the
+  card, the margin crop is stretched to card shape. Two rescues, neither of
+  which can take a crop away:
+  - card_register's shape check gets a second try on the corners mapped back
+    to the original photo (Raikou, job 424 photo 23: 0.828 vs 0.727 in the
+    crop). Measuring only in the photo lost tilted cards, so the crop stays the
+    first test.
+  - The edge verdict reads `clear` when the tightened card's own outline is
+    clear, even if the sleeve outline is not (Volcanion, job 424 photo 34).
+    Letting that outline turn `clear` into `flush` hid 9 complete crops: it is
+    off by 1-3% of card width often enough. `X-Crop-Cut-Off` stays on the
+    detected quad.
+  - Corpus (474 captures, 2026-12-05): 3 crops gained (Raikou, Volcanion, a
+    Scyther), none lost.
 
 ## Phases
 

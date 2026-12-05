@@ -1061,8 +1061,9 @@ class LiveScanProposalTests(unittest.TestCase):
 
     # -- crop edge header --------------------------------------------------
 
-    def _cv_crop_for_image(self, image, quad=None):
+    def _cv_crop_for_image(self, image, quad=None, card_quad=None):
         return live_scan_crops.cv_crop.ProposalCrop(
+            card_quad=card_quad,
             image=image,
             width=image.width,
             height=image.height,
@@ -1160,6 +1161,49 @@ class LiveScanProposalTests(unittest.TestCase):
         self.assertTrue(measured, "the edge rule never received a quad")
         self.assertIs(measured[0], quad)
         self.assertEqual(response.headers["x-crop-edge"], "clear")
+
+    def test_the_tightened_card_outline_decides_the_edge(self):
+        # The Volcanion case (job 424 photo 34): detection framed the sleeve,
+        # whose side reached the photo's edge, while the card that the
+        # catalogue match tightened onto was clear of it.
+        _write_proposal(self.root, 320, STEM_A)
+        sleeve = _normalised_quad(
+            pixels=[(0.0, 10.0), (230.0, 10.0), (230.0, 290.0), (0.0, 290.0)]
+        )
+        proposal = self._cv_crop_for_image(
+            _card_on_desk(flush=True), quad=sleeve, card_quad=_normalised_quad()
+        )
+        response = self._cv_crop_response(proposal)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["x-crop-edge"], "clear")
+
+    def test_the_card_outline_never_hides_a_clear_crop(self):
+        # The matched outline is not trusted to take a crop away: a clear
+        # detection stays clear, and cut-off stays on the detected quad.
+        _write_proposal(self.root, 320, STEM_A)
+        proposal = self._cv_crop_for_image(
+            _card_on_desk(flush=False),
+            quad=_normalised_quad(),
+            card_quad=[[-0.03, 0.05], [0.8, 0.05], [0.8, 0.95], [-0.03, 0.95]],
+        )
+        response = self._cv_crop_response(proposal)
+
+        self.assertEqual(response.headers["x-crop-edge"], "clear")
+        self.assertEqual(response.headers["x-crop-cut-off"], "0")
+
+    def test_a_flush_card_outline_does_not_rescue_a_flush_detection(self):
+        _write_proposal(self.root, 320, STEM_A)
+        cut = _normalised_quad(
+            pixels=[(0.0, 10.0), (230.0, 10.0), (230.0, 290.0), (0.0, 290.0)]
+        )
+        proposal = self._cv_crop_for_image(
+            _card_on_desk(flush=False), quad=cut, card_quad=cut
+        )
+        response = self._cv_crop_response(proposal)
+
+        self.assertEqual(response.headers["x-crop-edge"], "flush")
+        self.assertEqual(response.headers["x-crop-cut-off"], "1")
 
     def test_cut_off_header_flags_a_card_that_runs_off_the_photo(self):
         _write_proposal(self.root, 320, STEM_A)
