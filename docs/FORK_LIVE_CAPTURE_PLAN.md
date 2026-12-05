@@ -281,7 +281,9 @@ Cut-off photos are flagged in review; the camera's answer and the scanner's
 candidates stay in the session's language; a misread regulation mark alone no
 longer blocks agreement; a same-number card the set size rules out is no
 close second; the camera score counts from 0.70; the camera's card
-is marked even when the scanner listed it; Add all fetches photos ahead.
+is marked even when the scanner listed it; Add all fetches photos ahead; camera
+answers from sets the app names differently (151, Deck Exclusives, energies)
+now map to an app card.
 
 Still open:
 

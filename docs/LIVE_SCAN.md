@@ -938,6 +938,17 @@ Dev photos saved earlier were re-cropped this way (backups under
   matches it (Sandile PFL 064/094 against DEX 64/108). 23 of 25 confirmed close
   seconds were told apart this way, all right; real reprints with the same set
   size still block.
+- **More camera answers name an app card** (`owned_cards.map_match`). An
+  English set the app does not know by code or name is found by its printed
+  set size: the catalogue's "SV: Scarlet & Violet 151" is the app's "151", and
+  Deck Exclusives, Battle Academy and Professor Program reprints keep the
+  original set's number and size (`056/132` is Mega Evolution's Alakazam). The
+  card must be the only one of that name at that number among sets of that
+  size, and sets under 30 cards are skipped (McDonald's restarts at 1 each
+  year). Names also match without accents ("Poke Pad") and without "Basic" on
+  energy. Corpus: unmapped answers 50 → 9 of 474, none that mapped before
+  changed; 38 more name the confirmed card, 3 name a reprint of it (review).
+  The "already own it" cue maps the same way, so it answers for these too.
 - **Add all fetches ahead.** The photo kept on each card (whose crop takes most
   of an add to build) and its catalogue entry are fetched up to three cards
   ahead (`utils/prefetchInOrder.js`); the adds stay in order, one at a time,

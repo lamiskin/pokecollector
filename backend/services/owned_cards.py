@@ -10,7 +10,12 @@ wrong physical pile:
    Flashfire", "Base Set"); then the card by collector number, and for English
    also by name. Japanese set and card names in the app are Japanese while the
    catalogue's are English, so Japanese cards match on set code and number
-   only. Anything other than exactly one card maps to nothing.
+   only. An English set the app does not know by code or name (the catalogue's
+   "SV: Scarlet & Violet 151" for the app's "151", or "Deck Exclusives" and
+   "Battle Academy 2024", which reprint a set's cards under the set's numbers) is
+   found by its printed set size instead: the set whose printed total is the
+   number's ``/total`` and which has a card of that name at that number
+   (``_by_printed_total``). Anything other than exactly one card maps to nothing.
 2. **Check** ownership at the levels the collector chose, in the scope chosen
    (the whole collection, or copies filed in chosen lists or binders):
 
@@ -32,6 +37,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -50,7 +56,9 @@ MAPPING_CACHE_SIZE = 2048
 # ── text normalisation ───────────────────────────────────────────────────
 
 def _norm(text: Any) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+    """Lowercase letters and digits only, accents dropped ("Poké Pad" → ``poke pad``)."""
+    folded = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", " ", folded.lower()).strip()
 
 
 def set_code(code: Any) -> str:
@@ -94,8 +102,13 @@ def cv_name_base(name: Any) -> str:
     return _norm(base)
 
 
+def _plain_energy(name: str) -> str:
+    """``basic fighting energy`` → ``fighting energy``: the catalogue says "Basic", the app often not."""
+    return re.sub(r"^basic (\w+ energy)$", r"\1", name)
+
+
 def _same_name(cv_name: Any, card_name: Any) -> bool:
-    ours, theirs = cv_name_base(cv_name), _norm(card_name)
+    ours, theirs = _plain_energy(cv_name_base(cv_name)), _plain_energy(_norm(card_name))
     if not ours or not theirs:
         return False
     return ours == theirs or ours.startswith(theirs + " ") or theirs.startswith(ours + " ")
@@ -103,24 +116,24 @@ def _same_name(cv_name: Any, card_name: Any) -> bool:
 
 # ── mapping a CollectorVision match to an app card ──────────────────────
 
-_sets_cache: dict[str, tuple[float, list[tuple[str, str, str | None]]]] = {}
+_sets_cache: dict[str, tuple[float, list[tuple[str, str, str | None, int | None]]]] = {}
 _mapping_cache: dict[tuple, str | None] = {}
 _cache_lock = threading.Lock()
 
 
-def _sets_for(db: Session, lang: str) -> list[tuple[str, str, str | None]]:
-    """``(tcg_set_id, normalised code, normalised name)`` for one language."""
+def _sets_for(db: Session, lang: str) -> list[tuple[str, str, str | None, int | None]]:
+    """``(tcg_set_id, normalised code, normalised name, printed total)`` for one language."""
     now = time.monotonic()
     with _cache_lock:
         cached = _sets_cache.get(lang)
         if cached and now - cached[0] < SETS_TTL_S:
             return cached[1]
-    rows = db.query(Set.tcg_set_id, Set.id, Set.name).filter(Set.lang == lang).all()
+    rows = db.query(Set.tcg_set_id, Set.id, Set.name, Set.printed_total).filter(Set.lang == lang).all()
     sets = []
-    for tcg_set_id, set_id, name in rows:
+    for tcg_set_id, set_id, name, printed_total in rows:
         raw_id = tcg_set_id or (str(set_id).rsplit("_", 1)[0] if set_id else None)
         if raw_id:
-            sets.append((raw_id, set_code(raw_id), _norm(name) or None))
+            sets.append((raw_id, set_code(raw_id), _norm(name) or None, printed_total or None))
     with _cache_lock:
         _sets_cache[lang] = (now, sets)
     return sets
@@ -141,30 +154,71 @@ def map_match(db: Session, match: dict[str, Any]) -> Card | None:
     code, set_name = split_cv_set(match.get("set"))
     wanted_code = set_code(code) if code else None
     wanted_name = _norm(set_name) if set_name else None
+    sets = _sets_for(db, lang)
     set_ids = [
-        raw_id for raw_id, normalised, name in _sets_for(db, lang)
+        raw_id for raw_id, normalised, name, _total in sets
         if (wanted_code and normalised == wanted_code)
         or (lang == "en" and wanted_name and name == wanted_name)
     ]
     found: Card | None = None
     if set_ids:
-        cards = (
-            db.query(Card)
-            .filter(Card.lang == lang, Card.set_id.in_(set_ids))
-            .filter((Card.is_custom.is_(False)) | (Card.is_custom.is_(None)))
-            .all()
-        )
-        hits = [card for card in cards if number_core(card.number) == core]
-        if lang == "en":
-            hits = [card for card in hits if _same_name(match.get("name"), card.name)]
-        unique = {card.id: card for card in hits}
-        if len(unique) == 1:
-            found = next(iter(unique.values()))
+        found = _unique_card(db, match, lang, set_ids, core)
+    elif lang == "en":
+        found = _by_printed_total(db, match, sets, core)
     with _cache_lock:
         if len(_mapping_cache) >= MAPPING_CACHE_SIZE:
             _mapping_cache.clear()
         _mapping_cache[key] = found.id if found else None
     return found
+
+
+# A set this small (McDonald's collections, ~15 cards) is renumbered from 1
+# every year, so its number and size say little about which year's card it is.
+MIN_PRINTED_TOTAL_FALLBACK = 30
+
+
+def _unique_card(db: Session, match: dict[str, Any], lang: str, set_ids: list[str], core: str) -> Card | None:
+    """The one card in these sets at this number (and, in English, with this name)."""
+    cards = (
+        db.query(Card)
+        .filter(Card.lang == lang, Card.set_id.in_(set_ids))
+        .filter((Card.is_custom.is_(False)) | (Card.is_custom.is_(None)))
+        .all()
+    )
+    hits = [card for card in cards if number_core(card.number) == core]
+    if lang == "en":
+        hits = [card for card in hits if _same_name(match.get("name"), card.name)]
+    unique = {card.id: card for card in hits}
+    return next(iter(unique.values())) if len(unique) == 1 else None
+
+
+def _printed_total(number: Any) -> int | None:
+    """``056/132`` → 132; ``None`` without a numeric ``/total``."""
+    parts = str(number or "").split("/")
+    if len(parts) != 2:
+        return None
+    tail = parts[1].strip()
+    return int(tail) if tail.isdigit() and int(tail) > 0 else None
+
+
+def _by_printed_total(db: Session, match: dict[str, Any], sets, core: str) -> Card | None:
+    """An English card whose catalogue set the app does not know, found by set size.
+
+    The catalogue files some printings under sets the app has no counterpart
+    for, or names differently: Scarlet & Violet 151 (app: "151"), and Deck
+    Exclusives, Battle Academy and Professor Program reprints, which keep the
+    original set's number and size (``056/132`` is Mega Evolution's Alakazam).
+    The card must be the only one of that name at that number across every set
+    with that printed total; the name check is what makes this safe, since many
+    sets share a size.
+    """
+    total = _printed_total(match.get("number"))
+    if total is None or total < MIN_PRINTED_TOTAL_FALLBACK:
+        return None
+    set_ids = [raw_id for raw_id, _code, _name, printed in sets if printed == total]
+    if not set_ids:
+        return None
+    return _unique_card(db, match, "en", set_ids, core)
 
 
 # ── ownership ───────────────────────────────────────────────────────────

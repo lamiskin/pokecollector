@@ -34,6 +34,10 @@ def _seed(db):
         Set(id="sv04_en", tcg_set_id="sv04", name="Paradox Rift", lang="en"),
         Set(id="SV8a_ja", tcg_set_id="SV8a", name="テラスタルフェスex", lang="ja"),
         Set(id="M1S_ja", tcg_set_id="M1S", name="メガシンフォニア", lang="ja"),
+        # Printed totals for the set-size fallback: 151 and Expedition share 165.
+        Set(id="sv03.5_en", tcg_set_id="sv03.5", name="151", printed_total=165, lang="en"),
+        Set(id="ecard1_en", tcg_set_id="ecard1", name="Expedition Base Set", printed_total=165, lang="en"),
+        Set(id="2023sv_en", tcg_set_id="2023sv", name="McDonald's Collection 2023", printed_total=15, lang="en"),
     ])
     db.add_all([
         Card(id="sv03-137_en", tcg_card_id="sv03-137", name="Inkay", set_id="sv03", number="137", lang="en",
@@ -53,6 +57,12 @@ def _seed(db):
              dex_ids=[], playable_fingerprint="fp-gholdengo-ja"),
         Card(id="M1S-018_ja", tcg_card_id="M1S-018", name="メガユキノオーex", set_id="M1S", number="018", lang="ja",
              dex_ids=[], playable_fingerprint="fp-abomasnow-ja"),
+        Card(id="sv03.5-010_en", tcg_card_id="sv03.5-010", name="Caterpie", set_id="sv03.5", number="010", lang="en",
+             dex_ids=[10], playable_fingerprint="fp-caterpie"),
+        Card(id="ecard1-10_en", tcg_card_id="ecard1-10", name="Blastoise", set_id="ecard1", number="10", lang="en",
+             dex_ids=[9], playable_fingerprint="fp-blastoise"),
+        Card(id="2023sv-5_en", tcg_card_id="2023sv-5", name="Mimikyu", set_id="2023sv", number="5", lang="en",
+             dex_ids=[778], playable_fingerprint="fp-mimikyu"),
     ])
     db.commit()
 
@@ -123,6 +133,39 @@ class OwnedCardsTests(unittest.TestCase):
         self.assertEqual(card.id, "SV8a-117_ja")
         card = owned_cards.map_match(self.db, {"name": "Mega Abomasnow ex - 018/063", "set": "m1S: Mega Symphonia", "number": "018/063", "lang": "ja"})
         self.assertEqual(card.id, "M1S-018_ja")
+
+    def test_an_unknown_english_set_maps_by_printed_set_size_and_name(self):
+        # "SV: Scarlet & Violet 151" is the app's "151"; Expedition also has 165
+        # cards, but no Caterpie at 10.
+        card = owned_cards.map_match(self.db, {"name": "Caterpie - 010/165", "set": "SV: Scarlet & Violet 151", "number": "010/165", "lang": "en"})
+        self.assertEqual(card.id, "sv03.5-010_en")
+        # A Deck Exclusives reprint keeps the original set's number and size.
+        card = owned_cards.map_match(self.db, {"name": "Blastoise (Non-Holo)", "set": "Deck Exclusives", "number": "10/165", "lang": "en"})
+        self.assertEqual(card.id, "ecard1-10_en")
+
+    def test_the_set_size_fallback_needs_the_name_and_a_real_set_size(self):
+        self.assertIsNone(owned_cards.map_match(
+            self.db, {"name": "Weedle", "set": "Deck Exclusives", "number": "010/165", "lang": "en"}))
+        self.assertIsNone(owned_cards.map_match(
+            self.db, {"name": "Caterpie", "set": "Deck Exclusives", "number": "010", "lang": "en"}))
+        # McDonald's sets restart at 1 every year: 5/15 says nothing about the year.
+        self.assertIsNone(owned_cards.map_match(
+            self.db, {"name": "Mimikyu", "set": "McDonald's Promos 2026", "number": "005/015", "lang": "en"}))
+        # Japanese has no name check, so it never falls back.
+        self.assertIsNone(owned_cards.map_match(
+            self.db, {"name": "Caterpie", "set": "Deck Exclusives", "number": "010/165", "lang": "ja"}))
+
+    def test_names_match_without_accents_or_the_word_basic_on_energy(self):
+        self.assertTrue(owned_cards._same_name("Basic Fighting Energy - 006", "Fighting Energy"))
+        self.assertTrue(owned_cards._same_name("Basic Fighting Energy", "Basic Fighting Energy"))
+        self.assertTrue(owned_cards._same_name("Poke Pad", "Poké Pad"))
+        self.assertFalse(owned_cards._same_name("Basic Fire Energy", "Fighting Energy"))
+        self.assertFalse(owned_cards._same_name("Basic Energy Retrieval", "Energy Retrieval"))
+
+    def test_a_known_set_never_falls_back_to_set_size(self):
+        # Obsidian Flames resolves by code; Caterpie is not in it, so nothing.
+        self.assertIsNone(owned_cards.map_match(
+            self.db, {"name": "Caterpie", "set": "SV03: Obsidian Flames", "number": "010/165", "lang": "en"}))
 
     def test_a_japanese_answer_never_maps_to_an_english_card(self):
         self.assertIsNone(owned_cards.map_match(
