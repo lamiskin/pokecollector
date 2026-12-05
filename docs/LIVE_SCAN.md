@@ -997,6 +997,10 @@ Shared with the photo-upload scanner (`recognize.match_card_info`):
   equals the species' Pokédex number, no candidate has both the read number
   and total, and the retry's card has the read illustrator while no card with
   the read number does (Pokémon 151 numbers cards by Pokédex number).
+- **Prompt:** the regulation mark is a letter A-K (never "1", "EN"), many cards
+  print no set code, no "/" means no total, a four-digit number is a Pokédex
+  number. Rereading all 468 photos: number errors 4 → 2, total 6 → 1,
+  regulation mark 136 → 79.
 
 Live scan only (`scan_candidates.agreement_for_item`):
 

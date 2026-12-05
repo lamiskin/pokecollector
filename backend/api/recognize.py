@@ -628,10 +628,10 @@ RECOGNIZE_PROMPT = """Read this photo of one Pokemon Trading Card Game card and 
 
 Rules:
 - Report only text that is actually visible in the photo. If a detail is unclear or absent, use null - never guess.
-- number_local is the collector number printed in the small box in the bottom-left corner, for example "006" from "006/165". It is NOT the "No. 025" Pokedex number sometimes printed near the artwork or flavor text. If you only see a "No." number, set number_local to null.
-- number_total is the denominator printed after the "/" in that box, for example "165". Copy letter prefixes exactly: gallery and subset cards print numbers like "TG06/TG30" or "SV28/SV94", so number_local is "TG06" and number_total is "TG30". Never drop such a prefix.
-- set_code is the printed letter/number code right next to the card number, for example "MEW", "CEL", "SVI", "RCL". It is usually 2-4 uppercase letters printed immediately before the number. A single boxed letter (like "D" or "G") is the regulation mark, not the set code. If no code is printed, use null. Never invent one from the artwork.
-- regulation_mark is a single letter inside a small box near the bottom-left, for example "G" or "E". Use null when there is none.
+- number_local is the collector number printed in the small box in the bottom-left corner, for example "006" from "006/165". It is NOT the "No. 025" Pokedex number sometimes printed near the artwork or flavor text. If you only see a "No." number, set number_local to null. A four-digit number such as "0735" is a Pokedex number, not a collector number.
+- number_total is the denominator printed after the "/" in that box, for example "165". Copy letter prefixes exactly: gallery and subset cards print numbers like "TG06/TG30" or "SV28/SV94", so number_local is "TG06" and number_total is "TG30". Never drop such a prefix. If the box shows no "/", number_total is null.
+- set_code is the printed letter/number code right next to the card number, for example "MEW", "CEL", "SVI", "RCL". It is usually 2-4 uppercase letters printed immediately before the number. A single boxed letter (like "D" or "G") is the regulation mark, not the set code. Many cards show only a small set symbol (a picture) and no letters; then set_code is null. Never report the regulation letter, the language code ("EN") or a series name ("XY", "SM") as the set code, and never invent one from the artwork.
+- regulation_mark is one capital letter (A to K) inside a small box near the bottom-left, for example "G" or "E". It is always a letter, never a digit: a thin vertical stroke is "I", not "1". It is never the language code ("EN") or a set code. Older cards have no such box; then use null.
 - card_type is exactly one of "Pokemon", "Trainer", or "Energy".
 - hp is the printed HP number, for Pokemon cards only. Use null for Trainer and Energy cards.
 - language is the card's language as a two-letter lowercase code: en, de, fr, it, es, pt, ja, ko, zh, or similar.
