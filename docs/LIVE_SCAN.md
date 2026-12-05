@@ -856,6 +856,32 @@ belongs on. Pure logic in `frontend/src/utils/setAside.js`, driven by
   resumes, as does the button. Manual Capture is disabled while paused.
   Stopping the camera ends a pause.
 
+## Tight, straight crops: catalogue match, then card edges (2026-12-05)
+
+CollectorVision's corners can sit a few percent inside the card or lean, so the
+native warp keeps an 8% margin (`MARGIN_FRACTION`). That margin crop is now
+tightened before it is used (`cv_crop._tightened`), and re-warped once from the
+original photo so it is not resampled twice:
+
+- **Catalogue match** (`services/card_register.py`), when the card is known: the
+  crop route (`/api/live-scan/proposals/{stem}/crop`) passes the catalogue image
+  of the scan's confirmed card, else the scanner's top match. SIFT matches, a
+  RANSAC homography and an ECC polish map the catalogue image's corners onto
+  the real card: exact, upright by construction, unaffected by sleeves, glare or
+  faint silver borders. A wrong match finds few inliers and abstains.
+- **Card edges** (`services/card_refine.py`) otherwise: straight lines near each
+  side, chosen as a card-shaped set whose border colour matches round the card,
+  then widened past the printed frame by one border width.
+
+Either abstains rather than guess; the margin crop is then used as before. The
+response says which with `X-Crop-Refine` (`reference`, `edges`, `none`). Both
+rule versions are part of the crop identity (`cropRefine`, `cropRegister`), so
+cached crops from older rules are remade. On the Dev corpus 106 of 107 cards
+with a catalogue image matched (about 0.5 s a crop); the edge pass covers cards
+without one. Saved card photos (`fetchScanPhotoToKeep`) use this crop, and the
+Dev photos saved earlier were re-cropped this way (backups under
+`instances/dev/backups/card-photos-*.json`).
+
 ## Deliberately not changed
 
 - CollectorVision crops are still unverified proposals; recognition still reads

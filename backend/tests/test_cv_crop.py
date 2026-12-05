@@ -585,9 +585,11 @@ class NativeWarpGeometryTests(unittest.TestCase):
         for (x, y), colour in zip(source, self.COLOURS):
             draw.rectangle((x - 14, y - 14, x + 14, y + 14), fill=colour)
 
-        crop = cv_crop._native_crop(
-            image, self.QUAD / np.asarray([width, height], dtype=np.float64), 0
-        )
+        # The expanded quad's corners are under test, so without the
+        # tightening pass that would trim the margin back to the card.
+        crop = cv_crop._native_crop_with_quad(
+            image, self.QUAD / np.asarray([width, height], dtype=np.float64), 0, refine=False
+        )[0]
         self.assertIsNotNone(crop)
         for point, colour in zip(
             (
@@ -754,7 +756,10 @@ class CvCropTests(unittest.TestCase):
         engine, _detector, _detection = _engine(
             [_Detection(_square(BLUE, RED), corners=corners)]
         )
-        proposal = self._propose(engine, image)
+        # The margin itself is under test: without the tightening pass, which
+        # would otherwise trim it back to this clean synthetic card's edges.
+        with patch.object(cv_crop.card_refine, "find_card", return_value=None):
+            proposal = self._propose(engine, image)
 
         self.assertIsNotNone(proposal)
         self.assertEqual(proposal.crop_raster, cv_crop.CROP_RASTER_NATIVE)
@@ -1451,6 +1456,8 @@ class CvCropTests(unittest.TestCase):
             "catalogKey": "milo1/tcgplayer/pokemon",
             "catalogVersion": 75,
             "cropAspect": [63, 88],
+            "cropRefine": "edges3",
+            "cropRegister": "sift-ecc1",
         }
         digest = cv_crop.cv_identity_digest(baseline)
         self.assertEqual(set(baseline), set(cv_crop.IDENTITY_KEYS))

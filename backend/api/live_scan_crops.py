@@ -38,8 +38,9 @@ from sqlalchemy.orm import Session
 from api.auth import get_current_user
 from api.live_scan_common import _require_enabled
 from database import get_db
-from models import ScanJob, User
+from models import Card, ScanJob, ScanJobItem, User
 from services import cv_crop
+from services.card_artwork import _card_image_url, card_image_cache_key, get_or_fetch_card_image
 from services.rate_limit import limiter
 from services.scan_storage import (
     GEOMETRY_SIDECAR_SUFFIX,
@@ -153,6 +154,9 @@ class _Proposal:
     # stored dimensions these are the complete reconstruction basis.
     source_quad: list[list[float]] | None = None
     source_rotation_cw: int = 0
+    # How the CollectorVision crop was tightened: ``reference`` (matched to the
+    # catalogue image of the scan's card), ``edges`` or ``None``.
+    refine: str | None = None
     # The quad the edge verdict was measured from, in 0..1 of the stored image:
     # the corners CollectorVision's own detection handed to the warp for a
     # CollectorVision crop, the stored-space sidecar quad for the phone path.
@@ -467,8 +471,58 @@ def _read_source(image_path: Path) -> tuple[bytes, Image.Image, str]:
     return data, rgb, hashlib.sha256(data).hexdigest()
 
 
+def _reference_card_id(db: Session, owned_job_ids: frozenset[int], stem: str) -> str | None:
+    """The app card this stored scan is of, when one is known.
+
+    The confirmed card once resolved, else the scanner's top match. Its
+    catalogue image lets the crop be matched exactly (``card_register``); a
+    wrong guess simply fails to match and the edge pass is used instead.
+    """
+    if not owned_job_ids:
+        return None
+    item = (
+        db.query(ScanJobItem)
+        .filter(ScanJobItem.image_stem == stem, ScanJobItem.job_id.in_(owned_job_ids))
+        .first()
+    )
+    if item is None:
+        return None
+    if item.confirmed_card_id:
+        return str(item.confirmed_card_id)
+    matches = item.matches if isinstance(item.matches, list) else []
+    top = matches[0] if matches and isinstance(matches[0], dict) else {}
+    card_id = top.get("id")
+    return str(card_id) if card_id else None
+
+
+def _reference_image(db: Session, card_id: str | None) -> Image.Image | None:
+    """The card's catalogue image (cached artwork, fetched on a miss), or None."""
+    if not card_id:
+        return None
+    card = db.get(Card, card_id)
+    if card is None:
+        return None
+    for size in ("large", "small"):
+        url = _card_image_url(card, size)
+        if not url:
+            continue
+        try:
+            data, _content_type = get_or_fetch_card_image(
+                db, card_image_cache_key(card.id, size, url), url
+            )
+            with Image.open(io.BytesIO(data)) as image:
+                image.load()
+                return image.convert("RGB")
+        except Exception:  # noqa: BLE001 - the reference is optional
+            continue
+    return None
+
+
 def _build_proposal(
-    image_path: Path, geometry: dict | None, source: str = "auto"
+    image_path: Path,
+    geometry: dict | None,
+    source: str = "auto",
+    reference: Image.Image | None = None,
 ) -> _Proposal:
     """Recompute the crop from the stored JPEG with the current rules.
 
@@ -502,7 +556,7 @@ def _build_proposal(
     )
 
     if source == "auto" and cv_crop.crop_source() == "collectorvision":
-        proposal = cv_crop.propose_with_collectorvision(rgb)
+        proposal = cv_crop.propose_with_collectorvision(rgb, reference=reference)
         if proposal is not None:
             identity = cv_crop.cv_identity()
             crop_bytes = _jpeg_bytes(proposal.image)
@@ -535,6 +589,7 @@ def _build_proposal(
                 edge_state=_detection_edge_state(
                     proposal.quad, "CollectorVision proposal carried no quad"
                 ),
+                refine=getattr(proposal, "refine", None),
             )
 
     if points is None:
@@ -593,6 +648,8 @@ def _proposal_for(
     geometry_path: Path | None,
     geometry: dict | None,
     source: str = "auto",
+    reference_card_id: str | None = None,
+    load_reference=None,
 ) -> _Proposal:
     try:
         image_mtime_ns = image_path.stat().st_mtime_ns
@@ -624,12 +681,18 @@ def _proposal_for(
         EDGE_QUAD_MARGIN_FRACTION,
         EDGE_BAND_FRACTION,
         EDGE_FLUSH_DELTA,
+        # The card the crop is matched against, and the matching rules: a
+        # corrected match or a new rule set makes a new crop.
+        reference_card_id,
+        cv_crop.card_register.REGISTER_VERSION,
+        cv_crop.card_refine.REFINE_VERSION,
     )
     cached = _cache_get(key)
     if cached is not None:
         return cached
 
-    proposal = _build_proposal(image_path, geometry, source=source)
+    reference = load_reference() if (load_reference and reference_card_id) else None
+    proposal = _build_proposal(image_path, geometry, source=source, reference=reference)
     _cache_put(key, proposal)
     return proposal
 
@@ -729,11 +792,20 @@ def proposal_crop(
         raise HTTPException(
             status_code=400, detail="Invalid crop source", headers=NO_STORE
         )
+
+    owned = _owned_job_ids(db, user.id)
     image_path, geometry_path, geometry = _load_geometry(
-        stem, _owned_job_ids(db, user.id), allow_missing_geometry=True
+        stem, owned, allow_missing_geometry=True
     )
+    card_id = _reference_card_id(db, owned, stem) if source == "auto" else None
     proposal = _proposal_for(
-        stem, image_path, geometry_path, geometry, source=source
+        stem,
+        image_path,
+        geometry_path,
+        geometry,
+        source=source,
+        reference_card_id=card_id,
+        load_reference=lambda: _reference_image(db, card_id),
     )
     return Response(
         content=proposal.crop,
@@ -742,6 +814,8 @@ def proposal_crop(
             **NO_STORE,
             "X-Crop-Source": proposal.source,
             "X-Crop-Edge": proposal.edge_state,
+            # How the crop was tightened: reference, edges or none.
+            "X-Crop-Refine": proposal.refine or "none",
             **_confidence_headers(proposal),
         },
     )

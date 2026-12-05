@@ -23,7 +23,7 @@ try:
     from api.auth import get_current_user
     from api.live_scan_crops import router
     from database import Base, get_db
-    from models import ScanJob, User
+    from models import ScanJob, ScanJobItem, User
     from services.auth import create_access_token
     from services.scan_straighten import (
         STRAIGHTEN_VERSION,
@@ -600,6 +600,68 @@ class LiveScanProposalTests(unittest.TestCase):
         with Image.open(io.BytesIO(crop.content)) as image:
             self.assertEqual(image.size, (120, 168))
             self.assertNotEqual(image.width, image.height)
+
+    def _scan_item(self, job_id, stem, *, matches=None, confirmed=None, position=0):
+        self.db.add(
+            ScanJobItem(
+                job_id=job_id,
+                user_id=11,
+                position=position,
+                image_stem=stem,
+                byte_size=1,
+                status="done",
+                matches=matches,
+                confirmed_card_id=confirmed,
+            )
+        )
+        self.db.commit()
+
+    def test_the_scan_card_is_its_confirmed_card_else_the_scanner_top_match(self):
+        self._scan_item(320, STEM_A, matches=[{"id": "sv1-1_en"}, {"id": "sv1-2_en"}])
+        owned = frozenset({320, 321})
+        self.assertEqual(live_scan_crops._reference_card_id(self.db, owned, STEM_A), "sv1-1_en")
+        item = self.db.query(ScanJobItem).filter_by(image_stem=STEM_A).one()
+        item.confirmed_card_id = None
+        item.matches = []
+        self.db.commit()
+        self.assertIsNone(live_scan_crops._reference_card_id(self.db, owned, STEM_A))
+        # Another collector's scan is never looked up.
+        self.assertIsNone(live_scan_crops._reference_card_id(self.db, frozenset({999}), STEM_A))
+
+    def test_the_crop_is_matched_against_the_scan_card_and_says_so(self):
+        _write_proposal(self.root, 320, STEM_A)
+        self._scan_item(320, STEM_A, matches=[{"id": "sv1-1_en"}])
+        reference = Image.new("RGB", (60, 84), (200, 50, 50))
+        proposal = live_scan_crops.cv_crop.ProposalCrop(
+            image=Image.open(io.BytesIO(_card_jpeg((120, 168)))).convert("RGB"),
+            width=120,
+            height=168,
+            identification=None,
+            turned_cw=0,
+            detection="auto",
+            refine="reference",
+        )
+        env = {"SCAN_CROP_SOURCE": "collectorvision"}
+        with self._enabled_env(), patch.dict(os.environ, env), patch.object(
+            live_scan_crops.cv_crop, "propose_with_collectorvision", return_value=proposal
+        ) as propose, patch.object(
+            live_scan_crops.cv_crop, "cv_identity", return_value={}
+        ), patch.object(
+            live_scan_crops, "_reference_image", return_value=reference
+        ) as load:
+            crop = self.client.get(f"/api/live-scan/proposals/{STEM_A}/crop")
+
+        self.assertEqual(crop.status_code, 200)
+        self.assertEqual(crop.headers["x-crop-refine"], "reference")
+        self.assertIs(propose.call_args.kwargs["reference"], reference)
+        self.assertEqual(load.call_args.args[1], "sv1-1_en")
+
+    def test_the_phone_crop_asks_for_no_reference(self):
+        _write_proposal(self.root, 320, STEM_A)
+        self._scan_item(320, STEM_A, matches=[{"id": "sv1-1_en"}])
+        with self._enabled_env(), patch.object(live_scan_crops, "_reference_image") as load:
+            self.client.get(f"/api/live-scan/proposals/{STEM_A}/crop?source=phone")
+        load.assert_not_called()
 
     def test_collectorvision_keeps_the_crop_when_identification_fails(self):
         _write_proposal(self.root, 320, STEM_A)
