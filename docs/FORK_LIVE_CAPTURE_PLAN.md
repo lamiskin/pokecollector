@@ -257,6 +257,18 @@ Already own. Details and limits: [LIVE_SCAN.md](LIVE_SCAN.md#set-aside-2026-12-0
 - Follow-up: check the pill and the group on a phone; the value uses the highest
   finish because the camera cannot tell holo from reverse.
 
+## Crop follow-ups (2026-12-05)
+
+- TODO: tightening refuses good catalogue matches on sleeved cards. When
+  CollectorVision frames the sleeve rather than the card, the margin crop is
+  stretched to card shape, so the card inside it is the wrong shape. Example:
+  job 424 photo 23 (Raikou). card_register matched strongly (932 inliers), but
+  `_plausible` measured aspect 0.828 against the reference's 0.727, a 13.9%
+  error over `MAX_SHAPE_ERROR` (0.12), and card_refine abstained too. Fix:
+  measure the shape after mapping the registered corners back to the original
+  photo, not in the stretched margin crop. Then re-run the corpus and check
+  every newly tightened crop by eye.
+
 ## Phases
 
 1. Live scan in the app behind a switch, with the setup sheet. Tray and review
