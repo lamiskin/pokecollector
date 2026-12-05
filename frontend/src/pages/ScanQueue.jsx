@@ -18,6 +18,7 @@ import { ScanAddModal, attachScanFallbackPhoto } from '../components/CardScanner
 import PrintingDetailSelector from '../components/PrintingDetailSelector'
 import { CardZoomModal, ScanItemPanel, useScanItemPhoto } from '../components/ScanReview'
 import { fetchScanPhotoToKeep } from '../hooks/useScanItemPhoto'
+import { prefetchInOrder } from '../utils/prefetchInOrder'
 import { ScanCustomCardModal } from '../components/ScanCustomCardModal'
 import FindCardDialog from '../components/FindCardDialog'
 import CardImage from '../components/CardImage'
@@ -170,6 +171,11 @@ const SELECT_DRAG_SCROLL_PX = 24
 
 // Why a scan was dismissed; asked only with Debug Mode on, for the scan corpus.
 const DISMISS_REASONS = ['bad_photo', 'duplicate', 'not_wanted', 'other']
+
+// Add all fetches this many cards' photos ahead of the add in progress. Each
+// crop is built on the server's thread pool, so a few at once overlap without
+// crowding out the review that is still open.
+const ADD_PREFETCH_AHEAD = 3
 
 function JobDetail({ jobId, onObscuredChange }) {
   const { t, settings, language, pricePrimary, currency, exchangeRate } = useSettings()
@@ -701,14 +707,16 @@ function JobDetail({ jobId, onObscuredChange }) {
   // card. Resolving deletes the stored photo, so its bytes are kept first and
   // attached afterwards (best effort, never undoing the add). Throws on failure.
   // Quick add, Add all and Add selected all go through here.
-  const addScanAs = async (item, card, { catalogueId, variant, lang }) => {
+  const addScanAs = async (item, card, { catalogueId, variant, lang, photo: prefetched }) => {
     const resolution = resolveScanItemDefaults({
       overrides: itemDecisions[item.id],
       snapshot: stagedSnapshots[String(item.id)],
       apiDefault: { condition: DEFAULT_SCAN_CONDITION, variant, printingDetails: [], lang },
     })
-    // The straightened crop review shows, else the raw upload.
-    const photo = await fetchScanPhotoToKeep(jobId, item)
+    // The straightened crop review shows, else the raw upload. Add all fetches
+    // it ahead (`prefetched`, null when there was none); anyone else fetches it
+    // here.
+    const photo = prefetched !== undefined ? prefetched : await fetchScanPhotoToKeep(jobId, item)
     const result = await resolveAndAddScanJobItem(jobId, item.id, {
       card_id: catalogueId,
       confirmed_card_id: card.tcg_card_id,
@@ -760,7 +768,10 @@ function JobDetail({ jobId, onObscuredChange }) {
   // "Add all" (one tap; the group is the scans both recognisers agree on) and
   // "Add selected" (after asking). Each is the same atomic resolve-and-add a
   // quick add makes, with the scan's staged defaults, its own decisions and its
-  // list. One at a time; a failure stops the run and says how far it got.
+  // list. Added one at a time, in order; a failure stops the run and says how
+  // far it got. What each add needs first (the photo to keep, whose crop takes
+  // most of an add to build, and the catalogue entry) is fetched a few cards
+  // ahead, so the adds follow each other instead of each waiting for its crop.
   const addItems = async targets => {
     if (addingRef.current) return
     const list = targets.filter(isAddableScanItem)
@@ -769,19 +780,26 @@ function JobDetail({ jobId, onObscuredChange }) {
     setAdding({ done: 0, count: list.length })
     let added = 0
     let failure = null
-    for (const item of list) {
+    const prepared = prefetchInOrder(list, async item => {
       const card = item.matches[0]
       const lang = normalizeTcgdexLanguage(card.lang || card._lang || item.recognized?.language)
-      try {
-        // The finish default comes from the catalogue, never the scanner's
-        // match (same lookup as useScanCatalogue).
-        const catalogueId = getScanCatalogueId(String(card.id), lang)
-        const catalogue = await getCard(catalogueId)
+      // The finish default comes from the catalogue, never the scanner's
+      // match (same lookup as useScanCatalogue).
+      const catalogueId = getScanCatalogueId(String(card.id), lang)
+      const [catalogue, photo] = await Promise.all([
+        getCard(catalogueId)
           .then(({ data }) => (data?.id === catalogueId && normalizeTcgdexLanguage(data.lang, '') === lang
             ? getScanCatalogueEvidence(data, lang)
             : null))
-          .catch(() => null)
-        await addScanAs(item, card, { catalogueId, variant: getDefaultVariant(catalogue), lang })
+          .catch(() => null),
+        fetchScanPhotoToKeep(jobId, item).catch(() => null),
+      ])
+      return { card, lang, catalogueId, catalogue, photo }
+    }, ADD_PREFETCH_AHEAD)
+    for (const [index, item] of list.entries()) {
+      try {
+        const { card, lang, catalogueId, catalogue, photo } = await prepared[index]
+        await addScanAs(item, card, { catalogueId, variant: getDefaultVariant(catalogue), lang, photo })
         recordDecision(item, REVIEW_DECISION.ADD, card)
         added += 1
         setAdding({ done: added, count: list.length })

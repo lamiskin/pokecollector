@@ -67,7 +67,7 @@ async function installSitting(page, { debug = false } = {}) {
     localStorage.setItem('app_language', 'en')
   }, USER)
   const items = sitting()
-  const evidence = { adds: [], resolves: [] }
+  const evidence = { adds: [], resolves: [], events: [], adding: false }
   const job = () => ({
     id: 377, total: items.length, processed: items.length - 1, pending: 0, processing: 1, retrying: 0,
     failed: 1, active: 1, attention: items.filter(item => !item.resolved).length,
@@ -93,12 +93,15 @@ async function installSitting(page, { debug = false } = {}) {
     if (path === '/api/cards/recognize/jobs') return route.fulfill({ json: { jobs: [job()] } })
     if (path === '/api/cards/recognize/jobs/377') return route.fulfill({ json: job() })
     if (/\/api\/cards\/recognize\/jobs\/377\/items\/\d+\/(image|candidates\/\d+\/image)$/.test(path)) {
+      const own = path.match(/\/items\/(\d+)\/image$/)
+      if (own && evidence.adding) evidence.events.push(`photo ${own[1]}`)
       return route.fulfill({ body: pixel, contentType: 'image/png' })
     }
     const add = path.match(/\/api\/cards\/recognize\/jobs\/377\/items\/(\d+)\/resolve-and-add$/)
     if (add && request.method() === 'POST') {
       const body = request.postDataJSON()
       evidence.adds.push({ item: Number(add[1]), body })
+      evidence.events.push(`add ${add[1]}`)
       const item = items.find(entry => entry.id === Number(add[1]))
       item.resolved = true
       item.has_image = false
@@ -143,8 +146,13 @@ test('agreed scans wait in Auto-approved and are added on one tap', async ({ pag
   await expect(page.locator('article').filter({ hasText: 'Pawmot' }).getByText('Both agree')).toBeVisible()
   await expect(page.locator('article').filter({ hasText: 'Gumshoos' }).getByText('Both agree')).toHaveCount(0)
 
+  evidence.adding = true
   await auto.getByRole('button', { name: 'Add all 2' }).click()
   await expect.poll(() => evidence.adds.length).toBe(2)
+  // Each photo is fetched ahead, before any card is added (resolving deletes
+  // the stored photo, so its own fetch must always come first).
+  expect(evidence.events.slice(0, 2).sort()).toEqual(['photo 1531', 'photo 1533'])
+  expect(evidence.events.slice(2)).toEqual(['add 1531', 'add 1533'])
   expect(evidence.adds.map(add => [add.item, add.body.card_id, add.body.confirmed_card_id])).toEqual([
     [1531, 'me05-026_en', 'me05-026'],
     [1533, 'me05-044_en', 'me05-044'],
