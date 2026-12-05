@@ -2642,5 +2642,72 @@ class RecognizeApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.retry_after_seconds, 21)
         self.assertEqual(ctx.exception.retry_reason, "daily_quota")
 
+@unittest.skipUnless(API_TEST_DEPS_AVAILABLE, "FastAPI/httpx are not installed in this lightweight test environment")
+class CorpusMatchingRulesTests(unittest.IsolatedAsyncioTestCase):
+    """Matching rules from the 2026-12-06 corpus replay (468 confirmed scans)."""
+
+    def setUp(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        self.db = sessionmaker(bind=engine)()
+        self.no_live_search = patch("api.recognize._api_search_fallback", AsyncMock(return_value=([], True)))
+        self.no_live_search.start()
+
+    def tearDown(self):
+        self.no_live_search.stop()
+        self.db.close()
+
+    def test_a_misread_regulation_mark_only_ranks(self):
+        # Eelektrik: read "G" for the card's "I"; number, total and set agree.
+        recognized = normalize_recognized_card_info(
+            {"number_local": "042", "number_total": "086", "set_code": "CRI", "regulation_mark": "G", "language": "en"}
+        )
+        card = {"id": "a", "number": "042", "printed_total": 86, "set_abbreviation": "CRI", "regulation_mark": "I", "_lang": "en"}
+        other = {"id": "b", "number": "043", "printed_total": 86, "set_abbreviation": "CRI", "regulation_mark": "G", "_lang": "en"}
+        self.assertEqual(_candidate_rank_key(recognized, card)[4], 1)
+        self.assertEqual(_metadata_decision(recognized, [card, other]), (True, "number_unique"))
+
+    def test_a_gallery_printing_of_another_set_size_casts_no_doubt(self):
+        # Orbeetle PAR 012/182 against Orbeetle V TG12/TG30.
+        card = {"id": "a", "number": "012", "printed_total": 182, "_lang": "en"}
+        gallery = {"id": "b", "number": "TG12", "printed_total": 30, "_lang": "en", "_gallery_alternative": True}
+        read = {"number_local": "012", "number_total": "182", "language": "en"}
+        self.assertEqual(_metadata_decision(normalize_recognized_card_info(read), [card, gallery]), (True, "number_unique"))
+        without_total = normalize_recognized_card_info({"number_local": "012", "language": "en"})
+        self.assertFalse(_metadata_decision(without_total, [dict(card), dict(gallery)])[0])
+
+    async def test_a_printing_of_the_read_set_size_is_found_past_the_window(self):
+        # Charmander: dozens of printings by id come first, and the read
+        # number is wrong, so only the read total (108) reaches the card.
+        self.db.add(Set(id="aa_en", tcg_set_id="aa", name="Filler", printed_total=50, lang="en"))
+        self.db.add(Set(id="zz9_en", tcg_set_id="zz9", name="Evolutions", printed_total=108, lang="en"))
+        self.db.add_all([
+            Card(id=f"aa-{n:03}_en", tcg_card_id=f"aa-{n:03}", set_id="aa", name="Charmander", number=str(100 + n),
+                 lang="en", is_custom=False)
+            for n in range(60)
+        ])
+        self.db.add(Card(id="zz9-9_en", tcg_card_id="zz9-9", set_id="zz9", name="Charmander", number="9",
+                         lang="en", is_custom=False))
+        self.db.commit()
+        candidates, _ = await _search_and_rank_candidates(
+            self.db, {"name": "Charmander", "number_local": "004", "number_total": "108", "language": "en"}
+        )
+        self.assertEqual(candidates[0]["id"], "zz9-9_en")
+
+    def test_a_pokedex_number_read_as_the_collector_number_is_suspected(self):
+        from api.recognize import _number_is_dex_misread
+
+        self.db.add(Card(id="det1-4_en", tcg_card_id="det1-4", name="Charmander", number="4", lang="en",
+                         is_custom=False, dex_ids=[4]))
+        self.db.commit()
+        det = {"id": "det1-4_en", "name": "Charmander", "number": "4", "printed_total": 18, "_lang": "en"}
+        read = {"name": "Charmander", "number_local": "004", "number_total": "108", "language": "en"}
+        self.assertTrue(_number_is_dex_misread(self.db, read, [det]))
+        self.assertFalse(_number_is_dex_misread(self.db, {**read, "number_total": "018"}, [det]),
+                         "a card with the read number and total is a real collector number")
+        self.assertFalse(_number_is_dex_misread(self.db, {**read, "number_local": "005"}, [det]))
+        self.assertFalse(_number_is_dex_misread(self.db, {**read, "number_total": None}, [det]))
+
+
 if __name__ == "__main__":
     unittest.main()

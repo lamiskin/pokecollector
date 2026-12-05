@@ -199,8 +199,9 @@ class AgreementTests(ScanCandidateTests):
 
     def test_anything_less_is_not_an_agreement(self):
         self.assertEqual(self.verdict()["reason"], "different-card", "the scanner's top pick is another card")
-        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)], score=0.6)["reason"], "camera-unsure")
-        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)], score=0.9, confident=False)["reason"], "scanner-unsure")
+        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)], score=0.55)["reason"], "camera-unsure")
+        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)], score=0.9, confident=False)["reason"], "scanner-unsure",
+                         "an unsure scanner without the read number stays unsure")
         reprint = dict(self.RIGHT, id="sv03.5-177_en", tcg_card_id="sv03.5-177", set="Elsewhere", number="0177")
         self.assertEqual(self.verdict(matches=[dict(self.RIGHT), reprint])["reason"], "close-second")
         self.assertEqual(self.verdict(matches=[dict(self.RIGHT, _source="cv")])["reason"], "no-scanner-answer",
@@ -217,14 +218,16 @@ class AgreementTests(ScanCandidateTests):
             "set_code": "OBF", "language": "en", "regulation_mark": "1", **changes,
         }
 
-    def test_a_misread_regulation_mark_alone_still_agrees(self):
-        self.read()
-        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.9, confident=False)
-        self.assertEqual((verdict["agrees"], verdict["reason"]), (True, "agree-regulation-misread"))
-
-    def test_a_regulation_mark_never_excuses_another_contradiction(self):
+    def test_a_sure_camera_settles_an_unsure_scanner_with_the_read_number(self):
+        # Basic Energy, job 414: number and set right, a "165" total read on
+        # a card that prints none, and the camera named the card at 0.92.
         self.read(number_total="198")
         verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.9, confident=False)
+        self.assertEqual((verdict["agrees"], verdict["reason"]), (True, "agree-scanner-unsure"))
+
+    def test_an_unsure_scanner_needs_a_camera_from_eighty_five(self):
+        self.read(number_total="198")
+        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.84, confident=False)
         self.assertEqual(verdict["reason"], "scanner-unsure")
 
     def test_the_number_must_be_confirmed(self):
@@ -232,14 +235,9 @@ class AgreementTests(ScanCandidateTests):
         verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.9, confident=False)
         self.assertEqual(verdict["reason"], "scanner-unsure")
 
-    def test_an_unsure_scanner_without_a_regulation_contradiction_stays_unsure(self):
-        self.read(regulation_mark="G")
-        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.9, confident=False)
-        self.assertEqual(verdict["reason"], "scanner-unsure")
-
     def test_the_camera_must_still_agree(self):
         self.read()
-        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.6, confident=False)
+        verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.55, confident=False)
         self.assertEqual(verdict["reason"], "camera-unsure")
 
     def test_a_same_number_card_from_another_set_size_is_no_close_second(self):
@@ -257,11 +255,11 @@ class AgreementTests(ScanCandidateTests):
         unknown = dict(reprint, printed_total=None)
         self.assertEqual(self.verdict(matches=[dict(self.PRINTED), unknown], score=0.9)["reason"], "close-second")
 
-    def test_a_camera_score_from_seventy_counts(self):
-        # Team Rocket's Zapdos, job 420 photo 16: every scanner check matched
-        # and the camera named the same card at 0.714.
-        self.assertTrue(self.verdict(matches=[dict(self.RIGHT)], score=0.714)["agrees"])
-        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)], score=0.69)["reason"], "camera-unsure")
+    def test_a_camera_score_from_sixty_counts(self):
+        # 2026-12-06: Mimikyu, Fan Rotom and three others matched the scanner's
+        # confident card at 0.64-0.69.
+        self.assertTrue(self.verdict(matches=[dict(self.RIGHT)], score=0.64)["agrees"])
+        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)], score=0.59)["reason"], "camera-unsure")
 
     def test_no_camera_answer_or_a_failure_is_not_an_agreement(self):
         (Path(self.temp.name) / str(self.job.id) / f"{'a' * 32}.straighten.json").unlink()
@@ -281,6 +279,64 @@ class AgreementTests(ScanCandidateTests):
         self.assertEqual(self.item.recognized["name"], "Gumshoos", "the scanner's reading is kept")
         with patch.object(cv_crop, "catalog_record", side_effect=self.record):
             self.assertEqual(scan_candidates.backfill_agreement(self.db, job_id=self.job.id), 1)
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend test dependencies are not installed")
+class ReprintAgreementTests(ScanCandidateTests):
+    """The camera names another printing; the scanner's reading names this one.
+
+    The camera answer maps to Gumshoos OBF 177/197. The scanner is confident in
+    a same-art Gumshoos from a 50-card set that it read as 010/050.
+    """
+
+    REPRINT = {"id": "sv99-010_en", "tcg_card_id": "sv99-010", "name": "Gumshoos", "set": "Elsewhere",
+               "number": "010", "lang": "en", "printed_total": 50, "set_abbreviation": "ELS"}
+
+    def setUp(self):
+        super().setUp()
+        self.db.add_all([
+            Set(id="sv99_en", tcg_set_id="sv99", name="Elsewhere", abbreviation="ELS", printed_total=50, lang="en"),
+            Card(id="sv99-010_en", tcg_card_id="sv99-010", name="Gumshoos", set_id="sv99", number="010", lang="en"),
+        ])
+        self.db.commit()
+        self.read()
+
+    def read(self, **changes):
+        self.item.recognized = {
+            "name": "Gumshoos", "number": "010/050", "number_local": "010", "number_total": "050",
+            "set_code": "ELS", "language": "en", **changes,
+        }
+
+    def verdict(self, *, confident=True, top=None):
+        self.item.matches = [dict(top or self.REPRINT), WRONG[0]]
+        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
+            return scan_candidates.agreement_for_item(self.db, self.item, scanner_confident=confident)
+
+    def test_the_scanners_printing_agrees(self):
+        verdict = self.verdict()
+        self.assertEqual((verdict["agrees"], verdict["reason"]), (True, "agree-reprint"))
+        self.assertEqual((verdict["cardId"], verdict["cameraCardId"]), ("sv99-010_en", "sv03-177_en"))
+
+    def test_only_a_confident_scanner(self):
+        self.assertEqual(self.verdict(confident=False)["reason"], "different-card")
+
+    def test_the_read_total_must_rule_the_cameras_printing_out(self):
+        self.read(number_total="197")
+        self.assertEqual(self.verdict(top=dict(self.REPRINT, printed_total=197))["reason"], "different-card")
+
+    def test_a_read_set_code_naming_the_cameras_set_refuses(self):
+        self.read(set_code="OBF")
+        self.assertEqual(self.verdict()["reason"], "different-card")
+
+    def test_a_same_name_sibling_in_the_tops_set_refuses(self):
+        # 30th-031 against 30th-032: one misread digit apart.
+        self.db.add(Card(id="sv99-011_en", tcg_card_id="sv99-011", name="Gumshoos", set_id="sv99", number="011", lang="en"))
+        self.db.commit()
+        self.assertEqual(self.verdict()["reason"], "different-card")
+
+    def test_the_same_set_is_never_a_reprint(self):
+        same_set = dict(self.REPRINT, id="sv03-010_en", tcg_card_id="sv03-010", printed_total=50)
+        self.assertEqual(self.verdict(top=same_set)["reason"], "different-card")
 
 
 @unittest.skipUnless(DEPS_AVAILABLE, "backend test dependencies are not installed")

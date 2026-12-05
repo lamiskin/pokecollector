@@ -289,6 +289,12 @@ is marked even when the scanner listed it; Add all fetches photos ahead; camera
 answers from sets the app names differently (151, Deck Exclusives, energies)
 now map to an app card.
 
+2026-12-06: from a replay of the 468 confirmed scans, the regulation mark only
+ranks, printings of the read set size are always candidates, a Pokédex number
+read as the collector number is retried, the camera counts from 0.60, and a
+camera answer for another printing of the scanner's card can agree; details in
+[LIVE_SCAN.md](LIVE_SCAN.md#matching-from-the-corpus-replay-2026-12-06).
+
 Still open:
 
 - The shipping measurement (Gates, below) has not been taken.
@@ -341,7 +347,7 @@ Still open:
   `recognized._agreement` (`services/scan_candidates.agreement_for_item`):
   agrees only when the scanner was confident, its first candidate is the one
   app card CollectorVision's upload answer maps to, that answer scored at least
-  0.75 (0.70 since 2026-12-05), and no other candidate has the same name and
+  0.75 (0.70 since 2026-12-05, 0.60 since 2026-12-06), and no other candidate has the same name and
   number (a reprint).
   Otherwise a reason (`different-card`, `camera-unsure`, `close-second`, …).
   Review shows a green "Both agree" badge. The corpus label keeps the verdict

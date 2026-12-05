@@ -47,8 +47,15 @@ MAX_LOOKUP_RESULTS = 12
 # the scanner's top candidate is what makes it safe: those agreements were
 # right 254/254 at 0.75 and above and 17/17 at 0.70-0.75, with one case below
 # 0.70, too few to go lower. scripts/scan_corpus_eval.py reports precision per
-# band to revisit it.
-AGREEMENT_MIN_CV_SCORE = 0.70
+# band to revisit it. On 2026-12-06's 468 confirmed scans, once Japanese
+# answers were re-identified in the session language, every mapped answer that
+# matched the scanner's confident top card was right down to 0.64, and the
+# score did not separate right from wrong (the one wrong answer scored 0.85);
+# 0.60 keeps the agreement requirement as the safeguard.
+AGREEMENT_MIN_CV_SCORE = 0.60
+# An unsure scanner is settled by the camera only when the camera is this sure
+# and the scanner's top candidate has the read collector number.
+UNSURE_AGREEMENT_MIN_CV_SCORE = 0.85
 
 
 def candidate_from_card(db: Session, card: Card, source: str) -> dict[str, Any]:
@@ -317,11 +324,13 @@ def _number_core(value) -> str:
 def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: bool | None) -> dict[str, Any]:
     """Do the scanner and CollectorVision name the same printing?
 
-    Agreement needs all of: the scanner was confident in its own reading (or unsure only
-    because it misread the regulation mark, ``_sure_but_for_regulation``, which
-    reports ``agree-regulation-misread``); its
+    Agreement needs all of: the scanner was confident in its own reading (or
+    unsure, but its top candidate has the read number and the camera scored at
+    least ``UNSURE_AGREEMENT_MIN_CV_SCORE``, ``agree-scanner-unsure``); its
     top candidate is the one app card CollectorVision's upload answer maps to
-    (same set and number, so Base Set and Base Set 2 differ); that answer scored
+    (same set and number, so Base Set and Base Set 2 differ), or another
+    printing of it that the scanner's reading rules out (``agree-reprint``,
+    see ``_reprint_the_scanner_pins``); that answer scored
     at least ``AGREEMENT_MIN_CV_SCORE``; it is in the scan's language
     (``camera-other-language`` otherwise); and no other candidate has the same name
     and number (a reprint the scanner could not tell apart; one whose printed set
@@ -353,17 +362,23 @@ def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: boo
             verdict["reason"] = "camera-other-language"
             return verdict
         if str(top.get("id")) != card.id:
+            if _reprint_the_scanner_pins(db, item, top, card, scanner_confident):
+                verdict["cameraCardId"] = card.id
+                verdict["cardId"] = str(top.get("id"))
+                verdict["agrees"] = True
+                verdict["reason"] = "agree-reprint"
+                return verdict
             verdict["reason"] = "different-card"
             return verdict
         if verdict["cvScore"] is None or verdict["cvScore"] < AGREEMENT_MIN_CV_SCORE:
             verdict["reason"] = "camera-unsure"
             return verdict
-        regulation_misread = False
+        scanner_unsure = False
         if scanner_confident is False:
-            if not _sure_but_for_regulation(item, matches):
+            if not _camera_settles_unsure(item, top, verdict["cvScore"]):
                 verdict["reason"] = "scanner-unsure"
                 return verdict
-            regulation_misread = True
+            scanner_unsure = True
         name = str(top.get("name") or "").strip().lower()
         number = _number_core(top.get("number"))
         for other in matches[1:]:
@@ -374,12 +389,90 @@ def agreement_for_item(db: Session, item: ScanJobItem, *, scanner_confident: boo
             verdict["reason"] = "close-second"
             return verdict
         verdict["agrees"] = True
-        verdict["reason"] = "agree-regulation-misread" if regulation_misread else "agree"
+        verdict["reason"] = "agree-scanner-unsure" if scanner_unsure else "agree"
         return verdict
     except Exception:  # noqa: BLE001 - agreement is advisory and must not fail recognition
         logger.warning("scan item %s: agreement not computed", getattr(item, "id", None), exc_info=True)
         verdict["reason"] = "error"
         return verdict
+
+
+def _reprint_the_scanner_pins(db: Session, item, top: dict, card, scanner_confident) -> bool:
+    """Whether the camera named another printing of the scanner's card, and the
+    scanner's reading says which printing it is.
+
+    The camera matches artwork, so a reprint with the same art (Potion, Judge,
+    Professor's Research) can come back as any of its printings; on 2026-12-06's
+    confirmed scans that held back 19 correct scans. The scanner's own printed
+    number and set size name the printing, but a reading can be wrong too, so
+    every one of these must hold:
+
+    - the scanner was confident, and its top card has the camera card's name,
+      the read collector number and the read printed total;
+    - the camera card is from another set (a same-name card in the same set is a
+      different card, not a reprint);
+    - the top card has no same-name sibling in its own set (one misread digit
+      away: 30th-031 against 30th-032);
+    - the read total contradicts the camera card's set size, and the read set
+      code, if any, does not name the camera card's set: the reading rules the
+      camera's printing out rather than just failing to confirm it.
+
+    With readings corrupted on purpose (a collector number one off, a wrong
+    total, the camera naming another printing), none of these agreed on a wrong
+    card; without the last three checks, 14 did.
+    """
+    from api import recognize
+
+    if scanner_confident is not True:
+        return False
+    if str(top.get("name") or "").strip().casefold() != str(card.name or "").strip().casefold():
+        return False
+    recognized = item.recognized if isinstance(item.recognized, dict) else {}
+    key = recognize._candidate_rank_key(recognized, {**top, "_lang": top.get("_lang") or top.get("lang")})
+    number, total, set_code = 0, 2, 3  # recognize._candidate_rank_key's order
+    if key[number] != 0 or key[total] != 0:
+        return False
+    top_set = str(top.get("tcg_card_id") or "").rsplit("-", 1)[0]
+    if not top_set or top_set == str(card.set_id or ""):
+        return False
+    siblings = db.query(Card.id).filter(
+        Card.set_id == top_set,
+        Card.lang == card.lang,
+        Card.name == str(top.get("name") or ""),
+        Card.is_custom.isnot(True),
+    ).count()
+    if siblings > 1:
+        return False
+    camera_set = db.query(Set).filter(Set.tcg_set_id == card.set_id, Set.lang == card.lang).first()
+    if camera_set is None:
+        return False
+    camera = {
+        "number": card.number,
+        "_lang": card.lang,
+        "printed_total": camera_set.printed_total or None,
+        "set_abbreviation": camera_set.abbreviation,
+    }
+    camera_key = recognize._candidate_rank_key(recognized, camera)
+    return camera_key[total] == 2 and camera_key[set_code] != 0
+
+
+def _camera_settles_unsure(item, top: dict, score) -> bool:
+    """Whether a sure camera settles a scanner that was unsure of its top card.
+
+    The scanner holds back when one field contradicts its top candidate, most
+    often a misread printed total on an energy card that prints none ("165"
+    for an "SVE 010"). When the camera, matching artwork independently, names
+    that same card at ``UNSURE_AGREEMENT_MIN_CV_SCORE`` or more, and the top
+    card has the read collector number and the scan's language, the two agree.
+    """
+    from api import recognize
+
+    if score is None or score < UNSURE_AGREEMENT_MIN_CV_SCORE:
+        return False
+    recognized = item.recognized if isinstance(item.recognized, dict) else {}
+    key = recognize._candidate_rank_key(recognized, {**top, "_lang": top.get("_lang") or top.get("lang")})
+    number, language = 0, 1  # recognize._candidate_rank_key's order
+    return key[number] == 0 and key[language] != 2
 
 
 def _set_size_tells_apart(item: ScanJobItem, top: dict, other: dict) -> bool:
@@ -403,47 +496,6 @@ def _set_size_tells_apart(item: ScanJobItem, top: dict, other: dict) -> bool:
         )
     except Exception:  # noqa: BLE001 - when unsure, it stays a close second
         logger.warning("scan item %s: set size check failed", getattr(item, "id", None), exc_info=True)
-        return False
-
-
-def _sure_but_for_regulation(item: ScanJobItem, matches: list[dict]) -> bool:
-    """Whether the scanner was unsure only because it misread the regulation mark.
-
-    The local model reads the small regulation letter badly: on 381 confirmed
-    scans (2026-12-05), 31 were held back only by a regulation mark that
-    contradicted the top candidate (read as "G", "EN", "E", "1" or "0" for an
-    "I"), and the top candidate was right in all 31. Set and number already
-    name one printing, which has one regulation mark, so the mark adds nothing
-    once they match.
-
-    True when the scanner's top candidate contradicts the read regulation mark
-    and nothing else, its number and its set or printed total are confirmed,
-    and the scanner's own decision, rerun without the regulation mark, is sure
-    of that same candidate. Agreement still needs the camera to name it too.
-    """
-    try:
-        from api import recognize
-
-        recognized = item.recognized if isinstance(item.recognized, dict) else {}
-        if not str(recognized.get("regulation_mark") or "").strip() or not matches:
-            return False
-        candidates = [{**match, "_lang": match.get("_lang") or match.get("lang")} for match in matches]
-        top = candidates[0]
-        key = recognize._candidate_rank_key(recognized, top)
-        regulation = 4  # recognize._candidate_rank_key's order
-        if key[regulation] != 2 or any(score == 2 for index, score in enumerate(key) if index != regulation):
-            return False
-        without = {name: value for name, value in recognized.items() if name != "regulation_mark"}
-        signals = recognize._confirmed_identity_signals(without, top)
-        if "number" not in signals or not signals.intersection({"set", "total"}):
-            return False
-        sure, _decision = recognize._metadata_decision(without, candidates)
-        if not sure:
-            return False
-        ranked = sorted(candidates, key=lambda card: recognize._candidate_rank_key(without, card))
-        return str(ranked[0].get("id")) == str(top.get("id"))
-    except Exception:  # noqa: BLE001 - advisory: an error keeps the scan in review
-        logger.warning("scan item %s: regulation check failed", getattr(item, "id", None), exc_info=True)
         return False
 
 

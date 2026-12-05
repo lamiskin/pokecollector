@@ -938,8 +938,10 @@ Dev photos saved earlier were re-cropped this way (backups under
   when it is the scanner's only contradiction, the number and the set or
   printed total match, and the scanner's decision without the mark picks the
   same card (`agree-regulation-misread`). The local model read "G", "EN", "E",
-  "1" or "0" for an "I"; all 31 such confirmed scans were right.
-- **Camera score from 0.70** (`AGREEMENT_MIN_CV_SCORE`, was 0.75). The score
+  "1" or "0" for an "I"; all 31 such confirmed scans were right. *Superseded
+  2026-12-06: the mark is now a soft signal in the matcher itself (below).*
+- **Camera score from 0.70** (`AGREEMENT_MIN_CV_SCORE`, was 0.75; 0.60 since
+  2026-12-06). The score
   alone says little (the camera was wrong 29 times in 284 at 0.75 and above),
   but when it names the scanner's top candidate it was right 254/254 at 0.75
   and above and 17/17 at 0.70-0.75.
@@ -964,6 +966,59 @@ Dev photos saved earlier were re-cropped this way (backups under
   of an add to build) and its catalogue entry are fetched up to three cards
   ahead (`utils/prefetchInOrder.js`); the adds stay in order, one at a time,
   and stop at the first failure.
+
+## Matching from the corpus replay (2026-12-06)
+
+The 468 confirmed corpus scans were replayed through the matcher with their
+recorded readings (no photo, no live TCGdex search), then again with readings
+corrupted on purpose and with the camera naming the wrong printing. Old → new
+on clean readings: top candidate right 454 → 468, scanner confident 387 → 463
+(none wrong), Auto-approved 419 → 456 (none wrong). Every corrupted variant
+stayed at zero wrong Auto-approvals.
+
+Shared with the photo-upload scanner (`recognize.match_card_info`):
+
+- **The regulation mark only ranks.** It was the model's worst field (wrong on
+  136 of 453 scans that read one) and a mismatch vetoed the scan's confidence;
+  78 correct scans were sent through visual verification for it. Number,
+  total and set already separate printings. `agree-regulation-misread` and
+  `_sure_but_for_regulation` are gone.
+- **Printings from a set of the read size are always candidates**
+  (`TOTAL_MATCH_ROW_LIMIT`). The baseline window is the first rows by id, so
+  a card with a misread number was found by luck among a name's printings.
+- **No set-code shortlist.** Rows whose id did not start with the read set code
+  were dropped; a misread code (85% right) hid the card.
+- **Details are fetched for the best-ranked candidates**, not the first
+  inserted, so a late candidate can win on artist and HP.
+- **A gallery printing of another set size casts no doubt** on a number match
+  (Orbeetle PAR 012/182 against TG12/TG30).
+- **A Pokédex number read as the collector number** ("0735" for Gumshoos,
+  "NO. 004" for Charmander) is searched again without the number, when it
+  equals the species' Pokédex number, no candidate has both the read number
+  and total, and the retry's card has the read illustrator while no card with
+  the read number does (Pokémon 151 numbers cards by Pokédex number).
+
+Live scan only (`scan_candidates.agreement_for_item`):
+
+- **Camera score from 0.60.** Once answers were in the session's language, the
+  score did not separate right from wrong; agreement with the scanner is the
+  safeguard.
+- **Another printing of the scanner's card agrees** (`agree-reprint`) when
+  the scanner is confident, the camera's card is from another set, the top
+  card has no same-name card in its own set, and the read total contradicts
+  the camera card's set size without the read set code naming its set. 13
+  scans (Potion, Judge, Professor's Research). Without the last three checks,
+  readings with a number one off agreed on 14 wrong cards.
+- **A sure camera settles an unsure scanner** (`agree-scanner-unsure`) at 0.85
+  or more when the top card has the read number: Basic Energy read with a
+  "165" total.
+
+Upload path with corrupted readings: the top candidate is as good or better
+in five of seven variants (a dropped number: 273 → 447 right) and slightly
+worse when number and total are both wrong (233 → 226, 267 → 259); confident
+and wrong never rises. Multi-card photos are not in the corpus. Gemma 4 12B
+read three times faster but missed the illustrator three times as often; the
+Qwen 3.5 9B scanner model stays.
 
 ## Deliberately not changed
 

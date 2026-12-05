@@ -291,6 +291,7 @@ def _normalize_number(value) -> str | None:
 
 _GALLERY_PREFIXES = ("tg", "gg", "sv", "rc")
 GALLERY_ALTERNATIVE_LIMIT = 4
+TOTAL_MATCH_ROW_LIMIT = 4
 
 
 def _gallery_number_match(row_number, target_number) -> bool:
@@ -958,7 +959,13 @@ def _candidate_rank_key(card_info: dict, candidate: dict) -> tuple[int, ...]:
             str(candidate.get("set_abbreviation") or "").strip().casefold() or None,
             _set_codes_compatible,
         ),
-        _identity_signal(
+        # The regulation letter is the smallest print on the card and the one
+        # the local model misreads most ("1" or "EN" for "I", a mark on a card
+        # that has none): wrong on 1 in 5 confirmed scans that read one
+        # (2026-12-06). Number, total and set already separate printings, so a
+        # mismatch here only ranks; treating it as contradiction held back 78
+        # of 468 correct scans and sent each through visual verification.
+        _soft_identity_signal(
             str(card_info.get("regulation_mark") or "").strip().casefold() or None,
             str(candidate.get("regulation_mark") or "").strip().casefold() or None,
             lambda left, right: left == right,
@@ -994,10 +1001,16 @@ def _metadata_decision(card_info: dict, candidates: list[dict]) -> tuple[bool, s
         return False, None
 
     signals = _confirmed_identity_signals(card_info, top)
-    if any(card.get("_gallery_alternative") for card in ranked):
+    if any(
+        card.get("_gallery_alternative")
+        and _printed_total_signal(card_info.get("number_total"), card.get("printed_total")) != 2
+        for card in ranked
+    ):
         # The read may have lost a gallery prefix (06 for TG06). A plain
         # number match is then not unique evidence; leave the choice to
-        # visual verification or the reviewer.
+        # visual verification or the reviewer. A gallery printing whose set
+        # size contradicts the read total (TG12/TG30 for a read 012/182) is
+        # not a printing the photo could show, so it casts no such doubt.
         signals.discard("number")
     number_matches = sum(
         1
@@ -1527,6 +1540,7 @@ async def _search_and_rank_candidates(
             if len(candidates) >= ENGLISH_FALLBACK_TOTAL_CANDIDATE_LIMIT:
                 break
         expected_name = card_name if search_language == language else card_name_en
+        total_row_ids = set()
         try:
             name_filters = [
                 condition
@@ -1586,7 +1600,23 @@ async def _search_and_rank_candidates(
                     Card.images_large,
                     Card.rarity,
                     Card.custom_image_url,
+                    Card.set_id,
                 ).order_by(Card.id)
+                # The baseline window is the first rows by id, so a card whose
+                # number was misread (a Pokedex "No. 0735" for 177) is only
+                # found by luck among a name's dozens of printings. The read
+                # set size is nearly as reliable as the number (98.7% against
+                # 99.1% on confirmed scans), so printings from sets of that
+                # size join as extras; ranking still decides between them.
+                total_rows = []
+                total_set_ids = set()
+                read_total = _normalize_printed_total(card_info.get("number_total"))
+                if read_total and read_total.isdigit():
+                    total_set_ids = {
+                        sid for (sid,) in db.query(Set.tcg_set_id).filter(
+                            Set.printed_total == int(read_total), Set.lang == search_language
+                        ).all()
+                    }
                 for row in projected_rows.yield_per(200):
                     # Two differently-named printings of one card share a name
                     # base and a collector number; the qualifier is the only
@@ -1607,6 +1637,8 @@ async def _search_and_rank_candidates(
                             continue
                     if len(rows) < SEARCH_CANDIDATE_QUERY_LIMIT:
                         rows.append(row)
+                    if row.set_id in total_set_ids and len(total_rows) < TOTAL_MATCH_ROW_LIMIT:
+                        total_rows.append(row)
                     if (
                         target_number
                         and normalize_scanner_card_number(row.number) == target_number
@@ -1623,6 +1655,7 @@ async def _search_and_rank_candidates(
                     # change the selected local candidates.
                     if (
                         len(rows) >= SEARCH_CANDIDATE_QUERY_LIMIT
+                        and (not total_set_ids or len(total_rows) >= TOTAL_MATCH_ROW_LIMIT)
                         and (not target_number or len(matching_rows) >= 12)
                         and (not target_number or len(gallery_rows) >= GALLERY_ALTERNATIVE_LIMIT)
                     ):
@@ -1634,6 +1667,7 @@ async def _search_and_rank_candidates(
                     rows = []
                     matching_rows = []
                     gallery_rows = []
+                    total_rows = []
                 present_ids = {row.id for row in rows}
                 rows.extend(
                     row
@@ -1737,23 +1771,14 @@ async def _search_and_rank_candidates(
                     for row in number_rows:
                         rows.append(row)
                         present_ids.add(row.id)
-                # TCGdex ids are "{set}-{number}", so a read set code often
-                # says which of several same-number rows is meant. Keep that
-                # shortlist when it is non-empty; the uniqueness gate still
-                # decides whether anything is accepted.
-                read_set_code = str(card_info.get("set_code") or "").strip().casefold()
-                if read_set_code and len(rows) > 1:
-                    same_set = [
-                        row for row in rows
-                        if str(row.tcg_card_id or "").casefold().startswith(read_set_code)
-                    ]
-                    if same_set:
-                        rows = same_set
                 # Gallery printings with the same digits stay available even
                 # when a plain printing matches: the prefix may be what the
                 # photo lost.
                 present_ids = {row.id for row in rows}
                 rows.extend(row for row in gallery_rows if row.id not in present_ids)
+                total_row_ids = {row.id for row in total_rows}
+                present_ids = {row.id for row in rows}
+                rows.extend(row for row in total_rows if row.id not in present_ids)
         except Exception as exc:
             if trace:
                 trace.record_tcgdex(
@@ -1845,6 +1870,15 @@ async def _search_and_rank_candidates(
         )
         # The selector keeps a baseline window plus exact number hits. Gallery
         # printings of a prefix-less read are retained as flagged alternatives.
+        # Printings from a set of the read size stay too (see total_rows).
+        chosen = {card.get("id") for card in selected_cards}
+        total_extras = [
+            card for card in cards
+            if card.get("id") in total_row_ids and card.get("id") not in chosen
+        ]
+        for card in total_extras:
+            card["_number_extra"] = True
+        selected_cards = list(selected_cards) + total_extras
         if target_number:
             chosen = {card.get("id") for card in selected_cards}
             alternatives = [
@@ -1935,6 +1969,10 @@ async def _search_and_rank_candidates(
             seen.add(key)
             deduped.append(candidate)
 
+    # Details are fetched for the first few candidates only, so rank before
+    # fetching: otherwise a late extra (a printing of the read set size) is
+    # never filled in and cannot win on artist or HP.
+    deduped.sort(key=lambda card: _candidate_rank_key(card_info, card))
     await _fill_candidate_details(db, deduped, card_info)
     deduped.sort(key=lambda card: _candidate_rank_key(card_info, card))
     _apply_printed_total_mismatch(card_info, deduped)
@@ -1951,6 +1989,40 @@ async def _search_and_rank_candidates(
         )
         trace.record_candidates(deduped, lambda card: _candidate_rank_key(card_info, card))
     return deduped, number_match_count
+
+
+def _number_is_dex_misread(db: Session, card_info: dict, candidates: list[dict]) -> bool:
+    """Whether the read collector number is the species' Pokedex number.
+
+    Cards print the Pokedex number too ("NO. 004" in an XY flavour box,
+    "0735" on Scarlet & Violet cards), and the model sometimes copies it as
+    the collector number. Suspect that only when it equals the National
+    Pokedex number of the read species and no candidate agrees on both number
+    and printed total; a real collector number that happens to equal the
+    Pokedex number (Charmander 4/18) still has a candidate matching both.
+    """
+    number = str(card_info.get("number_local") or "").strip()
+    if not number.isdigit() or not _normalize_printed_total(card_info.get("number_total")):
+        return False
+    if any(
+        _candidate_rank_key(card_info, card)[0] == 0 and _candidate_rank_key(card_info, card)[2] == 0
+        for card in candidates
+    ):
+        return False
+    ids = [
+        card.get("id") for card in candidates
+        if card.get("id") and _scanner_names_compatible(card_info.get("name"), card.get("name"))
+    ]
+    if not ids:
+        return False
+    dex = set()
+    for (values,) in db.query(Card.dex_ids).filter(Card.id.in_(ids)).all():
+        for value in values or []:
+            try:
+                dex.add(int(value))
+            except (TypeError, ValueError):
+                pass
+    return int(number) in dex
 
 
 async def match_card_info(
@@ -1982,6 +2054,33 @@ async def match_card_info(
         trace,
         catalogue_fallback_budget=catalogue_fallback_budget,
     )
+    if _number_is_dex_misread(db, card_info, candidates):
+        # Search again as if no number had been read. Pokemon 151 numbers its
+        # cards by Pokedex number, so a misread total alone can look the same;
+        # keep the retry only when its top card agrees on the illustrator and
+        # no card with the read number does.
+        retry_info = {
+            **card_info,
+            "number_local": None,
+            "number": None,
+            "_number_read_as_dex": card_info.get("number_local"),
+        }
+        retry, retry_count = await _search_and_rank_candidates(
+            db,
+            retry_info,
+            trace,
+            catalogue_fallback_budget=catalogue_fallback_budget,
+        )
+        number, artist = 0, 5  # _candidate_rank_key's order
+        if (
+            retry
+            and _candidate_rank_key(retry_info, retry[0])[artist] == 0
+            and not any(
+                key[number] == 0 and key[artist] == 0
+                for key in (_candidate_rank_key(card_info, card) for card in candidates)
+            )
+        ):
+            card_info, candidates, number_match_count = retry_info, retry, retry_count
     if _artwork_candidates_enabled() and photo_bytes:
         await _append_artwork_candidates(db, candidates, photo_bytes, card_info)
     confident, decision = _metadata_decision(card_info, candidates)
