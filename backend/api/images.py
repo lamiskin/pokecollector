@@ -7,7 +7,7 @@ from typing import Callable
 from urllib.parse import urljoin
 from sqlalchemy.orm import Session
 
-from database import get_db
+from database import get_db, release_idle_connection
 from models import Card, ImageCache, ProductPurchase, Set, Setting
 from services import card_artwork
 from services.card_visibility import get_configured_sync_languages, get_pinned_set_language_pairs
@@ -110,6 +110,8 @@ def _get_or_fetch_custom_image(
         return cached.data, cached.content_type
 
     current_url = validate_public_https_image_url(url)
+    # No connection is held through the fetch.
+    release_idle_connection(db)
     for _ in range(_MAX_CUSTOM_IMAGE_REDIRECTS + 1):
         chunks: list[bytes] = []
         total = 0

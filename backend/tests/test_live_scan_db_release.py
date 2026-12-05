@@ -19,7 +19,8 @@ try:
 
     from api import live_scan, live_scan_crops, live_scan_witness
     from api.live_scan_common import current_user_released
-    from services import scan_queue
+    from database import release_idle_connection
+    from services import card_artwork, scan_queue, scan_storage
 
     DEPS_AVAILABLE = True
 except ModuleNotFoundError:
@@ -92,6 +93,92 @@ class CropRouteTests(unittest.TestCase):
     def test_crops_run_on_their_own_bounded_pool(self):
         self.assertTrue(inspect.iscoroutinefunction(live_scan_crops.proposal_crop))
         self.assertLessEqual(live_scan_crops._crop_executor._max_workers, 4)
+
+
+class _TxSession:
+    """Just enough of a Session to see when a transaction ends."""
+
+    def __init__(self, pending=False):
+        self.events = []
+        self.new = {"row"} if pending else set()
+        self.dirty = set()
+        self.deleted = set()
+
+    def in_transaction(self):
+        return True
+
+    def commit(self):
+        self.events.append("commit")
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend dependencies not installed")
+class ReleaseIdleConnectionTests(unittest.TestCase):
+    def test_ends_a_read_only_transaction(self):
+        session = _TxSession()
+        release_idle_connection(session)
+        self.assertEqual(session.events, ["commit"])
+
+    def test_never_commits_pending_changes(self):
+        session = _TxSession(pending=True)
+        release_idle_connection(session)
+        self.assertEqual(session.events, [])
+
+    def test_a_card_image_fetch_holds_no_connection(self):
+        session = _TxSession()
+        session.query = lambda *_a: types.SimpleNamespace(
+            filter=lambda *_b: types.SimpleNamespace(first=lambda: None)
+        )
+        session.add = lambda _entry: session.events.append("add")
+
+        class Client:
+            def get(self, url):
+                session.events.append("fetch")
+                return types.SimpleNamespace(raise_for_status=lambda: None, headers={}, content=b"img")
+
+        card_artwork.get_or_fetch_card_image(session, "key", "https://example.invalid/a.png", client=Client())
+        self.assertEqual(session.events[:2], ["commit", "fetch"])
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend dependencies not installed")
+class UploadWorkOffTheLoopTests(unittest.TestCase):
+    def test_each_photo_is_processed_on_a_worker_thread(self):
+        threads = {}
+        sanitized = types.SimpleNamespace(width=10, height=14, rotation_cw=0, content_type="image/jpeg")
+
+        def note(name, value):
+            def run(*_args, **_kwargs):
+                threads[name] = threading.get_ident()
+                return value
+            return run
+
+        async def read(_upload, **_kwargs):
+            return b"raw"
+
+        async def scenario():
+            loop_thread = threading.get_ident()
+            added = []
+            with patch.object(scan_storage, "read_limited_upload", side_effect=read), \
+                    patch.object(scan_storage, "sanitize_image_bytes", side_effect=note("sanitize", sanitized)), \
+                    patch.object(scan_storage, "store_sanitized_image", side_effect=note("store", ("1/abc.jpg", 3))), \
+                    patch.object(scan_storage, "_write_derivatives", side_effect=note("derive", None)):
+                created = await scan_storage._store_uploads(
+                    types.SimpleNamespace(add=added.append),
+                    types.SimpleNamespace(id=1),
+                    5,
+                    ["upload"],
+                    start_position=0,
+                    batch_modes=[False],
+                    rotations=None,
+                    capture_geometry=None,
+                    now=None,
+                )
+            return loop_thread, created, added
+
+        loop_thread, created, added = asyncio.run(scenario())
+        self.assertEqual(len(created), 1)
+        self.assertEqual(added, created)
+        self.assertEqual(set(threads), {"sanitize", "store", "derive"})
+        self.assertNotIn(loop_thread, threads.values())
 
 
 @unittest.skipUnless(DEPS_AVAILABLE, "backend dependencies not installed")

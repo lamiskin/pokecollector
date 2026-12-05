@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import hashlib
 import io
@@ -739,6 +740,20 @@ def purge_orphaned_scan_directories(
     return removed
 
 
+def _write_derivatives(relative_path: str, geometry: dict | None, sanitized) -> None:
+    # Only after the image exists, and never fatal: the sidecar is a
+    # recording of the client's crop geometry, not scan data.
+    write_geometry_sidecar(
+        relative_path,
+        geometry,
+        stored_width=sanitized.width,
+        stored_height=sanitized.height,
+        rotation_cw=sanitized.rotation_cw,
+    )
+    # Shadow-only derivative: nothing downstream reads it in this step.
+    derive_straight_image(relative_path, geometry, sanitized)
+
+
 async def _store_uploads(
     db: Session,
     job: ScanJob,
@@ -760,6 +775,11 @@ async def _store_uploads(
     """
     raw_total = 0
     created: list[ScanJobItem] = []
+    # The image work (decode, re-encode, write, straighten) takes CPU and disk
+    # time per photo, so it runs on worker threads: on the event loop it would
+    # stall every other request, Live scan sending a capture every few seconds
+    # included, for as long as it took.
+    job_id = job.id
     for index, upload in enumerate(uploads):
         position = start_position + index
         raw = await read_limited_upload(
@@ -768,28 +788,18 @@ async def _store_uploads(
         )
         raw_total += len(raw)
         rotation = rotations[index] if rotations is not None else None
-        sanitized = sanitize_image_bytes(raw, rotation_cw=rotation)
+        sanitized = await asyncio.to_thread(sanitize_image_bytes, raw, rotation_cw=rotation)
         logger.info(
             "scan item sanitized job_id=%s position=%s rotation_cw=%s",
-            job.id,
+            job_id,
             position,
             sanitized.rotation_cw,
         )
-        relative_path, byte_size = store_sanitized_image(job.id, sanitized)
+        relative_path, byte_size = await asyncio.to_thread(store_sanitized_image, job_id, sanitized)
         if stored is not None:
             stored.append(relative_path)
         geometry = capture_geometry[index] if capture_geometry is not None else None
-        # Only after the image exists, and never fatal: the sidecar is a
-        # recording of the client's crop geometry, not scan data.
-        write_geometry_sidecar(
-            relative_path,
-            geometry,
-            stored_width=sanitized.width,
-            stored_height=sanitized.height,
-            rotation_cw=sanitized.rotation_cw,
-        )
-        # Shadow-only derivative: nothing downstream reads it in this step.
-        derive_straight_image(relative_path, geometry, sanitized)
+        await asyncio.to_thread(_write_derivatives, relative_path, geometry, sanitized)
         item = ScanJobItem(
             job_id=job.id,
             user_id=user_id,

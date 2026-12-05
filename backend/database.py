@@ -33,6 +33,24 @@ def get_db():
         db.close()
 
 
+def release_idle_connection(db) -> None:
+    """Hand a read-only session's connection back to the pool before slow work.
+
+    A session keeps its connection from its first query until the transaction
+    ends, so a request that reads, then waits seconds on the network or the
+    CPU, holds a pooled connection idle the whole time; enough of those at once
+    empty the pool and every other request waits. Ends the transaction only
+    when nothing is pending, so it never commits a caller's changes. Loaded
+    objects stay usable: the next attribute read or query starts a new
+    transaction on a fresh connection.
+    """
+    in_transaction = getattr(db, "in_transaction", None)
+    if in_transaction is None or not in_transaction():
+        return
+    if not (db.new or db.dirty or db.deleted):
+        db.commit()
+
+
 DEFAULT_SETTINGS = {
     "language": "en",
     "price_display": '["trend", "avg", "avg1", "avg7", "avg30", "low"]',

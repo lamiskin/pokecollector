@@ -54,7 +54,7 @@ from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 from api.auth import get_current_user
-from database import get_db
+from database import get_db, release_idle_connection
 from models import Card, UserSetting, User, Set
 
 logger = logging.getLogger(__name__)
@@ -2246,6 +2246,9 @@ async def _recognize_with_provider(
         )
 
     image_b64 = base64.b64encode(image_bytes).decode()
+    # The model call can take minutes (a local vision model, or the longest
+    # selectable timeout); no pooled connection is held idle through it.
+    release_idle_connection(db)
     try:
         async with httpx.AsyncClient(timeout=request_timeout_seconds) as client:
             response_text, usage = await provider.generate_text(
