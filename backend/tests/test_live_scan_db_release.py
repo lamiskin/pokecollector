@@ -17,7 +17,7 @@ from unittest.mock import patch
 try:
     from fastapi.routing import APIRoute
 
-    from api import live_scan, live_scan_crops, live_scan_witness
+    from api import images, live_scan, live_scan_crops, live_scan_witness, scan_jobs
     from api.live_scan_common import current_user_released
     from database import release_idle_connection
     from services import card_artwork, scan_queue, scan_storage
@@ -179,6 +179,52 @@ class UploadWorkOffTheLoopTests(unittest.TestCase):
         self.assertEqual(added, created)
         self.assertEqual(set(threads), {"sanitize", "store", "derive"})
         self.assertNotIn(loop_thread, threads.values())
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend dependencies not installed")
+class RequestDrainWorkerTests(unittest.TestCase):
+    """A scan's recognition runs off the request loop, on its own loop."""
+
+    def test_a_kick_drains_on_another_thread_and_loop(self):
+        seen = {}
+        done = threading.Event()
+
+        async def drain(*, max_items):
+            seen["thread"] = threading.get_ident()
+            seen["loop"] = asyncio.get_running_loop()
+            seen["max_items"] = max_items
+            done.set()
+            return 0
+
+        async def request():
+            with patch.object(scan_jobs, "drain_scan_queue", new=drain):
+                scan_jobs._kick_drain(max_items=2)
+                self.assertTrue(await asyncio.to_thread(done.wait, 5))
+            return threading.get_ident(), asyncio.get_running_loop()
+
+        request_thread, request_loop = asyncio.run(request())
+        self.assertEqual(seen["max_items"], 2)
+        self.assertNotEqual(seen["thread"], request_thread)
+        self.assertIsNot(seen["loop"], request_loop)
+
+    def test_a_failing_drain_is_logged_not_raised(self):
+        async def drain(*, max_items):
+            raise RuntimeError("boom")
+
+        with self.assertLogs(scan_jobs.logger, level="ERROR"):
+            scan_jobs._run_drain(drain, 1)
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "backend dependencies not installed")
+class ImageRouteSessionScopeTests(unittest.TestCase):
+    def test_image_sessions_close_before_the_bytes_are_sent(self):
+        routes = [r for r in images.router.routes if isinstance(r, APIRoute)]
+        self.assertTrue(routes)
+        for route in routes:
+            with self.subTest(path=route.path):
+                db_deps = [d for d in route.dependant.dependencies if d.call is images.get_db]
+                self.assertTrue(db_deps)
+                self.assertTrue(all(d.scope == "function" for d in db_deps))
 
 
 @unittest.skipUnless(DEPS_AVAILABLE, "backend dependencies not installed")
