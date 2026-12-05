@@ -378,6 +378,21 @@ const replayKeys = name => {
   })
   equal('the memory is of different cards: a repeat moves to the newest slot',
     loop.status.recentCaptured, ['tentacool|26', "steven s skarmory|142", 'inkay|137'])
+  // Undo last / Retake of a sent capture: the card may be shot again.
+  const undone = createIdentityShadow()
+  undone.observe(clear('Spritzee', '035/088'), 100)
+  undone.noteCapture('att-s', 300)
+  undone.observe(clear('Raticate', '040/101'), 1000)
+  undone.noteCapture('att-r', 1300)
+  undone.forgetCapture({ attemptId: 'att-r', key: 'raticate|40' })
+  equal('an undone capture is forgotten, the others stay', undone.status.recentCaptured, ['spritzee|35'])
+  equal('... and no longer counts as the card just captured', undone.status.captured, null)
+  undone.observe(clear('Raticate', '040/101'), 1600)
+  const undoneDecision = alreadyCapturedDecision({
+    accepted: undone.status.accepted, lastConfident: undone.status.lastConfident,
+    latestKey: undone.status.last?.key ?? null, recentKeys: undone.status.recentCaptured, armedAt: 1400,
+  })
+  equal('the undone card, shown again, is not held back', undoneDecision, { hold: false, reason: 'new-card' })
   long.reset()
   equal('a reset forgets them', long.status.recentCaptured, [])
   // A capture named only after it was taken is remembered once named.

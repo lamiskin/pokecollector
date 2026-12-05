@@ -62,8 +62,18 @@ describe('retake decision', () => {
       reason: 'nothing-staged',
       item: null,
     })
-    expect(retakeDecision({ items: [itemFor('sent', 1, { scanStatus: 'done' })] }).allowed).toBe(false)
+    expect(retakeDecision({ items: [itemFor('uploading', 1, { scanStatus: 'uploading' })] }).allowed).toBe(false)
     expect(retakeRefusalCopy('nothing-staged')).toBe(RETAKE_EMPTY_COPY)
+  })
+
+  it('falls back to the latest sent capture: Live scan sends before Retake is reached', () => {
+    const items = [
+      itemFor('sent-old', 1, { scanStatus: 'done', scanJobId: 9 }),
+      itemFor('sent-new', 2, { scanStatus: 'done', scanJobId: 9 }),
+    ]
+    expect(retakeDecision({ items })).toMatchObject({ allowed: true, reason: 'retake-sent', item: { id: 'sent-new' } })
+    // An unsent capture still wins: it is replaced in its own slot.
+    expect(retakeDecision({ items: [...items, itemFor('staged', 3)] }).reason).toBe('retake')
   })
 })
 

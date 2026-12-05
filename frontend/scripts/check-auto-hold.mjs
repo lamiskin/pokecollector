@@ -1139,7 +1139,7 @@ check('busy is a distinct value, not a falsy refusal',
     source.includes('{autoCapture && autoDisarmed && status === \'live\' ? ('))
   check('the notice offers undo where the capture is confirmed',
     /btn-secondary-sm[\s\S]{0,160}onClick={undoLastCapture}/.test(source)
-      && source.includes('{latestUnsentItem(pending) ? ('))
+      && source.includes('{latestUnsentItem(pending) || latestSentItem(pending) ? ('))
   check('the notice undo is the dock\'s latest-unsent rule, not a new one',
     !/undoLastCapture[\s\S]{0,80}sequence/.test(source))
   check('the disabled button says why',

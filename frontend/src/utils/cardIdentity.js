@@ -366,6 +366,21 @@ export function createIdentityShadow({
         onEvent('identity-change', { from: from?.key ?? null, to: entry.key, name: entry.name, number: entry.number, set: entry.set, score: entry.score, by: 'capture' })
       }
     },
+    /**
+     * A capture was undone or taken back (Undo last, Retake of a sent capture,
+     * removed from the queue): it no longer counts as "already got this one",
+     * so the same card can be shot again. `key` also drops a card whose slot
+     * a later capture of it took over.
+     */
+    forgetCapture({ attemptId = null, key = null } = {}) {
+      recent = recent.filter(entry => (
+        !(attemptId != null && entry.attemptId === attemptId) && !(key && entry.key === key)
+      ))
+      if (captured && ((attemptId != null && captured.attemptId === attemptId) || (key && captured.key === key))) {
+        captured = null
+        wouldRearm = null
+      }
+    },
     reset() {
       accepted = null
       lastConfident = null

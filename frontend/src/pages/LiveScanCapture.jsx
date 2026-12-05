@@ -3032,6 +3032,16 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     ))
   }
 
+  // An undone capture is no longer "already got this one": the identity
+  // tracker's last few cards forget it, so shooting the same card again is not
+  // held back. Call before the item leaves the tray (its attempt is looked up).
+  const forgetCapturedItem = item => {
+    if (!item) return
+    const attemptId = attemptByItemIdRef.current.get(item.id)?.attemptId ?? null
+    identityShadowRef.current?.forgetCapture({ attemptId, key: item.cardKey ?? null })
+    if (item.cardKey && duplicateNoticeRef.current?.key === item.cardKey) showDuplicateNotice(null)
+  }
+
   // Latest unsent capture by sequence — never the card nearest the viewport.
   const undoLastCapture = () => {
     const target = latestUnsentItem(pendingRef.current)
@@ -3043,6 +3053,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       return
     }
     setFlight(null)
+    forgetCapturedItem(target)
     removePending(target.id)
     setReceiptCorners(null)
     setDockAnnouncement(`Removed #${target.sequence} · ${Math.max(0, pendingRef.current.length - 1)} in tray`)
@@ -3062,6 +3073,24 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       // leaving is the bigger fact.
       setTrayMessage(prev => (prev?.kind === 'storage' ? prev : { kind: 'refusal', copy }))
       setDockAnnouncement(copy)
+      return
+    }
+    if (decision.reason === 'retake-sent') {
+      // Already in the scan queue: take it back out, then shoot the card again
+      // as a new capture.
+      const target = decision.item
+      void (async () => {
+        const removed = await withdrawSentRef.current?.(target)
+        if (!removed || !mountedRef.current) return
+        setFlight(null)
+        setReceiptCorners(null)
+        setTrayMessage(prev => (prev?.kind === 'storage' ? prev : {
+          kind: 'retake',
+          copy: `#${target.sequence} taken back — shoot the card again.`,
+        }))
+        setDockAnnouncement(`Retake #${target.sequence} · shoot the same card again`)
+        rearmAutoCapture()
+      })()
       return
     }
     retakeSlotRef.current = { id: decision.item.id, sequence: decision.item.sequence }
@@ -6726,6 +6755,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       if (itemId == null) throw new Error('That scan is no longer in the queue.')
       await withdrawScanJobItem(item.scanJobId, itemId)
       if (!mountedRef.current) return true
+      forgetCapturedItem(item)
       if (item.cardKey) {
         sentKeysRef.current.delete(item.cardKey)
         queueKeysRef.current.delete(item.cardKey)
@@ -7199,7 +7229,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
                 instruction: the dock's row is below the preview and can sit
                 under the fold on a phone. Retake replaces the photo in this
                 slot; undo removes the item from the tray. */}
-            {latestUnsentItem(pending) ? (
+            {latestUnsentItem(pending) || latestSentItem(pending) ? (
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -7276,7 +7306,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           count={pending.length}
           full={scannablePending.length >= TRAY_CAPACITY}
           canUndo={Boolean(latestUnsentItem(pending) || latestSentItem(pending))}
-          canRetake={Boolean(latestUnsentItem(pending))}
+          canRetake={Boolean(latestUnsentItem(pending) || latestSentItem(pending))}
           // Finish & review ends the sitting: enabled while anything is still
           // to send, and once anything has been sent, since everything goes up
           // on its own and the end of a sitting is when review is wanted.

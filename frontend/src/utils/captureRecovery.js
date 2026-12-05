@@ -15,7 +15,7 @@
 // Pure and DOM-free: the page owns the camera, the tray and the object URLs, this
 // owns what each path may do. Covered by src/utils/captureRecovery.test.js.
 
-import { latestUnsentItem, normalizeRotation } from './captureTray.js'
+import { latestSentItem, latestUnsentItem, normalizeRotation } from './captureTray.js'
 
 // Long enough that a normal attempt has finished (hold 400/700 ms, then frozen
 // verification up to ~1 s), short enough that the collector is still holding the
@@ -40,15 +40,22 @@ export function retakeRefusalCopy(reason) {
  * shot for a presentation that is still being encoded, so it is refused with a
  * reason instead.
  *
- * Returns `{ allowed, reason, item }` with reasons `retake`, `capture-in-flight`
- * and `nothing-staged`. A refusal never names an item, so a caller cannot stage
- * the retake anyway by reading `item`.
+ * Live scan sends each capture a few seconds after it is taken, usually before
+ * the collector reaches for Retake. With nothing unsent, the latest sent capture
+ * is the target instead (`reason: 'retake-sent'`): the page takes it back out of
+ * the scan queue, like "Undo last", and the next photo is a new capture.
+ *
+ * Returns `{ allowed, reason, item }` with reasons `retake`, `retake-sent`,
+ * `capture-in-flight` and `nothing-staged`. A refusal never names an item, so a
+ * caller cannot stage the retake anyway by reading `item`.
  */
 export function retakeDecision({ items = [], captureInFlight = false } = {}) {
   if (captureInFlight) return { allowed: false, reason: 'capture-in-flight', item: null }
   const item = latestUnsentItem(items)
-  if (!item) return { allowed: false, reason: 'nothing-staged', item: null }
-  return { allowed: true, reason: 'retake', item }
+  if (item) return { allowed: true, reason: 'retake', item }
+  const sent = latestSentItem(items)
+  if (sent) return { allowed: true, reason: 'retake-sent', item: sent }
+  return { allowed: false, reason: 'nothing-staged', item: null }
 }
 
 /**
