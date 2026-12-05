@@ -274,6 +274,21 @@ Already own. Details and limits: [LIVE_SCAN.md](LIVE_SCAN.md#set-aside-2026-12-0
   - Corpus (474 captures, 2026-12-05): 3 crops gained (Raikou, Volcanion, a
     Scyther), none lost.
 
+## Review and agreement changes (2026-12-05)
+
+Details in [LIVE_SCAN.md](LIVE_SCAN.md#cut-off-cards-languages-and-agreement-2026-12-05).
+Cut-off photos are flagged in review; the camera's answer and the scanner's
+candidates stay in the session's language; a misread regulation mark alone no
+longer blocks agreement; the camera score counts from 0.70; the camera's card
+is marked even when the scanner listed it; Add all fetches photos ahead.
+
+Still open:
+
+- The shipping measurement (Gates, below) has not been taken.
+- Release requirements 2 and 5 are not yet verified.
+- `personal/capture-lab` is not in `fork/main`; accepting it needs a feature
+  registry entry (it is upstream-bound).
+
 ## Phases
 
 1. Live scan in the app behind a switch, with the setup sheet. Tray and review
@@ -319,7 +334,8 @@ Already own. Details and limits: [LIVE_SCAN.md](LIVE_SCAN.md#set-aside-2026-12-0
   `recognized._agreement` (`services/scan_candidates.agreement_for_item`):
   agrees only when the scanner was confident, its first candidate is the one
   app card CollectorVision's upload answer maps to, that answer scored at least
-  0.75, and no other candidate has the same name and number (a reprint).
+  0.75 (0.70 since 2026-12-05), and no other candidate has the same name and
+  number (a reprint).
   Otherwise a reason (`different-card`, `camera-unsure`, `close-second`, …).
   Review shows a green "Both agree" badge. The corpus label keeps the verdict
   and `scan_corpus_eval.py` reports `autoApproved` and `autoApprovedRight`.
@@ -329,7 +345,9 @@ Already own. Details and limits: [LIVE_SCAN.md](LIVE_SCAN.md#set-aside-2026-12-0
   request (2026-12-04): agreed scans not already owned wait in their own group
   as a strip of card images, with "Not this one" (back to Needs review) and
   "Add all N", one tap, each card added with the scan defaults and its list.
-  The gate (no wrong agreement in the next 200 cards) is still to be measured.
+  **Gate met (2026-12-05):** 214 confirmed scans agreed on Dev, all 214
+  right. The rules loosened that day have their own, smaller evidence (31
+  regulation-mark scans, 17 at a camera score of 0.70-0.75), so keep counting.
 - **Review (phase 4)** groups the rest as Already own, Needs review, Still
   recognising, Failed or no match, Done (`utils/scanGroups.js`). Select mode
   adds quick selections (Auto-approved, one set), shift-click ranges, **File

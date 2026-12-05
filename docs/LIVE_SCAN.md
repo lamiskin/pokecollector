@@ -778,7 +778,9 @@ server only accepts a candidate). `backend/services/scan_candidates.py`:
   straighten sidecar's identification id) is looked up in the loaded catalogue
   (`cv_crop.catalog_record`), mapped to one app card (`owned_cards.map_match`)
   and, when the scanner did not offer that card, inserted second with
-  `_source: "cv"`; a gold camera badge on the card that sparkles on a loop, still under reduced motion. Done when recognition completes;
+  `_source: "cv"`; a gold camera badge on the card that sparkles on a loop, still under reduced motion. When the scanner did list
+  that card, it moves to second place (or stays first), and either way the
+  camera's card carries `_camera: true` and wears the badge (2026-12-05). Done when recognition completes;
   `backfill_cv_candidates` covers scans recognised before. Retrying the Gumshoos
   read it the same wrong way and offered Obsidian Flames 177 second.
 - **Not one of these? Find the card.** Under every open scan's candidates (and
@@ -893,6 +895,47 @@ with a catalogue image matched (about 0.5 s a crop); the edge pass covers cards
 without one. Saved card photos (`fetchScanPhotoToKeep`) use this crop, and the
 Dev photos saved earlier were re-cropped this way (backups under
 `instances/dev/backups/card-photos-*.json`).
+
+- **Sleeved cards (2026-12-05).** When detection frames the sleeve, the
+  margin crop is stretched to card shape. Two rescues, neither of which can
+  take a crop away: the catalogue match's shape check gets a second try on the
+  corners mapped back to the original photo, and the edge verdict reads
+  `clear` when the tightened card's own outline (`ProposalCrop.card_quad`) is
+  clear, even if the sleeve's is not. `X-Crop-Cut-Off` stays on the detected
+  quad. Corpus (474 captures): 3 crops gained, none lost.
+
+## Cut-off cards, languages and agreement (2026-12-05)
+
+- **Cut off.** `X-Crop-Cut-Off: 1` when CollectorVision's detected quad comes
+  within 0.6% of the photo's edge (`CUT_OFF_EDGE_FRACTION`): part of the card
+  is probably missing from the photo itself. Review shows an amber "Cut off"
+  badge on the photo and a note in the zoom suggesting a rescan (4 of 468
+  captures).
+- **The session's language, for the camera.** CollectorVision names the card
+  only within the Live scan session's language (`capture.session.lang` in the
+  geometry sidecar), so an English card is not named as its Japanese release.
+  A stored answer in another language is neither offered nor agreement
+  (`camera-other-language`); `scripts/reidentify_scan_language` redoes stored
+  answers of pending scans.
+- **The session's language, for the scanner's list.** After recognition,
+  candidates in another language are dropped
+  (`scan_candidates.drop_other_language_candidates`): not without a session
+  language, not when the scanner read the card as another language itself,
+  never when nothing would be left. Corpus: 148 removed from 103 scans, never
+  the confirmed card.
+- **A misread regulation mark** no longer keeps a scan out of Auto-approved
+  when it is the scanner's only contradiction, the number and the set or
+  printed total match, and the scanner's decision without the mark picks the
+  same card (`agree-regulation-misread`). The local model read "G", "EN", "E",
+  "1" or "0" for an "I"; all 31 such confirmed scans were right.
+- **Camera score from 0.70** (`AGREEMENT_MIN_CV_SCORE`, was 0.75). The score
+  alone says little (the camera was wrong 29 times in 284 at 0.75 and above),
+  but when it names the scanner's top candidate it was right 254/254 at 0.75
+  and above and 17/17 at 0.70-0.75.
+- **Add all fetches ahead.** The photo kept on each card (whose crop takes most
+  of an add to build) and its catalogue entry are fetched up to three cards
+  ahead (`utils/prefetchInOrder.js`); the adds stay in order, one at a time,
+  and stop at the first failure.
 
 ## Deliberately not changed
 
