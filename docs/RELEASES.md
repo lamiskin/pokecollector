@@ -27,11 +27,18 @@ pulled by digest, never rebuilt on the server.
 | `fork-v1.57.9-9` | `13896fb` | `56cc1bb` (1.57.9) | `sha256:be7ba02fe1b9162cad4f477a8cb9a62ded69ede7f1eccc84e5492a78e3c2f2f2` | `sha256:943ca20932ad19436778b21ace56218554886ca9673c22512deace9c43f264a2` | 2026-11-23 |
 | `fork-v1.57.9-10` | `c60997e` | `56cc1bb` (1.57.9) | `sha256:9ea3aa8e8c4353b47ee17a42e5e0d545f6789419cf027521093c5efd870654fc` | `sha256:f1efea36eb609ebe607739fdc1817d1216a7624eec6a33bca4e4db7ab9a19400` | 2026-11-23 |
 | `fork-v1.57.9-11` | `9aef25e` | `56cc1bb` (1.57.9) | `sha256:d5261423d6535fe09a75a7e332c7da65b3a01db108bef52a57d6196d1601afde` | `sha256:235f6628ba4ae8498336ed600ff016c49df3ba1c8ac243447c8c7e5e163f5092` | 2026-11-23 |
+| `fork-v1.58.4-1` | `ee1a68d` | `3cf82e3` (1.58.4) | `sha256:806d07f9c5a1ac10a07d3335b93907bd0d60f3d31a009b1ae4ea1a8a120d6daa` | `sha256:c19d566d90d3ac1782235ce132511dbc54985eb7a58dd0bbab655b37f4497e43` | 2026-11-25 |
+| `fork-v1.60.0-1` | `1b884cf` | `9e81521` (1.60.0) | `sha256:4380276e67e8695a0bafde5e72b84f337ecdc2f6c9f406230cfe546f64e254a9` | `sha256:b5b07ed6b490b95676ba6e541fe54cd697c50be82f95a96b0a6de526683469f7` | 2026-11-26 |
+| `fork-v1.62.1-1` | `3a645f9` | `322f234` (1.62.1) | `sha256:f8aaea7efd75b4688e8d7b1a3a851904de9e118015eaebb76175a7d71e617c5e` | `sha256:b210baf33e98d48448890af78fdf3f5484166bdd96f2380601b608f1bc661ae7` | 2026-12-02 |
 
 `fork-v1.55.1-1` is deliberately absent: it is a local annotated tag on
 `2f3c2b8` (the OIDC release candidate) and names the local images Prod ran
 before the first published release. It was never pushed and predates the release
 workflow.
+
+`fork-v1.57.9-12` was prepared but never tagged: its notes were folded into
+`fork-v1.58.4-1`, and the draft notes file and its duplicate assets were removed
+so this directory holds one file per published tag.
 
 ## Adding a release
 

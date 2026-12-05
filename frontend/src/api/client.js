@@ -159,6 +159,7 @@ export const searchCards = (params) => api.get('/cards/search', { params })
 export const getArtistChecklist = (params) => api.get('/cards/artist-checklist', { params })
 export const getArtistsIndex = (params) => api.get('/cards/artists', { params })
 export const getCard = (id) => api.get(`/cards/${id}`)
+export const getPricingWarnings = (cardIds) => api.post('/cards/pricing-warnings', { card_ids: cardIds }).then(r => r.data)
 export const getPriceHistory = (id) => api.get(`/cards/${id}/price-history`)
 export const createCustomCard = (data) => api.post('/cards/custom', data)
 export const updateCustomCard = (cardId, data) => api.put(`/cards/custom/${cardId}`, data).then(r => r.data)
@@ -390,9 +391,12 @@ export const addToWishlist = (data) => api.post('/wishlist/', data)
 export const updateWishlistItem = (id, data) => api.put(`/wishlist/${id}`, data)
 export const removeFromWishlist = (id) => api.delete(`/wishlist/${id}`)
 
+export const getPokedexDirectory = () => api.get('/pokedex/directory').then(r => r.data)
+export const getSpeciesDirectory = () => api.get('/pokedex/species').then(r => r.data)
+export const getCollectionBySpecies = (params) => api.get('/collection/by-species', { params })
+
 // National Pokédex
 export const getPokedex = (params = {}) => api.get('/pokedex', { params }).then(r => r.data)
-export const getPokedexDirectory = () => api.get('/pokedex/directory').then(r => r.data)
 export const getPokedexSpecies = (dexId, params = {}) => api.get(`/pokedex/${dexId}`, { params }).then(r => r.data)
 
 // Binders
@@ -445,8 +449,8 @@ export const exportBinderCsv = (binderId) => {
 export const getDashboard = (params) => api.get('/dashboard/', { params })
 
 // Analytics
-export const getDuplicates = (params = {}) => api.get('/analytics/duplicates', { params })
 export const getSpeciesDuplicates = (params = {}) => api.get('/analytics/species-duplicates', { params })
+export const getDuplicates = (params = {}) => api.get('/analytics/duplicates', { params })
 export const getTopMovers = (days, params = {}) => api.get('/analytics/top-movers', { params: { ...params, days } })
 export const getRarityStats = (params = {}) => api.get('/analytics/rarity-stats', { params })
 export const getInvestmentTracker = (params = {}) => api.get('/analytics/investment-tracker', { params })

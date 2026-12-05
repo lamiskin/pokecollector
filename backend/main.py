@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.middleware import SlowAPIMiddleware
@@ -13,6 +13,7 @@ from pathlib import Path
 
 from services.api_info import API_FEATURES, API_LEVEL
 from services.rate_limit import limiter
+from services.auth_request_limits import PasswordLoginBodyLimitMiddleware
 
 logging.basicConfig(
     level=logging.INFO,
@@ -136,6 +137,7 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+app.add_middleware(PasswordLoginBodyLimitMiddleware)
 
 
 @app.middleware("http")
@@ -188,7 +190,9 @@ async def oidc_cors_and_error_boundary(request: Request, call_next):
     """
     from services.auth_policy import AuthConfigError, load_auth_policy
 
-    path = request.url.path
+    # Use the routing path, not a URL reconstructed from the untrusted Host
+    # header: malformed authority values must not change this boundary's scope.
+    path = request.scope["path"]
     if not path.startswith("/api/auth/oidc"):
         return await call_next(request)
 
@@ -270,8 +274,7 @@ async def debug_request_logging(request: Request, call_next):
     return response
 
 # Include routers
-from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, push
-from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, live_scan_crops, live_scan_witness, live_scan
+from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, push, live_scan_crops, live_scan_witness, live_scan
 from api.github import router as github_router
 from api.recognize import router as recognize_router
 
@@ -295,7 +298,6 @@ async def login_rate_limit(request: Request, call_next):
         ip_attempts = attempts.get(client_ip, [])
         ip_attempts = [t for t in ip_attempts if now - t < 60]
         if len(ip_attempts) >= 5:
-            from fastapi.responses import JSONResponse
             return JSONResponse(
                 status_code=429,
                 content={"detail": "Too many login attempts. Try again in 1 minute."},
