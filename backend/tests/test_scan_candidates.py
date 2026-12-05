@@ -242,6 +242,12 @@ class AgreementTests(ScanCandidateTests):
         verdict = self.verdict(matches=[dict(self.PRINTED), WRONG[0]], score=0.6, confident=False)
         self.assertEqual(verdict["reason"], "camera-unsure")
 
+    def test_a_camera_score_from_seventy_counts(self):
+        # Team Rocket's Zapdos, job 420 photo 16: every scanner check matched
+        # and the camera named the same card at 0.714.
+        self.assertTrue(self.verdict(matches=[dict(self.RIGHT)], score=0.714)["agrees"])
+        self.assertEqual(self.verdict(matches=[dict(self.RIGHT)], score=0.69)["reason"], "camera-unsure")
+
     def test_no_camera_answer_or_a_failure_is_not_an_agreement(self):
         (Path(self.temp.name) / str(self.job.id) / f"{'a' * 32}.straighten.json").unlink()
         self.assertEqual(self.verdict(matches=[dict(self.RIGHT)])["reason"], "no-camera-answer")

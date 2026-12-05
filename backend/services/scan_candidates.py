@@ -42,9 +42,13 @@ logger = logging.getLogger(__name__)
 MAX_LOOKUP_RESULTS = 12
 
 # CollectorVision's upload answer must be at least this sure to count as an
-# agreement. The 2026-12-03 corpus bands were <0.75, 0.75-0.85 and >=0.85;
-# scripts/scan_corpus_eval.py reports precision per band to revisit it.
-AGREEMENT_MIN_CV_SCORE = 0.75
+# agreement. Its score alone says little: on 2026-12-05's confirmed scans the
+# camera named the wrong card 29 times in 284 at 0.75 and above. Agreeing with
+# the scanner's top candidate is what makes it safe: those agreements were
+# right 254/254 at 0.75 and above and 17/17 at 0.70-0.75, with one case below
+# 0.70, too few to go lower. scripts/scan_corpus_eval.py reports precision per
+# band to revisit it.
+AGREEMENT_MIN_CV_SCORE = 0.70
 
 
 def candidate_from_card(db: Session, card: Card, source: str) -> dict[str, Any]:
