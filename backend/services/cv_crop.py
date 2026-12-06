@@ -377,16 +377,6 @@ def _detector_state() -> tuple[Any | None, str | None]:
         return _detector, None
 
 
-def load_detector() -> tuple[Any | None, str | None]:
-    """The one corner detector shared by proposals and the detection endpoint.
-
-    Returns ``(detector, None)`` when it is available and ``(None, reason)``
-    when CollectorVision cannot be imported or its weights are missing. The
-    reason is cached, so a broken install costs one warning, not one per call.
-    """
-    return _detector_state()
-
-
 def resolve_embedder_checkpoint(catalog, *, offline: bool = True) -> Path:
     """The weights file of the exact embedder a catalogue names.
 
@@ -1689,23 +1679,6 @@ def _warp_onto(rgb: Image.Image, crop: Image.Image, inverse, crop_corners):
         return image, source
     except (ValueError, TypeError, np.linalg.LinAlgError):
         return None, None
-
-
-def _native_crop(
-    rgb: Image.Image, corners: Any, pad: int, rotation: int = 0
-) -> Image.Image | None:
-    """Warp the original raster with the detected corners.
-
-    Returns ``None`` -- never raises, and never substitutes an upscale -- when
-    the corners are unusable. The destination is the card's 63:88 frame fitted
-    inside the measured quad, with a small clamped margin sampled from the
-    source for safety. ``rotation`` maps corners measured on a turned frame
-    back onto the original raster before the warp.
-
-    The corners it warps are also the quad ``_native_crop_with_quad`` returns;
-    this wrapper is for callers that only want the pixels.
-    """
-    return _native_crop_with_quad(rgb, corners, pad, rotation)[0]
 
 
 def _restore_card_aspect(square: Image.Image) -> Image.Image:

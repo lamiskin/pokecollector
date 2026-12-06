@@ -8,7 +8,6 @@ import datetime
 import json
 import os
 import tempfile
-import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -133,12 +132,6 @@ class ScanCandidateTests(unittest.TestCase):
     def test_a_failure_never_raises(self):
         with patch.object(cv_crop, "catalog_record", side_effect=RuntimeError("engine")):
             self.assertFalse(scan_candidates.add_cv_candidate(self.db, self.item))
-
-    def test_backfill_adds_to_unreviewed_scans(self):
-        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
-            self.assertEqual(scan_candidates.backfill_cv_candidates(self.db, job_id=self.job.id), 1)
-        self.db.refresh(self.item)
-        self.assertIn("sv03-177_en", [m["id"] for m in self.item.matches])
 
     def test_lookup_by_set_and_number_ignores_leading_zeros(self):
         self.assertEqual([c.id for c in scan_candidates.lookup_cards(self.db, "sv03", "177", "en")], ["sv03-177_en"])
@@ -277,8 +270,6 @@ class AgreementTests(ScanCandidateTests):
         self.assertTrue(self.item.recognized["_agreement"]["agrees"])
         self.assertTrue(self.item.recognized["_identity_confident"])
         self.assertEqual(self.item.recognized["name"], "Gumshoos", "the scanner's reading is kept")
-        with patch.object(cv_crop, "catalog_record", side_effect=self.record):
-            self.assertEqual(scan_candidates.backfill_agreement(self.db, job_id=self.job.id), 1)
 
 
 @unittest.skipUnless(DEPS_AVAILABLE, "backend test dependencies are not installed")
@@ -416,42 +407,6 @@ class ScanLanguageTests(ScanCandidateTests):
         buffer = io.BytesIO()
         Image.new("RGB", (63, 88), "#888").save(buffer, format="JPEG")
         (self.folder / f"{self.stem}.jpg").write_bytes(buffer.getvalue())
-
-    def test_reidentify_redoes_an_answer_in_another_language(self):
-        self._jpeg()
-        self.session("en")
-        (self.folder / f"{self.stem}.straighten.json").write_text(json.dumps(
-            {"identification": {"id": "999", "name": "Gumshoos", "score": 0.81, "detection": "auto", "turnedCw": 0}}))
-        self.item.matches = [dict(self.RIGHT), {"id": "SV3-050_ja", "name": "ラッタ", "lang": "ja", "_source": "cv"}]
-        self.item.recognized = dict(self.item.recognized, _identity_confident=True)
-        records = {"999": {"id": "999", "name": "Gumshoos", "set": "SV3", "number": "050", "lang": "ja"}}
-        fresh = types.SimpleNamespace(identification=cv_crop.CvIdentification(id="509730", name="Gumshoos", score=0.88))
-        with patch.object(cv_crop, "catalog_record", side_effect=lambda rid: records.get(rid) or self.record(rid)), \
-                patch.object(cv_crop, "propose_with_collectorvision", return_value=fresh) as propose:
-            outcome = scan_candidates.reidentify_in_scan_language(self.db, self.item)
-
-        self.assertEqual(outcome, "reidentified")
-        self.assertEqual(propose.call_args.kwargs["languages"], ["en"])
-        manifest = json.loads((self.folder / f"{self.stem}.straighten.json").read_text())
-        self.assertEqual((manifest["identification"]["id"], manifest["identification"]["score"]), ("509730", 0.88))
-        self.assertEqual(manifest["identification"]["languages"], ["en"])
-        self.assertEqual(manifest["identification"]["detection"], "auto", "the crop's own fields are kept")
-        self.assertEqual(manifest["previousIdentification"]["id"], "999")
-        self.assertNotIn("SV3-050_ja", [m["id"] for m in self.item.matches], "the old camera candidate is gone")
-        self.assertTrue(self.item.recognized["_agreement"]["agrees"], self.item.recognized["_agreement"])
-
-    def test_reidentify_leaves_an_answer_in_the_right_language(self):
-        self.session("en")
-        with patch.object(cv_crop, "catalog_record", side_effect=self.record), \
-                patch.object(cv_crop, "propose_with_collectorvision") as propose:
-            self.assertEqual(scan_candidates.reidentify_in_scan_language(self.db, self.item), "same-language")
-        propose.assert_not_called()
-
-    def test_reidentify_needs_a_session_language(self):
-        with patch.object(cv_crop, "propose_with_collectorvision") as propose:
-            self.assertEqual(scan_candidates.reidentify_in_scan_language(self.db, self.item), "no-session-language")
-        propose.assert_not_called()
-
 
 @unittest.skipUnless(DEPS_AVAILABLE, "backend test dependencies are not installed")
 class SetHintTests(ScanCandidateTests):

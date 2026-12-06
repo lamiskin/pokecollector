@@ -780,8 +780,8 @@ server only accepts a candidate). `backend/services/scan_candidates.py`:
   and, when the scanner did not offer that card, inserted second with
   `_source: "cv"`; a gold camera badge on the card that sparkles on a loop, still under reduced motion. When the scanner did list
   that card, it moves to second place (or stays first), and either way the
-  camera's card carries `_camera: true` and wears the badge (2026-12-05). Done when recognition completes;
-  `backfill_cv_candidates` covers scans recognised before. Retrying the Gumshoos
+  camera's card carries `_camera: true` and wears the badge (2026-12-05). Done when recognition completes
+  (a one-off backfill for older scans was removed on 2026-12-06). Retrying the Gumshoos
   read it the same wrong way and offered Obsidian Flames 177 second.
 - **Not one of these? Find the card.** Under every open scan's candidates (and
   beside Retry when there are none): pick a set and type the number, in the
@@ -926,8 +926,8 @@ Dev photos saved earlier were re-cropped this way (backups under
   only within the Live scan session's language (`capture.session.lang` in the
   geometry sidecar), so an English card is not named as its Japanese release.
   A stored answer in another language is neither offered nor agreement
-  (`camera-other-language`); `scripts/reidentify_scan_language` redoes stored
-  answers of pending scans.
+  (`camera-other-language`). A one-off script that redid stored answers of
+  pending scans was removed on 2026-12-06, once none were left.
 - **The session's language, for the scanner's list.** After recognition,
   candidates in another language are dropped
   (`scan_candidates.drop_other_language_candidates`): not without a session

@@ -19,7 +19,6 @@ import {
   readScanDefaults,
   recordItemSnapshot,
   resolveScanItemDefaults,
-  scanDefaultConflicts,
   scanDefaultSummary,
   scanDefaultsValues,
   scanFieldProvenance,
@@ -288,17 +287,8 @@ const memoryStorage = (initial = null) => {
     !scanSuggestionDiffers({ quantityOwned: 2 }, { condition: 'NM' }))
 }
 
-// ─── Conflicts and summary ────────────────────────────────────────────────
+// ─── Summary ──────────────────────────────────────────────────────────────
 {
-  const conflicts = scanDefaultConflicts(
-    { condition: 'NM', variant: 'Holo' },
-    { condition: 'LP', variant: 'Holo', lang: 'de' },
-  )
-  check('a disagreeing field is reported with both values',
-    same(conflicts.condition, { session: 'NM', suggestion: 'LP' }), JSON.stringify(conflicts))
-  check('an agreeing field is not a conflict', !('variant' in conflicts))
-  check('a suggestion field the session does not set is not a conflict', !('lang' in conflicts))
-  check('no conflicts when there is no suggestion', same(scanDefaultConflicts({ condition: 'NM' }, {}), {}))
   check('the suggestion summary joins condition, variant and annotations',
     scanDefaultSummary({ condition: 'NM', variant: 'Holo', printingDetails: ['Shadowless'] })
     === 'NM · Holo · Shadowless')

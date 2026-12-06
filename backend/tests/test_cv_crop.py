@@ -386,7 +386,7 @@ class RotatedMappingGateTests(unittest.TestCase):
         for rotation in (90, 180, 270):
             with self.subTest(rotation=rotation):
                 turned = cv_crop._rotate_corners(self.QUAD, rotation)
-                crop = cv_crop._native_crop(image, turned, 0, rotation)
+                crop, _ = cv_crop._native_crop_with_quad(image, turned, 0, rotation)
                 self.assertIsNotNone(crop)
                 grey = np.asarray(crop.convert("L"), dtype=np.float64)
                 self.assertGreater(grey.mean(), 20.0)

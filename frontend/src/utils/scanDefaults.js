@@ -273,20 +273,6 @@ export function normalizeCollectionDefaultsMap(payload) {
   return result
 }
 
-// Fields where the staged defaults and what the collector owns disagree.
-export function scanDefaultConflicts(session = {}, suggestion = {}) {
-  const conflicts = {}
-  for (const field of SCAN_DEFAULT_FIELDS) {
-    const sessionValue = normaliseField(field, session[field])
-    const suggestedValue = normaliseField(field, suggestion[field])
-    if (sessionValue !== undefined && suggestedValue !== undefined
-      && JSON.stringify(sessionValue) !== JSON.stringify(suggestedValue)) {
-      conflicts[field] = { session: sessionValue, suggestion: suggestedValue }
-    }
-  }
-  return conflicts
-}
-
 export function scanSuggestionDiffers(suggestion, values = {}) {
   if (!suggestion) return false
   return SCAN_DEFAULT_FIELDS.some(field => {

@@ -1459,7 +1459,6 @@
     "into": "{name}에",
     "mixedFinish": "혼합 마감",
     "mixedCondition": "혼합 상태",
-    "sending": "전송 중…",
     "unavailable": "이 서버에서는 Live scan을 사용할 수 없습니다.",
     "ownedChip": "보유 표시 켜짐",
     "setAsideTitle": "따로 보관하도록 알려주기",
