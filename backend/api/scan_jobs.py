@@ -184,12 +184,18 @@ def _allocate_scan_item_to_binder(
     binder_id: int | None,
     collection_item: CollectionItem,
     requested: int,
+    scanned_at: datetime.datetime | None = None,
 ) -> dict | None:
     """Best-effort allocation of the copies just added into the job's list.
 
     Runs inside the caller's transaction, so the collection add still commits
     when the list was deleted or has no free copies. Capacity is capped by the
     item's remaining unallocated quantity and by the binder-card 1..99 range.
+
+    The entry is dated when the card was scanned, not when it was approved:
+    cards are scanned in binder order, often over several sessions, but
+    approved out of order (Auto-approved first, the rest after review), and
+    the binder's unplaced tray lists entries by this date.
     """
     if binder_id is None:
         return None
@@ -221,6 +227,9 @@ def _allocate_scan_item_to_binder(
     if allocated > 0:
         if existing is not None:
             existing.required_quantity = current_quantity + allocated
+            # An earlier scan of the same card moves the entry to its place.
+            if scanned_at and (existing.added_at is None or scanned_at < existing.added_at):
+                existing.added_at = scanned_at
         else:
             db.add(
                 BinderCard(
@@ -228,7 +237,7 @@ def _allocate_scan_item_to_binder(
                     card_id=collection_item.card_id,
                     collection_item_id=collection_item.id,
                     required_quantity=allocated,
-                    added_at=datetime.datetime.utcnow(),
+                    added_at=scanned_at or datetime.datetime.utcnow(),
                 )
             )
         # A Real Deck keeps its planned requirement in step with the exact
@@ -1147,6 +1156,7 @@ def resolve_and_add_scan_job_item(
         data.binder_id if destination_override else item.job.binder_id,
         collection_item,
         int(collection_data.quantity or 1),
+        scanned_at=item.created_at,
     )
     relative_path = item.image_path
     item.resolved = True
@@ -1255,6 +1265,7 @@ def create_custom_card_from_scan_item(
         item.job.binder_id,
         collection_item,
         1,
+        scanned_at=item.created_at,
     )
     # There is no TCGdex id to record as ground truth, and the stored scan
     # photo stays available for the client's private-photo upload.

@@ -1126,6 +1126,50 @@ class ScanJobsApiTests(unittest.TestCase):
         )
         self.assertEqual(allocated_total, collection_item.quantity)
 
+    def test_binder_entries_keep_scanning_order_when_approved_out_of_order(self):
+        # Cards are scanned in binder order but approved out of order
+        # (Auto-approved first); the entry carries the scan's time.
+        self._add_catalogue_card("card-1")
+        self._add_catalogue_card("card-2")
+        binder = self._create_binder()
+        created = self._enqueue(binder_id=binder.id)
+        first = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
+        self._mark_ready(first, "card-1")
+        second = self._add_scan_item(created["id"], 1, "card-2")
+        first.created_at = datetime.datetime(2026, 12, 5, 7, 0, 0)
+        second.created_at = datetime.datetime(2026, 12, 5, 7, 0, 5)
+        self.db.commit()
+
+        with patch("services.scan_trace.record_ground_truth", return_value=1):
+            later = self.client.post(
+                f"/api/cards/recognize/jobs/{created['id']}/items/{second.id}/resolve-and-add",
+                json={**self._scan_add_payload(), "confirmed_card_id": "card-2", "card_id": "card-2_en"},
+            )
+        self.assertEqual(later.status_code, 200, later.text)
+        earlier = self._resolve_and_add(created["id"], first.id)
+        self.assertEqual(earlier.status_code, 200, earlier.text)
+
+        rows = self.db.query(BinderCard).filter(BinderCard.binder_id == binder.id).order_by(BinderCard.added_at).all()
+        self.assertEqual([row.card_id for row in rows], ["card-1_en", "card-2_en"])
+        self.assertEqual(rows[0].added_at, datetime.datetime(2026, 12, 5, 7, 0, 0))
+
+    def test_an_earlier_scan_of_the_same_card_moves_its_entry_earlier(self):
+        self._add_catalogue_card()
+        binder = self._create_binder()
+        created = self._enqueue(binder_id=binder.id)
+        early = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
+        self._mark_ready(early)
+        late = self._add_scan_item(created["id"], 1)
+        early.created_at = datetime.datetime(2026, 12, 5, 7, 0, 0)
+        late.created_at = datetime.datetime(2026, 12, 5, 8, 0, 0)
+        self.db.commit()
+
+        self.assertEqual(self._resolve_and_add(created["id"], late.id).status_code, 200)
+        self.assertEqual(self._resolve_and_add(created["id"], early.id).status_code, 200)
+
+        row = self.db.query(BinderCard).filter(BinderCard.binder_id == binder.id).one()
+        self.assertEqual((row.required_quantity, row.added_at), (2, datetime.datetime(2026, 12, 5, 7, 0, 0)))
+
     def test_real_deck_scan_add_creates_plan_and_exact_allocation(self):
         self._add_catalogue_card()
         deck = self._create_binder("physical_deck", "Real Deck")

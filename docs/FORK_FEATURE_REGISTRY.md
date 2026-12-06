@@ -96,6 +96,9 @@ Rules:
   shortage never prevents the collection add. Allocation may be partial or
   skipped at the per-card limit of 99 copies. Real Deck allocations also update
   the deck plan, and a queued scan keeps its destination across a replay.
+  A scanned copy's binder entry is dated by when it was scanned, not approved,
+  and the physical binder's unplaced tray lists entries by that date, so cards
+  scanned in binder order can be placed in that order (2026-12-06).
 - **Upstream overlap:** Relies on upstream's Binder and Real Deck model and
   allocation.
 - **Evidence:** coverage inventory `test_scan_jobs_api.py`,
