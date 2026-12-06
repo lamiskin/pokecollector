@@ -1956,7 +1956,7 @@
     "nextMatch": "Next match",
     "acceptMatch": "Accept match",
     "quickAdd": "Add as NM · {variant}",
-    "quickAddHint": "Add this card now as Near Mint, {variant} — using the catalogue collection-variant default, not a scanner guess.",
+    "quickAddHint": "Add this card now as Near Mint, {variant} — using the catalogue finish default, not a scanner guess.",
     "arrowKeyHint": "Arrow keys to browse",
     "zoomHint": "Scroll or click to zoom",
     "expandCard": "Expand photo",

@@ -355,7 +355,7 @@ test('quick add files the card as NM normal without opening the add form', async
   await expect(quickAdd).toBeVisible()
   await expect(quickAdd).toHaveAttribute(
     'title',
-    'Add this card now as Near Mint, Normal — using the catalogue collection-variant default, not a scanner guess.',
+    'Add this card now as Near Mint, Normal — using the catalogue finish default, not a scanner guess.',
   )
 
   await quickAdd.click()
