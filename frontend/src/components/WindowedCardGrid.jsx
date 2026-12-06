@@ -155,9 +155,6 @@ export default function WindowedCardGrid({ items, renderItem, label, listKey, cl
   }, [focusedRow, metrics.columns, deferOffscreen, nearViewport])
   const windowingEnabled = !deferOffscreen || nearViewport || focusedRow !== null
   const virtualizer = useVirtualizer({
-    // Empty ranges alone still subscribe every offscreen grid to every scroll.
-    // Disable its observers as well; the wrapper retains the complete footprint.
-    enabled: windowingEnabled,
     // TanStack's default rounds measured rows to whole pixels, accumulating
     // error across many fractional-height rows. Preserve the CSS footprint.
     ...(measureRows ? { measureElement: element => parseFloat(getComputedStyle(element).height) } : {}),
@@ -170,7 +167,9 @@ export default function WindowedCardGrid({ items, renderItem, label, listKey, cl
     // scroller (one expanded scan row's candidates) would therefore throw that
     // dialog to the top. Never reading the window at all also makes
     // `initialOffset` below read the real scroller, not a stale zero.
-    enabled: metrics.width > 0,
+    // Empty ranges alone still subscribe every offscreen grid to every scroll.
+    // Disable its observers as well; the wrapper retains the complete footprint.
+    enabled: windowingEnabled && metrics.width > 0,
     observeElementRect: metrics.scrollElement ? observeElementRect : observeWindowRect,
     observeElementOffset: metrics.scrollElement ? observeElementOffset : observeWindowOffset,
     scrollToFn: metrics.scrollElement ? elementScroll : windowScroll,
