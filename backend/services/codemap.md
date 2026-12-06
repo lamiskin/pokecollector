@@ -21,7 +21,7 @@ Four broad responsibilities live here:
    Pokédex aggregation, price selection, product/ledger accounting.
 4. **Ops & notifications** — APScheduler background jobs (`scheduler.py`),
    Telegram plus Web Push alerts (`telegram.py`, `push.py`), pre-upgrade
-   backups, debug logging, exchange-rate/currency handling, and exactly-once
+   backups, debug logging, exchange-rate/currency handling, exactly-once
    replay of retried mutations (`idempotency.py`).
 
 ## Design
@@ -217,6 +217,14 @@ fork's destination Card List) commit atomically.
   `api/recognize.py`), `artwork_index` (optional ONNX/`onnxruntime`
   artwork-similarity candidate source; unavailable means an empty result),
   `gemini_rate_limit`, `provider_rate_limit`, `image_url_security`.
+- **Live scan** (`LIVE_SCAN_ENABLED`): `cv_crop` (CollectorVision identification
+  and the corrected tray/review crops, loaded in-process on first use),
+  `cv_catalog` (the catalogue cache: seeded from the image, refreshed by the
+  scheduler's 24-hour job), `owned_cards` (already-owned checks behind
+  `/api/live-scan/owned`), `card_facts` (price and artist fields for the
+  set-aside rules, via `/owned` `facts` and `/card-facts`), `scan_corpus` (labelled corpus kept under
+  `SCAN_CORPUS_DIR` while Debug Mode is on; also reads Debug Mode witness frames
+  from `LIVE_SCAN_DIR`).
 - **Valuation / products**: `portfolio_valuation`, `product_ledger`,
   `product_sources`, `product_images`, `product_card_unlink`, `printing_details`,
   `printing_detail_tags`, `exchange_rates`, `suruga_ya_pricing`.
@@ -232,6 +240,7 @@ fork's destination Card List) commit atomically.
   `api_info`, `scheduler`, `telegram` (the fork keeps `send_new_sets_notification`
   for `sync_service`; shared-message helpers are `send_message` and
   `send_price_alert`), `pre_upgrade_backup`, `postgres_cli`, `debug_logging`,
-  `analytics`, `access_log` (uvicorn access-log query redaction for OIDC paths).
+  `analytics`, `access_log` (uvicorn access-log query redaction for OIDC paths),
+  `rate_limit` (the app-wide SlowAPI limiter that `main.py` installs).
 - **OIDC**: `oidc_provider`, `oidc_identity`, `oidc_link`, `oidc_transactions`,
   `oidc_crypto`.

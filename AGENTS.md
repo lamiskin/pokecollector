@@ -139,7 +139,7 @@ intentionally excludes tests, documentation and translation catalogs.
 - **Run an instance** (Dev shown; Prod uses `.env.prod` and its own ports)
   ```bash
   cp .env.dev.example .env.dev    # then fill in secrets; never commit
-  mkdir -p instances/dev/{backups,auth,pokedex-images,scan-uploads,scan-traces}
+  mkdir -p instances/dev/{backups,auth,pokedex-images,scan-uploads,scan-traces,collectorvision,live-scan}
   ./scripts/instance.sh dev up -d
   ```
 

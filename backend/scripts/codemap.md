@@ -6,7 +6,7 @@ This folder holds the **standalone CLI / admin utilities** for PokéCollector �
 operational entrypoints a host operator runs from a shell rather than through the
 HTTP API. None of these modules are part of the FastAPI application; they are thin,
 self-contained commands that open their own resources and exit with a process
-status. Seven scripts live here:
+status. Ten scripts live here:
 
 1. **`analyse_scan_traces.py`** — read-only, offline summary of consented scanner
    diagnostics. It never touches the database or the network; it aggregates JSON
@@ -18,15 +18,27 @@ status. Seven scripts live here:
    optional scanner candidate source. Needs torch/timm; not a runtime dependency.
 4. **`cache_pokedex_images.py`** — populate the persistent National Pokédex image
    cache (sprites + official artwork) from PokéAPI's hosted sprite repository.
-5. **`oidc_identity_repair.py`** — host-only, dry-run-by-default inspection and
+5. **`scan_corpus_eval.py`** — read-only measurement of the review-time scan
+   corpus (`SCAN_CORPUS_DIR`, `services/scan_corpus.py`): scanner top pick and
+   candidate coverage against the confirmed card, CollectorVision at upload and
+   live, and the scanner/CollectorVision agreement rate and precision (the
+   Auto-approved gate), with breakdowns and entries worth a look. Loads the
+   catalogue and CollectorVision; writes nothing but an optional JSON result.
+6. **`oidc_identity_repair.py`** — host-only, dry-run-by-default inspection and
    repair of one exact OIDC issuer+subject linkage; never changes roles,
    passwords, JWTs or collection data.
-6. **`set_admin_password.py`** — reset (and optionally promote) an account's
+7. **`set_admin_password.py`** — reset (and optionally promote) an account's
    password from the host, for recovering a lost/locked admin account.
-7. **`warm_collection_artwork.py`** — pre-fill the shared `image_cache` table
-   with each collection card's catalogue artwork, so the first open of a card is
-   a local cache read instead of a multi-second TCGdex transfer. Re-runnable and
-   safe: it skips cached keys, custom cards and cards without a source URL.
+8. **`straighten_contact_sheet.py`** — read-only contact sheet for the straighten
+   helper: original and straightened panels beside the boundary-support verdict,
+   from a JSON manifest or generated synthetic fixtures (`--synth`).
+9. **`straighten_job_report.py`** — read-only replay of a captured scan job:
+    straighten every `<stem>.jpg` with its `<stem>.geometry.json` quad and print
+    counts by state/reason and output orientation, with a labelled contact sheet.
+10. **`warm_collection_artwork.py`** — pre-fill the shared `image_cache` table
+    with each collection card's catalogue artwork, so the first open of a card is
+    a local cache read instead of a multi-second TCGdex transfer. Re-runnable and
+    safe: it skips cached keys, custom cards and cards without a source URL.
 
 They are operational glue, not domain logic: every script except
 `analyse_scan_traces` and `build_artwork_index` delegates the real work to
@@ -122,6 +134,15 @@ new password (non-empty; interactive path confirms twice) → set
 `hashed_password = hash_password(password)` and clear `must_change_password`;
 with `--make-admin` also set `role="admin"`, `is_active=True` → `db.commit()` →
 print confirmation, exit `0`.
+
+**`straighten_job_report.py`** — `argparse` (`job_dir` required, `--out` default
+`/tmp/opencode/<job>-straighten.jpg`) → for each `*.geometry.json` sidecar with a
+sibling `.jpg`, map the client quad with `transform_quad_for_storage` and call
+`assess_edge_support`/`try_straighten` → write a contact sheet (original |
+straight, or a grey panel when abstained) labelled with outcome, reason, measured
+aspect/tilt and the four side ratios, plus a sibling JSON; print counts by state
+and reason and the portrait/landscape output split. Never writes to the job
+directory.
 
 **`warm_collection_artwork.py`** — parse `--limit` (0 = all), `--concurrency`
 (default 4), `--size large|small|both` (default large), `--dry-run` → open

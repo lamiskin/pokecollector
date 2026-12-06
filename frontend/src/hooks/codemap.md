@@ -18,7 +18,8 @@ The hooks fall into a few families:
 
 - **Debounce / data** — `useDebouncedValue`, `useVisibleTcgdexLanguages`,
   `useScanCatalogue` (language-specific catalogue finish evidence for scanner adds),
-  `useScanItemPhoto` (authenticated blob → object URL for a queued scan item)
+  `useScanItemPhoto` (authenticated blob → object URL for a queued scan item,
+  preferring Live scan's rectified crop when one exists)
 - **Persistence / server sync** — `useDeckQuantitySync`
 - **URL state** — `useDynamicFilterUrlState`
 - **Selection** — `useBulkRemoval` (selection, confirmation and cache invalidation
@@ -146,9 +147,25 @@ pages and product links re-fetch. `BulkRemovalToolbar` renders its
 DeckEditor.
 
 **Scan photo (read path).**
+`fetchScanPhotoToKeep(jobId, item)` (same file) makes the same choice for the
+photo a scan leaves on the card it is added as (`attachScanFallbackPhoto`, from
+the review page and the custom-card form): the straightened crop under the same
+headers, else the raw upload.
+
 `useScanItemPhoto(jobId, item)` fetches the authenticated scan image as a blob
-and exposes an object URL, revoking it on cleanup. Because the fetch is
-re-done, the photo survives a reload where a local `blob:` URL would not.
+and exposes `{ url, source, originalUrl, originalStatus, loadOriginal }`,
+revoking the object URLs on cleanup. Because the fetch is re-done, the photo
+survives a reload where a local `blob:` URL would not. When the item carries an
+`imageStem`, it first asks Live scan for the rectified crop and uses it
+when the response says `X-Crop-Source: collectorvision` and `X-Crop-Edge:
+clear`; 404/409/network failures, a `phone` header, a `flush` edge and an
+`unknown` edge (the server had no quad, so clearance is unverified) fall back to
+the stored upload, so a deployment without the lab shows the raw photo. The
+identification score no longer gates the crop; the comparison labels it as a
+processed view and offers the original. The raw upload is fetched lazily on the
+first `loadOriginal()` call, so a queue of crops costs one download per item
+until the reviewer asks for the original. `source` is `'collectorvision'` or
+`'phone'` (raw upload), or null when there is no photo.
 
 **Theme.** `useTheme` seeds from `localStorage.getItem('theme')` (default
 `'default'`), and an effect mirrors the value to `document.documentElement`'s
@@ -161,7 +178,8 @@ re-done, the photo survives a reload where a local `blob:` URL would not.
   `/decks/:deckId/entries/:entryId`); `useVisibleTcgdexLanguages` →
   `getTcgdexFilterLanguages` (GET `/settings/tcgdex-filter-languages`);
   `useBulkRemoval` → `releaseCollectionAssignments`, `unlinkProductCard`,
-  `bulkUnlinkProductCards`; `useScanItemPhoto` → `fetchScanJobItemImage`.
+  `bulkUnlinkProductCards`; `useScanItemPhoto` → `fetchScanJobItemImage`,
+  `fetchScanCrop`.
 - **`../utils/filterUrlState`** — pure serialization helpers used by
   `useDynamicFilterUrlState` (and its consumers for `clearFilterUrlState`,
   `hasFilterUrlState`, etc.).
@@ -188,7 +206,10 @@ re-done, the photo survives a reload where a local `blob:` URL would not.
     `required_quantity` and uses `pendingEntryIds` for per-entry busy state.
   - `useBulkRemoval` — `pages/Collection.jsx`, `BinderDetail.jsx`, `DeckEditor.jsx`.
   - `useScanItemPhoto` — `components/ScanReview.jsx`, `ScanCustomCardModal.jsx`,
-    `pages/ScanQueue.jsx`.
+    `pages/ScanQueue.jsx`. Returns `{ url, source, status, originalUrl,
+    originalStatus, loadOriginal }`; `status` (`loading`/`ready`/`missing`/
+    `failed`) is keyed to the item, so a thumbnail can tell "still loading"
+    from "no photo" without guessing from a null URL.
   - `useTheme` — `pages/Settings.jsx`.
   - `useDebouncedValue` — `components/card-lists/CardListPicker.jsx`,
     `pages/Artists.jsx`, `PublicWishlistView.jsx`, `CardSearch.jsx`,

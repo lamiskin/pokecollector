@@ -35,6 +35,10 @@ pokecollector/
 │   │   ├── export.py
 │   │   ├── github.py
 │   │   ├── images.py
+│   │   ├── live_scan.py
+│   │   ├── live_scan_common.py
+│   │   ├── live_scan_crops.py
+│   │   ├── live_scan_witness.py
 │   │   ├── products.py
 │   │   ├── profile.py
 │   │   ├── public.py
@@ -52,12 +56,15 @@ pokecollector/
 │       ├── card_fallbacks.py
 │       ├── card_values.py
 │       ├── collection_photos.py
+│       ├── cv_catalog.py
+│       ├── cv_crop.py
 │       ├── deck_allocation.py
 │       ├── deck_analysis.py
 │       ├── pokemon_api.py
 │       ├── pre_upgrade_backup.py
 │       ├── printing_details.py
 │       ├── public_profile.py
+│       ├── scan_corpus.py
 │       ├── scan_queue.py
 │       ├── scan_storage.py
 │       ├── scan_trace.py
@@ -107,6 +114,10 @@ The routers cover authentication, cards and scanning, collection state, sets,
 wishlist, Card Lists/Decks, products, trades, analytics, Pokédex, public
 profiles, backup, synchronization, settings, images, and community data. See
 [`BACKEND.md`](BACKEND.md) for the route inventory.
+
+Live scan's three routers (`live_scan`, `live_scan_crops`, `live_scan_witness`)
+are mounted under `/api/live-scan`. Every route answers 404 unless
+`LIVE_SCAN_ENABLED` is set (`api/live_scan_common.py`).
 
 ### Data Model
 
@@ -245,6 +256,35 @@ Current flow:
 `backend/services/scan_queue.py` provides fair, restart-safe background dispatch with leases. Recognition attempts are capped separately from transient quota failures. Parsed vision results are stored under the active lease before catalogue matching and reused only for catalogue-outage retries, avoiding repeated paid extraction while TCGdex is unavailable; other failure paths discard this temporary cache. Gemini shares quota state by its existing API-key fingerprint so upgrades preserve active pacing and quota blocks. Compatible providers persist blocks under a fingerprint keyed with the resolved private server secret, without storing credentials or administrator endpoint text. Structured daily-quota signals are separated from short-term limits, and provider `Retry-After` / `google.rpc.RetryInfo` delays take precedence over fallback backoff.
 
 Optional diagnostics live in `backend/services/scan_trace.py`. The server must set `SCAN_TRACE_DIR`, and each user must separately enable **Share scanner diagnostics** (off by default). Only opted-in attempts store a sanitized photo plus structured extraction/search/ranking data, including provider and model identifiers. Turning the toggle off stops future traces without deleting old ones; the adjacent delete action removes that user's trace subtree. `SCAN_TRACE_STORAGE_DIR` remains stable when collection is disabled so explicit and account deletion can still find old data. Account deletion writes a revocation marker before cleanup so an in-flight attempt cannot recreate the deleted user's files. No provider key or authentication credential is recorded.
+
+## Live scan
+
+Live scan (`/scan/live`) is a separate capture path behind `LIVE_SCAN_ENABLED`.
+The page (`frontend/src/pages/LiveScan.jsx`, with `LiveScanCapture.jsx`)
+captures cards automatically into a local tray. Identification runs on the
+backend in-process through CollectorVision (`services/cv_crop.py`,
+`services/cv_catalog.py`); the browser sends a small crop to
+`POST /api/live-scan/identify` while the camera is live. That answer only names
+the card on screen: it stores nothing and adds nothing to the collection.
+
+Captures upload in the background to one scan job per sitting, using the same
+persistent queue as the scanner: `POST /api/cards/recognize/jobs`, then
+`POST /api/cards/recognize/jobs/{id}/items` for each capture. The review inbox
+(`pages/ScanQueue.jsx`) groups the items with `utils/scanGroups.js`: Auto-approved
+(the scanner and CollectorVision name the same printing; "Add all" adds them),
+Already own, Needs review, Still recognising, Failed and Done. Each item keeps
+its finish and condition defaults in the nullable `scan_job_items.capture_defaults`
+column.
+
+Ownership checks go through `POST /api/live-scan/owned` (`services/owned_cards.py`).
+Set-aside rules (worth over an amount, or by artist) are evaluated in the browser
+(`utils/setAside.js`); the card prices and artists they read come from `/owned`
+(with `facts: true`) or `POST /api/live-scan/card-facts` (`services/card_facts.py`).
+Crops of stored scans for review come from `GET /api/live-scan/proposals/{stem}/crop`
+(`api/live_scan_crops.py`). With Debug Mode on, `api/live_scan_witness.py` stores
+one full-frame snapshot per capture under `LIVE_SCAN_DIR`, and
+`services/scan_corpus.py` can keep a labelled corpus under `SCAN_CORPUS_DIR`.
+Deployment settings are in [FORK_DEPLOYMENT.md](FORK_DEPLOYMENT.md#live-scan).
 
 ## Frontend State
 

@@ -1,20 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, BookOpen, Check, Clock3, Loader2, PackageCheck, Plus, RefreshCw, ScanLine, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, BookOpen, Check, Clock3, Download, Loader2, PackageCheck, Plus, RefreshCw, ScanLine, Search, Trash2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   deleteScanJob,
-  fetchScanJobItemImageBlob,
+  getBinders,
+  getCard,
   getScanJob,
   getScanJobs,
+  fetchCardFacts,
   resolveAndAddScanJobItem,
   resolveScanJobItem,
   retryScanJobItem,
 } from '../api/client'
 import { ScanAddModal, attachScanFallbackPhoto } from '../components/CardScanner'
+import PrintingDetailSelector from '../components/PrintingDetailSelector'
 import { CardZoomModal, ScanItemPanel, useScanItemPhoto } from '../components/ScanReview'
+import { fetchScanPhotoToKeep } from '../hooks/useScanItemPhoto'
+import { prefetchInOrder } from '../utils/prefetchInOrder'
 import { ScanCustomCardModal } from '../components/ScanCustomCardModal'
+import FindCardDialog from '../components/FindCardDialog'
+import CardImage from '../components/CardImage'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import Modal from '../components/ui/Modal'
 import { useSettings } from '../contexts/SettingsContext'
@@ -28,9 +35,57 @@ import { formatRetryCountdown } from '../utils/retryCountdown'
 import { searchGoogleByPhoto } from '../utils/cardLookup'
 import { allocationNotice } from '../utils/scanAllocationNotice'
 import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
-import { useScanCatalogue } from '../hooks/useScanCatalogue'
-import { getDefaultVariant } from '../utils/cardVariants'
+import { getScanCatalogueEvidence, getScanCatalogueId, useScanCatalogue } from '../hooks/useScanCatalogue'
+import { CARD_VARIANTS, getDefaultVariant } from '../utils/cardVariants'
+import {
+  DEFAULT_SCAN_CONDITION,
+  SCAN_CONDITIONS,
+  applyDefaultsToStagedItems,
+  defaultsForScanItem,
+  fetchCollectionDefaults,
+  readScanDefaults,
+  recordItemSnapshot,
+  resolveScanItemDefaults,
+  scanDefaultSummary,
+  scanFieldProvenance,
+  scanSuggestionDiffers,
+  writeScanDefaults,
+} from '../utils/scanDefaults'
+import {
+  applyScanBulkValues,
+  pruneScanSelection,
+  selectAllScanItems,
+  selectNoScanItems,
+  selectUnresolvedScanItems,
+  toggleScanSelection,
+  undoScanBulkValues,
+} from '../utils/scanSelection'
 import { normalizeTcgdexLanguage } from '../utils/tcgdexLanguages'
+import { OWNED_VIOLET } from '../utils/ownedCue'
+import { SET_ASIDE_TEAL, setAsideCueText, setAsideEnabled } from '../utils/setAside'
+import { readLiveScanSetup } from '../utils/liveScanSetup'
+import { useLiveScanSetup } from '../hooks/useLiveScanSetup'
+import { formatSelectedCurrency } from '../utils/currencyFormatting'
+import { useLiveScanStatus } from '../hooks/useLiveScanStatus'
+import {
+  DESTINATION_JOB,
+  DESTINATION_NONE,
+  applyScanDestinations,
+  destinationPayload,
+  displayOrder,
+  groupScanItems,
+  isAddableScanItem,
+  scanSetOptions,
+  selectScanItemsBySet,
+  selectScanRange,
+} from '../utils/scanGroups'
+import { scanPhotoShownView } from '../utils/scanPhotoSource'
+import {
+  downloadReviewLog,
+  isReviewStudyEnabled,
+  REVIEW_DECISION,
+  reviewLog,
+} from '../utils/reviewEventLog'
 
 function useRetryClock(enabled) {
   const [now, setNow] = useState(() => Date.now())
@@ -111,8 +166,22 @@ function JobRow({ job, onOpen, retryNow, t }) {
   )
 }
 
+// Drag-to-select: how close to the list's edge the finger scrolls it, and by how much per tick.
+const SELECT_DRAG_EDGE_PX = 56
+const SELECT_DRAG_SCROLL_PX = 24
+
+// Why a scan was dismissed; asked only with Debug Mode on, for the scan corpus.
+const DISMISS_REASONS = ['bad_photo', 'duplicate', 'not_wanted', 'other']
+
+// Add all fetches this many cards' photos ahead of the add in progress. Each
+// crop is built on the server's thread pool, so a few at once overlap without
+// crowding out the review that is still open.
+const ADD_PREFETCH_AHEAD = 3
+
 function JobDetail({ jobId, onObscuredChange }) {
-  const { t } = useSettings()
+  const { t, settings, language, pricePrimary, currency, exchangeRate } = useSettings()
+  const debugMode = settings?.debug_mode === 'true'
+  const [dismissReason, setDismissReason] = useState('')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [addSelection, setAddSelection] = useState(null)
@@ -122,6 +191,40 @@ function JobDetail({ jobId, onObscuredChange }) {
   // so the row it came from can stay disabled while the request is pending —
   // a second tap must not add the card twice.
   const [quickAddItemId, setQuickAddItemId] = useState(null)
+  // Scan defaults: the condition/variant a newly staged item is filed with.
+  // Persisted across jobs; each item keeps the snapshot it was staged with.
+  const [scanDefaults, setScanDefaults] = useState(readScanDefaults)
+  // The defaults an item was staged with, frozen at first observation.
+  const [stagedSnapshots, setStagedSnapshots] = useState({})
+  // Per-field decisions for one item: { [field]: { value, source } }, where
+  // source is individual, bulk or suggestion. Never persisted; decisions only
+  // matter for the current review.
+  const [itemDecisions, setItemDecisions] = useState({})
+  // What a resolved item was actually filed with, per field, so its collapsed
+  // row can still show "NM · individual" without aggregating scopes.
+  const [itemProvenance, setItemProvenance] = useState({})
+  // Select mode keeps ordinary taps working until the collector opts in.
+  // "Not one of these? Find the card": the scan whose card is being looked up.
+  const [findCardItem, setFindCardItem] = useState(null)
+  const [selectMode, setSelectMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [bulkCondition, setBulkCondition] = useState('')
+  const [bulkVariant, setBulkVariant] = useState('')
+  const [bulkPrintingDetails, setBulkPrintingDetails] = useState([])
+  const [bulkClearPrintingDetails, setBulkClearPrintingDetails] = useState(false)
+  // Only the last bulk apply is undoable, and only for this session.
+  const [bulkUndo, setBulkUndo] = useState(null)
+  // Auto-approved scans the collector took out of the group ("Not this one").
+  const [autoExcluded, setAutoExcluded] = useState(() => new Set())
+  // "Move to list": per-scan destinations overriding the job's list
+  // (utils/scanGroups.js). Never persisted; they apply to this review's adds.
+  const [itemDestinations, setItemDestinations] = useState({})
+  const [bulkDestination, setBulkDestination] = useState(DESTINATION_JOB)
+  // Several cards being added in a row (Add all, Add selected): { done, count }.
+  const [adding, setAdding] = useState(null)
+  const addingRef = useRef(false)
+  // The last box ticked, for a shift-click range.
+  const selectionAnchorRef = useRef(null)
   // The full-screen review session: which photo is open and which of its
   // candidates. Owned here rather than by a single ScanItemPanel because
   // accepting a match from the zoom view walks on to the *next* unresolved
@@ -139,6 +242,23 @@ function JobDetail({ jobId, onObscuredChange }) {
   // carries the best-effort filing result, kept here so this page can explain
   // a shortfall without making the modal aware of allocation at all.
   const allocationRef = useRef(null)
+  // Payload the add form submitted, so the resolved row can record what it
+  // was filed with (the form's values are the collector's explicit choice).
+  const addPayloadRef = useRef(null)
+  // The study switches are Dev-only; on an ordinary build nothing below is
+  // shown, but the in-memory log still records what the review surface sends.
+  const studyEnabled = isReviewStudyEnabled()
+
+  // One place for the study log's decisions, so every surface that can finish
+  // an item reports the same event. `cardId` is the catalogue card the reviewer
+  // selected; the confirmed printing is kept beside it when there is one.
+  const recordDecision = (item, type, card = null) => {
+    reviewLog.decide(jobId, item.id, type, {
+      cardId: card?.id ?? null,
+      tcgCardId: card?.tcg_card_id ?? null,
+      position: item.position ?? null,
+    })
+  }
 
   useEffect(() => {
     onObscuredChange(Boolean(addSelection || confirmation || itemModalOpen || review || customCardItem))
@@ -151,6 +271,14 @@ function JobDetail({ jobId, onObscuredChange }) {
     refetchInterval: query => scanJobPollInterval(query.state.data),
   })
   const retryNow = useRetryClock(Number(job?.retrying || 0) > 0)
+  // The lists a card can be moved into: binders and real decks hold copies.
+  const { data: binderData } = useQuery({
+    queryKey: ['binders'],
+    queryFn: () => getBinders().then(r => r.data),
+    staleTime: 60000,
+  })
+  const fileableLists = (Array.isArray(binderData) ? binderData : [])
+    .filter(binder => ['collection', 'physical_deck'].includes(binder.binder_type || 'collection'))
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['scan-job', jobId] })
@@ -158,7 +286,7 @@ function JobDetail({ jobId, onObscuredChange }) {
   }
 
   const resolveMutation = useMutation({
-    mutationFn: ({ item, cardId = null }) => resolveScanJobItem(jobId, item.id, cardId),
+    mutationFn: ({ item, cardId = null, reason = null }) => resolveScanJobItem(jobId, item.id, cardId, { dismissReason: reason }),
     onSuccess: (_data, { item, fromReview }) => {
       // Resolved items stay in job.items (collapsed, not removed — see
       // get_scan_job in backend/api/scan_jobs.py), so "nothing left to do"
@@ -193,13 +321,59 @@ function JobDetail({ jobId, onObscuredChange }) {
     onError: error => toast.error(error?.response?.data?.detail || t('scanner.actionFailed')),
   })
 
-  const dismiss = (item, fromReview = false) => setConfirmation({ type: 'dismiss', item, fromReview })
+  const dismiss = (item, fromReview = false) => {
+    setDismissReason('')
+    setConfirmation({ type: 'dismiss', item, fromReview })
+  }
+
+  // "Already own": dismiss every scan in the group, one request at a time, then
+  // leave the page if nothing is left to review. A failure stops the run and
+  // says so; the scans already skipped stay skipped.
+  const [skippingOwned, setSkippingOwned] = useState(false)
+  const skipOwned = async targets => {
+    if (skippingOwned) return
+    setSkippingOwned(true)
+    let skipped = 0
+    try {
+      for (const item of targets) {
+        await resolveScanJobItem(jobId, item.id, null, { dismissReason: debugMode ? 'already_own' : null })
+        recordDecision(item, REVIEW_DECISION.DISMISS)
+        skipped += 1
+      }
+      toast.success(t('scanner.ownedSkipped').replace('{count}', String(skipped)))
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || t('scanner.actionFailed'))
+    } finally {
+      setSkippingOwned(false)
+      setConfirmation(null)
+      invalidate()
+      const skippedIds = new Set(targets.slice(0, skipped).map(item => item.id))
+      const remaining = (job?.items || []).filter(item => !item.resolved && !skippedIds.has(item.id))
+      if (remaining.length === 0) navigate('/scans', { replace: true })
+    }
+  }
 
   const discardJob = () => setConfirmation({ type: 'discard' })
 
   const confirmDestructiveAction = () => {
-    if (confirmation?.type === 'dismiss') resolveMutation.mutate({ item: confirmation.item, fromReview: confirmation.fromReview })
-    else if (confirmation?.type === 'discard') deleteMutation.mutate()
+    if (confirmation?.type === 'bulkAdd') {
+      void addItems(confirmation.items)
+      return
+    }
+    if (confirmation?.type === 'skipOwned') {
+      void skipOwned(confirmation.items)
+      return
+    }
+    if (confirmation?.type === 'dismiss') {
+      recordDecision(confirmation.item, REVIEW_DECISION.DISMISS)
+      resolveMutation.mutate({
+        item: confirmation.item,
+        fromReview: confirmation.fromReview,
+        reason: debugMode && dismissReason ? dismissReason : null,
+      })
+    } else if (confirmation?.type === 'discard') deleteMutation.mutate()
+    else if (confirmation?.type === 'bulk') applyBulk(confirmation.patch, confirmation.targetIds)
+    else if (confirmation?.type === 'applyDefaults') applyDefaultsToSelected(confirmation.targetIds)
   }
 
   const items = job?.items || []
@@ -212,6 +386,292 @@ function JobDetail({ jobId, onObscuredChange }) {
   const reviewLang = normalizeTcgdexLanguage(reviewMatch?.lang || reviewMatch?._lang || reviewItem?.recognized?.language)
   const reviewCatalogue = useScanCatalogue(reviewItem?.resolved ? null : reviewMatch?.id, reviewLang)
   const quickAddVariant = reviewCatalogue.loading ? null : getDefaultVariant(reviewCatalogue.card)
+
+  // One batch per job: every candidate id the unresolved items could be filed
+  // as, de-duplicated. The endpoint may not exist yet; fetchCollectionDefaults
+  // treats that as "no suggestion".
+  const suggestionCardIds = useMemo(() => {
+    const ids = new Set()
+    for (const item of job?.items || []) {
+      if (item.resolved) continue
+      for (const match of item.matches || []) {
+        if (match?.id) ids.add(String(match.id))
+      }
+    }
+    return [...ids]
+  }, [job?.items])
+  const suggestionKey = suggestionCardIds.join('|')
+  const { data: collectionDefaults = {} } = useQuery({
+    queryKey: ['scan-collection-defaults', jobId, suggestionKey],
+    queryFn: () => fetchCollectionDefaults(suggestionCardIds),
+    enabled: suggestionCardIds.length > 0,
+    staleTime: 60000,
+    retry: false,
+  })
+
+  // Set aside (utils/setAside.js): the rules are the collector's, kept on the
+  // server (the phone that scanned and this page share them); this browser's
+  // copy only without the server. With them off, or Live scan not offered here,
+  // there is no card-facts request.
+  const liveScan = useLiveScanStatus()
+  const rememberedSetup = useLiveScanSetup(liveScan.available)
+  const setAsideRules = useMemo(
+    () => (rememberedSetup.setup || readLiveScanSetup()).setAside,
+    [rememberedSetup.setup],
+  )
+  const setAsideOn = setAsideEnabled(setAsideRules)
+  const setAsideCardIds = useMemo(() => {
+    if (!setAsideOn) return []
+    const ids = new Set()
+    for (const item of job?.items || []) {
+      const top = !item?.resolved && Array.isArray(item?.matches) ? item.matches[0] : null
+      if (top?.id != null) ids.add(String(top.id))
+    }
+    return [...ids].sort().slice(0, 200)
+  }, [job?.items, setAsideOn])
+  const { data: setAsideFacts = {}, isFetching: setAsideFactsFetching } = useQuery({
+    queryKey: ['live-scan-card-facts', setAsideCardIds.join('|')],
+    queryFn: async () => {
+      try {
+        const response = await fetchCardFacts(setAsideCardIds)
+        return response?.facts && typeof response.facts === 'object' ? response.facts : {}
+      } catch (error) {
+        // Not offered on this server: no facts, no group, no error.
+        if (error?.response?.status === 404) return {}
+        throw error
+      }
+    },
+    enabled: setAsideCardIds.length > 0 && liveScan.available,
+    staleTime: 60000,
+    retry: false,
+    // Keep the last facts while a changed item set loads: the group does not blink.
+    placeholderData: previous => previous,
+  })
+  const setAsideFormat = (amount, code) => formatSelectedCurrency(amount, code, 1, language)
+  // Until the rules and their facts are in, a card that should be set aside may
+  // still sit in Auto-approved: "Add all" waits rather than add it.
+  const setAsidePending = liveScan.loading || rememberedSetup.loading
+    || (setAsideOn && liveScan.available && setAsideCardIds.length > 0 && setAsideFactsFetching)
+
+  // Review groups (utils/scanGroups.js): Auto-approved, Set aside, Already own,
+  // Needs review, Still recognising, Failed, Done; and the order they are shown
+  // in, which a shift-click range follows.
+  const groups = groupScanItems(items, collectionDefaults, {
+    excluded: autoExcluded,
+    factsById: setAsideFacts,
+    setAside: setAsideRules,
+    priceSettings: { pricePrimary, currency, exchangeRate },
+  })
+  const orderedItems = displayOrder(groups)
+  const setOptionsForSelect = scanSetOptions(items)
+
+  // The suggestion for one item: the chosen card first, then the other
+  // candidates. Matches arrive with a numeric or string id depending on the
+  // endpoint, so both sides are compared as strings.
+  const suggestionFor = (item, preferredCardId = null) => {
+    const matches = item?.matches || []
+    const ordered = preferredCardId == null
+      ? matches
+      : [
+          ...matches.filter(match => String(match.id) === String(preferredCardId)),
+          ...matches.filter(match => String(match.id) !== String(preferredCardId)),
+        ]
+    for (const match of ordered) {
+      const suggestion = collectionDefaults[String(match.id)]
+      if (suggestion) return suggestion
+    }
+    return null
+  }
+
+  // Freeze the defaults each item was staged with. Existing snapshots are
+  // never rewritten here; only the explicit "Apply to selected pending items"
+  // action does that. A later change therefore affects only items staged
+  // afterwards (and items the collector chooses to re-apply).
+  useEffect(() => {
+    setStagedSnapshots(previous => {
+      let next = previous
+      for (const item of job?.items || []) {
+        if (item.resolved) continue
+        next = recordItemSnapshot(next, item.id, defaultsForScanItem(scanDefaults, item.captureDefaults))
+      }
+      return next
+    })
+  }, [job?.items, scanDefaults])
+
+  // The preview for an unresolved item. It uses the item's staged snapshot,
+  // never the live session defaults, so editing a default cannot silently
+  // rewrite an item that was already captured. apiDefault is empty here: the
+  // list cannot know the catalogue's variant default without fetching each
+  // card, and showing ownership beats inventing a variant.
+  const previewFor = item => {
+    const snapshot = stagedSnapshots[String(item.id)]
+    const resolution = resolveScanItemDefaults({
+      overrides: itemDecisions[item.id],
+      snapshot,
+      apiDefault: {},
+    })
+    return { ...resolution, suggestion: suggestionFor(item), snapshot }
+  }
+
+  const recordItemProvenance = (itemId, resolution) => {
+    setItemProvenance(previous => ({
+      ...previous,
+      [itemId]: { values: { ...resolution.values }, sources: { ...resolution.sources } },
+    }))
+  }
+
+  // Adopting a suggestion is an explicit per-field action with source
+  // `suggestion`; it is never inherited automatically, and quantity is not a
+  // confidence signal.
+  const useSuggestion = (item, suggestion) => {
+    if (!suggestion) return
+    const decisions = {}
+    for (const field of ['condition', 'variant', 'printingDetails', 'lang']) {
+      if (!Object.hasOwn(suggestion, field)) continue
+      const value = suggestion[field]
+      decisions[field] = { value: Array.isArray(value) ? [...value] : value, source: 'suggestion' }
+    }
+    if (!Object.keys(decisions).length) return
+    setItemDecisions(previous => ({
+      ...previous,
+      [item.id]: { ...(previous[item.id] || {}), ...decisions },
+    }))
+  }
+
+  const changeScanDefault = (field, value) => {
+    const next = { ...scanDefaults }
+    if (value) next[field] = value
+    else delete next[field]
+    setScanDefaults(writeScanDefaults(next))
+  }
+
+  const effectiveSelected = pruneScanSelection(selectedIds, items)
+  const selectedCount = effectiveSelected.size
+
+  // Drag-to-select: press a box and slide over other scans; every scan
+  // between the first and the one under the finger takes the first box's new
+  // state. A press that never reaches another scan is an ordinary tap.
+  const selectDragRef = useRef(null)
+  const startSelectDrag = (item, event) => {
+    if (item.resolved) return
+    const drag = {
+      anchorId: item.id,
+      selected: !effectiveSelected.has(item.id),
+      base: new Set(effectiveSelected),
+      moved: false,
+    }
+    selectDragRef.current = drag
+    // The list scrolls inside the review sheet: near its top or bottom edge the
+    // drag scrolls it, so a run longer than the screen can still be reached.
+    let scroller = event.currentTarget?.parentElement || null
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
+    let lastPoint = null
+    const extendTo = (x, y) => {
+      const row = document.elementFromPoint(x, y)?.closest?.('[data-scan-item-id]')
+      const overId = row ? Number(row.getAttribute('data-scan-item-id')) : null
+      if (overId == null || (overId === drag.anchorId && !drag.moved)) return
+      drag.moved = true
+      setSelectedIds(selectScanRange(drag.base, orderedItems, drag.anchorId, overId, drag.selected))
+    }
+    const edgeStep = () => {
+      if (!scroller || !lastPoint) return 0
+      const rect = scroller.getBoundingClientRect()
+      if (lastPoint.y > rect.bottom - SELECT_DRAG_EDGE_PX) return SELECT_DRAG_SCROLL_PX
+      if (lastPoint.y < rect.top + SELECT_DRAG_EDGE_PX) return -SELECT_DRAG_SCROLL_PX
+      return 0
+    }
+    const scrollTimer = window.setInterval(() => {
+      const step = edgeStep()
+      if (!step) return
+      scroller.scrollBy(0, step)
+      extendTo(lastPoint.x, lastPoint.y)
+    }, 50)
+    const move = moveEvent => {
+      lastPoint = { x: moveEvent.clientX, y: moveEvent.clientY }
+      extendTo(lastPoint.x, lastPoint.y)
+    }
+    const end = () => {
+      window.clearInterval(scrollTimer)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      if (drag.moved) selectionAnchorRef.current = drag.anchorId
+      // The checkbox's own change after a drag must not undo it.
+      window.setTimeout(() => { if (selectDragRef.current === drag) selectDragRef.current = null }, 0)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    event.currentTarget?.releasePointerCapture?.(event.pointerId)
+  }
+
+  const toggleSelectItem = (item, { range = false } = {}) => {
+    if (selectDragRef.current?.moved) return
+    const anchor = selectionAnchorRef.current
+    selectionAnchorRef.current = item.id
+    if (range && anchor != null && anchor !== item.id) {
+      setSelectedIds(previous => selectScanRange(previous, orderedItems, anchor, item.id, !previous.has(item.id)))
+      return
+    }
+    setSelectedIds(previous => toggleScanSelection(previous, item, items))
+  }
+
+  const requestBulkApply = () => {
+    const patch = {}
+    if (bulkCondition) patch.condition = bulkCondition
+    if (bulkVariant) patch.variant = bulkVariant
+    if (bulkClearPrintingDetails) patch.printingDetails = []
+    else if (bulkPrintingDetails.length) patch.printingDetails = bulkPrintingDetails
+    if (!Object.keys(patch).length) {
+      toast(t('scanner.bulkApplyNoFields'))
+      return
+    }
+    // Freeze the target list now: a poll that resolves an item before the
+    // confirmation is accepted must not silently change who is affected.
+    const targetIds = [...effectiveSelected]
+    setConfirmation({ type: 'bulk', patch, targetIds, count: targetIds.length })
+  }
+
+  const describeBulkPatch = patch => [
+    patch.condition ? `${t('scanner.bulkFieldCondition')} ${patch.condition}` : null,
+    patch.variant ? `${t('scanner.bulkFieldVariant')} ${patch.variant}` : null,
+    patch.printingDetails !== undefined
+      ? `${t('scanner.bulkFieldPrintingDetails')} ${patch.printingDetails.length ? patch.printingDetails.join(', ') : t('scanner.fieldNone')}`
+      : null,
+  ].filter(Boolean).join(' · ')
+
+  const applyBulk = (patch, targetIds = []) => {
+    const ids = targetIds.filter(id => items.some(item => item.id === id && !item.resolved))
+    const result = applyScanBulkValues({
+      selectedIds: new Set(ids),
+      items,
+      decisions: itemDecisions,
+      patch,
+    })
+    setItemDecisions(result.decisions)
+    setBulkUndo(result.undo)
+    setConfirmation(null)
+    if (result.applied) {
+      toast.success(t('scanner.bulkApplied').replace('{count}', String(result.applied)))
+    }
+  }
+
+  const undoBulk = () => {
+    setItemDecisions(previous => undoScanBulkValues({ decisions: previous, undo: bulkUndo }))
+    setBulkUndo(null)
+    toast.success(t('scanner.bulkUndone'))
+  }
+
+  // Explicit re-application of the current defaults to chosen pending items.
+  // This is the only action that replaces an existing staged snapshot.
+  const applyDefaultsToSelected = targetIds => {
+    const pending = targetIds.filter(id => items.some(item => item.id === id && !item.resolved))
+    setStagedSnapshots(previous => applyDefaultsToStagedItems(previous, pending, scanDefaults))
+    setConfirmation(null)
+    if (pending.length) {
+      toast.success(t('scanner.applyDefaultsApplied').replace('{count}', String(pending.length)))
+    }
+  }
 
   // Walk to the next photo still worth looking at, so a batch can be cleared
   // without going back to the list between cards. Anything already resolved or
@@ -229,6 +689,10 @@ function JobDetail({ jobId, onObscuredChange }) {
   // (rather than immediately) matches how accepting a match walks on: the item
   // only leaves the walk once the retry has actually been accepted by the server.
   const retryFromReview = item => {
+    // A retry is not one of the recorded decisions: the presentation ended
+    // without a decision about the card, so it is logged as an abstain before
+    // the walk moves on. A later decision on the same item replaces it.
+    reviewLog.abstain(jobId, item.id)
     retryMutation.mutateAsync(item)
       .then(() => openNextReview(item.id))
       .catch(() => {})
@@ -236,38 +700,60 @@ function JobDetail({ jobId, onObscuredChange }) {
 
   // Reverse image search on the photo behind the full-screen no-match surface.
   const searchReviewPhoto = item => {
-    if (!reviewPhoto) return
-    searchGoogleByPhoto(reviewPhoto, `photo-${item.position + 1}`)
+    if (!reviewPhoto.url) return
+    reviewLog.search(jobId, item.id, scanPhotoShownView(reviewPhoto.source))
+    searchGoogleByPhoto(reviewPhoto.url, `photo-${item.position + 1}`)
     toast(t('scanner.searchByPhotoSaved'), { duration: 6000 })
   }
 
-  // The displayed finish and submitted finish share the same catalogue result.
-  // NM and quantity one remain express defaults, not scanner predictions.
+  // The displayed collection variant and the submitted variant share the same
+  // catalogue result. NM and quantity one remain express defaults, not scanner
+  // predictions.
+  // The submitted values come from the item's staged snapshot and its own
+  // per-field decisions; bulk-applied fields keep their bulk provenance even
+  // after the card is accepted.
+  // Add one scan as `card` without the add form: the atomic resolve-and-add
+  // with the scan's staged defaults, its own per-field decisions and its list
+  // ("move to list"). `variant` and `lang` are the catalogue's defaults for the
+  // card. Resolving deletes the stored photo, so its bytes are kept first and
+  // attached afterwards (best effort, never undoing the add). Throws on failure.
+  // Quick add, Add all and Add selected all go through here.
+  const addScanAs = async (item, card, { catalogueId, variant, lang, photo: prefetched }) => {
+    const resolution = resolveScanItemDefaults({
+      overrides: itemDecisions[item.id],
+      snapshot: stagedSnapshots[String(item.id)],
+      apiDefault: { condition: DEFAULT_SCAN_CONDITION, variant, printingDetails: [], lang },
+    })
+    // The straightened crop review shows, else the raw upload. Add all fetches
+    // it ahead (`prefetched`, null when there was none); anyone else fetches it
+    // here.
+    const photo = prefetched !== undefined ? prefetched : await fetchScanPhotoToKeep(jobId, item)
+    const result = await resolveAndAddScanJobItem(jobId, item.id, {
+      card_id: catalogueId,
+      confirmed_card_id: card.tcg_card_id,
+      quantity: 1,
+      condition: resolution.values.condition ?? DEFAULT_SCAN_CONDITION,
+      variant: resolution.values.variant ?? variant,
+      printing_details: Array.isArray(resolution.values.printingDetails) ? resolution.values.printingDetails : [],
+      lang: resolution.values.lang === undefined ? lang : resolution.values.lang,
+      ...destinationPayload(itemDestinations, item.id),
+    })
+    recordItemProvenance(item.id, resolution)
+    await attachScanFallbackPhoto({
+      created: result.collection_item,
+      match: card,
+      getPhoto: photo ? () => Promise.resolve(photo) : undefined,
+    })
+    return result
+  }
+
   const quickAdd = async (item, card) => {
     if (quickAddItemId != null || reviewCatalogue.loading || !quickAddVariant || card.id !== reviewMatch?.id) return
+    // One tap to file is an explicit decision, measured from the presentation.
+    recordDecision(item, REVIEW_DECISION.ADD, card)
     setQuickAddItemId(item.id)
     try {
-      // Resolving a queued scan deletes its stored source photo, so the bytes
-      // are retained before the atomic add and attached afterwards — the same
-      // best-effort photo retention the add form does.
-      const photo = item.has_image
-        ? await fetchScanJobItemImageBlob(jobId, item.id).catch(() => null)
-        : null
-      const result = await resolveAndAddScanJobItem(jobId, item.id, {
-        card_id: reviewCatalogue.id,
-        confirmed_card_id: card.tcg_card_id,
-        quantity: 1,
-        condition: 'NM',
-        variant: quickAddVariant,
-        printing_details: [],
-        lang: reviewLang,
-      })
-      // Never allowed to undo the add.
-      await attachScanFallbackPhoto({
-        created: result.collection_item,
-        match: card,
-        getPhoto: photo ? () => Promise.resolve(photo) : undefined,
-      })
+      const result = await addScanAs(item, card, { catalogueId: reviewCatalogue.id, variant: quickAddVariant, lang: reviewLang })
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
       toast.success(`${card.name} ${t('scanner.addedToCollection')}!`)
@@ -289,11 +775,87 @@ function JobDetail({ jobId, onObscuredChange }) {
     }
   }
 
+  // Add several scans in a row, each as its first candidate: Auto-approved's
+  // "Add all" (one tap; the group is the scans both recognisers agree on) and
+  // "Add selected" (after asking). Each is the same atomic resolve-and-add a
+  // quick add makes, with the scan's staged defaults, its own decisions and its
+  // list. Added one at a time, in order; a failure stops the run and says how
+  // far it got. What each add needs first (the photo to keep, whose crop takes
+  // most of an add to build, and the catalogue entry) is fetched a few cards
+  // ahead, so the adds follow each other instead of each waiting for its crop.
+  const addItems = async targets => {
+    if (addingRef.current) return
+    const list = targets.filter(isAddableScanItem)
+    if (!list.length) return
+    addingRef.current = true
+    setAdding({ done: 0, count: list.length })
+    let added = 0
+    let failure = null
+    const prepared = prefetchInOrder(list, async item => {
+      const card = item.matches[0]
+      const lang = normalizeTcgdexLanguage(card.lang || card._lang || item.recognized?.language)
+      // The finish default comes from the catalogue, never the scanner's
+      // match (same lookup as useScanCatalogue).
+      const catalogueId = getScanCatalogueId(String(card.id), lang)
+      const [catalogue, photo] = await Promise.all([
+        getCard(catalogueId)
+          .then(({ data }) => (data?.id === catalogueId && normalizeTcgdexLanguage(data.lang, '') === lang
+            ? getScanCatalogueEvidence(data, lang)
+            : null))
+          .catch(() => null),
+        fetchScanPhotoToKeep(jobId, item).catch(() => null),
+      ])
+      return { card, lang, catalogueId, catalogue, photo }
+    }, ADD_PREFETCH_AHEAD)
+    for (const [index, item] of list.entries()) {
+      try {
+        const { card, lang, catalogueId, catalogue, photo } = await prepared[index]
+        await addScanAs(item, card, { catalogueId, variant: getDefaultVariant(catalogue), lang, photo })
+        recordDecision(item, REVIEW_DECISION.ADD, card)
+        added += 1
+        setAdding({ done: added, count: list.length })
+      } catch (error) {
+        failure = error?.response?.data?.detail || t('scanner.actionFailed')
+        break
+      }
+    }
+    addingRef.current = false
+    setAdding(null)
+    setConfirmation(null)
+    if (added) {
+      invalidateCardState(queryClient)
+      invalidateTcgdexFilterLanguages(queryClient)
+      toast.success(t('scanner.addedCount').replace('{count}', String(added)))
+    }
+    if (failure) toast.error(t('scanner.addStopped').replace('{count}', String(added)).replace('{error}', failure))
+    invalidate()
+    const addedIds = new Set(list.slice(0, added).map(item => item.id))
+    setSelectedIds(previous => new Set([...previous].filter(id => !addedIds.has(id))))
+    const remaining = items.filter(candidate => !candidate.resolved && !addedIds.has(candidate.id))
+    if (!failure && remaining.length === 0) navigate('/scans', { replace: true })
+  }
+
+  const moveSelected = () => {
+    const ids = [...effectiveSelected]
+    if (!ids.length) return
+    setItemDestinations(previous => applyScanDestinations(previous, ids, bulkDestination))
+    toast.success(t('scanner.moved').replace('{count}', String(ids.length)))
+  }
+
+  const destinationLabelFor = item => {
+    if (!Object.hasOwn(itemDestinations, item.id)) return ''
+    const id = itemDestinations[item.id]
+    if (id == null) return t('scanner.fileIntoNone')
+    const list = fileableLists.find(binder => binder.id === id)
+    return t('scanner.fileInto').replace('{name}', list?.name || `#${id}`)
+  }
+
   // The dialog has created a custom card for this photo and added it to the
   // collection. Remember the item so neither surface offers the same action
   // again, then walk on when it came from the full-screen no-match surface —
   // the same continuation a successful retry gets.
   const customCardCreated = item => {
+    recordDecision(item, REVIEW_DECISION.CUSTOM)
     setManuallyAdded(current => {
       const next = new Set(current)
       next.add(item.id)
@@ -304,6 +866,13 @@ function JobDetail({ jobId, onObscuredChange }) {
     invalidateTcgdexFilterLanguages(queryClient)
     invalidate()
     if (review?.itemId === item.id) openNextReview(item.id)
+  }
+
+  // Download the current job's review log. Local only: a Blob the browser
+  // saves, never a request.
+  const exportReviewLog = () => {
+    const json = downloadReviewLog(jobId)
+    if (json) toast.success(t('scanner.reviewLogDownloaded'))
   }
 
   if (isLoading) {
@@ -317,6 +886,48 @@ function JobDetail({ jobId, onObscuredChange }) {
     )
   }
 
+  // One scan in the list; the Already own group and the rest share it.
+  const renderScanItem = item => {
+    const preview = previewFor(item)
+    const provenance = item.resolved
+      ? scanFieldProvenance(itemProvenance[item.id] || {})
+      : scanFieldProvenance(preview)
+    const suggestionSummary = scanDefaultSummary(preview.suggestion || {})
+    const suggestionDiffers = !item.resolved
+      && scanSuggestionDiffers(preview.suggestion, preview.values)
+    return (
+      <ScanItemPanel
+        key={item.id}
+        jobId={job.id}
+        item={item}
+        onAdd={(scanItem, match) => setAddSelection({
+          item: scanItem,
+          match,
+          binderName: job.binder?.name || null,
+        })}
+        onRetry={itemToRetry => retryMutation.mutate(itemToRetry)}
+        onDismiss={dismiss}
+        onReview={(scanItem, matchIndex) => setReview({ itemId: scanItem.id, matchIndex })}
+        onCustomCard={setCustomCardItem}
+        onFindCard={setFindCardItem}
+        customCardHandled={manuallyAdded.has(item.id)}
+        onModalChange={setItemModalOpen}
+        retryNow={retryNow}
+        selectMode={selectMode}
+        selected={effectiveSelected.has(item.id)}
+        onToggleSelect={toggleSelectItem}
+        provenance={provenance}
+        suggestion={preview.suggestion}
+        suggestionSummary={suggestionSummary}
+        suggestionDiffers={suggestionDiffers}
+        onUseSuggestion={useSuggestion}
+        destinationLabel={destinationLabelFor(item)}
+        onSelectDragStart={startSelectDrag}
+        t={t}
+      />
+    )
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
@@ -324,11 +935,21 @@ function JobDetail({ jobId, onObscuredChange }) {
           className="btn-ghost px-3 py-1.5 text-sm">
           <ArrowLeft size={16} /> {t('scanner.backToScans')}
         </button>
-        <button type="button" onClick={discardJob} disabled={deleteMutation.isPending}
-          className="btn-ghost h-9 w-9 border-brand-red/30 p-0 text-brand-red hover:bg-brand-red/10"
-          aria-label={t('scanner.discardJob')} title={t('scanner.discardJob')}>
-          <Trash2 size={17} />
-        </button>
+        <div className="flex items-center gap-2">
+          {studyEnabled && (
+            <button type="button" onClick={exportReviewLog}
+              className="btn-ghost px-3 py-1.5 text-sm"
+              aria-label={t('scanner.downloadReviewLog')} title={t('scanner.downloadReviewLog')}>
+              <Download size={16} />
+              <span className="hidden sm:inline">{t('scanner.downloadReviewLog')}</span>
+            </button>
+          )}
+          <button type="button" onClick={discardJob} disabled={deleteMutation.isPending}
+            className="btn-ghost h-9 w-9 border-brand-red/30 p-0 text-brand-red hover:bg-brand-red/10"
+            aria-label={t('scanner.discardJob')} title={t('scanner.discardJob')}>
+            <Trash2 size={17} />
+          </button>
+        </div>
       </div>
 
       <div className="rounded-2xl border border-border bg-bg-surface p-4">
@@ -356,49 +977,387 @@ function JobDetail({ jobId, onObscuredChange }) {
           {job.pending + job.processing + job.retrying} {t('scanner.remaining')}
           {job.failed > 0 && ` · ${job.failed} ${t('scanner.failed')}`}
         </p>
+
+        {/* Job defaults. Each item keeps the snapshot it was staged with, so
+            changing a default affects subsequent captures; the explicit
+            button below re-applies the current defaults to chosen pending
+            items and states the count. */}
+        <div className="mt-4 border-t border-white/10 pt-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="block">
+              <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+                {t('scanner.scanDefaultsCondition')}
+              </span>
+              <select
+                value={scanDefaults.condition || ''}
+                onChange={event => changeScanDefault('condition', event.target.value)}
+                className="select min-w-28"
+              >
+                <option value="">{t('scanner.scanDefaultsUnset')}</option>
+                {SCAN_CONDITIONS.map(condition => (
+                  <option key={condition} value={condition}>{condition}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+                {t('scanner.scanDefaultsVariant')}
+              </span>
+              <select
+                value={scanDefaults.variant || ''}
+                onChange={event => changeScanDefault('variant', event.target.value)}
+                className="select min-w-36"
+              >
+                <option value="">{t('scanner.scanDefaultsUnset')}</option>
+                {CARD_VARIANTS.map(variant => (
+                  <option key={variant} value={variant}>{variant}</option>
+                ))}
+              </select>
+            </label>
+            <p className="max-w-sm pb-1 text-xs leading-relaxed text-text-muted">
+              {t('scanner.scanDefaultsApplyNote')}
+            </p>
+            <button
+              type="button"
+              onClick={() => setConfirmation({
+                type: 'applyDefaults',
+                targetIds: [...effectiveSelected],
+                count: selectedCount,
+              })}
+              disabled={selectedCount === 0}
+              className="btn-secondary justify-center disabled:cursor-default disabled:opacity-60"
+            >
+              {t('scanner.applyDefaultsSelected').replace('{count}', String(selectedCount))}
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div className="space-y-3">
-        {items.map(item => (
-          <ScanItemPanel
-            key={item.id}
-            jobId={job.id}
-            item={item}
-            onAdd={(scanItem, match) => setAddSelection({
-              item: scanItem,
-              match,
-              binderName: job.binder?.name || null,
-            })}
-            onRetry={itemToRetry => retryMutation.mutate(itemToRetry)}
-            onDismiss={dismiss}
-            onReview={(scanItem, matchIndex) => setReview({ itemId: scanItem.id, matchIndex })}
-            onCustomCard={setCustomCardItem}
-            customCardHandled={manuallyAdded.has(item.id)}
-            onModalChange={setItemModalOpen}
-            retryNow={retryNow}
-            t={t}
-          />
-        ))}
+      {/* Select mode. Off by default so ordinary tapping a row or a candidate
+          works exactly as before; on, every pending item gains a checkbox and
+          the bulk controls below appear. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setSelectMode(current => !current)}
+          aria-pressed={selectMode}
+          className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+            selectMode
+              ? 'border-brand-red/50 bg-brand-red/15 text-brand-red'
+              : 'border-border bg-bg-surface text-text-secondary hover:border-brand-red/40'
+          }`}
+        >
+          <Check size={14} /> {selectMode ? t('scanner.selectModeOn') : t('scanner.selectMode')}
+        </button>
+        {selectMode && (
+          <>
+            <button type="button" onClick={() => setSelectedIds(selectAllScanItems(items))}
+              className="btn-ghost px-2 py-1 text-xs">
+              {t('scanner.selectAll')}
+            </button>
+            <button type="button" onClick={() => setSelectedIds(selectNoScanItems())}
+              className="btn-ghost px-2 py-1 text-xs">
+              {t('scanner.selectNone')}
+            </button>
+            <button type="button" onClick={() => setSelectedIds(selectUnresolvedScanItems(items, itemDecisions))}
+              className="btn-ghost px-2 py-1 text-xs">
+              {t('scanner.selectUnresolvedOnly')}
+            </button>
+            {groups.autoApproved.length > 0 && (
+              <button type="button" onClick={() => setSelectedIds(new Set(groups.autoApproved.map(item => item.id)))}
+                className="btn-ghost px-2 py-1 text-xs">
+                {t('scanner.selectAutoApproved')}
+              </button>
+            )}
+            {setOptionsForSelect.length > 1 && (
+              <select
+                value=""
+                onChange={event => { if (event.target.value) setSelectedIds(selectScanItemsBySet(items, event.target.value)) }}
+                className="select h-7 py-0 text-xs"
+                aria-label={t('scanner.selectSet')}
+              >
+                <option value="">{t('scanner.selectSet')}</option>
+                {setOptionsForSelect.map(option => (
+                  <option key={option.key} value={option.key}>{option.label} ({option.count})</option>
+                ))}
+              </select>
+            )}
+            <span className="text-xs text-text-muted" title={t('scanner.selectRangeHint')}>
+              {t('scanner.selectedCount').replace('{count}', String(selectedCount))}
+            </span>
+          </>
+        )}
+        {bulkUndo && (
+          <button type="button" onClick={undoBulk}
+            className="btn-ghost ml-auto px-2 py-1 text-xs">
+            {t('scanner.bulkUndo')}
+          </button>
+        )}
       </div>
+
+      {selectMode && selectedCount > 0 && (
+        <div className="space-y-3 rounded-2xl border border-border bg-bg-surface p-3">
+          <p className="text-xs font-semibold text-text-primary">
+            {t('scanner.bulkApplyTitle')}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+                {t('scanner.scanDefaultsCondition')}
+              </span>
+              <select value={bulkCondition} onChange={event => setBulkCondition(event.target.value)}
+                className="select w-full">
+                <option value="">{t('scanner.bulkNoChange')}</option>
+                {SCAN_CONDITIONS.map(condition => (
+                  <option key={condition} value={condition}>{condition}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+                {t('scanner.scanDefaultsVariant')}
+              </span>
+              <select value={bulkVariant} onChange={event => setBulkVariant(event.target.value)}
+                className="select w-full">
+                <option value="">{t('scanner.bulkNoChange')}</option>
+                {CARD_VARIANTS.map(variant => (
+                  <option key={variant} value={variant}>{variant}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div>
+            <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+              {t('printingDetails.label')}
+            </span>
+            <PrintingDetailSelector value={bulkPrintingDetails} onChange={setBulkPrintingDetails} />
+            <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-text-secondary">
+              <input
+                type="checkbox"
+                checked={bulkClearPrintingDetails}
+                onChange={event => setBulkClearPrintingDetails(event.target.checked)}
+                className="h-4 w-4 cursor-pointer accent-brand-red"
+              />
+              {t('scanner.bulkClearPrintingDetails')}
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={requestBulkApply} className="btn-primary justify-center">
+              {t('scanner.bulkApply').replace('{count}', String(selectedCount))}
+            </button>
+            <p className="text-xs text-text-muted">{t('scanner.bulkApplyHint')}</p>
+          </div>
+          {/* Where the selected cards are filed, then adding them. */}
+          <div className="flex flex-wrap items-end gap-2 border-t border-white/10 pt-3">
+            <label className="block">
+              <span className="mb-1 block text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
+                {t('scanner.moveToList')}
+              </span>
+              <select value={bulkDestination} onChange={event => setBulkDestination(event.target.value)} className="select min-w-44">
+                <option value={DESTINATION_JOB}>{t('scanner.moveToListJob')}</option>
+                <option value={DESTINATION_NONE}>{t('scanner.moveToListNone')}</option>
+                {fileableLists.map(binder => <option key={binder.id} value={String(binder.id)}>{binder.name}</option>)}
+              </select>
+            </label>
+            <button type="button" onClick={moveSelected} className="btn-secondary justify-center">
+              {t('scanner.moveApply').replace('{count}', String(selectedCount))}
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(adding) || !orderedItems.some(item => effectiveSelected.has(item.id) && isAddableScanItem(item))}
+              onClick={() => {
+                const targets = orderedItems.filter(item => effectiveSelected.has(item.id) && isAddableScanItem(item))
+                setConfirmation({ type: 'bulkAdd', items: targets, count: targets.length })
+              }}
+              className="btn-primary justify-center disabled:cursor-default disabled:opacity-60"
+            >
+              <Plus size={14} aria-hidden /> {t('scanner.bulkAddSelected').replace('{count}', String(
+                orderedItems.filter(item => effectiveSelected.has(item.id) && isAddableScanItem(item)).length,
+              ))}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {adding ? (
+        <p role="status" className="flex items-center gap-2 text-sm text-text-secondary">
+          <Loader2 size={14} className="animate-spin" aria-hidden />
+          {t('scanner.addingProgress').replace('{done}', String(adding.done)).replace('{count}', String(adding.count))}
+        </p>
+      ) : null}
+
+      {groups.autoApproved.length > 0 ? (
+        <section className="space-y-3 rounded-2xl border border-green/40 bg-green/[0.06] p-3" aria-labelledby="scan-auto-heading">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id="scan-auto-heading" className="mr-auto text-sm font-bold text-text-primary">
+              {t('scanner.autoGroup').replace('{count}', String(groups.autoApproved.length))}
+            </h2>
+            <button
+              type="button"
+              className="btn-primary justify-center disabled:cursor-default disabled:opacity-60"
+              disabled={Boolean(adding) || setAsidePending}
+              onClick={() => addItems(groups.autoApproved)}
+            >
+              <Check size={14} aria-hidden /> {t('scanner.autoAddAll').replace('{count}', String(groups.autoApproved.length))}
+            </button>
+          </div>
+          <p className="text-xs text-text-secondary">{t('scanner.autoGroupHint')}</p>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {groups.autoApproved.map(item => {
+              const top = item.matches[0]
+              const destination = destinationLabelFor(item)
+              return (
+                <div key={item.id} className="relative w-24 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setReview({ itemId: item.id, matchIndex: 0 })}
+                    className="block w-full text-left"
+                    title={`${top.name} · ${top.set || ''} ${top.number || ''}`}
+                  >
+                    <div className="aspect-[2.5/3.5] w-full overflow-hidden rounded-lg bg-bg-surface">
+                      {top.image ? <CardImage src={top.image} alt={top.name} className="h-full w-full object-cover" /> : null}
+                    </div>
+                    <p className="mt-1 truncate text-[11px] font-bold text-white">{top.name}</p>
+                    <p className="truncate text-[10px] text-text-muted">{top.set} · {top.number}</p>
+                    {destination ? <p className="truncate text-[10px] text-text-secondary">{destination}</p> : null}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAutoExcluded(previous => new Set([...previous, item.id]))}
+                    className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white hover:bg-brand-red"
+                    aria-label={`${t('scanner.autoNotThis')}: ${top.name}`}
+                    title={t('scanner.autoNotThis')}
+                  >
+                    <X size={13} aria-hidden />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {groups.setAside.length > 0 ? (
+        <section
+          className="space-y-3 rounded-2xl border p-3"
+          style={{ borderColor: `${SET_ASIDE_TEAL}66`, backgroundColor: `${SET_ASIDE_TEAL}12` }}
+          aria-labelledby="scan-set-aside-heading"
+        >
+          <h2 id="scan-set-aside-heading" className="text-sm font-bold text-text-primary">
+            {t('scanner.setAsideGroup').replace('{count}', String(groups.setAside.length))}
+          </h2>
+          {/* The rules hint for a rule match; a duplicate capture says why on its own. */}
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind !== 'duplicate')) ? (
+            <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupHint')}</p>
+          ) : null}
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind === 'duplicate')) ? (
+            <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupDuplicateHint')}</p>
+          ) : null}
+          {groups.setAside.map(({ item, reasons }) => (
+            <div key={item.id} className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                  style={{ backgroundColor: SET_ASIDE_TEAL }}
+                >
+                  {t('scanner.setAsideBadge')}
+                </span>
+                <span className="text-xs text-text-secondary">
+                  {setAsideCueText(reasons, setAsideFormat, text => t('liveScan.setAsideReasonValue').replace('{amount}', text), () => t('liveScan.setAsideReasonDuplicate'))}
+                </span>
+              </div>
+              {renderScanItem(item)}
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      {groups.owned.length > 0 ? (
+        <section
+          className="space-y-3 rounded-2xl border p-3"
+          style={{ borderColor: `${OWNED_VIOLET}66`, backgroundColor: `${OWNED_VIOLET}12` }}
+          aria-labelledby="scan-owned-heading"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id="scan-owned-heading" className="mr-auto text-sm font-bold text-text-primary">
+              {t('scanner.ownedGroup').replace('{count}', String(groups.owned.length))}
+            </h2>
+            <button
+              type="button"
+              className="btn-ghost-sm"
+              disabled={skippingOwned}
+              onClick={() => setConfirmation({ type: 'skipOwned', items: groups.owned.map(entry => entry.item) })}
+            >
+              <Trash2 size={14} aria-hidden /> {t('scanner.ownedSkipAll')}
+            </button>
+          </div>
+          <p className="text-xs text-text-secondary">{t('scanner.ownedGroupHint')}</p>
+          {groups.owned.map(({ item, quantity }) => (
+            <div key={item.id} className="space-y-1">
+              <span
+                className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                style={{ backgroundColor: OWNED_VIOLET }}
+              >
+                {t('scanner.ownedCount').replace('{count}', String(quantity))}
+              </span>
+              {renderScanItem(item)}
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      {/* The rest, a group at a time. A heading only when the page has more
+          than one kind of scan, so a plain batch still reads as a plain list. */}
+      {[
+        ['needsReview', 'scanner.groupNeedsReview'],
+        ['processing', 'scanner.groupProcessing'],
+        ['failed', 'scanner.groupFailed'],
+        ['done', 'scanner.groupDone'],
+      ].map(([key, label]) => {
+        const list = groups[key]
+        if (!list.length) return null
+        const several = [groups.autoApproved, groups.setAside, groups.owned, groups.needsReview, groups.processing, groups.failed, groups.done]
+          .filter(group => group.length).length > 1
+        return (
+          <div key={key} className="space-y-3">
+            {several ? (
+              <h2 className="text-sm font-bold text-text-primary">{t(label).replace('{count}', String(list.length))}</h2>
+            ) : null}
+            {list.map(item => renderScanItem(item))}
+          </div>
+        )
+      })}
+
 
       {reviewItem && reviewMatch && !addSelection && (
         <CardZoomModal
           card={reviewMatch}
-          photoUrl={reviewPhoto}
+          photoUrl={reviewPhoto.url}
+          photoSource={reviewPhoto.source}
+          photoStatus={reviewPhoto.status}
+          photoCutOff={reviewPhoto.cutOff}
+          photoOriginalUrl={reviewPhoto.originalUrl}
+          photoOriginalStatus={reviewPhoto.originalStatus}
+          onLoadOriginal={reviewPhoto.loadOriginal}
           jobId={jobId}
           itemId={reviewItem.id}
+          itemPosition={reviewItem.position}
+          reviewLogging
           nameEn={reviewItem.recognized?.name_en}
           matches={reviewMatches}
           index={review.matchIndex}
           onIndex={matchIndex => setReview(current => ({ ...current, matchIndex }))}
           onAccept={reviewItem.resolved
             ? undefined
-            : card => setAddSelection({
-              item: reviewItem,
-              match: card,
-              fromReview: true,
-              binderName: job.binder?.name || null,
-            })}
+            : card => {
+              recordDecision(reviewItem, REVIEW_DECISION.ACCEPT, card)
+              setAddSelection({
+                item: reviewItem,
+                match: card,
+                fromReview: true,
+                binderName: job.binder?.name || null,
+              })
+            }}
           onQuickAdd={reviewItem.resolved
             ? undefined
             : card => quickAdd(reviewItem, card)}
@@ -420,7 +1379,17 @@ function JobDetail({ jobId, onObscuredChange }) {
       {reviewItem && !reviewMatch && reviewItem.status === 'done' && !reviewItem.resolved && !addSelection && (
         <CardZoomModal
           card={null}
-          photoUrl={reviewPhoto}
+          photoUrl={reviewPhoto.url}
+          photoSource={reviewPhoto.source}
+          photoStatus={reviewPhoto.status}
+          photoCutOff={reviewPhoto.cutOff}
+          photoOriginalUrl={reviewPhoto.originalUrl}
+          photoOriginalStatus={reviewPhoto.originalStatus}
+          onLoadOriginal={reviewPhoto.loadOriginal}
+          jobId={jobId}
+          itemId={reviewItem.id}
+          itemPosition={reviewItem.position}
+          reviewLogging
           onClose={() => setReview(null)}
           t={t}
           footer={(
@@ -451,7 +1420,7 @@ function JobDetail({ jobId, onObscuredChange }) {
                   className="btn-ghost border-brand-red/30 text-brand-red hover:bg-brand-red/10">
                   <Trash2 size={14} /> {t('scanner.dismissScan')}
                 </button>
-                {reviewPhoto && (
+                {reviewPhoto.url && (
                   <button type="button" onClick={() => searchReviewPhoto(reviewItem)}
                     className="btn-ghost">
                     <Search size={14} /> {t('scanner.searchByPhoto')}
@@ -467,17 +1436,37 @@ function JobDetail({ jobId, onObscuredChange }) {
         <ScanAddModal
           match={addSelection.match}
           defaultLang={addSelection.item.recognized?.language || addSelection.match.lang || 'en'}
-          getPhoto={() => addSelection.item.has_image
-            ? fetchScanJobItemImageBlob(job.id, addSelection.item.id)
-            : Promise.resolve(null)}
+          getPhoto={() => fetchScanPhotoToKeep(job.id, addSelection.item)}
           preservePhotoBeforeAdd
           addCard={async payload => {
+            // Apply the item's per-field decisions to the submitted payload, so
+            // a bulk-applied or adopted-suggestion value is what actually gets
+            // filed and keeps its provenance through accept.
+            const decided = itemDecisions[addSelection.item.id] || {}
+            const merged = { ...payload }
+            const sources = {}
+            const fields = [
+              ['condition', 'condition'],
+              ['variant', 'variant'],
+              ['printingDetails', 'printing_details'],
+              ['lang', 'lang'],
+            ]
+            for (const [field, key] of fields) {
+              if (decided[field]) {
+                merged[key] = decided[field].value
+                sources[field] = decided[field].source
+              } else {
+                sources[field] = 'individual'
+              }
+            }
+            addPayloadRef.current = { payload: merged, sources }
             const result = await resolveAndAddScanJobItem(
               job.id,
               addSelection.item.id,
               {
-                ...payload,
+                ...merged,
                 confirmed_card_id: addSelection.match.tcg_card_id,
+                ...destinationPayload(itemDestinations, addSelection.item.id),
               },
             )
             allocationRef.current = result.binder_allocation || null
@@ -494,6 +1483,25 @@ function JobDetail({ jobId, onObscuredChange }) {
             // can never advance the batch or increment quantity twice.
             const cameFromReview = addSelection.fromReview
             const finishedItemId = addSelection.item?.id
+            // The add form is the tail of an Accept: when the comparison
+            // already logged `accept`, the log keeps that decision and its
+            // duration (first explicit decision wins). Adding from the list
+            // without a presentation has no review_start, so it is recorded
+            // with a null duration rather than invented timing.
+            recordDecision(addSelection.item, REVIEW_DECISION.ADD, addSelection.match)
+            const submitted = addPayloadRef.current
+            if (submitted) {
+              recordItemProvenance(finishedItemId, {
+                values: {
+                  condition: submitted.payload.condition,
+                  variant: submitted.payload.variant,
+                  printingDetails: submitted.payload.printing_details || [],
+                  lang: submitted.payload.lang,
+                },
+                sources: submitted.sources,
+              })
+            }
+            addPayloadRef.current = null
             const remaining = items.filter(
               candidate => candidate.id !== finishedItemId && !candidate.resolved
             )
@@ -523,16 +1531,82 @@ function JobDetail({ jobId, onObscuredChange }) {
         />
       )}
 
+      {findCardItem && (
+        <FindCardDialog
+          jobId={job.id}
+          item={findCardItem}
+          t={t}
+          onClose={() => setFindCardItem(null)}
+          onPicked={(updatedItem, match) => {
+            setFindCardItem(null)
+            invalidate()
+            // Straight on to the ordinary add, with the picked card.
+            setAddSelection({ item: updatedItem, match, binderName: job.binder?.name || null })
+          }}
+        />
+      )}
+
       <ConfirmDialog
         isOpen={Boolean(confirmation)}
         onClose={() => setConfirmation(null)}
         onConfirm={confirmDestructiveAction}
-        title={confirmation?.type === 'discard' ? t('scanner.discardJob') : t('scanner.dismissScan')}
-        message={confirmation?.type === 'discard' ? t('scanner.discardJobConfirm') : t('scanner.dismissScanConfirm')}
-        confirmLabel={confirmation?.type === 'discard' ? t('scanner.discardJob') : t('scanner.dismissScan')}
+        title={
+          confirmation?.type === 'bulkAdd' ? t('scanner.bulkAddConfirmTitle')
+          : confirmation?.type === 'skipOwned' ? t('scanner.ownedSkipAll')
+          : confirmation?.type === 'bulk' ? t('scanner.bulkApplyConfirmTitle')
+            : confirmation?.type === 'applyDefaults' ? t('scanner.applyDefaultsConfirmTitle')
+              : confirmation?.type === 'discard' ? t('scanner.discardJob')
+                : t('scanner.dismissScan')
+        }
+        message={
+          confirmation?.type === 'bulkAdd'
+            ? t('scanner.bulkAddConfirmMessage').replace('{count}', String(confirmation.count))
+          : confirmation?.type === 'skipOwned'
+            ? t('scanner.ownedSkipConfirm').replace('{count}', String(confirmation.items.length))
+          : confirmation?.type === 'bulk'
+            ? t('scanner.bulkApplyConfirmMessage')
+              .replace('{count}', String(confirmation.count))
+              .replace('{changes}', describeBulkPatch(confirmation.patch))
+            : confirmation?.type === 'applyDefaults'
+              ? t('scanner.applyDefaultsConfirmMessage')
+                .replace('{count}', String(confirmation.count))
+                .replace('{values}', [
+                  scanDefaults.condition ? `${t('scanner.bulkFieldCondition')} ${scanDefaults.condition}` : null,
+                  scanDefaults.variant ? `${t('scanner.bulkFieldVariant')} ${scanDefaults.variant}` : null,
+                ].filter(Boolean).join(' · ') || t('scanner.scanDefaultsUnset'))
+              : confirmation?.type === 'discard' ? t('scanner.discardJobConfirm')
+                : t('scanner.dismissScanConfirm')
+        }
+        confirmLabel={
+          confirmation?.type === 'bulkAdd' ? t('scanner.bulkAddSelected').replace('{count}', String(confirmation.count))
+          : confirmation?.type === 'skipOwned' ? t('scanner.ownedSkipAll')
+          : confirmation?.type === 'bulk' ? t('scanner.bulkApply').replace('{count}', String(confirmation.count))
+            : confirmation?.type === 'applyDefaults'
+              ? t('scanner.applyDefaultsSelected').replace('{count}', String(confirmation.count))
+              : confirmation?.type === 'discard' ? t('scanner.discardJob')
+                : t('scanner.dismissScan')
+        }
         cancelLabel={t('common.cancel')}
-        isPending={deleteMutation.isPending || resolveMutation.isPending}
-        destructive
+        isPending={deleteMutation.isPending || resolveMutation.isPending || skippingOwned || Boolean(adding)}
+        children={debugMode && confirmation?.type === 'dismiss' ? (
+          <fieldset className="space-y-1.5">
+            <legend className="mb-1 text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">{t('scanner.dismissWhy')}</legend>
+            {DISMISS_REASONS.map(reason => (
+              <label key={reason} className="flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
+                <input
+                  type="radio"
+                  name="dismiss-reason"
+                  value={reason}
+                  checked={dismissReason === reason}
+                  onChange={() => setDismissReason(reason)}
+                  className="h-4 w-4 accent-brand-red"
+                />
+                {t(`scanner.dismissReason_${reason}`)}
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
+        destructive={!['bulk', 'applyDefaults', 'bulkAdd'].includes(confirmation?.type)}
       />
     </div>
   )

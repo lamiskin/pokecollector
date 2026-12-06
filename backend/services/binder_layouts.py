@@ -100,7 +100,11 @@ def layout_state(db, binder, *, public=False):
                    else _owner_scan_photo_card_ids(db, binder.user_id, [entry.card_id for entry in entries]))
     payload = {"binder_id": binder.id, "layout": layout_metadata(binder),
                "placements": [_placement_dict(p, by_id) for p in placements], "entries": []}
-    for entry in entries:
+    # The tray lists entries in the order the cards joined the binder (a scan
+    # dates its entry by when it was scanned), so placing the top unplaced
+    # card each time fills pockets in scanning order. The revision keeps its
+    # id order, so this ordering never invalidates a pending undo.
+    for entry in sorted(entries, key=lambda e: (e.added_at is None, e.added_at or datetime.datetime.min, e.id)):
         card, item = entry.card, entry.collection_item
         resolved = bool(item and item.user_id == binder.user_id and item.card_id == entry.card_id)
         quantity = stored_binder_quantity(entry.required_quantity)

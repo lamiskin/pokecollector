@@ -23,11 +23,14 @@ LABEL org.opencontainers.image.source="https://github.com/Git-Romer/pokecollecto
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY frontend/nginx-security-headers.conf /etc/nginx/snippets/pc-security-headers.conf
+COPY frontend/nginx-backend-resolver.conf /etc/nginx/snippets/pc-backend-resolver.conf
 COPY frontend/docker-entrypoint.d/40-configure-public-mode.sh /docker-entrypoint.d/40-configure-public-mode.sh
 COPY frontend/docker-entrypoint.d/45-configure-pwa.sh /docker-entrypoint.d/45-configure-pwa.sh
+COPY frontend/docker-entrypoint.d/46-configure-detector-csp.sh /docker-entrypoint.d/46-configure-detector-csp.sh
+COPY frontend/docker-entrypoint.d/47-configure-backend-resolver.sh /docker-entrypoint.d/47-configure-backend-resolver.sh
 
 RUN cp /usr/share/nginx/html/index.html /usr/share/nginx/html/index.html.template \
-    && chmod +x /docker-entrypoint.d/40-configure-public-mode.sh /docker-entrypoint.d/45-configure-pwa.sh \
+    && chmod +x /docker-entrypoint.d/40-configure-public-mode.sh /docker-entrypoint.d/45-configure-pwa.sh /docker-entrypoint.d/46-configure-detector-csp.sh /docker-entrypoint.d/47-configure-backend-resolver.sh \
     && mkdir -p /var/cache/nginx/images \
     && chown -R nginx:nginx /var/cache/nginx
 

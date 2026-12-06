@@ -20,7 +20,15 @@ Routers are registered centrally in `backend/main.py` via
   `export`, `backup`, `settings`, `images`, `social`, `pokedex`, `public`,
   `profile`, `community`, `push`, plus `github` and `recognize`. Three routers
   share the `/api/cards` prefix: `cards.router` (search/custom cards/valuation),
-  `recognize.router` (live scan), `scan_jobs.router` (persistent scan queue).
+  `recognize.router` (single-card recognition, kept for API compatibility),
+  `scan_jobs.router` (persistent scan queue).
+- **Live scan routers.** `live_scan.py` (`/status`, `/identify`, `/preview-crop`,
+  `/owned`, `/card-facts`, `/queue-cards`), `live_scan_witness.py` (`/witness`) and
+  `live_scan_crops.py` (`/proposals/{stem}/crop`) are mounted by `main.py` under
+  `/api/live-scan`. Their shared gate, `live_scan_common.py`, answers 404
+  unless `LIVE_SCAN_ENABLED` is set, before authentication runs.
+  `live_scan_common.py` also holds the shared storage directory
+  (`LIVE_SCAN_DIR`).
 - **Replay-safe appends.** `collection.add_to_collection`, `wishlist.add_to_wishlist`
   and `scan_jobs.enqueue_scan_job` honour an `Idempotency-Key` header through
   `services/idempotency.py`: the request body (and, for scans, the upload

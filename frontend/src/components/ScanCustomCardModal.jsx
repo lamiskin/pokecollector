@@ -5,14 +5,13 @@ import { Loader2, Plus, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   createCustomCardFromScanItem,
-  fetchScanJobItemImageBlob,
   getApiErrorMessage,
   getSets,
 } from '../api/client'
 import { attachScanFallbackPhoto } from './CardScanner'
 import { useSettings } from '../contexts/SettingsContext'
 import { useDialogBehavior } from './ui/dialogBehavior'
-import { useScanItemPhoto } from '../hooks/useScanItemPhoto'
+import { fetchScanPhotoToKeep, useScanItemPhoto } from '../hooks/useScanItemPhoto'
 import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 
 const CUSTOM_SET = '__custom__'
@@ -34,7 +33,7 @@ export function ScanCustomCardModal({ jobId, item, onClose, onCreated }) {
   const { t, settings } = useSettings()
   const queryClient = useQueryClient()
   const recognized = item?.recognized || {}
-  const photoUrl = useScanItemPhoto(jobId, item)
+  const { url: photoUrl } = useScanItemPhoto(jobId, item)
 
   const [name, setName] = useState(() => recognized.name_en || recognized.name || '')
   const [number, setNumber] = useState(() => recognized.number_local || recognized.number || '')
@@ -112,9 +111,7 @@ export function ScanCustomCardModal({ jobId, item, onClose, onCreated }) {
     try {
       // Handling a scan may remove its stored photo, so keep the bytes before
       // the request — the same retention the resolve-and-add flow performs.
-      const photo = item?.has_image
-        ? await fetchScanJobItemImageBlob(jobId, item.id).catch(() => null)
-        : null
+      const photo = await fetchScanPhotoToKeep(jobId, item)
       const result = await createCustomCardFromScanItem(jobId, item.id, {
         name: name.trim(),
         number: number.trim() || null,

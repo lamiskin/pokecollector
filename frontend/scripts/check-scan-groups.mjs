@@ -1,0 +1,168 @@
+// Checks the review groups and quick selections (src/utils/scanGroups.js).
+// Run with: node scripts/check-scan-groups.mjs
+import { readFileSync } from 'node:fs'
+import {
+  DESTINATION_JOB,
+  DESTINATION_NONE,
+  applyScanDestinations,
+  destinationPayload,
+  displayOrder,
+  groupScanItems,
+  isAutoApproved,
+  scanSetOptions,
+  selectScanItemsBySet,
+  selectScanRange,
+} from '../src/utils/scanGroups.js'
+
+let failures = 0
+let checks = 0
+const check = (name, ok, detail = '') => {
+  checks += 1
+  if (!ok) {
+    failures += 1
+    console.error(`FAIL ${name}${detail ? ` — ${detail}` : ''}`)
+  }
+}
+const equal = (name, actual, expected) => {
+  const a = JSON.stringify(actual)
+  const e = JSON.stringify(expected)
+  check(name, a === e, `${a} !== ${e}`)
+}
+
+const card = (id, set = 'Obsidian Flames', lang = 'en') => ({ id, set, lang, name: id, number: '1' })
+const agreed = (id, cardId = 'a_en', extra = {}) => ({
+  id, status: 'done', resolved: false, matches: [card(cardId)],
+  recognized: { _agreement: { agrees: true, cardId } }, ...extra,
+})
+const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches: [card(`c${id}_en`)], recognized: {}, ...extra })
+
+{
+  check('agreed on the first candidate is auto-approved', isAutoApproved(agreed(1)))
+  check('... not when the agreed card is no longer first', !isAutoApproved({ ...agreed(1), matches: [card('other_en'), card('a_en')] }))
+  check('... not when it disagrees', !isAutoApproved({ ...agreed(1), recognized: { _agreement: { agrees: false, cardId: 'a_en' } } }))
+  check('... not once reviewed', !isAutoApproved({ ...agreed(1), resolved: true }))
+  check('... not without a verdict', !isAutoApproved(open(1)))
+}
+
+{
+  const items = [
+    agreed(1), open(2), { id: 3, status: 'processing', resolved: false },
+    { id: 4, status: 'failed', resolved: false }, { id: 5, status: 'done', resolved: false, matches: [] },
+    { ...open(6), resolved: true }, agreed(7, 'owned_en'), agreed(8, 'b_en'),
+  ]
+  const groups = groupScanItems(items, { owned_en: { quantityOwned: 2 } }, { excluded: new Set([8]) })
+  equal('auto-approved', groups.autoApproved.map(i => i.id), [1])
+  equal('an owned card is never auto-approved', groups.owned.map(e => [e.item.id, e.quantity]), [[7, 2]])
+  equal('needs review, including one taken out of auto-approved', groups.needsReview.map(i => i.id), [2, 8])
+  equal('processing', groups.processing.map(i => i.id), [3])
+  equal('failed and no candidates', groups.failed.map(i => i.id), [4, 5])
+  equal('done', groups.done.map(i => i.id), [6])
+  equal('display order follows the groups', displayOrder(groups).map(i => i.id), [1, 7, 2, 8, 3, 4, 5, 6])
+}
+
+{
+  const items = [open(1), open(2, { matches: [card('x', 'Base Set')] }), open(3), { ...open(4), resolved: true }]
+  equal('sets, most common first', scanSetOptions(items).map(o => [o.label, o.count]), [['Obsidian Flames', 2], ['Base Set', 1]])
+  equal('select one set (unreviewed only)', [...selectScanItemsBySet(items, 'Obsidian Flames|en')], [1, 3])
+  const ordered = [open(1), { ...open(2), resolved: true }, open(3), open(4)]
+  equal('a shift-click range skips reviewed items', [...selectScanRange(new Set([1]), ordered, 1, 4)].sort(), [1, 3, 4])
+  equal('... backwards too, and can clear', [...selectScanRange(new Set([1, 3, 4]), ordered, 4, 3, false)], [1])
+  equal('... without an anchor it is one toggle', [...selectScanRange(new Set(), ordered, 99, 3)], [3])
+}
+
+{
+  let destinations = applyScanDestinations({}, [1, 2], '12')
+  equal('move to a list', destinations, { 1: 12, 2: 12 })
+  destinations = applyScanDestinations(destinations, [2], DESTINATION_NONE)
+  equal('collection only is null', destinations, { 1: 12, 2: null })
+  equal('the add sends the override', [destinationPayload(destinations, 1), destinationPayload(destinations, 2)], [{ binder_id: 12 }, { binder_id: null }])
+  destinations = applyScanDestinations(destinations, [1, 2], DESTINATION_JOB)
+  equal('back to the job\'s list sends nothing', destinationPayload(destinations, 1), {})
+}
+
+// ── set aside (utils/setAside.js rules, precedence in scanGroups.js) ─────
+{
+  const EUR = { pricePrimary: 'trend', currency: 'EUR', exchangeRate: 1 }
+  const RULES = { minValue: 20, artists: ['Mitsuhiro Arita'] }
+  const facts = (id, artist, price) => ({ id, lang: 'en', artist, price_trend: price })
+  const factsById = {
+    a_en: facts('a_en', 'Mitsuhiro Arita', 5),
+    b_en: facts('b_en', 'Ken Sugimori', 30),
+    c_en: facts('c_en', 'Ken Sugimori', 3),
+    d_en: facts('d_en', 'Ken Sugimori', 30),
+  }
+  const items = [
+    agreed(1, 'b_en'),                       // agreed, worth over: set aside
+    agreed(2, 'a_en'),                       // agreed, by the artist: set aside
+    agreed(8, 'f_en'),                       // agreed, no rule matches: auto-approved
+    open(3, { matches: [card('b_en')] }),    // worth over: set aside
+    open(4, { matches: [card('e_en')] }),    // no facts: needs review
+    open(5, { matches: [card('c_en')] }),    // owned, nothing to set aside: owned
+    agreed(6, 'a_en'),            // taken out of auto-approved, by the artist: set aside
+    open(7, { matches: [card('d_en')] }),    // owned and worth over: set aside, not owned
+  ]
+  const owned = { c_en: { quantityOwned: 1 }, d_en: { quantityOwned: 1 } }
+  const options = { excluded: new Set([6]), factsById, setAside: RULES, priceSettings: EUR }
+  const groups = groupScanItems(items, owned, options)
+  equal('an agreed card a rule matches leaves auto-approved', groups.autoApproved.map(i => i.id), [8])
+  equal('set aside: worth over or by an artist, in display order, agreed, owned or not',
+    groups.setAside.map(entry => [entry.item.id, entry.reasons.map(reason => reason.kind)]),
+    [[1, ['value']], [2, ['artist']], [3, ['value']], [6, ['artist']], [7, ['value']]])
+  equal('set aside wins over already own', groups.owned.map(entry => [entry.item.id, entry.quantity]), [[5, 1]])
+  equal('an unmatched card still needs review', groups.needsReview.map(i => i.id), [4])
+  equal('the set-aside group is in the display order', displayOrder(groups).map(i => i.id), [8, 1, 2, 3, 6, 7, 5, 4])
+
+  const off = groupScanItems(items, owned, { excluded: new Set([6]), factsById, priceSettings: EUR })
+  equal('rules off: nothing moves', [off.setAside, off.owned.map(e => e.item.id), off.needsReview.map(i => i.id)], [[], [5, 7], [3, 4, 6]])
+  const noFacts = groupScanItems(items, owned, { setAside: RULES, priceSettings: EUR })
+  equal('no facts yet: nothing is set aside', noFacts.setAside, [])
+
+  // A Live scan capture of a card already in the tray or the scan queue.
+  const dupes = [
+    agreed(11, 'f_en', { captureDefaults: { duplicateOf: 'queue' } }),        // agreed duplicate: set aside, not auto
+    open(12, { matches: [card('c_en')], captureDefaults: { duplicateOf: 'tray' } }), // owned duplicate: set aside
+    open(13, { matches: [card('b_en')], captureDefaults: { duplicateOf: 'tray' } }), // worth over and a duplicate
+    agreed(14, 'f_en', { captureDefaults: { duplicateOf: 'recent' } }),       // not a duplicate flag
+    { ...open(15, { matches: [card('f_en')], captureDefaults: { duplicateOf: 'tray' } }), resolved: true },
+  ]
+  const dupeOff = groupScanItems(dupes, owned, { factsById, priceSettings: EUR })
+  equal('rules off: flagged duplicates are still set aside',
+    dupeOff.setAside.map(entry => [entry.item.id, entry.reasons.map(reason => reason.kind)]),
+    [[11, ['duplicate']], [12, ['duplicate']], [13, ['duplicate']]])
+  equal('a duplicate is never auto-approved or owned', [dupeOff.autoApproved.map(i => i.id), dupeOff.owned], [[14], []])
+  equal('a resolved duplicate is done', dupeOff.done.map(i => i.id), [15])
+  const dupeOn = groupScanItems(dupes, owned, { factsById, setAside: RULES, priceSettings: EUR })
+  equal('a rule and the duplicate flag both show',
+    dupeOn.setAside.find(entry => entry.item.id === 13).reasons.map(reason => reason.kind), ['value', 'duplicate'])
+}
+
+// ── wiring ───────────────────────────────────────────────────────────────
+{
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const queue = read('../src/pages/ScanQueue.jsx')
+  const panel = read('../src/components/ScanReview.jsx')
+  check('the page groups with this module', queue.includes('groupScanItems(items, collectionDefaults, {'))
+  check('set aside reads the remembered rules and asks for facts only when Live scan is offered',
+    queue.includes('(rememberedSetup.setup || readLiveScanSetup()).setAside')
+    && queue.includes('enabled: setAsideCardIds.length > 0 && liveScan.available')
+    && queue.includes('fetchCardFacts(setAsideCardIds)'))
+  check('a 404 from card-facts is no facts, not an error', queue.includes("error?.response?.status === 404) return {}"))
+  check('the set-aside group names a duplicate and says why', queue.includes("t('liveScan.setAsideReasonDuplicate')")
+    && queue.includes("t('scanner.setAsideGroupDuplicateHint')"))
+  check('the set-aside group has its heading, hint and no bulk add', queue.includes("t('scanner.setAsideGroup')") && queue.includes("t('scanner.setAsideGroupHint')"))
+  check('Add all adds exactly the auto-approved group, on one tap', queue.includes('onClick={() => addItems(groups.autoApproved'))
+  check('Add all waits for the set-aside rules and facts', queue.includes('disabled={Boolean(adding) || setAsidePending}'))
+  check('every add path sends the scan\'s list override: the shared add and the add form',
+    (queue.match(/\.\.\.destinationPayload\(itemDestinations, /g) || []).length === 2
+      && (queue.match(/await addScanAs\(item, card, /g) || []).length === 2
+      && queue.includes('const result = await addScanAs(item, card, { catalogueId: reviewCatalogue.id'))
+  check('adding selected cards asks first', queue.includes("type: 'bulkAdd'"))
+  check('the panel shows the agreement badge', panel.includes("t('scanner.agreesBadge')"))
+  check('a shift-click reaches the page', panel.includes('onToggleSelect?.(item, { range: Boolean(event.nativeEvent?.shiftKey) })'))
+}
+
+if (failures) {
+  console.error(`${failures} scan group check(s) failed`)
+  process.exit(1)
+}
+console.log(`scan group sanity check passed (${checks} checks)`)

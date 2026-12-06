@@ -97,6 +97,19 @@ class BinderLayoutTests(unittest.TestCase):
         self.assertEqual(self.item.quantity, 3)
         self.assertEqual(self.entry.required_quantity, 3)
 
+    def test_tray_lists_entries_in_the_order_they_joined_the_binder(self):
+        import datetime
+        # The second entry was scanned first (an entry is dated by its scan).
+        self.entry.added_at = datetime.datetime(2026, 12, 5, 8, 0, 0)
+        self.second.added_at = datetime.datetime(2026, 12, 5, 7, 0, 0)
+        self.db.commit()
+        revision = self.state()["revision"]
+        self.assertEqual([e["binder_card_id"] for e in self.state()["entries"]], [self.second.id, self.entry.id])
+        self.second.added_at = datetime.datetime(2026, 12, 5, 9, 0, 0)
+        self.db.commit()
+        self.assertEqual([e["binder_card_id"] for e in self.state()["entries"]], [self.entry.id, self.second.id])
+        self.assertEqual(self.state()["revision"], revision, "ordering never changes the layout revision")
+
     def test_three_duplicates_two_pages_tray_search_swap_and_undo(self):
         self.configure()
         self.move(slot=7)

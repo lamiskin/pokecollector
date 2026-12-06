@@ -18,7 +18,7 @@ from typing import Iterable, Optional
 import httpx
 from sqlalchemy.orm import Session
 
-from database import SessionLocal
+from database import SessionLocal, release_idle_connection
 from models import Card, ImageCache
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,8 @@ def get_or_fetch_card_image(
     if cached:
         return cached.data, cached.content_type
 
+    # The fetch can take the whole timeout; no connection is held through it.
+    release_idle_connection(db)
     try:
         resp = (client or _client).get(url)
         resp.raise_for_status()

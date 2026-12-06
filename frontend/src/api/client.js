@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { prepareImageForUpload, prepareImagesForUpload } from '../utils/photoCompression'
+import { geometryPayload, rotationPayload } from '../utils/captureTray'
 import { isPublicSharePath } from '../utils/publicRoutes'
 import { prepareUploadPart } from '../utils/memoryBlob'
 import { readPwaFlags } from '../pwa/flags'
@@ -197,7 +198,7 @@ export const enqueueScanJob = async (
   files = [],
   individualPositions = [],
   binderId = null,
-  { onProgress } = {},
+  { onProgress, rotations, geometries, captureDefaults } = {},
 ) => {
   const formData = new FormData()
   const uploads = await prepareImagesForUpload(files, {
@@ -207,6 +208,20 @@ export const enqueueScanJob = async (
   })
   for (const upload of uploads) await appendUpload(formData, 'files', upload)
   formData.append('individual_positions', JSON.stringify(individualPositions))
+  // Per-file clockwise rotation, aligned with `files`: null (no choice) or an
+  // explicit 0/90/180/270. Omitted entirely when no item has a choice, so a
+  // batch from the existing path sends exactly the same fields as before.
+  const rotationValues = rotationPayload(rotations, uploads.length)
+  if (rotationValues) formData.append('rotations', JSON.stringify(rotationValues))
+  // Per-file capture geometry, aligned with the same uploads and in the same
+  // frozen order: null (no frozen crop) or a crop-normalized quad with its
+  // evidence. Omitted entirely when every entry is null.
+  const geometryValues = geometryPayload(geometries, uploads.length)
+  if (geometryValues) formData.append('capture_geometry', JSON.stringify(geometryValues))
+  // Live scan: the finish and condition in force when each card was taken.
+  if (Array.isArray(captureDefaults) && captureDefaults.length === uploads.length && captureDefaults.some(Boolean)) {
+    formData.append('capture_defaults', JSON.stringify(captureDefaults.map(value => value || null)))
+  }
   // Optional destination card list. Omitted entirely when unset, so a batch
   // that was not given a destination behaves exactly as before.
   if (binderId !== null && binderId !== undefined && binderId !== '') {
@@ -222,11 +237,48 @@ export const enqueueScanJob = async (
     }),
   }).then(r => r.data)
 }
+// A Live scan sitting adds its captures to one job as they are taken. Same
+// fields as enqueueScanJob, each capture recognised alone; the response adds
+// `appended: [{ id, position }]` in upload order.
+export const appendScanJobItems = async (jobId, files = [], { onProgress, rotations, geometries, captureDefaults } = {}) => {
+  const formData = new FormData()
+  const uploads = await prepareImagesForUpload(files, {
+    onProgress: (done, total) => onProgress?.({ phase: 'prepare', done, total }),
+  })
+  for (const upload of uploads) await appendUpload(formData, 'files', upload)
+  const rotationValues = rotationPayload(rotations, uploads.length)
+  if (rotationValues) formData.append('rotations', JSON.stringify(rotationValues))
+  const geometryValues = geometryPayload(geometries, uploads.length)
+  if (geometryValues) formData.append('capture_geometry', JSON.stringify(geometryValues))
+  // Live scan: the finish and condition in force when each card was taken.
+  if (Array.isArray(captureDefaults) && captureDefaults.length === uploads.length && captureDefaults.some(Boolean)) {
+    formData.append('capture_defaults', JSON.stringify(captureDefaults.map(value => value || null)))
+  }
+  return api.post(`/cards/recognize/jobs/${jobId}/items`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: SCAN_JOB_UPLOAD_TIMEOUT_MS,
+    onUploadProgress: event => onProgress?.({ phase: 'upload', loaded: event.loaded, total: event.total }),
+  }).then(r => r.data)
+}
+// Take back one unreviewed capture (removed from the Live scan tray after it went up).
+export const withdrawScanJobItem = (jobId, itemId) =>
+  api.delete(`/cards/recognize/jobs/${jobId}/items/${itemId}`).then(r => r.data)
 export const getScanJobs = () => api.get('/cards/recognize/jobs').then(r => r.data)
 export const getScanJob = jobId => api.get(`/cards/recognize/jobs/${jobId}`).then(r => r.data)
-export const resolveScanJobItem = (jobId, itemId, cardId = null) =>
+// "Not one of these? Find the card": catalogue cards by set and number for a
+// scan, and adding the reviewer's pick to its candidates.
+export const lookupScanCards = (jobId, itemId, { setId, number, lang } = {}) =>
+  api.get(`/cards/recognize/jobs/${jobId}/items/${itemId}/lookup`, {
+    params: { set_id: setId, number, ...(lang ? { lang } : {}) },
+  }).then(r => r.data)
+export const addScanCandidate = (jobId, itemId, cardId) =>
+  api.post(`/cards/recognize/jobs/${jobId}/items/${itemId}/candidates`, { card_id: cardId }).then(r => r.data)
+
+// `dismissReason` (Debug Mode only): why a scan was dismissed, for the corpus.
+export const resolveScanJobItem = (jobId, itemId, cardId = null, { dismissReason = null } = {}) =>
   api.post(`/cards/recognize/jobs/${jobId}/items/${itemId}/resolve`, {
     card_id: cardId,
+    ...(dismissReason ? { dismiss_reason: dismissReason } : {}),
   }).then(r => r.data)
 export const resolveAndAddScanJobItem = (jobId, itemId, data) =>
   api.post(`/cards/recognize/jobs/${jobId}/items/${itemId}/resolve-and-add`, data)
@@ -542,5 +594,91 @@ export const getVapidPublicKey = () => api.get('/push/vapid-public-key').then(r 
 export const subscribePush = (subscription) => api.post('/push/subscribe', subscription).then(r => r.data)
 export const unsubscribePush = (endpoint) => api.delete('/push/subscribe', { data: { endpoint } })
 export const sendTestPush = () => api.post('/push/test').then(r => r.data)
+
+// Live scan (docs/FORK_LIVE_CAPTURE_PLAN.md): /api/live-scan/*, each answering
+// 404 when the instance has not enabled it (LIVE_SCAN_ENABLED), so the scanner
+// only offers Live scan where it works.
+export const getLiveScanStatus = () =>
+  api.get('/live-scan/status').then(r => r.data)
+
+// Downscaled full-frame witnesses for staged captures, one small JPEG per
+// attempt/frame pair. Bounded separately from the diagnostics payload so the
+// recording stays one small POST; callers split by the server's request cap.
+export const uploadLiveScanWitnesses = payload =>
+  api.post('/live-scan/witness', payload, { timeout: 5 * 60 * 1000 }).then(r => r.data)
+
+// Live identification in shadow: which catalog card is in this crop. Nothing is
+// stored. A 503 means another identification is running; the caller skips it.
+// `lang` ('en' | 'ja') limits the search to that card language's catalogue;
+// omitted (or 'mixed'), every loaded catalogue is searched.
+// Live scan's "already own it" check for one captured card
+// (services/owned_cards.py). `card` is null when the match maps to no card.
+// The scanner's top pick for each unreviewed scan in the caller's queue, so
+// Live scan can hold back a card already sent and waiting for review.
+// CollectorVision's corrected crop of one capture, for its tray thumbnail
+// (upright, cropped to the card). 204 when no card is found; nothing is stored.
+export const getCapturePreviewCrop = blob =>
+  api.post('/live-scan/preview-crop', blob, {
+    headers: { 'Content-Type': blob?.type || 'image/jpeg' },
+    responseType: 'blob',
+    timeout: 20 * 1000,
+  })
+
+export const getLiveScanQueueCards = () =>
+  api.get('/live-scan/queue-cards', { timeout: 15 * 1000 }).then(r => r.data)
+
+export const checkOwnedCard = body =>
+  api.post('/live-scan/owned', body, { timeout: 5 * 1000 }).then(r => r.data)
+
+// Price and artist facts for cards the set-aside rules judge, keyed by card id
+// (services/card_facts.py). Only cards the caller may see come back.
+export const fetchCardFacts = cardIds =>
+  api.post('/live-scan/card-facts', { card_ids: cardIds }, { timeout: 15 * 1000 }).then(r => r.data)
+
+// The collector's remembered Live scan setup, kept per user on the server:
+// `{ setup }`, `setup` null until one is saved (api/live_scan.py).
+export const fetchLiveScanSetup = () =>
+  api.get('/live-scan/setup', { timeout: 10 * 1000 }).then(r => r.data)
+
+export const saveLiveScanSetup = setup =>
+  api.put('/live-scan/setup', { setup }, { timeout: 10 * 1000 }).then(r => r.data)
+
+export const identifyLiveScanCrop = (blob, { lang } = {}) =>
+  api.post('/live-scan/identify', blob, {
+    headers: { 'Content-Type': blob?.type || 'image/jpeg' },
+    params: lang === 'en' || lang === 'ja' ? { lang } : undefined,
+    timeout: 5 * 1000,
+  }).then(r => r.data)
+
+// The rectified crop CollectorVision derives for one stored scan image.
+// Dev-only: a deployment without the lab answers 404, and an abstention is
+// 409 — both are ordinary for a caller with a raw-photo fallback. `source` is
+// the server's X-Crop-Source header ("collectorvision" or "phone"), which says
+// which path produced these bytes; `edge` is its X-Crop-Edge header ("clear",
+// "flush" or "unknown"), which says whether the card was measured inside the
+// source photo; and `identified`/`score` are X-Crop-Identified/X-Crop-Score,
+// which say whether CollectorVision recognised the card and how sure it was.
+// `cutOff` is X-Crop-Cut-Off: "1" when the detected card touches the photo's
+// edge (part of it is probably missing from the upload), "0" when it does not,
+// and empty when the server had no verdict.
+// Callers decide with `cropSourceFromHeaders`; this function only carries the
+// headers.
+// `tone: 'catalogue'` matches the crop's colour to the card's catalogue image
+// (only when the crop was matched to it): for the photo kept on a card, never
+// for review's comparison.
+export const fetchScanCrop = (stem, { tone } = {}) =>
+  api.get(`/live-scan/proposals/${encodeURIComponent(stem)}/crop`, {
+    responseType: 'blob',
+    ...(tone ? { params: { tone } } : {}),
+  })
+    .then(r => ({
+      blob: r.data,
+      source: String(r.headers?.['x-crop-source'] || ''),
+      edge: String(r.headers?.['x-crop-edge'] || ''),
+      identified: String(r.headers?.['x-crop-identified'] || ''),
+      score: String(r.headers?.['x-crop-score'] || ''),
+      tone: String(r.headers?.['x-crop-tone'] || ''),
+      cutOff: String(r.headers?.['x-crop-cut-off'] || ''),
+    }))
 
 export default api

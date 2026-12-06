@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from services.api_info import API_FEATURES, API_LEVEL
+from services.rate_limit import limiter
 from services.auth_request_limits import PasswordLoginBodyLimitMiddleware
 
 logging.basicConfig(
@@ -26,10 +27,8 @@ from services.access_log import install_oidc_access_log_redaction  # noqa: E402
 
 install_oidc_access_log_redaction()
 
-# Rate limiter: uses client IP, default 60 requests/minute
-limiter = Limiter(key_func=get_remote_address, default_limits=["60/minute"])
-
-
+# Rate limiter: defined in services/rate_limit.py so routers can import the
+# same instance (and opt out per route) without importing main.py.
 def read_app_version() -> str:
     """Read the release version from the repository VERSION file."""
     env_version = os.environ.get("APP_VERSION")
@@ -133,6 +132,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# The limiter itself lives in services/rate_limit.py so routers can import it
+# without an import cycle; SlowAPIMiddleware applies its 60/minute default here.
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
@@ -273,7 +274,7 @@ async def debug_request_logging(request: Request, call_next):
     return response
 
 # Include routers
-from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, push
+from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, push, live_scan_crops, live_scan_witness, live_scan
 from api.github import router as github_router
 from api.recognize import router as recognize_router
 
@@ -328,6 +329,12 @@ app.include_router(profile.router, prefix="/api/profile", tags=["profile"])
 app.include_router(github_router, prefix="/api/github", tags=["github"])
 app.include_router(community.router, prefix="/api/community", tags=["community"])
 app.include_router(push.router, prefix="/api/push", tags=["push"])
+
+
+# Live scan (docs/FORK_LIVE_CAPTURE_PLAN.md): status, identification, the
+# review crop and the corpus frames, all served under /api/live-scan.
+for _live_scan_router in (live_scan.router, live_scan_crops.router, live_scan_witness.router):
+    app.include_router(_live_scan_router, prefix="/api/live-scan", tags=["live-scan"])
 
 
 @app.get("/api/health")

@@ -953,3 +953,99 @@ body {
   --color-brand-red-light: #f8bbd0;
   --color-brand-red-dark:  #ec407a;
 }
+
+/* Capture dock: the newest thumbnail fades in when the tray changes. */
+@keyframes capture-dock-thumb-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.capture-dock-thumb {
+  animation: capture-dock-thumb-in 100ms ease-out;
+}
+
+.capture-tray-rail { perspective: 900px; }
+.capture-tray-slot {
+  transform: perspective(900px) rotateY(calc(clamp(-11deg, var(--fan-offset) * -0.75deg, 11deg))) translateZ(calc(clamp(-18px, var(--fan-offset) * -1.2px, 18px)));
+  transform-origin: center bottom;
+  transition: transform 140ms ease-out, opacity 140ms ease-out, box-shadow 140ms ease-out;
+}
+.capture-tray-slot:hover,
+.capture-tray-slot:focus-visible {
+  z-index: 60 !important;
+  opacity: 1;
+  transform: translateY(-8px) scale(1.12);
+  box-shadow: 0 8px 18px rgb(0 0 0 / 45%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .capture-tray-slot { transform: none; transition: none; }
+  .capture-tray-slot:hover,
+  .capture-tray-slot:focus-visible {
+    transform: none;
+    box-shadow: none;
+    outline: 2px solid var(--color-brand-red);
+    outline-offset: 1px;
+  }
+}
+
+/* Scan review: CollectorVision's match wears a gold camera badge that sparkles
+   on a loop (components/ScanReview.jsx): a pulsing glow, a shine sweeping
+   across it and a star twinkling at its edge. Still under reduced motion. */
+@keyframes cv-sparkle-glow {
+  0%, 100% { box-shadow: 0 0 6px 0 rgba(245, 200, 66, 0.55); }
+  50% { box-shadow: 0 0 16px 3px rgba(245, 200, 66, 0.95); }
+}
+/* translateX is in the band's own width (40% of the badge), and the slant
+   reaches about 0.4 badge widths either side: both ends must clear that, or
+   the band rests in view between sweeps (it stopped 3/4 across until
+   2026-12-04). -250% / 350% put it 0.6 badge widths clear of each edge. */
+@keyframes cv-sparkle-shine {
+  0%, 55% { transform: translateX(-250%) rotate(25deg); }
+  85%, 100% { transform: translateX(350%) rotate(25deg); }
+}
+@keyframes cv-sparkle-twinkle {
+  0%, 60%, 100% { opacity: 0; transform: scale(0.3) rotate(0deg); }
+  72% { opacity: 1; transform: scale(1.15) rotate(45deg); }
+  84% { opacity: 0; transform: scale(0.5) rotate(90deg); }
+}
+.cv-sparkle {
+  animation: cv-sparkle-glow 2.4s ease-in-out infinite;
+}
+.cv-sparkle-shine {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+.cv-sparkle-shine::before {
+  content: '';
+  position: absolute;
+  top: -40%;
+  bottom: -40%;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85), transparent);
+  animation: cv-sparkle-shine 2.4s ease-in-out infinite;
+}
+.cv-sparkle-star {
+  position: absolute;
+  /* Lower left, over the card art: the picture's rounded corner clips
+     anything near its top-right edge. */
+  bottom: -6px;
+  left: -7px;
+  font-size: 14px;
+  line-height: 1;
+  color: #fff7d1;
+  text-shadow: 0 0 6px #f5c842, 0 0 2px #fff;
+  pointer-events: none;
+  animation: cv-sparkle-twinkle 2.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-sparkle,
+  .cv-sparkle-shine::before,
+  .cv-sparkle-star {
+    animation: none;
+  }
+  .cv-sparkle-star {
+    opacity: 0;
+  }
+}

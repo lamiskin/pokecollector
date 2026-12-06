@@ -297,6 +297,8 @@ class GeminiFallbackTests(unittest.IsolatedAsyncioTestCase):
             result = await recognize_sanitized_card(object(), 7, b"image-bytes", "image/jpeg")
 
         self.assertTrue(result["recognized"]["_gemini_fallback_used"])
+        # Which reader produced the kept fields, for the scan corpus.
+        self.assertEqual(result["recognized"]["_scanner"]["provider"], "gemini")
 
     async def test_does_not_mark_fallback_used_when_it_was_never_attempted(self):
         provider = self._openai_provider()
@@ -307,6 +309,7 @@ class GeminiFallbackTests(unittest.IsolatedAsyncioTestCase):
             result = await recognize_sanitized_card(object(), 7, b"image-bytes", "image/jpeg")
 
         self.assertFalse(result["recognized"]["_gemini_fallback_used"])
+        self.assertEqual(result["recognized"]["_scanner"], {"provider": "openai", "model": "local-model"})
 
     async def test_skipped_without_a_configured_gemini_key(self):
         provider = self._openai_provider()
@@ -2638,6 +2641,186 @@ class RecognizeApiTests(unittest.IsolatedAsyncioTestCase):
         penalize.assert_called_once_with("key", seconds=21.0, reason="daily_quota")
         self.assertEqual(ctx.exception.retry_after_seconds, 21)
         self.assertEqual(ctx.exception.retry_reason, "daily_quota")
+
+@unittest.skipUnless(API_TEST_DEPS_AVAILABLE, "FastAPI/httpx are not installed in this lightweight test environment")
+class CorpusMatchingRulesTests(unittest.IsolatedAsyncioTestCase):
+    """Matching rules from the 2026-12-06 corpus replay (468 confirmed scans)."""
+
+    def setUp(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        self.db = sessionmaker(bind=engine)()
+        self.no_live_search = patch("api.recognize._api_search_fallback", AsyncMock(return_value=([], True)))
+        self.no_live_search.start()
+
+    def tearDown(self):
+        self.no_live_search.stop()
+        self.db.close()
+
+    def test_a_misread_regulation_mark_only_ranks(self):
+        # Eelektrik: read "G" for the card's "I"; number, total and set agree.
+        recognized = normalize_recognized_card_info(
+            {"number_local": "042", "number_total": "086", "set_code": "CRI", "regulation_mark": "G", "language": "en"}
+        )
+        card = {"id": "a", "number": "042", "printed_total": 86, "set_abbreviation": "CRI", "regulation_mark": "I", "_lang": "en"}
+        other = {"id": "b", "number": "043", "printed_total": 86, "set_abbreviation": "CRI", "regulation_mark": "G", "_lang": "en"}
+        self.assertEqual(_candidate_rank_key(recognized, card)[4], 1)
+        self.assertEqual(_metadata_decision(recognized, [card, other]), (True, "number_unique"))
+
+    def test_a_gallery_printing_of_another_set_size_casts_no_doubt(self):
+        # Orbeetle PAR 012/182 against Orbeetle V TG12/TG30.
+        card = {"id": "a", "number": "012", "printed_total": 182, "_lang": "en"}
+        gallery = {"id": "b", "number": "TG12", "printed_total": 30, "_lang": "en", "_gallery_alternative": True}
+        read = {"number_local": "012", "number_total": "182", "language": "en"}
+        self.assertEqual(_metadata_decision(normalize_recognized_card_info(read), [card, gallery]), (True, "number_unique"))
+        without_total = normalize_recognized_card_info({"number_local": "012", "language": "en"})
+        self.assertFalse(_metadata_decision(without_total, [dict(card), dict(gallery)])[0])
+
+    async def test_a_printing_of_the_read_set_size_is_found_past_the_window(self):
+        # Charmander: dozens of printings by id come first, and the read
+        # number is wrong, so only the read total (108) reaches the card.
+        self.db.add(Set(id="aa_en", tcg_set_id="aa", name="Filler", printed_total=50, lang="en"))
+        self.db.add(Set(id="zz9_en", tcg_set_id="zz9", name="Evolutions", printed_total=108, lang="en"))
+        self.db.add_all([
+            Card(id=f"aa-{n:03}_en", tcg_card_id=f"aa-{n:03}", set_id="aa", name="Charmander", number=str(100 + n),
+                 lang="en", is_custom=False)
+            for n in range(60)
+        ])
+        self.db.add(Card(id="zz9-9_en", tcg_card_id="zz9-9", set_id="zz9", name="Charmander", number="9",
+                         lang="en", is_custom=False))
+        self.db.commit()
+        candidates, _ = await _search_and_rank_candidates(
+            self.db, {"name": "Charmander", "number_local": "004", "number_total": "108", "language": "en"}
+        )
+        self.assertEqual(candidates[0]["id"], "zz9-9_en")
+
+    def test_read_details_naming_another_candidate_cast_doubt_on_the_number(self):
+        # Number misread one off: 032 is the other Pikachu; the read
+        # illustrator names 031.
+        read = normalize_recognized_card_info(
+            {"number_local": "032", "number_total": "128", "artist": "Atsushi Furusawa", "hp": "50", "language": "en"}
+        )
+        neighbour = {"id": "a", "number": "032", "printed_total": 128, "artist": "Tomokazu Komiya", "hp": "50", "_lang": "en"}
+        card = {"id": "b", "number": "031", "printed_total": 128, "artist": "Atsushi Furusawa", "hp": "50", "_lang": "en"}
+        self.assertEqual(_metadata_decision(read, [dict(neighbour), dict(card)]), (False, None))
+        # A misread illustrator that names no other candidate still only ranks.
+        stranger = {**card, "artist": "Ken Sugimori"}
+        self.assertEqual(_metadata_decision(read, [dict(neighbour), stranger]), (True, "number_unique"))
+
+    def test_a_generic_energy_name_is_never_confident_from_the_number(self):
+        read = normalize_recognized_card_info(
+            {"name": "Basic Energy", "number_local": "011", "set_code": "MEE", "card_type": "Energy", "language": "en"}
+        )
+        water = {"id": "a", "name": "Basic Water Energy", "number": "011", "set_abbreviation": "MEE", "_lang": "en"}
+        lightning = {"id": "b", "name": "Basic Lightning Energy", "number": "012", "set_abbreviation": "MEE", "_lang": "en"}
+        self.assertEqual(_metadata_decision(read, [water, lightning]), (False, None))
+
+    def test_printings_of_the_read_set_size_nearest_the_read_number_come_first(self):
+        from types import SimpleNamespace
+        from api.recognize import _nearest_numbers
+
+        rows = [SimpleNamespace(number=n) for n in ("023", "024", "025", "031", "032", "SVP")]
+        self.assertEqual([r.number for r in _nearest_numbers(rows, "032")][:4], ["032", "031", "025", "024"])
+        self.assertEqual([r.number for r in _nearest_numbers(rows, None)], [r.number for r in rows])
+
+    def test_a_pokedex_number_read_as_the_collector_number_is_suspected(self):
+        from api.recognize import _number_is_dex_misread
+
+        self.db.add(Card(id="det1-4_en", tcg_card_id="det1-4", name="Charmander", number="4", lang="en",
+                         is_custom=False, dex_ids=[4]))
+        self.db.commit()
+        det = {"id": "det1-4_en", "name": "Charmander", "number": "4", "printed_total": 18, "_lang": "en"}
+        read = {"name": "Charmander", "number_local": "004", "number_total": "108", "language": "en"}
+        self.assertTrue(_number_is_dex_misread(self.db, read, [det]))
+        self.assertFalse(_number_is_dex_misread(self.db, {**read, "number_total": "018"}, [det]),
+                         "a card with the read number and total is a real collector number")
+        self.assertFalse(_number_is_dex_misread(self.db, {**read, "number_local": "005"}, [det]))
+        self.assertFalse(_number_is_dex_misread(self.db, {**read, "number_total": None}, [det]))
+
+
+
+@unittest.skipUnless(API_TEST_DEPS_AVAILABLE, "FastAPI/SQLAlchemy deps not installed")
+class FetchedDetailPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    """Details fetched for ranking are kept, so the next scan reads them locally."""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{self.tmp.name}/cards.db")
+        Base.metadata.create_all(engine)
+        self.engine = engine
+        self.db = sessionmaker(bind=engine)()
+        self.db.add(Set(id="sv99_en", tcg_set_id="sv99", name="Test", printed_total=0, lang="en"))
+        self.db.add(Card(id="sv99-10_en", tcg_card_id="sv99-10", set_id="sv99", name="Gumshoos", number="10",
+                         lang="en", is_custom=False, hp="120"))
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+        self.tmp.cleanup()
+
+    def _client(self, detail):
+        response = Mock(status_code=200)
+        response.json = Mock(return_value=detail)
+        client = AsyncMock()
+        client.get = AsyncMock(return_value=response)
+        client_cls = Mock()
+        client_cls.return_value.__aenter__ = AsyncMock(return_value=client)
+        client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+        return patch("api.recognize.httpx.AsyncClient", client_cls), client
+
+    async def test_empty_fields_are_filled_and_the_next_scan_does_not_refetch(self):
+        from api.recognize import _fill_candidate_details
+
+        detail = {"illustrator": "Artist A", "hp": 90, "regulationMark": "H",
+                  "set": {"id": "sv99", "cardCount": {"official": 50}}}
+        read = {"artist": "Artist A", "hp": "120", "regulation_mark": "H", "number_total": "050"}
+        patcher, client = self._client(detail)
+        with patcher:
+            card = {"id": "sv99-10_en", "tcg_card_id": "sv99-10", "_lang": "en"}
+            await _fill_candidate_details(self.db, [card], read)
+        self.assertEqual(card["artist"], "Artist A")
+
+        self.db.expire_all()
+        row = self.db.get(Card, "sv99-10_en")
+        self.assertEqual((row.artist, row.regulation_mark), ("Artist A", "H"))
+        self.assertEqual(row.hp, "120", "a value the sync already has is never overwritten")
+        self.assertEqual(self.db.get(Set, "sv99_en").printed_total, 50)
+
+        patcher, client = self._client(detail)
+        with patcher:
+            again = {"id": "sv99-10_en", "tcg_card_id": "sv99-10", "_lang": "en", "printed_total": 50}
+            await _fill_candidate_details(self.db, [again], read)
+        client.get.assert_not_called()
+        self.assertEqual(again["artist"], "Artist A")
+
+    async def test_a_card_older_than_regulation_marks_is_not_fetched_for_one(self):
+        from api.recognize import _fill_candidate_details
+
+        patcher, client = self._client({"regulationMark": None})
+        old = {"id": "base1-4_en", "tcg_card_id": "base1-4", "_lang": "en", "_set_release_date": "1999-01-09"}
+        # Unbroken Bonds has no mark in English; its Japanese sets (SM10) print "C".
+        sm_en = {"id": "sm10-59_en", "tcg_card_id": "sm10-59", "_lang": "en", "_set_release_date": "2019-05-03"}
+        sm_ja = {"id": "SM10-1_ja", "tcg_card_id": "SM10-1", "_lang": "ja", "_set_release_date": "2019-03-01"}
+        new = {"id": "sv99-10_en", "tcg_card_id": "sv99-10", "_lang": "en", "_set_release_date": "2023-03-31"}
+        with patcher:
+            await _fill_candidate_details(self.db, [old, sm_en, sm_ja, new], {"regulation_mark": "G"})
+        fetched = sorted(call.args[0] for call in client.get.call_args_list)
+        self.assertEqual(fetched, ["https://api.tcgdex.net/v2/en/cards/sv99-10",
+                                   "https://api.tcgdex.net/v2/ja/cards/SM10-1"])
+
+    async def test_a_detail_fetched_in_another_language_is_not_kept(self):
+        from api.recognize import _fill_candidate_details
+
+        patcher, _ = self._client({"illustrator": "Künstler", "regulationMark": "H"})
+        with patcher:
+            card = {"id": "sv99-10_en", "tcg_card_id": "sv99-10", "_lang": "de"}
+            await _fill_candidate_details(self.db, [card], {"artist": "Künstler"})
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(Card, "sv99-10_en").artist)
+
 
 if __name__ == "__main__":
     unittest.main()

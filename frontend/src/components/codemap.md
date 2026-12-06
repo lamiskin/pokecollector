@@ -31,6 +31,12 @@ orchestration.
   (turn a photo no candidate matched into a custom card and collection item), and
   `CardScanner`'s `ScanAddModal` (add a match to the collection with best-effort
   own-photo attach). `CardScanner` retains the single-shot inline scan flow.
+- **Live scan** (`/scan/live`, `pages/LiveScan*.jsx`) — `LiveScanSetup` (the
+  start-of-session questions, pre-filled from the last session, also reused
+  mid-session, including the set-aside rules row), `CaptureDock` (the tray's card slots, each keeping the full
+  card frame, with a set-aside badge), `CaptureOverlay` (the capture ring, status pill and the teal set-aside pill beside the own-it pill) and
+  `TrayItemSheet` (one tray capture, previewed with rotation). The scanner opens
+  it through `UnifiedCardScanner`, which offers it only when status allows.
 - **Navigation chrome** — `Layout` (route shell + `<Outlet/>`, offline strips),
   `AppNav` (top title strip + floating Pokéball home button), `TabNav` /
   `AnalyticsSectionNav` (sub-nav tabs), `PublicHomeButton` (public directory entry
@@ -87,7 +93,10 @@ orchestration.
   visible item across responsive reflow, and supports `measureRows` when a tile
   is taller than the standard caption (stack/binder/scan tiles). It uses
   `listKey` for the collection's saved scroll position and keeps focused rows
-  mounted for keyboard navigation.
+  mounted for keyboard navigation. The virtualizer stays disabled until the
+  first measurement names its scroller, because attaching it to the window
+  first would make it write that (body-locked, so 0) offset onto a dialog's
+  scroller — the scan review list snapped to the top on expand.
 - **Own-photo priority.** `CollectionCardImage` chooses between catalogue artwork
   and the owner's private scan photo (`showsOwnPhoto`, `useCollectionPhotoResource`,
   `useCollectionPhotoUrl`), honoring the `prefer_own_card_photos` setting. The
@@ -104,7 +113,11 @@ orchestration.
    reachable); otherwise it calls `enqueueScanJob`. Either path lands on
    `/scans`. `ScanReview` renders each queued item (`ScanItemPanel`) with
    candidate matches in a windowed `CandidateGrid` and a linked-zoom
-   `CardZoomModal`. Confirming a match opens `ScanAddModal`
+   `CardZoomModal`. The photo there comes from `useScanItemPhoto`, which prefers
+   Live scan's rectified crop, labels it "Processed crop" with a note that
+   the upload is the original, and offers an Original toggle (lazy fetch) plus a
+   display-only 180° rotation; without the lab, or for a card the crop cuts, it
+   is the raw upload labelled "Your photo". Confirming a match opens `ScanAddModal`
    (`CardScanner.jsx`); both the form and `ScanQueue`'s express add read canonical
    finish availability through `useScanCatalogue`, ignoring scanner foil guesses.
    The comparison's **Add as NM · {variant}** action displays and files that

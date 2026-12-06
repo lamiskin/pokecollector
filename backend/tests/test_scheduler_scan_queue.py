@@ -20,10 +20,12 @@ class ScanQueueSchedulerTests(unittest.TestCase):
                 patch("services.scan_queue.purge_expired_scan_jobs", return_value=0), \
                 patch("services.scan_storage.purge_orphaned_scan_directories", return_value=0), \
                 patch("services.gemini_rate_limit.purge_stale_quota_states", return_value=0) as purge_quotas, \
+                patch("services.provider_rate_limit.purge_stale_provider_limit_states", return_value=0) as purge_limits, \
                 patch("services.scan_queue.drain_scan_queue", new=drain):
             run_scan_queue_maintenance()
 
         purge_quotas.assert_called_once_with()
+        purge_limits.assert_called_once_with()
         drain.assert_awaited_once_with(max_items=50)
         db.close.assert_called_once_with()
 

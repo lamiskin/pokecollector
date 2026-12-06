@@ -20,6 +20,12 @@ map describes the current `fork/main` target structure, not the retained legacy
   components. An installable PWA layer (`frontend/src/pwa/`,
   `frontend/src/offline/`) adds a precached shell, an IndexedDB outbox for scan
   and add operations, and a read cache.
+- **Live scan:** an optional camera capture path (`/scan/live`) behind
+  `LIVE_SCAN_ENABLED`. Captures are identified on the backend by CollectorVision
+  (`backend/api/live_scan*.py`, `backend/services/cv_*.py`) and uploaded as scan
+  jobs to the same queue as the scanner. The backend image includes it unless
+  built with `WITH_LIVE_SCAN=false`. See
+  [docs/FORK_DEPLOYMENT.md](docs/FORK_DEPLOYMENT.md#live-scan).
 - **Runtime:** `docker-compose.yml` defines the stack; `scripts/instance.sh`
   selects the isolated `pokecollector-dev` or `pokecollector-prod` project and
   its ignored environment/data paths. Frontend nginx serves the SPA and proxies

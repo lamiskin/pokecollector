@@ -23,6 +23,9 @@ FULL_SYNC_MISFIRE_GRACE_SECONDS = 60 * 60
 # process (crash, container recreate, deploy) and can no longer finish.
 ORPHANED_FULL_SYNC_AFTER = datetime.timedelta(hours=6)
 ARTWORK_SWEEP_STARTUP_DELAY = datetime.timedelta(minutes=3)
+# The CollectorVision catalogue check waits for startup and the first syncs.
+CV_CATALOG_UPDATE_STARTUP_DELAY = datetime.timedelta(minutes=10)
+_cv_catalog_update_running = False
 
 
 def _get_int_setting(key: str, default: int) -> int:
@@ -217,6 +220,63 @@ def mark_orphaned_full_sync_rows_failed(db, stale_after: datetime.timedelta | No
         ", ".join(str(row.id) for row in rows),
     )
     return len(rows)
+
+
+def run_cv_catalog_update_job() -> dict | None:
+    """Bring the CollectorVision catalogues up to the feed, then swap them in.
+
+    See services/cv_catalog.py. Recorded in ``sync_log`` as ``cv_catalog`` with
+    the versions before and after. The running engine moves to the new
+    catalogues only when every catalogue updated; otherwise it keeps serving
+    the copies it has.
+    """
+    global _cv_catalog_update_running
+    from services import cv_catalog
+
+    if not cv_catalog.library_installed():
+        return None
+    if _cv_catalog_update_running:
+        logger.info("CollectorVision catalogue update already running, skipping")
+        return None
+
+    from database import SessionLocal
+    from models import SyncLog
+    from services import cv_crop
+
+    _cv_catalog_update_running = True
+    db = SessionLocal()
+    log = SyncLog(started_at=datetime.datetime.utcnow(), status="running", sync_type="cv_catalog")
+    db.add(log)
+    db.commit()
+    try:
+        result = cv_catalog.update_catalogues()
+        summary = cv_catalog.describe(result)
+        if result["ok"]:
+            refreshed = cv_crop.refresh_catalogues()
+            log.status = "success"
+            log.cards_updated = sum(
+                1 for entry in result["games"].values()
+                if entry.get("to") is not None and entry.get("to") != entry.get("from")
+            )
+            log.error_message = summary if refreshed.get("refreshed") or refreshed.get("reason") == "not-loaded" \
+                else f"{summary}; not swapped: {refreshed.get('reason')}"
+        else:
+            log.status = "error"
+            log.error_message = summary
+        logger.info("CollectorVision catalogue update: %s", summary)
+        return result
+    except Exception as e:  # noqa: BLE001 - a failed check must not stop the scheduler
+        logger.warning("CollectorVision catalogue update failed", exc_info=True)
+        log.status = "error"
+        log.error_message = f"{type(e).__name__}: {e}"[:500]
+        return None
+    finally:
+        log.finished_at = datetime.datetime.utcnow()
+        try:
+            db.commit()
+        finally:
+            db.close()
+            _cv_catalog_update_running = False
 
 
 def run_artwork_sweep_job() -> dict:
@@ -528,6 +588,23 @@ def start_scheduler():
             max_instances=1,
             misfire_grace_time=FULL_SYNC_MISFIRE_GRACE_SECONDS,
         )
+
+        # CollectorVision catalogues: daily, only where the library is installed
+        # (images built with WITH_LIVE_SCAN). Deltas are small; see cv_catalog.py.
+        from services import cv_catalog
+
+        if cv_catalog.library_installed():
+            scheduler.add_job(
+                run_cv_catalog_update_job,
+                trigger=IntervalTrigger(hours=cv_catalog.update_interval_hours()),
+                id="cv_catalog_update_job",
+                name="CollectorVision Catalogue Update",
+                replace_existing=True,
+                next_run_time=now_utc + CV_CATALOG_UPDATE_STARTUP_DELAY,
+                coalesce=True,
+                max_instances=1,
+                misfire_grace_time=FULL_SYNC_MISFIRE_GRACE_SECONDS,
+            )
 
         scheduler.add_job(
             run_idempotency_cleanup,

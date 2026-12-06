@@ -1,0 +1,300 @@
+// Card-corner detector worker (Cornelius 2.12, onnxruntime-web 1.24.3).
+//
+// The runtime is loaded from the vendored public assets at request time, not
+// bundled: onnxruntime-web ships a wasm sidecar that must sit beside the .mjs.
+// It runs the asyncify wasm build (the plain-SIMD and WebGPU modes were
+// experiments and are gone). It defaults to numThreads 1 so no
+// SharedArrayBuffer / COOP+COEP is needed; a cross-origin isolated caller may
+// opt in to a thread pool through the init message.
+
+// One ORT session cannot be run concurrently under asyncify. Chain every
+// detection through this serial queue.
+//
+// Exported so scripts/check-inference-queue.mjs can import this very module in
+// Node (with a stub `self`) and test the queue the worker really uses. This
+// file is emitted verbatim as a blob-worker asset, so it must stay free of
+// relative imports - the check is its only importer.
+export function createSerialQueue() {
+  let tail = Promise.resolve()
+  return task => {
+    const next = tail.then(task, task)
+    tail = next.catch(() => {})
+    return next
+  }
+}
+
+const DETECTOR_SIZE = 384
+const MIN_SHARPNESS = 0.02
+// The asyncify build ships inside onnxruntime-web's webgpu bundle; the session
+// is created with the wasm execution provider.
+const RUNTIME_URL = '/detector/vendor/ort.webgpu.min.mjs'
+const RUNTIME = 'asyncify'
+const MODEL_URL = '/detector/cornelius-2.12.onnx'
+const WASM_DIR = '/detector/vendor/'
+// The worker may be started from a blob (so its policy is the document's, see
+// LiveScanCapture.loadDetector), and inside a blob worker a root-relative path like
+// '/detector/x' has no base to resolve against - Firefox rejects it outright.
+// The page supplies its origin with the init message and every detector URL is
+// resolved against it.
+let assetBase = ''
+const assetUrl = path => (assetBase ? new URL(path, assetBase).href : path)
+const IMAGENET_MEAN = [0.485, 0.456, 0.406]
+const IMAGENET_STD = [0.229, 0.224, 0.225]
+
+let runtimeModule = null
+let ort = null
+let session = null
+let modelBuffer = null
+const serialQueue = createSerialQueue()
+const enqueue = task => serialQueue(() => {
+  if (!session) throw new Error('Detector session is not ready')
+  return task()
+})
+let scratch = null
+let scratchCtx = null
+
+function clamp01(value) {
+  return Math.min(1, Math.max(0, Number(value) || 0))
+}
+
+// Canonical TL, TR, BR, BL order, ported from the reference web scanner.
+// Edge length is deliberately not used: a portrait card has two short edges,
+// and under perspective one is always marginally shorter, so choosing the
+// shortest edge as the top flips the card 180° between frames. The user holds
+// the card in the same orientation they see, so the corner nearest the frame's
+// top-left is the correct reference.
+function orderCorners(points, width, height) {
+  const cx = points.reduce((sum, [x]) => sum + x, 0) / points.length
+  const cy = points.reduce((sum, [, y]) => sum + y, 0) / points.length
+  const sorted = [...points].sort(
+    ([ax, ay], [bx, by]) => Math.atan2(ay - cy, ax - cx) - Math.atan2(by - cy, bx - cx),
+  )
+  let start = 0
+  let best = Infinity
+  for (let i = 0; i < sorted.length; i += 1) {
+    const score = sorted[i][0] + sorted[i][1]
+    if (score < best) {
+      best = score
+      start = i
+    }
+  }
+  const ordered = [
+    sorted[start],
+    sorted[(start + 1) % 4],
+    sorted[(start + 2) % 4],
+    sorted[(start + 3) % 4],
+  ]
+  const signedArea = ordered.reduce((sum, [x1, y1], i) => {
+    const [x2, y2] = ordered[(i + 1) % ordered.length]
+    return sum + (x1 * y2 - x2 * y1)
+  }, 0)
+  const canonical = signedArea < 0
+    ? [ordered[0], ordered[3], ordered[2], ordered[1]]
+    : ordered
+  return canonical
+}
+
+function quadArea(corners) {
+  let area = 0
+  for (let i = 0; i < corners.length; i += 1) {
+    const [x1, y1] = corners[i]
+    const [x2, y2] = corners[(i + 1) % corners.length]
+    area += x1 * y2 - x2 * y1
+  }
+  return Math.abs(area) * 0.5
+}
+
+function isUsableQuad(corners) {
+  if (!corners || corners.length !== 4) return false
+  const area = quadArea(corners)
+  if (!Number.isFinite(area) || area < 0.01) return false
+  for (let i = 0; i < corners.length; i += 1) {
+    for (let j = i + 1; j < corners.length; j += 1) {
+      const dx = corners[i][0] - corners[j][0]
+      const dy = corners[i][1] - corners[j][1]
+      if (dx * dx + dy * dy < 0.0004) return false
+    }
+  }
+  // Reject concave quads: a missed corner usually produces three nearly
+  // collinear points and one outlier, which flips one cross-product sign.
+  let positive = 0
+  let negative = 0
+  for (let i = 0; i < 4; i += 1) {
+    const prev = corners[(i + 3) % 4]
+    const curr = corners[i]
+    const next = corners[(i + 1) % 4]
+    const cross = (curr[0] - prev[0]) * (next[1] - curr[1])
+      - (curr[1] - prev[1]) * (next[0] - curr[0])
+    if (cross > 0) positive += 1
+    if (cross < 0) negative += 1
+  }
+  return !(positive > 0 && negative > 0)
+}
+
+async function loadRuntime(threads = 1) {
+  if (!runtimeModule) runtimeModule = await import(/* @vite-ignore */ assetUrl(RUNTIME_URL))
+  const module = runtimeModule
+  // The app keeps the historical single-thread session. Only a page that is
+  // cross-origin isolated (and therefore has SharedArrayBuffer) asks for more,
+  // and init() has already clamped that request.
+  module.env.wasm.numThreads = threads
+  module.env.wasm.wasmPaths = assetUrl(WASM_DIR)
+  return module
+}
+
+async function getModelBuffer() {
+  if (modelBuffer) return modelBuffer
+  const response = await fetch(assetUrl(MODEL_URL))
+  if (!response.ok) {
+    throw new Error(`model download failed: HTTP ${response.status}`)
+  }
+  modelBuffer = await response.arrayBuffer()
+  return modelBuffer
+}
+
+async function init(requestedThreads = 1) {
+  // Threads are opt-in and defensive: ORT cannot spawn a pool without
+  // SharedArrayBuffer (which needs cross-origin isolation), and asking for one
+  // otherwise throws at session creation. Clamp here and report what was
+  // actually granted after the session exists.
+  const isolated = self.crossOriginIsolated === true
+  const hasSAB = typeof SharedArrayBuffer !== 'undefined'
+  const hardwareConcurrency = self.navigator?.hardwareConcurrency || 1
+  const requested = Math.max(1, Math.min(Number(requestedThreads) || 1, hardwareConcurrency))
+  const threads = isolated && hasSAB ? requested : 1
+
+  ort = await loadRuntime(threads)
+  const nextSession = await ort.InferenceSession.create(await getModelBuffer(), {
+    executionProviders: ['wasm'],
+  })
+
+  const previousSession = session
+  session = nextSession
+  if (previousSession) {
+    try {
+      await previousSession.release?.()
+    } catch {
+      // Older builds may not expose release(); replacing the reference is enough.
+    }
+  }
+
+  return {
+    runtime: RUNTIME,
+    // What the runtime actually accepted, not what was requested.
+    threads: Number(ort.env.wasm.numThreads) || threads,
+    requested,
+    isolated,
+    hasSAB,
+    hardwareConcurrency,
+  }
+}
+
+async function runOn(module, targetSession, tensorData, width, height) {
+  const inputName = targetSession.inputNames[0] || 'image'
+  const runStarted = performance.now()
+  const outputs = await targetSession.run({
+    [inputName]: new module.Tensor('float32', tensorData, [1, 3, DETECTOR_SIZE, DETECTOR_SIZE]),
+  })
+  const runMs = performance.now() - runStarted
+  const decodeStarted = performance.now()
+  const cornerData = outputs.corners?.data
+  if (!cornerData || cornerData.length < 8) {
+    throw new Error('Detector returned no corners')
+  }
+  const points = []
+  for (let i = 0; i < 8; i += 2) {
+    points.push([clamp01(cornerData[i]), clamp01(cornerData[i + 1])])
+  }
+  const result = {
+    corners: orderCorners(points, width, height),
+    sharpness: outputs.sharpness ? Number(outputs.sharpness.data[0]) : null,
+    runMs,
+    decodeMs: performance.now() - decodeStarted,
+  }
+  return result
+}
+
+function fillInputTensor(bitmap) {
+  if (!scratch) {
+    scratch = new OffscreenCanvas(DETECTOR_SIZE, DETECTOR_SIZE)
+    scratchCtx = scratch.getContext('2d', { willReadFrequently: true })
+  }
+  const drawStarted = performance.now()
+  scratchCtx.drawImage(bitmap, 0, 0, DETECTOR_SIZE, DETECTOR_SIZE)
+  const drawMs = performance.now() - drawStarted
+
+  const tensorStarted = performance.now()
+  const { data } = scratchCtx.getImageData(0, 0, DETECTOR_SIZE, DETECTOR_SIZE)
+  const plane = DETECTOR_SIZE * DETECTOR_SIZE
+  const tensor = new Float32Array(plane * 3)
+  for (let i = 0; i < plane; i += 1) {
+    const r = data[i * 4] / 255
+    const g = data[i * 4 + 1] / 255
+    const b = data[i * 4 + 2] / 255
+    tensor[i] = (r - IMAGENET_MEAN[0]) / IMAGENET_STD[0]
+    tensor[plane + i] = (g - IMAGENET_MEAN[1]) / IMAGENET_STD[1]
+    tensor[plane * 2 + i] = (b - IMAGENET_MEAN[2]) / IMAGENET_STD[2]
+  }
+  return { tensor, drawMs, tensorMs: performance.now() - tensorStarted }
+}
+
+async function detect(bitmap) {
+  const started = performance.now()
+  if (!session) throw new Error('Detector is not loaded')
+  const width = bitmap.width
+  const height = bitmap.height
+  const { tensor: tensorData, drawMs, tensorMs } = fillInputTensor(bitmap)
+
+  const main = await runOn(ort, session, tensorData, width, height)
+  const ms = Math.round(performance.now() - started)
+  const round = value => Math.round(value * 10) / 10
+  const detectParts = {
+    drawMs: round(drawMs),
+    tensorMs: round(tensorMs),
+    runMs: round(main.runMs),
+    decodeMs: round(main.decodeMs),
+  }
+  const quadUsable = isUsableQuad(main.corners)
+  const sharpEnough = Number.isFinite(main.sharpness) && main.sharpness >= MIN_SHARPNESS
+  const usable = quadUsable && sharpEnough
+  // Say which gate failed, so the UI can ask for steadiness instead of pointing
+  // the camera. A finite-but-low score is "soft"; a valid quad with no finite
+  // score is also treated as soft, since the geometry is not the problem.
+  const unusableReason = usable
+    ? null
+    : (quadUsable ? 'soft' : 'no-quad')
+  return {
+    corners: main.corners,
+    sharpness: main.sharpness,
+    usable,
+    unusableReason,
+    ms,
+    detectParts,
+  }
+}
+
+self.onmessage = async event => {
+  const message = event.data || {}
+  try {
+    if (message.type === 'init') {
+      assetBase = message.assetBase || ''
+      const info = await init(message.numThreads)
+      self.postMessage({ type: 'ready', ...info })
+      return
+    }
+    if (message.type === 'detect') {
+      const result = await enqueue(() => detect(message.bitmap))
+      self.postMessage({ type: 'result', seq: message.seq, ...result })
+      return
+    }
+    throw new Error(`Unknown message type: ${message.type}`)
+  } catch (error) {
+    self.postMessage({
+      type: 'error',
+      seq: message.seq,
+      message: `${error?.name || 'Error'}: ${error?.message || String(error)}`,
+    })
+  } finally {
+    if (message.type === 'detect') message.bitmap?.close()
+  }
+}

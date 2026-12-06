@@ -33,6 +33,24 @@ def get_db():
         db.close()
 
 
+def release_idle_connection(db) -> None:
+    """Hand a read-only session's connection back to the pool before slow work.
+
+    A session keeps its connection from its first query until the transaction
+    ends, so a request that reads, then waits seconds on the network or the
+    CPU, holds a pooled connection idle the whole time; enough of those at once
+    empty the pool and every other request waits. Ends the transaction only
+    when nothing is pending, so it never commits a caller's changes. Loaded
+    objects stay usable: the next attribute read or query starts a new
+    transaction on a fresh connection.
+    """
+    in_transaction = getattr(db, "in_transaction", None)
+    if in_transaction is None or not in_transaction():
+        return
+    if not (db.new or db.dirty or db.deleted):
+        db.commit()
+
+
 DEFAULT_SETTINGS = {
     "language": "en",
     "price_display": '["trend", "avg", "avg1", "avg7", "avg30", "low"]',
@@ -514,6 +532,9 @@ def _run_migrations(conn):
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             position INTEGER NOT NULL,
             image_path VARCHAR,
+            image_stem VARCHAR,
+            confirmed_card_id VARCHAR REFERENCES cards(id) ON DELETE SET NULL,
+            confirmed_at TIMESTAMP,
             content_type VARCHAR NOT NULL DEFAULT 'image/jpeg',
             byte_size INTEGER NOT NULL,
             batch_mode BOOLEAN NOT NULL DEFAULT FALSE,
@@ -567,6 +588,15 @@ def _run_migrations(conn):
         "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS retry_reason VARCHAR",
         "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS no_candidates BOOLEAN",
         "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS recovery_hint VARCHAR",
+        # Ground truth: the card the reviewer confirmed, and the stored image's
+        # stem so a reviewed scan stays linked to its proposal after the photo
+        # is deleted.
+        "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS image_stem VARCHAR",
+        "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS confirmed_card_id VARCHAR REFERENCES cards(id) ON DELETE SET NULL",
+        "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMP",
+        # Live scan: the finish and condition in force when each card was taken.
+        "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS capture_defaults JSON",
+        "CREATE INDEX IF NOT EXISTS ix_scan_job_items_confirmed_card_id ON scan_job_items(confirmed_card_id)",
         "CREATE INDEX IF NOT EXISTS ix_scan_jobs_user_id ON scan_jobs(user_id)",
         "CREATE INDEX IF NOT EXISTS ix_scan_jobs_status ON scan_jobs(status)",
         "CREATE INDEX IF NOT EXISTS ix_scan_jobs_expires_at ON scan_jobs(expires_at)",

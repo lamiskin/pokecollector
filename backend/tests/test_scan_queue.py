@@ -110,6 +110,33 @@ class ScanQueueTests(unittest.TestCase):
         )
         self.db.commit()
 
+    def test_completing_single_item_marks_job_done_in_same_session(self):
+        job = self._job(self.users[0], positions=(0,))
+        claim = claim_next_scan_item(self.db)
+
+        self.assertTrue(complete_claim(
+            self.db,
+            claim,
+            {"recognized": {"name": "A"}, "matches": []},
+        ))
+        # The completion happens in this session: the status query in
+        # _refresh_job_status must see the flushed item and close the job now,
+        # not leave a stale running job behind.
+        self.assertEqual(job.status, "done")
+        self.assertIsNotNone(job.finished_at)
+
+    def test_job_stays_pending_until_every_item_completes(self):
+        job = self._job(self.users[0], positions=(0, 1))
+        first = claim_next_scan_item(self.db)
+
+        self.assertTrue(complete_claim(
+            self.db,
+            first,
+            {"recognized": {"name": "A"}, "matches": []},
+        ))
+        self.assertEqual(job.status, "pending")
+        self.assertIsNone(job.finished_at)
+
     def test_dispatch_rotates_between_users(self):
         self._job(self.users[0], positions=(0, 1))
         self._job(self.users[1], positions=(0,))
@@ -1049,6 +1076,21 @@ class ScanQueueTests(unittest.TestCase):
         self.assertFalse(image.exists())
         self.assertTrue(item.resolved)
         self.assertIsNone(item.image_path)
+
+    def test_resolve_records_confirmation_and_dismissal_leaves_it_null(self):
+        job = self._job(self.users[0], positions=(0, 1))
+        confirmed, dismissed = self.db.query(ScanJobItem).order_by(ScanJobItem.position).all()
+        for item in (confirmed, dismissed):
+            item.status = "done"
+        self.db.commit()
+
+        resolve_scan_item(self.db, confirmed, "card-1_en")
+        resolve_scan_item(self.db, dismissed, None)
+
+        self.assertEqual(confirmed.confirmed_card_id, "card-1_en")
+        self.assertIsNotNone(confirmed.confirmed_at)
+        self.assertIsNone(dismissed.confirmed_card_id)
+        self.assertIsNone(dismissed.confirmed_at)
 
     def test_expiry_removes_active_jobs_and_every_photo_after_fourteen_days(self):
         old = datetime.datetime.utcnow() - datetime.timedelta(days=15)

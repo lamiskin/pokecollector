@@ -177,7 +177,8 @@ of that routing table.
 | `/settings` | `Settings` | `getSetting`/`setSetting`, `setAuthMode`, `getTelegramStatus`, `getUsers`/`createUser`/`updateUser`/`deleteUser`, `changePassword`/`changeAvatar`/`changeUsername`, `getProfile`/`updateProfile`, `getArtworkStatus`/`startArtworkRecheck`/`clearImageCache`, backup/restore, `exportCSV`, `getSupporters`/`getContributors`, `downloadDebugLog`, `deleteScanDiagnostics`/`deleteAllCollectionCardPhotos`, OIDC identity get/link/unlink (also imports raw `api` for interceptor-sensitive calls); server-sync controls live on `/offline` |
 | `/offline` | `OfflineCenter` | `probe`, outbox/`useOutbox`, `getCollectionOfflineManifest` via automatic collection, `ServerSyncSettings` (`getSyncStatus`, `triggerSync`, price/full-sync intervals), `purgeAll`, capability report. `/settings` hosts the push card (`/push/*`) |
 | `/migration` | `CardMigration` | `getCustomMatches`, `migrateCustomCard`, `dismissCustomMatch` |
-| `/scans`, `/scans/:jobId` | `ScanQueue` | `getScanJobs`, `getScanJob`, `resolveScanJobItem`, `resolveAndAddScanJobItem`, `retryScanJobItem`, `deleteScanJob`, image blob fetch |
+| `/scans`, `/scans/:jobId` | `ScanQueue` | `getScanJobs`, `getScanJob`, `resolveScanJobItem`, `resolveAndAddScanJobItem`, `retryScanJobItem`, `deleteScanJob`, image blob fetch; `fetchCardFacts` for the Live scan "Set aside" group (only when the rules are on) |
+| `/scan/live` | `LiveScan` (setup sheet) → `LiveScanCapture` (live capture page, lazy) | `getLiveScanStatus` (via `useLiveScanStatus`), `identifyLiveScanCrop`, `getCapturePreviewCrop`, `checkOwnedCard`, `getLiveScanQueueCards`, `uploadLiveScanWitnesses`, `fetchScanCrop`. Only when `LIVE_SCAN_ENABLED`; a 404 from status hides the entry point |
 
 **Cross-cutting integration points:**
 

@@ -15,6 +15,24 @@ and the same rule is applied identically everywhere.
   applies a session for a token response; allowlisted status/code pairs identify
   retryable name errors without rendering provider/server detail text.
 
+- `scanGroups.js`: the scan queue's review groups for one job (Auto-approved,
+  Set aside, Already own, Needs review, Still recognising, Failed, Done), the Add-all and
+  set/range selections, and per-item capture destinations. Pure; drives
+  `pages/ScanQueue.jsx`.
+- Live scan helpers: `liveScanSetup.js` (setup sheet defaults, saved in
+  localStorage), `captureTray.js` (the tray's pure order, rotation and capacity
+  rules) with `captureTrayStore.js` (its on-device store), `cardIdentity.js`
+  (`/api/live-scan/identify` answers), `setAside.js` (set-aside rules: worth over an
+  amount in the display currency, artist match, review split; pure, checked by
+  `frontend/scripts/check-set-aside.mjs`), `captureSound.js` (`playSetAsideCue`) and `ownedCue.js` (`/api/live-scan/owned`
+  answers, used when grouping a job).
+
+- `diagEvent.js`: assembles one recorded Live scan diagnostics event. The transport-owned
+  keys (`id`, `seq`, `t`, `type`, `session`, `presentation`, `rearmPolicy`,
+  `policy`) are written after the payload and stripped from it, so a payload can
+  never overwrite the sequence the sender dedupes by; a detector frame in a
+  payload is `frameSeq`.
+
 - `binderLayout.js`: numbered-side spread pairing, localized layout messages,
   private/public identity-aware location URLs, and stale deep-link resolution.
   It preserves physical gaps and never resolves coordinates to an unrelated
@@ -135,6 +153,20 @@ user's), so local models default to individual scans without that ever being sto
 a preference. `scanAllocationNotice` explains a short auto-file shortfall without
 implying the add failed, and `settledResults.partitionSettledResults` splits
 `Promise.allSettled` batches into succeeded ids and failed results.
+`scanPhotoSource.cropSourceFromHeader` reads the crop route's `X-Crop-Source`
+header: only `collectorvision` lets the rectified crop replace the scan review's
+raw upload, while `phone`, a missing header and any unknown value keep it.
+`scanPhotoSource.cropSourceFromHeaders` adds the edge rule: a `collectorvision`
+crop is used only when `X-Crop-Edge` is `clear` (the card was measured wholly
+inside the source photo), while `flush` (the photo cut the card), `unknown` (no
+quad to measure, so clearance is unverified) or a missing/unknown edge keeps the
+raw upload. The identification headers (`X-Crop-Identified`/`X-Crop-Score`)
+deliberately do not gate the crop; `scanPhotoSource` also owns the comparison's
+view state — `initialScanPhotoDisplay`, `toggleScanPhotoDisplay`,
+`rotateScanPhotoDisplay` and `resolveScanPhotoDisplay` — which decides the shown
+view, its label key and its display-only rotation, keyed to the item.
+
+`cropEdgeIsClear` is the single edge check.
 
 **Holocard effects.** `holoEffects` validates the catalogue's holo-effect metadata
 (sha256, allowed finishes, design keys) and fetches immutable effect assets;

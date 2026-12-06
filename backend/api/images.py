@@ -7,7 +7,7 @@ from typing import Callable
 from urllib.parse import urljoin
 from sqlalchemy.orm import Session
 
-from database import get_db
+from database import get_db, release_idle_connection
 from models import Card, ImageCache, ProductPurchase, Set, Setting
 from services import card_artwork
 from services.card_visibility import get_configured_sync_languages, get_pinned_set_language_pairs
@@ -110,6 +110,8 @@ def _get_or_fetch_custom_image(
         return cached.data, cached.content_type
 
     current_url = validate_public_https_image_url(url)
+    # No connection is held through the fetch.
+    release_idle_connection(db)
     for _ in range(_MAX_CUSTOM_IMAGE_REDIRECTS + 1):
         chunks: list[bytes] = []
         total = 0
@@ -192,11 +194,14 @@ def _image_response(data: bytes, content_type: str, request: Request | None, cac
     return Response(content=data, media_type=content_type, headers=headers)
 
 
+# Image bodies can take a while to reach a phone. These routes' sessions use
+# scope="function": closed when the route returns, before the bytes are sent,
+# rather than holding a pooled connection for the whole transfer.
 @router.get("/card/{card_id}/fingerprint")
 def get_card_image_fingerprint(
     card_id: str,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     """Identify the exact official large-image bytes served by the image proxy."""
     card = db.query(Card).filter(Card.id == card_id).first()
@@ -237,7 +242,7 @@ def get_card_image(
     card_id: str,
     size: str,
     request: Request = None,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     if size not in ("small", "large"):
         raise HTTPException(status_code=400, detail="size must be small or large")
@@ -290,7 +295,7 @@ def get_set_image(
     set_id: str,
     image_type: str,
     request: Request = None,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     if image_type not in ("logo", "symbol"):
         raise HTTPException(status_code=400, detail="image_type must be logo or symbol")
@@ -339,7 +344,7 @@ def get_set_image(
 def get_product_image(
     product_id: int,
     token: str = Query(default="", max_length=128),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ):
     """Proxy a manually supplied product image without exposing its source URL."""
     product = db.query(ProductPurchase).filter(ProductPurchase.id == product_id).first()

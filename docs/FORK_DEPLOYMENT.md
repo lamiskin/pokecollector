@@ -35,8 +35,8 @@ cp .env.prod.example .env.prod
 # edit both: generate POSTGRES_PASSWORD and JWT_SECRET_KEY with
 #   openssl rand -hex 32
 # set ADMIN_PASSWORD; keep Dev's Telegram values empty
-mkdir -p instances/dev/{backups,auth,pokedex-images,scan-uploads,scan-traces}
-mkdir -p instances/prod/{backups,auth,pokedex-images,scan-uploads,scan-traces}
+mkdir -p instances/dev/{backups,auth,pokedex-images,scan-uploads,scan-traces,collectorvision,live-scan}
+mkdir -p instances/prod/{backups,auth,pokedex-images,scan-uploads,scan-traces,collectorvision,live-scan}
 ```
 
 `instances/` and the `.env.*` files are gitignored.
@@ -120,6 +120,72 @@ isolation above:
 
 Upstream documents the behaviour in [PWA](PWA.md) and
 [PWA offline design](PWA_OFFLINE_DESIGN.md).
+
+### Live scan
+
+Live scan (`/scan/live`) captures cards from the camera into a tray and names
+them with CollectorVision on the backend. It is off unless an instance opts in.
+
+- **Switch.** `LIVE_SCAN_ENABLED=true` in the instance env file enables the
+  `/api/live-scan/*` routes and the page. While it is unset or false, those
+  routes answer 404 and the scanner does not offer Live scan. Compose also passes the flag to the
+  frontend as `DETECTOR_ENABLED`, which widens the Content-Security-Policy for
+  the in-browser card detector (`wasm-unsafe-eval`) at container start. Apply a
+  change with `./scripts/instance.sh <instance> up -d`, which recreates the
+  containers whose environment changed.
+- **Backend image.** `backend/Dockerfile` includes CollectorVision by default
+  (`WITH_LIVE_SCAN=true`). The image is about 908 MB with it and about 680 MB
+  without. Built with `WITH_LIVE_SCAN=false`, Live scan still captures and
+  uploads but cannot name cards live. Compose does not forward that build
+  argument, so set it in the instance override,
+  `instances/<name>/compose.override.yml`, then rebuild the backend:
+
+  ```yaml
+  services:
+    backend:
+      build:
+        args:
+          WITH_LIVE_SCAN: "false"
+  ```
+
+  ```bash
+  ./scripts/instance.sh dev build backend
+  ./scripts/instance.sh dev up -d
+  ```
+
+- **Catalogue cache.** The image sets `COLLECTORVISION_CACHE=/app/data/collectorvision`
+  and seeds an empty cache from `/opt/collectorvision-seed`. A background job
+  refreshes the catalogues every 24 hours (`CV_CATALOG_UPDATE_HOURS`, first run
+  about 10 minutes after start). Compose mounts it from
+  `COLLECTORVISION_HOST_DIR` (the env examples use `instances/<name>/collectorvision`),
+  so refreshed catalogues survive a container recreate.
+- **Debug Mode data.** `LIVE_SCAN_DIR` (`/app/data/live-scan`) holds the
+  full-frame snapshots Debug Mode keeps per capture. Compose mounts it from
+  `LIVE_SCAN_FRAMES_HOST_DIR` (`instances/<name>/live-scan` in the env
+  examples). The frames are personal photos: they stay in the instance's own directory.
+- **Existing instances.** Before the first deploy that includes these mounts,
+  add `COLLECTORVISION_HOST_DIR` and `LIVE_SCAN_FRAMES_HOST_DIR` to the
+  instance's env file and create both directories (see the `mkdir` lines
+  above): Podman refuses to start a container whose bind-mount source is
+  missing.
+- **Labelled scan corpus.** Setting `SCAN_CORPUS_DIR` (not set by Compose) and
+  turning on the admin's Debug Mode copies each scan's photo into
+  `SCAN_CORPUS_DIR/u<user>/<item>/` before the photo is deleted. It is
+  evaluated by `scripts/scan_corpus_eval.py`. The corpus holds personal photos:
+  keep it in Dev, under the instance's own media path, and enable it on Prod
+  only as a deliberate decision.
+- **Database.** Startup adds a nullable `scan_job_items.capture_defaults` JSON
+  column (`backend/database.py`). It is additive; no manual migration is needed.
+  Take the usual backup first, and check schema compatibility before any
+  rollback.
+- **Offline.** While the connection is down, captures stay in the tray on the
+  device and are sent when it returns.
+
+Rollout: enable and exercise Live scan in Dev first, with the same release
+digests that Prod will run. Prod turns it on only after that run, by setting
+`LIVE_SCAN_ENABLED` in `.env.prod` and recreating the containers. Do not run
+test captures against live Prod. Live scan routes require a signed-in user, so
+the `USER_MODE=multi` and firewall rules above still apply to it.
 
 ## Fork release images
 

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scan review layout harness</title>
+  </head>
+  <body>
+    <!-- Mounts CardZoomModal on its own so the comparison's geometry can be
+         measured at a range of photo shapes without the scan queue, its API or
+         its authentication. Driven by scripts/check-scan-review-layout.mjs. -->
+    <div id="root"></div>
+    <script type="module" src="/tests/fixtures/scan-review-harness.jsx"></script>
+  </body>
+</html>
