@@ -114,6 +114,15 @@
     "removedFromBinder": "Copy removed from this binder. It is still in your collection.",
     "removedFromCollection": "Copy deleted from your collection and released from this binder."
   },
+  "releaseNotes": {
+    "technicalChangelog": "Technical changelog and credits",
+    "title": "What’s new",
+    "intro": "This version is now loaded. Here are the highlights.",
+    "fullNotes": "Full release notes",
+    "gotIt": "Got it",
+    "historyTitle": "Version history",
+    "historyIntro": "Browse the changes in this and earlier versions."
+  },
   "bulkRemoval": {
     "select": "Select cards",
     "actions": "Selection actions",
@@ -414,6 +423,7 @@
     "recentAdditions": "Recent Additions",
     "noCardsYet": "No cards yet",
     "topValuable": "Top 10 Most Valuable Cards",
+    "valuePerCopy": "Value per copy",
     "addCardsFirst": "Add cards to your collection to see top values",
     "backendError": "Failed to load dashboard. Is the backend running?",
     "cost": "Cost",
@@ -1780,6 +1790,15 @@
     "manualValueNote": "Used only when no Cardmarket or Suruga-ya price exists for this card at all.",
     "manualValueSaved": "Fallback value saved"
   },
+  "setBulkAdd": {
+    "select": "Select cards",
+    "selectFiltered": "Select filtered",
+    "review": "Review selected",
+    "instructions": "Set the quantity for each finish. Use 0 for finishes you do not want to add. Quantities are added to any matching cards already in your collection.",
+    "invalid": "Enter whole quantities from 0 to 999 and include at least one copy.",
+    "partial": "Some cards could not be added. Successful entries have already been saved. Check your collection before selecting the failed cards again.",
+    "uncertain": "The result could not be confirmed. Some cards may already have been added. Check your collection before trying again."
+  },
   "setDetail": {
     "backToSets": "Back to Sets",
     "owned": "Owned",
@@ -2544,7 +2563,8 @@
     "deactivateMessage": "Are you sure you want to deactivate automatic downloads and delete saved offline collection data and artwork from this browser? Your online collection and unsent scan photos will be kept.",
     "deactivateAction": "Deactivate and delete",
     "automatic": "Automatic offline downloads",
-    "automaticDescription": "Keep your collection and public card artwork available offline while you use the app. Turning this off removes saved collection data and artwork from this browser, but keeps unsent scan photos and your online collection.",
+    "automaticDescription": "Keep your collection, public card artwork and available published Holo effects offline while you use the app. Turning this off removes saved collection data, artwork and effects from this browser, but keeps unsent scan photos and your online collection.",
+    "holoProgress": "Saving Holo effects ({count}/{total})",
     "automaticNotice": "Downloads resume when you reopen PokéCollector or reconnect. Your browser or operating system may pause them when you close PokéCollector or lock the screen. Automatic downloads can use mobile data. Private photos and custom artwork are not included.",
     "waiting": "Waiting for the app to be open and connected.",
     "clearing": "Removing saved offline collection data…",

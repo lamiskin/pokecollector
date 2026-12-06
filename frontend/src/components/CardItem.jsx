@@ -536,6 +536,7 @@ export function CardModal({ card, onClose, onEdit, defaultLang = 'en', ownedItem
   const [activeTab, setActiveTab] = useState(initialTab)
   const [actionError, setActionError] = useState(null)
   const [quantity, setQuantity] = useState(1)
+  const validQuantity = Number.isInteger(quantity) && quantity >= 1 && quantity <= 999
   const [condition, setCondition] = useState('NM')
   const [variantChoice, setVariantChoice] = useState(null)
   const [printingDetails, setPrintingDetails] = useState([])
@@ -879,8 +880,8 @@ export function CardModal({ card, onClose, onEdit, defaultLang = 'en', ownedItem
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-text-muted mb-1 block">{t('card.quantity')}</label>
-                  <input type="number" min="1" value={quantity}
-                    onChange={(e) => setQuantity(parseInt(e.target.value) || 1)} className="input" />
+                  <input type="number" min="1" max="999" step="1" value={quantity}
+                    onChange={(e) => setQuantity(e.target.value === '' ? '' : Number(e.target.value))} className="input" />
                 </div>
                 <div>
                   <label className="text-xs text-text-muted mb-1 block">{t('card.condition')}</label>
@@ -932,7 +933,7 @@ export function CardModal({ card, onClose, onEdit, defaultLang = 'en', ownedItem
                   printing_details: printingDetails,
                   purchase_price: parseMoneyInputValue(purchasePrice, exchangeRate),
                   lang: selectedLanguage,
-                })} disabled={addMutation.isPending || !exchangeRateReady}>
+                })} disabled={addMutation.isPending || !exchangeRateReady || !validQuantity}>
                   <Plus size={16} /> {addMutation.isPending ? t('card.adding') : t('card.addToCollection')}
                 </button>
                 {card.is_custom && onEdit && (
