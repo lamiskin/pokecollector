@@ -160,7 +160,8 @@ export const IDENTITY_IDLE_MS = 100
 
 // "Already got this one" (2026-12-03): automatic capture holds back from a card
 // identity names as one of the last RECENT_CAPTURE_MEMORY *different* cards
-// captured, so panning back over a card (A, B, then A again) or re-presenting
+// captured (older tray and queue cards are flagged instead, see
+// alreadyCapturedDecision), so panning back over a card (A, B, then A again) or re-presenting
 // the one just captured does not take it twice. Next card still captures it on
 // purpose. Counting distinct cards matters: in the 2026-12-03 phone loop of
 // three cards one missed duplicate (Inkay) filled a slot, pushed Tentacool out
@@ -209,15 +210,19 @@ export function alreadyCapturedDecision({
     ? 'recent'
     : (otherKeys && typeof otherKeys.get === 'function' ? otherKeys.get(key) : otherKeys?.[key]) ?? null
   if (!where) return { hold: false, reason: 'new-card' }
-  return {
-    hold: true,
-    reason: 'already-captured',
+  const found = {
     where,
     by: accepted?.key === key ? 'accepted' : 'clear-answer',
     key,
     name: lastConfident.name ?? null,
     number: lastConfident.number ?? null,
   }
+  // Only the last few captures hold back (panning back, the card just taken).
+  // A card already in the tray or the scan queue is captured and flagged as a
+  // duplicate to set aside (2026-12-06): it is most often a real second copy,
+  // and the collector sorts the pile in review instead of losing the capture.
+  if (where !== 'recent') return { hold: false, reason: 'duplicate', duplicate: true, ...found }
+  return { hold: true, reason: 'already-captured', ...found }
 }
 
 /**

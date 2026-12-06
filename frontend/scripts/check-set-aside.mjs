@@ -125,6 +125,10 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
   equal('an English default for the value reason', setAsideCueText([{ kind: 'value', amount: 5, currency: 'EUR', value: 6 }], money), 'Over 5 EUR')
   equal('a translated value reason is passed in', setAsideCueText([{ kind: 'value', amount: 5, currency: 'EUR', value: 6 }], money, text => `Mehr als ${text}`), 'Mehr als 5 EUR')
   equal('no reasons, no text', setAsideCueText([], money), '')
+  equal('a duplicate has an English default', setAsideCueText([{ kind: 'duplicate', where: 'tray' }], money), 'Duplicate')
+  equal('a translated duplicate reason is passed in, after a rule',
+    setAsideCueText([{ kind: 'artist', name: 'Ken Sugimori' }, { kind: 'duplicate', where: 'queue' }], money, undefined, () => 'Doublon'),
+    'Ken Sugimori · Doublon')
   check('the teal colour is set', SET_ASIDE_TEAL === '#14b8a6')
 }
 
@@ -154,6 +158,21 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
   equal('rules off: everything is rest', off.setAside.length + off.rest.length, items.length)
   equal('rules off: nothing set aside', off.setAside, [])
   equal('no items is fine', splitSetAsideScanItems(undefined, undefined, OFF, EUR), { setAside: [], rest: [] })
+  const dupes = [
+    { id: 21, matches: [{ id: 'c2' }], captureDefaults: { duplicateOf: 'tray' } },
+    { id: 22, matches: [], captureDefaults: { duplicateOf: 'queue' } },
+    { id: 23, resolved: true, matches: [{ id: 'c2' }], captureDefaults: { duplicateOf: 'tray' } },
+    { id: 24, matches: [{ id: 'c2' }], captureDefaults: { duplicateOf: 'elsewhere' } },
+    { id: 25, matches: [{ id: 'c1' }], captureDefaults: { duplicateOf: 'queue' } },
+  ]
+  const flagged = splitSetAsideScanItems(dupes, factsById, OFF, EUR)
+  equal('rules off: an unresolved duplicate capture is set aside, matched or not',
+    flagged.setAside.map(entry => [entry.item.id, entry.reasons]),
+    [[21, [{ kind: 'duplicate', where: 'tray' }]], [22, [{ kind: 'duplicate', where: 'queue' }]], [25, [{ kind: 'duplicate', where: 'queue' }]]])
+  equal('resolved or unknown flags stay in the rest', flagged.rest.map(item => item.id), [23, 24])
+  equal('rules on: the rule reason comes first',
+    splitSetAsideScanItems(dupes, factsById, { minValue: null, artists: ['Mitsuhiro Arita'] }, EUR).setAside.find(entry => entry.item.id === 25).reasons,
+    [{ kind: 'artist', name: 'Mitsuhiro Arita' }, { kind: 'duplicate', where: 'queue' }])
 }
 
 if (failures) {

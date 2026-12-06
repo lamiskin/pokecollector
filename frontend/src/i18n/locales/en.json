@@ -2151,6 +2151,7 @@
     "setAsideChip": "Set-aside cue on",
     "setAsideCue": "Set aside",
     "setAsideReasonValue": "Over {amount}",
+    "setAsideReasonDuplicate": "Duplicate",
     "defaultsTitle": "Card defaults",
     "defaultsAnySet": "Any set",
     "alertsTitle": "Alerts",

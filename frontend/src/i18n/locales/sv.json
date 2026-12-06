@@ -1475,6 +1475,7 @@
     "setAsideChip": "Markering för avskiljning på",
     "setAsideCue": "Lägg åt sidan",
     "setAsideReasonValue": "Över {amount}",
+    "setAsideReasonDuplicate": "Dubblett",
     "defaultsTitle": "Kortstandarder",
     "defaultsAnySet": "Vilket set som helst",
     "alertsTitle": "Aviseringar",

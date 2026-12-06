@@ -2312,6 +2312,7 @@
     "setAsideChip": "Beiseite-Hinweis an",
     "setAsideCue": "Beiseitelegen",
     "setAsideReasonValue": "Über {amount}",
+    "setAsideReasonDuplicate": "Duplikat",
     "defaultsTitle": "Kartenstandards",
     "defaultsAnySet": "Beliebiges Set",
     "alertsTitle": "Hinweise",

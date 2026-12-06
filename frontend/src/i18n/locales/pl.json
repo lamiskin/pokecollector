@@ -1475,6 +1475,7 @@
     "setAsideChip": "Wskazówka odkładania włączona",
     "setAsideCue": "Odłóż",
     "setAsideReasonValue": "Powyżej {amount}",
+    "setAsideReasonDuplicate": "Duplikat",
     "defaultsTitle": "Domyślne ustawienia karty",
     "defaultsAnySet": "Dowolny zestaw",
     "alertsTitle": "Alerty",

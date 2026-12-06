@@ -689,11 +689,21 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   // value is left out, so review decides it.
   const captureDefaultsNow = () => {
     const session = liveSessionRef.current
+    // The duplicate flag belongs to the capture the check just let through: the
+    // same arming, and the card identity still names.
+    const duplicate = duplicateCaptureRef.current
+    duplicateCaptureRef.current = null
+    const duplicateOf = duplicate
+      && duplicate.armedAt === armedAtRef.current
+      && identityShadow().status.lastConfident?.key === duplicate.key
+      ? duplicate.where
+      : null
     if (!session) return null
     return {
       ...(session.condition ? { condition: session.condition } : {}),
       ...(session.finish ? { variant: session.finish } : {}),
       ...(session.setHint ? { setId: session.setHint } : {}),
+      ...(duplicateOf ? { duplicateOf } : {}),
     }
   }
   const navigate = useNavigate()
@@ -1974,6 +1984,10 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   // next capture explicitly (which may then take a card already captured).
   const armedAtRef = useRef(0)
   const duplicateOverrideRef = useRef(false)
+  // A card identity names as already in the tray or the scan queue: captured,
+  // but flagged as a duplicate to set aside. Set by the check before an
+  // automatic capture fires, consumed by that capture's defaults.
+  const duplicateCaptureRef = useRef(null)
   const showDuplicateNotice = notice => {
     if ((duplicateNoticeRef.current?.key ?? null) === (notice?.key ?? null)) return
     duplicateNoticeRef.current = notice
@@ -2006,6 +2020,18 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     if (notice) setAsideNoticeTimerRef.current = window.setTimeout(() => setSetAsideNotice(null), OWNED_CUE_SHOW_MS)
   }
   useEffect(() => () => window.clearTimeout(setAsideNoticeTimerRef.current), [])
+  // A capture flagged as a duplicate (already in the tray or the scan queue):
+  // the teal set-aside cue says so, with its chime, and the tray marks it.
+  // Review lists it under Set aside from its capture defaults.
+  const announceDuplicateCapture = (item, record) => {
+    const where = item?.captureDefaults?.duplicateOf
+    if (!where) return
+    const text = t('liveScan.setAsideReasonDuplicate')
+    updatePending(item.id, { setAside: { text, card: null, source: 'duplicate' } })
+    recordDiagEvent('duplicate-flagged', { attemptId: record?.attemptId ?? null, where })
+    showSetAsideNotice({ token: record?.attemptId ?? item.id, title: t('liveScan.setAsideCue'), detail: text })
+    playSetAsideCue()
+  }
   // An identity advance that had to wait (a capture still staging, the review
   // sheet open, a full tray). Card motion retries every frame; identity speaks
   // once per capture, so the waiting advance is retried with each answer.
@@ -2331,7 +2357,12 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           const patch = {}
           if (cue) patch.owned = { level: cue.level, text: ownedCueText(cue), card: matchedCard, source }
           else if (replacing && owned) patch.owned = null
-          if (setAsideText) patch.setAside = { text: setAsideText, card: matchedCard, source }
+          // A duplicate flag is the capture's own and survives any answer.
+          const duplicateText = pendingRef.current.find(entry => entry.id === itemId)?.captureDefaults?.duplicateOf
+            ? t('liveScan.setAsideReasonDuplicate')
+            : null
+          const itemSetAsideText = [setAsideText, duplicateText].filter(Boolean).join(' · ')
+          if (itemSetAsideText) patch.setAside = { text: itemSetAsideText, card: matchedCard, source }
           else if (replacing && setAside) patch.setAside = null
           if (Object.keys(patch).length) updatePending(itemId, patch)
         }
@@ -3358,6 +3389,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         if (created[0]) {
           attemptByItemIdRef.current.set(created[0].id, record)
           stageDock(created[0], null, null, pendingRef.current.length + 1)
+          announceDuplicateCapture(created[0], record)
         }
         // The fallback stages a padded crop around the fixed guide, so it is
         // measured the same way as a detected-card crop: the whole frame is never
@@ -3658,6 +3690,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     if (!retry) {
       armedAtRef.current = performance.now()
       duplicateOverrideRef.current = false
+      duplicateCaptureRef.current = null
     }
     showDuplicateNotice(null)
     setLatchCancelled(false)
@@ -4425,6 +4458,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
             acquisition.sourceRect,
             pendingRef.current.length + 1,
           )
+          announceDuplicateCapture(created[0], record)
         }
         // A capture resets hunting to full speed for the next card.
         lastUsableAtRef.current = performance.now()
@@ -5066,6 +5100,10 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         return
       }
       showDuplicateNotice(null)
+      // Already in the tray or the scan queue: capture it, flagged to set aside.
+      duplicateCaptureRef.current = duplicate.duplicate
+        ? { key: duplicate.key, where: duplicate.where, by: duplicate.by, armedAt: armedAtRef.current }
+        : null
     }
     stopAutoFireTimer()
 

@@ -1475,6 +1475,7 @@
     "setAsideChip": "Sinal de pôr de parte ativo",
     "setAsideCue": "Pôr de parte",
     "setAsideReasonValue": "Acima de {amount}",
+    "setAsideReasonDuplicate": "Duplicado",
     "defaultsTitle": "Predefinições da carta",
     "defaultsAnySet": "Qualquer set",
     "alertsTitle": "Alertas",

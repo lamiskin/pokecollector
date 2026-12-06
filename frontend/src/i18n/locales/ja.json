@@ -1475,6 +1475,7 @@
     "setAsideChip": "取り分け表示：オン",
     "setAsideCue": "取り分け",
     "setAsideReasonValue": "{amount} 超",
+    "setAsideReasonDuplicate": "重複",
     "defaultsTitle": "カードの既定値",
     "defaultsAnySet": "任意のセット",
     "alertsTitle": "通知",

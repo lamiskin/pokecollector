@@ -1475,6 +1475,7 @@
     "setAsideChip": "单独放置提示已开启",
     "setAsideCue": "单独放置",
     "setAsideReasonValue": "高于 {amount}",
+    "setAsideReasonDuplicate": "重复",
     "defaultsTitle": "卡牌默认值",
     "defaultsAnySet": "任意系列",
     "alertsTitle": "提醒",

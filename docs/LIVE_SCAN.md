@@ -1046,6 +1046,33 @@ and wrong never rises. Multi-card photos are not in the corpus. Gemma 4 12B
 read three times faster but missed the illustrator three times as often; the
 Qwen 3.5 9B scanner model stays.
 
+## Duplicates in the tray or the queue are set aside (2026-12-06)
+
+The hard hold ("Already got this one") now covers only the last three
+different cards captured since the camera started. A card identity names as
+already **in the tray** or **waiting in the scan queue** is captured anyway and
+flagged as a duplicate to put aside:
+
+- `alreadyCapturedDecision` (`utils/cardIdentity.js`) returns
+  `{ hold: false, duplicate: true, reason: 'duplicate', where }` for those, and
+  still holds (`reason: 'already-captured'`) for a recent one. Next card still
+  overrides the hold once.
+- The capture carries `duplicateOf: 'tray' | 'queue'` in its capture defaults,
+  only when the arming and the named card are still the ones the check saw.
+  The server keeps the value (`_requested_capture_defaults`, anything else is
+  dropped) and returns it as `item.captureDefaults`.
+- The capture shows the teal set-aside cue with "Duplicate", plays its chime,
+  marks the tray item, and records a `duplicate-flagged` diag event. A later
+  set-aside answer for the same capture keeps "Duplicate" in its text.
+- Review: `splitSetAsideScanItems` (`utils/setAside.js`) puts every unreviewed
+  flagged scan in the "Set aside" group, even with no set-aside rule on, so
+  "Add all" never adds it and Already own's "Skip all" can't reach it. The
+  reason reads "Duplicate" (`liveScan.setAsideReasonDuplicate`) after any rule
+  reason.
+
+Keys are still name and number, so a reprint with the same name and number is
+flagged too: review shows it, rather than the camera refusing it.
+
 ## Deliberately not changed
 
 - CollectorVision crops are still unverified proposals; recognition still reads

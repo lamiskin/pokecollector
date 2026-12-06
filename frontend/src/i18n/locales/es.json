@@ -1475,6 +1475,7 @@
     "setAsideChip": "Señal de apartar activada",
     "setAsideCue": "Apartar",
     "setAsideReasonValue": "Más de {amount}",
+    "setAsideReasonDuplicate": "Duplicado",
     "defaultsTitle": "Predeterminados de carta",
     "defaultsAnySet": "Cualquier expansión",
     "alertsTitle": "Avisos",

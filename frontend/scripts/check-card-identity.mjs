@@ -442,12 +442,15 @@ const replayKeys = name => {
       return alreadyCapturedDecision({ accepted: status.accepted, lastConfident: status.lastConfident, latestKey: status.last?.key ?? null, recentKeys: status.recentCaptured, otherKeys, armedAt: 500 })
     }
     equal('a card nowhere yet fires', decide(new Map()), { hold: false, reason: 'new-card' })
-    equal('a card waiting in the scan queue is held back, and says where',
-      decide(new Map([['inkay|137', 'queue']])).where, 'queue')
-    equal('... an older card in the tray too', decide({ 'inkay|137': 'tray' }).where, 'tray')
+    const queued = decide(new Map([['inkay|137', 'queue']]))
+    check('a card waiting in the scan queue is captured, flagged as a duplicate, and says where',
+      queued.hold === false && queued.duplicate === true && queued.reason === 'duplicate' && queued.where === 'queue', JSON.stringify(queued))
+    const trayed = decide({ 'inkay|137': 'tray' })
+    check('... an older card in the tray too', trayed.hold === false && trayed.duplicate === true && trayed.where === 'tray', JSON.stringify(trayed))
     run.noteCapture('att-i', 1100)
     run.observe(clear('Inkay', '137/197'), 1300)
-    equal('the last few captures still come first', decide(new Map([['inkay|137', 'queue']])).where, 'recent')
+    const recent = decide(new Map([['inkay|137', 'queue']]))
+    check('the last few captures still come first, and still hold back', recent.hold === true && recent.where === 'recent', JSON.stringify(recent))
     equal('Next card still overrides it', alreadyCapturedDecision({ ...run.status, lastConfident: run.status.lastConfident, otherKeys: { 'inkay|137': 'queue' }, armedAt: 500, override: true }).reason, 'override')
   }
 

@@ -1475,6 +1475,7 @@
     "setAsideChip": "따로 보관 표시 켜짐",
     "setAsideCue": "따로 보관",
     "setAsideReasonValue": "{amount} 초과",
+    "setAsideReasonDuplicate": "중복",
     "defaultsTitle": "카드 기본값",
     "defaultsAnySet": "모든 세트",
     "alertsTitle": "알림",

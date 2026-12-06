@@ -2171,6 +2171,7 @@
     "setAsideChip": "Signal for at lægge til side til",
     "setAsideCue": "Læg til side",
     "setAsideReasonValue": "Over {amount}",
+    "setAsideReasonDuplicate": "Dublet",
     "defaultsTitle": "Kortstandarder",
     "defaultsAnySet": "Ethvert sæt",
     "alertsTitle": "Advarsler",

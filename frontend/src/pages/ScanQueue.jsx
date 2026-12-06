@@ -1257,7 +1257,7 @@ function JobDetail({ jobId, onObscuredChange }) {
                   {t('scanner.setAsideBadge')}
                 </span>
                 <span className="text-xs text-text-secondary">
-                  {setAsideCueText(reasons, setAsideFormat, text => t('liveScan.setAsideReasonValue').replace('{amount}', text))}
+                  {setAsideCueText(reasons, setAsideFormat, text => t('liveScan.setAsideReasonValue').replace('{amount}', text), () => t('liveScan.setAsideReasonDuplicate'))}
                 </span>
               </div>
               {renderScanItem(item)}

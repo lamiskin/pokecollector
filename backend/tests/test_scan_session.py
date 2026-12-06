@@ -148,6 +148,15 @@ class ScanSessionTests(unittest.TestCase):
                          [None, {"condition": "LP", "variant": "Reverse Holo", "setId": "sv03"}, {}, {}])
         self.assertEqual(self._append(job["id"], count=2, data={"capture_defaults": "[{}]"}).status_code, 422)
 
+    def test_a_capture_flagged_as_a_duplicate_keeps_where_it_was_already_held(self):
+        job = self._enqueue()
+        defaults = [{"duplicateOf": "tray"}, {"duplicateOf": "queue", "condition": "NM"}, {"duplicateOf": "recent"}, {"duplicateOf": True}]
+        response = self._append(job["id"], count=4, data={"capture_defaults": __import__("json").dumps(defaults)})
+        self.assertEqual(response.status_code, 200, response.text)
+        items = self.client.get(f"/api/cards/recognize/jobs/{job['id']}").json()["items"]
+        self.assertEqual([item["captureDefaults"] for item in items],
+                         [None, {"duplicateOf": "tray"}, {"duplicateOf": "queue", "condition": "NM"}, {}, {}])
+
 
 if __name__ == "__main__":
     unittest.main()

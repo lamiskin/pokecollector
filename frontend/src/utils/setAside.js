@@ -137,16 +137,19 @@ export function setAsideReasons(facts, setAside, priceSettings) {
  * The cue's short line, reasons joined with " · ", e.g. "Over $20 · Mitsuhiro Arita".
  * `formatAmount(amount, currency)` formats a money figure. `formatValueReason(text)`
  * wraps it; the default is English, and the UI should pass the translated
- * `liveScan.setAsideReasonValue`.
+ * `liveScan.setAsideReasonValue`. `formatDuplicateReason(where)` names a
+ * duplicate capture; the UI passes `liveScan.setAsideReasonDuplicate`.
  */
 export function setAsideCueText(
   reasons,
   formatAmount,
   formatValueReason = text => `Over ${text}`,
+  formatDuplicateReason = () => 'Duplicate',
 ) {
   if (!Array.isArray(reasons) || reasons.length === 0) return ''
   return reasons
     .map(reason => {
+      if (reason?.kind === 'duplicate') return formatDuplicateReason(reason.where)
       if (reason?.kind === 'value') {
         const text = typeof formatAmount === 'function'
           ? formatAmount(reason.amount, reason.currency)
@@ -159,10 +162,22 @@ export function setAsideCueText(
     .join(' · ')
 }
 
+// Where Live scan already had a card it captured again (capture defaults'
+// `duplicateOf`): "tray" or "queue". Anything else is not a duplicate flag.
+const DUPLICATE_SOURCES = new Set(['tray', 'queue'])
+
+/** The duplicate reason a Live scan capture carries, or null. */
+export function duplicateCaptureReason(item) {
+  const where = item?.captureDefaults?.duplicateOf
+  return DUPLICATE_SOURCES.has(where) ? { kind: 'duplicate', where } : null
+}
+
 /**
  * The review page's "Set aside" group: unreviewed scans whose best match (its
- * `matches[0]`) meets the rules. Resolved items are never grouped. Order is kept
- * within each group.
+ * `matches[0]`) meets the rules, and unreviewed Live scan captures flagged as a
+ * duplicate of a card already in the tray or the scan queue (whatever the rules,
+ * even with none on). Resolved items are never grouped. Order is kept within
+ * each group.
  */
 export function splitSetAsideScanItems(items = [], factsById = {}, setAside, priceSettings) {
   const matched = []
@@ -172,6 +187,8 @@ export function splitSetAsideScanItems(items = [], factsById = {}, setAside, pri
     const reasons = top?.id != null
       ? setAsideReasons(factsById?.[String(top.id)], setAside, priceSettings)
       : []
+    const duplicate = item?.resolved ? null : duplicateCaptureReason(item)
+    if (duplicate) reasons.push(duplicate)
     if (reasons.length) matched.push({ item, reasons })
     else rest.push(item)
   }

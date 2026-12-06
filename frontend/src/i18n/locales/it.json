@@ -1475,6 +1475,7 @@
     "setAsideChip": "Segnale «da parte» attivo",
     "setAsideCue": "Metti da parte",
     "setAsideReasonValue": "Oltre {amount}",
+    "setAsideReasonDuplicate": "Doppione",
     "defaultsTitle": "Predefiniti carta",
     "defaultsAnySet": "Qualsiasi set",
     "alertsTitle": "Avvisi",

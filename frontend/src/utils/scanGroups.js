@@ -46,11 +46,13 @@ export function isAutoApproved(item) {
  *   1. Set aside beats everything. A card worth over the amount, or by a chosen
  *      artist, is the one the collector asked to stop for: "Add all" never adds
  *      it, even when the scanner and the camera agree (2026-12-06), and an owned
- *      one is not reachable by Already own's "Skip all".
+ *      one is not reachable by Already own's "Skip all". So is a Live scan
+ *      capture of a card already in the tray or the scan queue (a duplicate,
+ *      `captureDefaults.duplicateOf`), whatever the rules.
  *   2. Already own beats Auto-approved: "Add all" never adds a card the
  *      collector already has.
  *   3. Auto-approved beats Needs review.
- * With the rules off (the default), no item moves and `groups.setAside` is empty.
+ * With the rules off (the default), only flagged duplicates are set aside.
  */
 export function groupScanItems(items = [], collectionDefaults = {}, {
   excluded = new Set(),

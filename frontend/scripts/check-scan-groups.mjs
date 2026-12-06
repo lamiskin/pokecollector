@@ -116,6 +116,24 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   equal('rules off: nothing moves', [off.setAside, off.owned.map(e => e.item.id), off.needsReview.map(i => i.id)], [[], [5, 7], [3, 4, 6]])
   const noFacts = groupScanItems(items, owned, { setAside: RULES, priceSettings: EUR })
   equal('no facts yet: nothing is set aside', noFacts.setAside, [])
+
+  // A Live scan capture of a card already in the tray or the scan queue.
+  const dupes = [
+    agreed(11, 'f_en', { captureDefaults: { duplicateOf: 'queue' } }),        // agreed duplicate: set aside, not auto
+    open(12, { matches: [card('c_en')], captureDefaults: { duplicateOf: 'tray' } }), // owned duplicate: set aside
+    open(13, { matches: [card('b_en')], captureDefaults: { duplicateOf: 'tray' } }), // worth over and a duplicate
+    agreed(14, 'f_en', { captureDefaults: { duplicateOf: 'recent' } }),       // not a duplicate flag
+    { ...open(15, { matches: [card('f_en')], captureDefaults: { duplicateOf: 'tray' } }), resolved: true },
+  ]
+  const dupeOff = groupScanItems(dupes, owned, { factsById, priceSettings: EUR })
+  equal('rules off: flagged duplicates are still set aside',
+    dupeOff.setAside.map(entry => [entry.item.id, entry.reasons.map(reason => reason.kind)]),
+    [[11, ['duplicate']], [12, ['duplicate']], [13, ['duplicate']]])
+  equal('a duplicate is never auto-approved or owned', [dupeOff.autoApproved.map(i => i.id), dupeOff.owned], [[14], []])
+  equal('a resolved duplicate is done', dupeOff.done.map(i => i.id), [15])
+  const dupeOn = groupScanItems(dupes, owned, { factsById, setAside: RULES, priceSettings: EUR })
+  equal('a rule and the duplicate flag both show',
+    dupeOn.setAside.find(entry => entry.item.id === 13).reasons.map(reason => reason.kind), ['value', 'duplicate'])
 }
 
 // ── wiring ───────────────────────────────────────────────────────────────
@@ -129,6 +147,7 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
     && queue.includes('enabled: setAsideCardIds.length > 0 && liveScan.available')
     && queue.includes('fetchCardFacts(setAsideCardIds)'))
   check('a 404 from card-facts is no facts, not an error', queue.includes("error?.response?.status === 404) return {}"))
+  check('the set-aside group names a duplicate', queue.includes("t('liveScan.setAsideReasonDuplicate')"))
   check('the set-aside group has its heading, hint and no bulk add', queue.includes("t('scanner.setAsideGroup')") && queue.includes("t('scanner.setAsideGroupHint')"))
   check('Add all adds exactly the auto-approved group, on one tap', queue.includes('onClick={() => addItems(groups.autoApproved'))
   check('Add all waits for the set-aside rules and facts', queue.includes('disabled={Boolean(adding) || setAsidePending}'))

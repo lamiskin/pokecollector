@@ -1566,6 +1566,7 @@
     "setAsideChip": "Repère « mise de côté » activé",
     "setAsideCue": "Mettre de côté",
     "setAsideReasonValue": "Plus de {amount}",
+    "setAsideReasonDuplicate": "Doublon",
     "defaultsTitle": "Valeurs par défaut des cartes",
     "defaultsAnySet": "Toute extension",
     "alertsTitle": "Alertes",

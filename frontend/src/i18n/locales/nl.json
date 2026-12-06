@@ -1475,6 +1475,7 @@
     "setAsideChip": "Apart-aanwijzing aan",
     "setAsideCue": "Apart zetten",
     "setAsideReasonValue": "Meer dan {amount}",
+    "setAsideReasonDuplicate": "Dubbel",
     "defaultsTitle": "Kaartstandaarden",
     "defaultsAnySet": "Elke set",
     "alertsTitle": "Meldingen",

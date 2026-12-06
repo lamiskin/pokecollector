@@ -1475,6 +1475,7 @@
     "setAsideChip": "สัญญาณแยกไว้เปิดอยู่",
     "setAsideCue": "แยกไว้",
     "setAsideReasonValue": "เกิน {amount}",
+    "setAsideReasonDuplicate": "ซ้ำ",
     "defaultsTitle": "ค่าเริ่มต้นของการ์ด",
     "defaultsAnySet": "ชุดใดก็ได้",
     "alertsTitle": "การแจ้งเตือน",

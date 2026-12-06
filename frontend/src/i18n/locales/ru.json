@@ -1475,6 +1475,7 @@
     "setAsideChip": "Метка «отложить» включена",
     "setAsideCue": "Отложить",
     "setAsideReasonValue": "Больше {amount}",
+    "setAsideReasonDuplicate": "Дубликат",
     "defaultsTitle": "Значения по умолчанию",
     "defaultsAnySet": "Любой набор",
     "alertsTitle": "Оповещения",
