@@ -1276,6 +1276,8 @@ async def _fill_candidate_details(
     if not missing:
         return
 
+    fetched: list[tuple[dict, dict]] = []
+
     async with httpx.AsyncClient(timeout=8) as client:
         async def fetch(card):
             tcg_id = card.get("tcg_card_id")
@@ -1289,6 +1291,7 @@ async def _fill_candidate_details(
                 if response.status_code != 200:
                     return
                 detail = response.json()
+                fetched.append((card, detail))
                 card["artist"] = card.get("artist") or detail.get("illustrator")
                 card["hp"] = card.get("hp") or detail.get("hp")
                 card["regulation_mark"] = (
@@ -1300,6 +1303,50 @@ async def _fill_candidate_details(
                 return
 
         await asyncio.gather(*(fetch(card) for card in missing))
+
+    if fetched:
+        _persist_fetched_details(db, fetched)
+
+
+def _persist_fetched_details(db: Session, fetched: list[tuple[dict, dict]]) -> None:
+    """Keep the ranker's TCGdex details so the next scan reads them locally.
+
+    The catalogue sync leaves artist, HP and regulation mark empty for many
+    cards, so every scan of them used to fetch the same details again. Only
+    empty fields are filled, and only on the row of the language that was
+    fetched. It runs in its own short transaction, so it never commits the
+    caller's changes, and a failure costs nothing but the next refetch.
+    """
+    card_columns = (
+        ("illustrator", Card.artist),
+        ("hp", Card.hp),
+        ("regulationMark", Card.regulation_mark),
+    )
+    try:
+        with Session(bind=db.get_bind()) as writer:
+            for card, detail in fetched:
+                card_id = str(card.get("id") or "")
+                language = card.get("_lang", "en")
+                if not card_id.endswith(f"_{language}"):
+                    continue
+                for detail_field, column in card_columns:
+                    value = detail.get(detail_field)
+                    if value in (None, ""):
+                        continue
+                    writer.query(Card).filter(
+                        Card.id == card_id, or_(column.is_(None), column == "")
+                    ).update({column: str(value)}, synchronize_session=False)
+                set_detail = detail.get("set") or {}
+                official = (set_detail.get("cardCount") or {}).get("official")
+                if set_detail.get("id") and isinstance(official, int) and official > 0:
+                    writer.query(Set).filter(
+                        Set.tcg_set_id == set_detail["id"],
+                        Set.lang == language,
+                        or_(Set.printed_total.is_(None), Set.printed_total == 0),
+                    ).update({Set.printed_total: official}, synchronize_session=False)
+            writer.commit()
+    except Exception as exc:
+        logger.debug("Could not keep fetched card details: %s", exc)
 
 
 async def _api_search_fallback(

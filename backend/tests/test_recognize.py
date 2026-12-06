@@ -2709,5 +2709,74 @@ class CorpusMatchingRulesTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(_number_is_dex_misread(self.db, {**read, "number_total": None}, [det]))
 
 
+
+@unittest.skipUnless(API_TEST_DEPS_AVAILABLE, "FastAPI/SQLAlchemy deps not installed")
+class FetchedDetailPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    """Details fetched for ranking are kept, so the next scan reads them locally."""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        engine = create_engine(f"sqlite:///{self.tmp.name}/cards.db")
+        Base.metadata.create_all(engine)
+        self.engine = engine
+        self.db = sessionmaker(bind=engine)()
+        self.db.add(Set(id="sv99_en", tcg_set_id="sv99", name="Test", printed_total=0, lang="en"))
+        self.db.add(Card(id="sv99-10_en", tcg_card_id="sv99-10", set_id="sv99", name="Gumshoos", number="10",
+                         lang="en", is_custom=False, hp="120"))
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+        self.tmp.cleanup()
+
+    def _client(self, detail):
+        response = Mock(status_code=200)
+        response.json = Mock(return_value=detail)
+        client = AsyncMock()
+        client.get = AsyncMock(return_value=response)
+        client_cls = Mock()
+        client_cls.return_value.__aenter__ = AsyncMock(return_value=client)
+        client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+        return patch("api.recognize.httpx.AsyncClient", client_cls), client
+
+    async def test_empty_fields_are_filled_and_the_next_scan_does_not_refetch(self):
+        from api.recognize import _fill_candidate_details
+
+        detail = {"illustrator": "Artist A", "hp": 90, "regulationMark": "H",
+                  "set": {"id": "sv99", "cardCount": {"official": 50}}}
+        read = {"artist": "Artist A", "hp": "120", "regulation_mark": "H", "number_total": "050"}
+        patcher, client = self._client(detail)
+        with patcher:
+            card = {"id": "sv99-10_en", "tcg_card_id": "sv99-10", "_lang": "en"}
+            await _fill_candidate_details(self.db, [card], read)
+        self.assertEqual(card["artist"], "Artist A")
+
+        self.db.expire_all()
+        row = self.db.get(Card, "sv99-10_en")
+        self.assertEqual((row.artist, row.regulation_mark), ("Artist A", "H"))
+        self.assertEqual(row.hp, "120", "a value the sync already has is never overwritten")
+        self.assertEqual(self.db.get(Set, "sv99_en").printed_total, 50)
+
+        patcher, client = self._client(detail)
+        with patcher:
+            again = {"id": "sv99-10_en", "tcg_card_id": "sv99-10", "_lang": "en", "printed_total": 50}
+            await _fill_candidate_details(self.db, [again], read)
+        client.get.assert_not_called()
+        self.assertEqual(again["artist"], "Artist A")
+
+    async def test_a_detail_fetched_in_another_language_is_not_kept(self):
+        from api.recognize import _fill_candidate_details
+
+        patcher, _ = self._client({"illustrator": "Künstler", "regulationMark": "H"})
+        with patcher:
+            card = {"id": "sv99-10_en", "tcg_card_id": "sv99-10", "_lang": "de"}
+            await _fill_candidate_details(self.db, [card], {"artist": "Künstler"})
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(Card, "sv99-10_en").artist)
+
+
 if __name__ == "__main__":
     unittest.main()
