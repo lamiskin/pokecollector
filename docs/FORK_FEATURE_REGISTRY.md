@@ -71,8 +71,8 @@ Rules:
 | 8 | Finish options follow the catalogue | `upstream-candidate` | `fork-v1.57.9-8`, changes to `fork-v1.57.9-9` |
 | 9 | Instance isolation and deployment | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-10` |
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
-| 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | not yet released |
-| 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | not yet released |
+| 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
+| 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | `fork-v1.62.1-2` |
 
 ### 1. Batch-scan Binder and Real Deck destinations
 
