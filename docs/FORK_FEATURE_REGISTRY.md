@@ -71,6 +71,8 @@ Rules:
 | 8 | Finish options follow the catalogue | `upstream-candidate` | `fork-v1.57.9-8`, changes to `fork-v1.57.9-9` |
 | 9 | Instance isolation and deployment | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-10` |
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
+| 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | not yet released |
+| 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | not yet released |
 
 ### 1. Batch-scan Binder and Real Deck destinations
 
@@ -349,6 +351,61 @@ Rules:
   `check-pr-title.test.mjs`, `version.test.mjs`, `version-workflows.test.mjs`.
   Recorded: the digests, dates and manifests in [RELEASES.md](RELEASES.md) for
   each published tag; workflow execution itself not independently verified here.
+
+### 11. Live scan: camera capture into the scan queue
+
+- **Purpose:** Scan a pile of cards with the phone or a fixed webcam: the page
+  finds the card, captures it when it is steady and named, and sends it into
+  one scan job for the sitting, then review adds what both the scanner and the
+  camera agree on.
+- **Upstream status:** `upstream-candidate` — built to be offered upstream, no
+  PR yet. Next: run it in Prod, then split it into upstream-sized PRs
+  (capture page and detector; review groups and set aside; matcher changes),
+  leaving entry 12 out.
+- **Fork source:** `personal/capture-lab`, accepted by the PR that adds this
+  entry. Design history and measurements: [LIVE_SCAN.md](LIVE_SCAN.md) and
+  [FORK_LIVE_CAPTURE_PLAN.md](FORK_LIVE_CAPTURE_PLAN.md).
+- **Scope:** `api/live_scan*.py`, `services/cv_crop.py`, `cv_catalog.py`,
+  `card_register.py`, `card_refine.py`, `card_facts.py`, `scan_straighten.py`,
+  `scan_corpus.py`, `scan_candidate_images.py`; Live scan parts of
+  `api/recognize.py`, `api/scan_jobs.py` (capture defaults, scan-time binder
+  dating), `services/scan_candidates.py`, `scan_queue.py`, `scan_storage.py`;
+  `pages/LiveScan.jsx`, `LiveScanCapture.jsx`, `components/CaptureOverlay.jsx`,
+  `CaptureDock.jsx`, `LiveScanSetup.jsx`, `TrayItemSheet.jsx`, review groups in
+  `ScanQueue.jsx` / `ScanReview.jsx`, the capture utilities in `utils/`
+  (`autoHold`, `cardIdentity`, `cardMotion`, `cornerTracker`, `captureTray*`,
+  `ownedCue`, `setAside`, `scanGroups` and the rest), both workers, the detector
+  CSP and backend resolver entrypoints in `frontend/`.
+- **Intentional behavior:** Off unless the instance sets `LIVE_SCAN_ENABLED`
+  (it also widens the frontend CSP for the detector). Auto-capture holds back a
+  card among the last three captured; a card already in the tray or the scan
+  queue is captured and set aside as a duplicate. Review's Set aside group beats
+  Already own and Auto-approved, so "Add all" never adds those. The scan
+  corpus (`SCAN_CORPUS_DIR`) and straightening shadow (`SCAN_STRAIGHTEN`) are
+  opt-in diagnostics that keep private photos; Dev only.
+- **Upstream overlap:** Shares the photo-upload matcher (`recognize.py`);
+  matcher changes are checked on the upload path separately.
+- **Evidence:** coverage inventory `test_live_scan*.py`, `test_cv_crop.py`,
+  `test_scan_straighten.py`, `test_scan_session.py`, `test_scan_jobs_api.py`,
+  the `frontend/scripts/check-*.mjs` capture checks, `live-scan-*.spec.js` and
+  `scan-review-*.spec.js`; real-phone use on Dev recorded in the project notes
+  (*not verified in this registry*).
+
+### 12. Kept Live scan photo recoloured to the catalogue image
+
+- **Purpose:** Correct the colour and brightness of the Live scan crop kept as
+  a collection card's own photo against the matched card's catalogue image,
+  instead of guessing a white balance.
+- **Upstream status:** `fork-only` — a personal preference, kept apart from
+  entry 11's crops (`card_register.py`, `card_refine.py`), which stay
+  upstream candidates. Next: none.
+- **Fork source:** `personal/capture-lab` (2026-12-05).
+- **Scope:** `services/card_tone.py` and its use in `api/live_scan_crops.py`.
+- **Intentional behavior:** Only the `catalogue` crop tone, for the photo kept
+  on a collection card; review always compares the photo's own colour, so a
+  real printing difference stays visible. A fit outside sane limits abstains.
+- **Upstream overlap:** none.
+- **Evidence:** `test_card_tone.py`, `test_live_scan_crops.py`.
 
 ## Small behaviour deltas
 
