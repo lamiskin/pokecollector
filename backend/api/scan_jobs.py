@@ -178,6 +178,18 @@ def _get_scan_destination(db: Session, user: User, binder_id: int) -> Binder:
     return binder
 
 
+def _scan_time(item: ScanJobItem) -> datetime.datetime | None:
+    """When the card was scanned, in scanning order.
+
+    Scans uploaded together share one timestamp (Live scan sends them in
+    pairs), so the scan's position in its session breaks the tie, as
+    microseconds: far below the seconds between real captures.
+    """
+    if item.created_at is None:
+        return None
+    return item.created_at + datetime.timedelta(microseconds=int(item.position or 0))
+
+
 def _allocate_scan_item_to_binder(
     db: Session,
     user: User,
@@ -1156,7 +1168,7 @@ def resolve_and_add_scan_job_item(
         data.binder_id if destination_override else item.job.binder_id,
         collection_item,
         int(collection_data.quantity or 1),
-        scanned_at=item.created_at,
+        scanned_at=_scan_time(item),
     )
     relative_path = item.image_path
     item.resolved = True
@@ -1265,7 +1277,7 @@ def create_custom_card_from_scan_item(
         item.job.binder_id,
         collection_item,
         1,
-        scanned_at=item.created_at,
+        scanned_at=_scan_time(item),
     )
     # There is no TCGdex id to record as ground truth, and the stored scan
     # photo stays available for the client's private-photo upload.

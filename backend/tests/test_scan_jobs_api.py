@@ -1136,8 +1136,9 @@ class ScanJobsApiTests(unittest.TestCase):
         first = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
         self._mark_ready(first, "card-1")
         second = self._add_scan_item(created["id"], 1, "card-2")
+        # Uploaded together: one timestamp, so the position orders them.
         first.created_at = datetime.datetime(2026, 12, 5, 7, 0, 0)
-        second.created_at = datetime.datetime(2026, 12, 5, 7, 0, 5)
+        second.created_at = datetime.datetime(2026, 12, 5, 7, 0, 0)
         self.db.commit()
 
         with patch("services.scan_trace.record_ground_truth", return_value=1):
@@ -1151,7 +1152,7 @@ class ScanJobsApiTests(unittest.TestCase):
 
         rows = self.db.query(BinderCard).filter(BinderCard.binder_id == binder.id).order_by(BinderCard.added_at).all()
         self.assertEqual([row.card_id for row in rows], ["card-1_en", "card-2_en"])
-        self.assertEqual(rows[0].added_at, datetime.datetime(2026, 12, 5, 7, 0, 0))
+        self.assertEqual(rows[0].added_at, datetime.datetime(2026, 12, 5, 7, 0, 0, first.position))
 
     def test_an_earlier_scan_of_the_same_card_moves_its_entry_earlier(self):
         self._add_catalogue_card()
@@ -1168,7 +1169,7 @@ class ScanJobsApiTests(unittest.TestCase):
         self.assertEqual(self._resolve_and_add(created["id"], early.id).status_code, 200)
 
         row = self.db.query(BinderCard).filter(BinderCard.binder_id == binder.id).one()
-        self.assertEqual((row.required_quantity, row.added_at), (2, datetime.datetime(2026, 12, 5, 7, 0, 0)))
+        self.assertEqual((row.required_quantity, row.added_at), (2, datetime.datetime(2026, 12, 5, 7, 0, 0, early.position)))
 
     def test_real_deck_scan_add_creates_plan_and_exact_allocation(self):
         self._add_catalogue_card()
