@@ -1,4 +1,13 @@
 {
+  "releaseNotes": {
+    "technicalChangelog": "Technische Änderungen und Mitwirkende",
+    "title": "Was ist neu?",
+    "intro": "Diese Version ist jetzt geladen. Hier sind die wichtigsten Änderungen.",
+    "fullNotes": "Alle Versionshinweise",
+    "gotIt": "Verstanden",
+    "historyTitle": "Versionsverlauf",
+    "historyIntro": "Hier findest du die Änderungen dieser und früherer Versionen."
+  },
   "bulkRemoval": {
     "select": "Karten auswählen",
     "actions": "Auswahlaktionen",
@@ -278,6 +287,7 @@
     "recentAdditions": "Zuletzt hinzugefügt",
     "noCardsYet": "Noch keine Karten",
     "topValuable": "Top 10 wertvollste Karten",
+    "valuePerCopy": "Wert pro Exemplar",
     "addCardsFirst": "Karten zur Sammlung hinzufügen um Top-Werte zu sehen",
     "backendError": "Backend nicht erreichbar. Läuft der Server?",
     "cost": "Kosten",
@@ -1495,6 +1505,15 @@
     "manualValueNote": "Wird nur verwendet, wenn für diese Karte weder ein Cardmarket- noch ein Suruga-ya-Preis vorliegt.",
     "manualValueSaved": "Ersatzwert gespeichert"
   },
+  "setBulkAdd": {
+    "select": "Karten auswählen",
+    "selectFiltered": "Gefilterte auswählen",
+    "review": "Auswahl prüfen",
+    "instructions": "Gib die Anzahl für jede Variante ein. Verwende 0 für Varianten, die du nicht hinzufügen möchtest. Die Anzahl wird zu passenden Karten in deiner Sammlung addiert.",
+    "invalid": "Gib ganze Zahlen von 0 bis 999 ein und füge mindestens ein Exemplar hinzu.",
+    "partial": "Einige Karten konnten nicht hinzugefügt werden. Erfolgreiche Einträge wurden bereits gespeichert. Prüfe deine Sammlung, bevor du die fehlgeschlagenen Karten erneut auswählst.",
+    "uncertain": "Das Ergebnis konnte nicht bestätigt werden. Einige Karten wurden möglicherweise bereits hinzugefügt. Prüfe deine Sammlung, bevor du es erneut versuchst."
+  },
   "setDetail": {
     "backToSets": "Zurück zu Sets",
     "owned": "Besessen",
@@ -2195,7 +2214,8 @@
     "deactivateMessage": "Möchtest du automatische Downloads wirklich deaktivieren und die gespeicherten Offline-Sammlungsdaten und Kartenbilder aus diesem Browser löschen? Deine Online-Sammlung und noch nicht gesendete Scan-Fotos bleiben erhalten.",
     "deactivateAction": "Deaktivieren und löschen",
     "automatic": "Automatische Offline-Downloads",
-    "automaticDescription": "Halte deine Sammlung und öffentliche Kartenbilder offline verfügbar, während du die App nutzt. Beim Ausschalten werden gespeicherte Sammlungsdaten und Bilder aus diesem Browser entfernt. Noch nicht gesendete Scan-Fotos und deine Online-Sammlung bleiben erhalten.",
+    "automaticDescription": "Halte deine Sammlung, öffentliche Kartenbilder und verfügbare veröffentlichte Holo-Effekte offline verfügbar, während du die App nutzt. Beim Ausschalten werden gespeicherte Sammlungsdaten, Bilder und Effekte aus diesem Browser entfernt. Noch nicht gesendete Scan-Fotos und deine Online-Sammlung bleiben erhalten.",
+    "holoProgress": "Holo-Effekte werden gespeichert ({count}/{total})",
     "automaticNotice": "Downloads werden beim erneuten Öffnen von PokéCollector oder Verbinden fortgesetzt. Dein Browser oder Betriebssystem kann sie pausieren, wenn du PokéCollector schließt oder den Bildschirm sperrst. Automatische Downloads können mobile Daten nutzen. Private Fotos und eigene Kartenbilder sind nicht enthalten.",
     "waiting": "Wartet auf eine geöffnete App mit Verbindung.",
     "clearing": "Gespeicherte Offline-Sammlungsdaten werden entfernt…",
