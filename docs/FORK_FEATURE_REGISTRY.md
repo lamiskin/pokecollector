@@ -12,12 +12,13 @@ own copies of the list.
 
 ## Reference and evidence conventions
 
-Code reference: `fork/main` at `8c0f502e`, synchronized with upstream `v1.62.1`
-(`322f2340`). The comparison `v1.62.1..8c0f502e` contains 306 changed files,
-+23,697/−647, including supporting documentation, tests and assets. Those totals
-match `v1.62.0..c5b66318`; comparing the current fork tip with the older upstream
-tag directly would also include upstream's own 1.62.1 changes. Later
-documentation commits change the totals without changing application behaviour.
+Code reference: `fork/main` at `09b915ae`, synchronized with upstream `v1.62.1`
+(`322f2340`). The comparison `v1.62.1..09b915ae` contains 478 changed files,
++86,679/−990, including supporting documentation, tests, translations and
+assets; Live scan (entry 11) is most of the growth. Upstream has since released
+up to `v1.64.2`; that work is not in `fork/main` until the next `sync/*`, so
+compare against the merge base, not upstream's tip. Later documentation commits
+change the totals without changing application behaviour.
 
 - **Released in** means the first tag pushed to `origin` whose tree contains the
   behaviour, and the tag of its latest change when different. `fork-v1.55.1-1`
@@ -67,7 +68,7 @@ Rules:
 | 4 | Catalogue artwork recovery and warming | `upstream-candidate` | `fork-v1.58.4-1` |
 | 5 | Suruga-ya yen and manual-value pricing | `fork-only` | `fork-v1.55.1-2` |
 | 6 | Unmatched scan becomes a card without leaving review | `upstream-candidate` | `fork-v1.58.4-1` |
-| 7 | Scanner decision, quality and review UX | `upstream-candidate` | `fork-v1.57.9-1`, changes to `fork-v1.57.9-8` |
+| 7 | Scanner decision, quality and review UX | `upstream-candidate` | `fork-v1.57.9-1`, changes to `fork-v1.62.1-2` |
 | 8 | Finish options follow the catalogue | `upstream-candidate` | `fork-v1.57.9-8`, changes to `fork-v1.57.9-9` |
 | 9 | Instance isolation and deployment | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-10` |
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
@@ -187,8 +188,7 @@ Rules:
 - **Evidence:** coverage inventory `test_artwork_backfill.py`,
   `test_card_artwork_warm.py`, `test_clear_image_cache.py`,
   `test_custom_card_migration_artwork.py`, `CardArtworkUnderlay.test.jsx`.
-  Recorded: release notes `fork-v1.58.4-1`. The scanner-side artwork index is
-  entry 7, not recovery.
+  Recorded: release notes `fork-v1.58.4-1`.
 
 ### 5. Suruga-ya yen and manual-value pricing
 
@@ -245,14 +245,21 @@ Rules:
 - **Fork source:** the 2026-11 scanner campaign (`2c646ec`, `a01aeda`,
   `635ae79`, `ed1c9d9`, `88246cc`, `bf64b39`, `996ee0a`, `ae3c1b7`,
   `ecfa001`, `aaa9c46`, `0a9310f`) plus #4 (`b20e005`), #5 (`9a15e8b`), #20
-  (`7dc4089`), #23 (`09c7dd9`), #26 (`bf678f5`).
+  (`7dc4089`), #23 (`09c7dd9`), #26 (`bf678f5`). The review card lookup and
+  recorded-defaults suggestions arrived with Live scan in #63 (`00fddf46`) but
+  serve every scan job, so they belong here rather than entry 11.
 - **Scope:** `services/scan_quality.py`, `scan_providers.py`,
   `scan_queue.py`, `scan_trace.py`, `api/recognize.py`, recovery fields in
   `api/scan_jobs.py`, scanner settings in `api/settings.py`; prompt, upload and
   review UI in `CardScanner.jsx`, `UnifiedCardScanner.jsx`, `ScanReview.jsx`,
   `ScanQueue.jsx`; `utils/photoCompression.js`, `scanSubmitLabel.js`,
   `scannerGrouping.js`, `scannerTimeout.js`, `hooks/useScanItemPhoto.js`;
-  recognition and probe budgets in `frontend/nginx.conf`.
+  recognition and probe budgets in `frontend/nginx.conf`. Review card lookup:
+  `FindCardDialog.jsx`, `utils/findCardPrefill.js` and the add-candidate route
+  (`POST …/items/{item_id}/candidates`) in `api/scan_jobs.py`.
+  Recorded defaults: `services/collection_defaults.py`, its batch route in
+  `api/cards.py`, and the suggestion use in `ScanQueue.jsx` and
+  `utils/scanGroups.js`.
 - **Removed:** the optional DINOv2 artwork index (`services/artwork_index.py`,
   `scripts/build_artwork_index.py`, `ARTWORK_CANDIDATES_ENABLED`) and the unused
   `services/scan_decision.py` were deleted on 2026-12-06: CollectorVision
@@ -266,14 +273,22 @@ Rules:
   `utils/cardLookup.js`; photo search downloads the private scan and opens
   Google Lens for the user to upload manually — it never uploads the photo
   itself. Quick-add uses the catalogue finish defaults; the finish rules
-  themselves are entry 8.
+  themselves are entry 8. When the scanner never offered the right card,
+  "Find the card" looks it up by set and printed number, adds it to the item's
+  candidates and continues with the ordinary add. Review suggests the
+  condition, variant, printing tags and language from the collector's most
+  recent copy of that card; it is a suggestion only, and a value that copy
+  never recorded stays empty rather than being filled with a default.
 - **Upstream overlap:** Some prompt and parse fixes have upstream equivalents
   from the same period; check before re-merging a patch that reads like a
   generic recognition fix.
 - **Evidence:** coverage inventory `test_scan_quality.py`,
   `cardLookup.test.js`, `photoCompression.test.js`,
   `scannerGrouping.test.js`, `scanSubmitLabel.test.js`,
-  `scanner-variants.spec.js`; measured limits and rejected ideas in
+  `scanner-variants.spec.js`, `test_card_collection_defaults.py`,
+  `check-find-card.mjs` (lookup prefill) and `check-scan-groups.mjs`; the
+  add-candidate route itself has no dedicated backend test. Measured limits and
+  rejected ideas in
   [scanner-evaluation.md](scanner-evaluation.md). Recorded: release notes
   `fork-v1.57.9-1` to `fork-v1.57.9-8`.
 
@@ -310,9 +325,10 @@ Rules:
   #32 (`12744ec`), #11 (`88110eb`).
 - **Scope:** `scripts/instance.sh`, `scripts/backup-instance.sh`,
   `docker-compose.yml` (including the `byparr` sidecar used by entry 5 and the
-  optional scanner index from entry 7), `backend/Dockerfile`,
-  `backend/requirements-fork.txt`, `.env.dev.example`, `.env.prod.example`,
-  `docs/FORK_DEPLOYMENT.md`, and the repository-state ignores in `.gitignore`.
+  CollectorVision and Live scan frame mounts from entry 11),
+  `backend/Dockerfile`, `backend/requirements-fork.txt`, `.env.dev.example`,
+  `.env.prod.example`, `docs/FORK_DEPLOYMENT.md`, and the repository-state
+  ignores in `.gitignore`.
 - **Intentional behavior:** Each instance is its own Compose project with
   loopback backends, its own volumes, secrets and backups. Normal Prod
   promotion uses published digests without rebuilding; an exceptional local
@@ -357,11 +373,11 @@ Rules:
   one scan job for the sitting, then review adds what both the scanner and the
   camera agree on.
 - **Upstream status:** `upstream-candidate` — built to be offered upstream, no
-  PR yet. Next: run it in Prod, then split it into upstream-sized PRs
-  (capture page and detector; review groups and set aside; matcher changes),
-  leaving entry 12 out.
-- **Fork source:** `personal/capture-lab`, accepted by the PR that adds this
-  entry. Design history and measurements: [LIVE_SCAN.md](LIVE_SCAN.md) and
+  PR yet. It has run in Prod since 2026-12-06. Next: split it into
+  upstream-sized PRs (capture page and detector; review groups and set aside;
+  matcher changes), leaving entry 12 out.
+- **Fork source:** `personal/capture-lab`, accepted by #63 (`00fddf46`). Design
+  history and measurements: [LIVE_SCAN.md](LIVE_SCAN.md) and
   [FORK_LIVE_CAPTURE_PLAN.md](FORK_LIVE_CAPTURE_PLAN.md).
 - **Scope:** `api/live_scan*.py`, `services/cv_crop.py`, `cv_catalog.py`,
   `card_register.py`, `card_refine.py`, `card_facts.py`, `scan_straighten.py`,
@@ -373,14 +389,20 @@ Rules:
   `ScanQueue.jsx` / `ScanReview.jsx`, the capture utilities in `utils/`
   (`autoHold`, `cardIdentity`, `cardMotion`, `cornerTracker`, `captureTray*`,
   `ownedCue`, `setAside`, `scanGroups` and the rest), both workers, the detector
-  CSP and backend resolver entrypoints in `frontend/`.
+  CSP and backend resolver entrypoints in `frontend/`, and the capture tray and
+  sparkle styles in `index.css`. `services/owned_cards.py` answers whether the
+  collector already owns a card. `services/rate_limit.py` moves the app-wide
+  SlowAPI limiter out of `main.py` so the Live scan routes can be exempt from
+  the 60-per-minute default (`2a9d632c`); the default itself is unchanged.
 - **Intentional behavior:** Off unless the instance sets `LIVE_SCAN_ENABLED`
   (it also widens the frontend CSP for the detector). Auto-capture holds back a
   card among the last three captured; a card already in the tray or the scan
   queue is captured and set aside as a duplicate. Review's Set aside group beats
   Already own and Auto-approved, so "Add all" never adds those. The scan
   corpus (`SCAN_CORPUS_DIR`) and straightening shadow (`SCAN_STRAIGHTEN`) are
-  opt-in diagnostics that keep private photos; Dev only.
+  opt-in diagnostics that keep private photos. Dev may run both; since
+  2026-12-06 Prod keeps the corpus (with Debug Mode on) but not the
+  straightening shadow.
 - **Upstream overlap:** Shares the photo-upload matcher (`recognize.py`);
   matcher changes are checked on the upload path separately.
 - **Evidence:** coverage inventory `test_live_scan*.py`, `test_cv_crop.py`,
@@ -422,6 +444,7 @@ a status; promote one to a full entry if it grows beyond a fix.
 | TCGdex vintage-JP name override | `services/card_upsert.py` (`KNOWN_NAME_OVERRIDES`) | `fork-only` | none | Preserves one explicit correction (`VS1-041_ja`) during upsert instead of restoring the source's incorrect name |
 | Card-picker "show unavailable" toggle | `components/card-lists/CardListPicker.jsx`, `utils/cardListPicker.js` | `fork-only` | none | Goes beyond #10's hide-added behaviour so a full binder can still be inspected |
 | Image-cache size must not fail a clear | `api/backup.py` (`_image_cache_byte_size`) | `fork-only` | none | Dialect-aware, best-effort sizing (PostgreSQL `octet_length`, SQLite `length`). Clearing also removes the legacy image-cache directory and returns both `deleted` and `deleted_count`, plus `bytes_freed` when known; the broader cache policy is entry 4 |
+| Windowed grid inside a dialog keeps its scroll position | `frontend/src/components/WindowedCardGrid.jsx` (#63) | `upstream-candidate` | Reproduce in an upstream dialog that hosts a grid (scan review or the card-list picker), then open a small fix PR from `main` | The virtualizer attached before its first measurement and wrote the window's offset (0 while a dialog locks the body) to the dialog's scroller, throwing the dialog to the top; it now waits for the first measurement |
 | Local state kept out of the image build context | `.dockerignore` (`personal/dockerignore-local-state`) | `upstream-candidate` | Upstream PR #490 open for `backend/data/auth` (upstream's own `.gitignore` names that key); `instances`, `test-images`, `reports`, `research_notes` and `frontend/.pw-browsers` are fork layout | The root build context once copied the ignored local JWT signing key into the backend image, so secrets, instance state, test images and research notes must never reach a build context |
 
 ## Auth integration exceptions
@@ -474,5 +497,5 @@ Not registered as features, and not evidence of a feature on their own:
 - `TESTING_BRANCH.md`: a legacy integration record with stale migration and
   update instructions. It needs a historical banner, not an entry here.
 - Experimental work that is not in `fork/main` and has no entry until accepted:
-  `personal/capture-lab`, `personal/collectorvision-lab`,
-  `personal/security-assessment` and their worktrees.
+  `personal/collectorvision-lab`, `personal/security-assessment` and their
+  worktrees. (`personal/capture-lab` was accepted as entry 11.)
