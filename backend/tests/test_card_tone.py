@@ -3,6 +3,8 @@
 import unittest
 
 try:
+    # card_tone resizes with OpenCV, which only the Live scan image installs.
+    import cv2  # noqa: F401
     import numpy as np
     from PIL import Image
 

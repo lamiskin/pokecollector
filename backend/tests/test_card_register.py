@@ -88,7 +88,8 @@ class ShapeInSourceTests(unittest.TestCase):
     # to card shape, so the card inside measured 0.828 wide-to-tall against
     # the reference's 0.727, a 13.9% error.
     REF_ASPECT = 0.727
-    STRETCHED = np.float64([[100, 100], [928, 100], [928, 1100], [100, 1100]])
+    # Built only when numpy is present: a class body runs even when skipped.
+    STRETCHED = np.float64([[100, 100], [928, 100], [928, 1100], [100, 1100]]) if DEPS_AVAILABLE else None
 
     def test_the_stretched_outline_is_refused_in_the_crop(self):
         self.assertFalse(
