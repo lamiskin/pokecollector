@@ -1093,6 +1093,7 @@
     "ownedCount": "Possui ×{count}",
     "setAsideGroup": "Postas de parte ({count})",
     "setAsideGroupHint": "Correspondem às suas regras de pôr de parte do Live scan: valor acima do seu montante ou de um artista que escolheu. Os preços são aproximados.",
+    "setAsideGroupDuplicateHint": "O Live scan capturou estas quando a mesma carta já estava no tabuleiro ou na sua fila de digitalização.",
     "setAsideBadge": "De parte",
     "ownedSkipAll": "Ignorar todas",
     "ownedSkipConfirm": "Ignorar as {count} digitalizações que já possui? Não serão adicionadas e as suas fotos guardadas serão eliminadas permanentemente.",

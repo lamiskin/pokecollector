@@ -1246,7 +1246,13 @@ function JobDetail({ jobId, onObscuredChange }) {
           <h2 id="scan-set-aside-heading" className="text-sm font-bold text-text-primary">
             {t('scanner.setAsideGroup').replace('{count}', String(groups.setAside.length))}
           </h2>
-          <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupHint')}</p>
+          {/* The rules hint for a rule match; a duplicate capture says why on its own. */}
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind !== 'duplicate')) ? (
+            <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupHint')}</p>
+          ) : null}
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind === 'duplicate')) ? (
+            <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupDuplicateHint')}</p>
+          ) : null}
           {groups.setAside.map(({ item, reasons }) => (
             <div key={item.id} className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">

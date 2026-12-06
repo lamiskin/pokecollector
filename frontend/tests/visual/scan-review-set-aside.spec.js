@@ -71,14 +71,14 @@ const FACTS = {
   'me05-044_en': { id: 'me05-044_en', lang: 'en', name: 'Cranidos', artist: 'Ken Sugimori', price_trend: 3 },
 }
 
-async function installSitting(page, { setup = null, serverSetup = null, factsStatus = 200 } = {}) {
+async function installSitting(page, { setup = null, serverSetup = null, factsStatus = 200, adjust = items => items } = {}) {
   await page.addInitScript(([user, key, stored]) => {
     localStorage.setItem('token', 'scan-review-set-aside-token')
     localStorage.setItem('user', JSON.stringify(user))
     localStorage.setItem('app_language', 'en')
     if (stored) localStorage.setItem(key, JSON.stringify(stored))
   }, [USER, SETUP_KEY, setup])
-  const items = sitting()
+  const items = adjust(sitting())
   const evidence = { facts: [], adds: [], setupSaves: [] }
   const job = () => ({
     id: 377, total: items.length, processed: items.length - 1, pending: 0, processing: 1, retrying: 0,
@@ -191,4 +191,27 @@ test('when card-facts is not offered, the page works without the group', async (
   await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
   await expect(page.locator('article').filter({ hasText: 'Gumshoos' })).toBeVisible()
   await expect.poll(() => evidence.facts.length).toBe(1)
+})
+
+test('a Live scan duplicate of a card already in the queue is set aside, even with the rules off', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  // Cranidos was captured while the same card was already waiting in the queue.
+  const evidence = await installSitting(page, {
+    adjust: items => items.map(item => (item.id === 1533 ? { ...item, captureDefaults: { duplicateOf: 'queue' } } : item)),
+  })
+  await page.goto('/scans/377')
+  const section = setAsideSection(page)
+  await expect(section.getByRole('heading', { name: 'Set aside (1)' })).toBeVisible({ timeout: 20_000 })
+  await expect(section.locator('article').filter({ hasText: 'Cranidos' })).toBeVisible()
+  await expect(section.getByText('Duplicate', { exact: true })).toBeVisible()
+  await expect(section.getByText(/already in its tray or your scan queue/)).toBeVisible()
+  await expect(section.getByText(/set-aside rules/)).toHaveCount(0)
+  // Pawmot and Vikavolt still agree and are added by "Add all"; Cranidos is not.
+  await expect(page.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Add all 2/ })).toBeEnabled()
+  await section.scrollIntoViewIfNeeded()
+  await section.screenshot({ path: testInfo.outputPath(`duplicate-${testInfo.project.name}.png`) })
+  // Rules off: no card-facts request is needed for a duplicate.
+  expect(evidence.facts).toHaveLength(0)
+  expect(evidence.adds).toHaveLength(0)
 })

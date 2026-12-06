@@ -1130,6 +1130,7 @@
     "ownedCount": "Possédée ×{count}",
     "setAsideGroup": "Mises de côté ({count})",
     "setAsideGroupHint": "Elles correspondent à vos règles de mise de côté de Live scan : valeur supérieure à votre montant, ou d'un artiste que vous avez choisi. Les prix sont approximatifs.",
+    "setAsideGroupDuplicateHint": "Live scan les a capturées alors que la même carte était déjà sur le plateau ou dans votre file de scans.",
     "setAsideBadge": "Mise de côté",
     "ownedSkipAll": "Tout ignorer",
     "ownedSkipConfirm": "Ignorer les {count} scans que vous possédez déjà ? Ils ne seront pas ajoutés et leurs photos enregistrées seront supprimées définitivement.",

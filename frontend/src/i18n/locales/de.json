@@ -1757,6 +1757,7 @@
     "ownedCount": "Besitz ×{count}",
     "setAsideGroup": "Beiseitegelegt ({count})",
     "setAsideGroupHint": "Diese passen zu deinen Beiseitelegen-Regeln aus Live scan: Wert über deinem Betrag oder von einem gewählten Künstler. Preise sind ungefähr.",
+    "setAsideGroupDuplicateHint": "Live scan hat diese aufgenommen, während dieselbe Karte schon in der Ablage oder deiner Scan-Warteschlange war.",
     "setAsideBadge": "Beiseitegelegt",
     "ownedSkipAll": "Alle überspringen",
     "ownedSkipConfirm": "Alle {count} Scans überspringen, die du bereits besitzt? Sie werden nicht hinzugefügt und ihre gespeicherten Fotos werden dauerhaft gelöscht.",

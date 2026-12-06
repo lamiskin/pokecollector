@@ -1093,6 +1093,7 @@
     "ownedCount": "In bezit ×{count}",
     "setAsideGroup": "Apart gezet ({count})",
     "setAsideGroupHint": "Deze passen bij je apart-zetregels uit Live scan: waard boven je bedrag, of van een artiest die je hebt gekozen. Prijzen zijn indicatief.",
+    "setAsideGroupDuplicateHint": "Live scan heeft deze vastgelegd terwijl dezelfde kaart al in de lade of je scanwachtrij lag.",
     "setAsideBadge": "Apart gezet",
     "ownedSkipAll": "Alles overslaan",
     "ownedSkipConfirm": "Alle {count} scans die je al bezit overslaan? Ze worden niet toegevoegd en hun opgeslagen foto's worden definitief verwijderd.",

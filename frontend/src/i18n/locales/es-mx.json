@@ -1093,6 +1093,7 @@
     "ownedCount": "Tienes ×{count}",
     "setAsideGroup": "Apartadas ({count})",
     "setAsideGroupHint": "Coinciden con tus reglas de apartar de Live scan: valen más de tu monto o son de un artista que elegiste. Los precios son aproximados.",
+    "setAsideGroupDuplicateHint": "Live scan las capturó cuando la misma carta ya estaba en la bandeja o en tu cola de escaneo.",
     "setAsideBadge": "Apartada",
     "ownedSkipAll": "Omitir todos",
     "ownedSkipConfirm": "¿Omitir los {count} escaneos que ya tienes? No se añadirán y sus fotos guardadas se eliminarán definitivamente.",

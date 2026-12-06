@@ -1093,6 +1093,7 @@
     "ownedCount": "所持 ×{count}",
     "setAsideGroup": "取り分け（{count}件）",
     "setAsideGroupHint": "Live scan で設定した取り分けルールに一致したカードです。指定金額を超える価値があるか、選択したアーティストのカードです。価格は目安です。",
+    "setAsideGroupDuplicateHint": "同じカードがすでにトレイかスキャンキューにある間に、Live scan が撮影したカードです。",
     "setAsideBadge": "取り分け",
     "ownedSkipAll": "すべてスキップ",
     "ownedSkipConfirm": "所持済みの {count} 件のスキャンをすべてスキップしますか？ 追加されず、保存済みの写真は完全に削除されます。",

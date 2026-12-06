@@ -1093,6 +1093,7 @@
     "ownedCount": "보유 ×{count}",
     "setAsideGroup": "따로 보관 ({count})",
     "setAsideGroupHint": "Live scan의 따로 보관 규칙에 맞는 카드입니다: 설정한 금액을 넘는 가치가 있거나 선택한 아티스트의 카드입니다. 가격은 대략적인 값입니다.",
+    "setAsideGroupDuplicateHint": "같은 카드가 이미 트레이나 스캔 대기열에 있을 때 Live scan이 촬영한 카드입니다.",
     "setAsideBadge": "따로 보관",
     "ownedSkipAll": "모두 건너뛰기",
     "ownedSkipConfirm": "이미 보유한 스캔 {count}개를 모두 건너뛸까요? 추가되지 않으며 저장된 사진도 영구적으로 삭제됩니다.",

@@ -1068,7 +1068,8 @@ flagged as a duplicate to put aside:
   flagged scan in the "Set aside" group, even with no set-aside rule on, so
   "Add all" never adds it and Already own's "Skip all" can't reach it. The
   reason reads "Duplicate" (`liveScan.setAsideReasonDuplicate`) after any rule
-  reason.
+  reason. The group's rules hint shows only for a rule match; a duplicate adds
+  its own line (`scanner.setAsideGroupDuplicateHint`).
 
 Keys are still name and number, so a reprint with the same name and number is
 flagged too: review shows it, rather than the camera refusing it.

@@ -1093,6 +1093,7 @@
     "ownedCount": "Possedute ×{count}",
     "setAsideGroup": "Da parte ({count})",
     "setAsideGroupHint": "Corrispondono alle tue regole di messa da parte di Live scan: valore superiore al tuo importo, o di un artista che hai scelto. I prezzi sono indicativi.",
+    "setAsideGroupDuplicateHint": "Live scan le ha acquisite mentre la stessa carta era già nel vassoio o nella tua coda di scansione.",
     "setAsideBadge": "Da parte",
     "ownedSkipAll": "Salta tutte",
     "ownedSkipConfirm": "Saltare tutte le {count} scansioni che possiedi già? Non verranno aggiunte e le foto salvate saranno eliminate definitivamente.",

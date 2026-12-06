@@ -1715,6 +1715,7 @@
     "ownedCount": "Ejer ×{count}",
     "setAsideGroup": "Lagt til side ({count})",
     "setAsideGroupHint": "Disse matcher dine regler for at lægge til side fra Live scan: værd over dit beløb, eller af en kunstner, du har valgt. Priserne er omtrentlige.",
+    "setAsideGroupDuplicateHint": "Live scan tog disse, mens det samme kort allerede lå i bakken eller i din scanningskø.",
     "setAsideBadge": "Lagt til side",
     "ownedSkipAll": "Spring alle over",
     "ownedSkipConfirm": "Spring alle {count} scanninger over, du allerede ejer? De tilføjes ikke, og deres gemte fotos slettes permanent.",

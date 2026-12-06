@@ -1094,6 +1094,7 @@
     "ownedCount": "Dimiliki ×{count}",
     "setAsideGroup": "Disisihkan ({count})",
     "setAsideGroupHint": "Ini cocok dengan aturan sisihkan Anda dari Live scan: bernilai di atas jumlah Anda, atau dari artis yang Anda pilih. Harga bersifat perkiraan.",
+    "setAsideGroupDuplicateHint": "Live scan mengambil kartu ini saat kartu yang sama sudah ada di baki atau antrean pindaian Anda.",
     "setAsideBadge": "Disisihkan",
     "ownedSkipAll": "Lewati semua",
     "ownedSkipConfirm": "Lewati semua {count} pindaian yang sudah Anda miliki? Pindaian ini tidak akan ditambahkan dan foto tersimpannya akan dihapus permanen.",

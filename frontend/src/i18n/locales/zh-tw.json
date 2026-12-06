@@ -1093,6 +1093,7 @@
     "ownedCount": "已擁有 ×{count}",
     "setAsideGroup": "已單獨放置（{count}）",
     "setAsideGroupHint": "符合你在 Live scan 中設定的單獨放置規則：價值高於你的金額，或屬於你選擇的藝術家。價格僅供參考。",
+    "setAsideGroupDuplicateHint": "這些卡是在同一張卡已在托盤或掃描佇列中時，由 Live scan 拍下的。",
     "setAsideBadge": "單獨放置",
     "ownedSkipAll": "全部略過",
     "ownedSkipConfirm": "略過你已擁有的全部 {count} 次掃描？它們不會被加入，其已儲存的照片將被永久刪除。",

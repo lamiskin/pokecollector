@@ -1093,6 +1093,7 @@
     "ownedCount": "Posiadane ×{count}",
     "setAsideGroup": "Odłożone ({count})",
     "setAsideGroupHint": "Pasują do Twoich reguł odkładania z Live scan: warte więcej niż Twoja kwota lub od wybranego artysty. Ceny są przybliżone.",
+    "setAsideGroupDuplicateHint": "Live scan przechwycił te karty, gdy ta sama karta była już na tacy lub w kolejce skanów.",
     "setAsideBadge": "Odłożona",
     "ownedSkipAll": "Pomiń wszystkie",
     "ownedSkipConfirm": "Pominąć wszystkie {count} skanowania, które już posiadasz? Nie zostaną dodane, a ich zapisane zdjęcia zostaną trwale usunięte.",

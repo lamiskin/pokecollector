@@ -1093,6 +1093,7 @@
     "ownedCount": "Äger ×{count}",
     "setAsideGroup": "Avskilda ({count})",
     "setAsideGroupHint": "Dessa matchar dina avskiljningsregler från Live scan: värda över ditt belopp eller av en konstnär du valt. Priserna är ungefärliga.",
+    "setAsideGroupDuplicateHint": "Live scan fångade dessa medan samma kort redan låg i facket eller i din skanningskö.",
     "setAsideBadge": "Avskild",
     "ownedSkipAll": "Hoppa över alla",
     "ownedSkipConfirm": "Hoppa över alla {count} skanningar du redan äger? De läggs inte till och deras sparade foton raderas permanent.",
