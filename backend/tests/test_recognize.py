@@ -2694,6 +2694,35 @@ class CorpusMatchingRulesTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(candidates[0]["id"], "zz9-9_en")
 
+    def test_read_details_naming_another_candidate_cast_doubt_on_the_number(self):
+        # Number misread one off: 032 is the other Pikachu; the read
+        # illustrator names 031.
+        read = normalize_recognized_card_info(
+            {"number_local": "032", "number_total": "128", "artist": "Atsushi Furusawa", "hp": "50", "language": "en"}
+        )
+        neighbour = {"id": "a", "number": "032", "printed_total": 128, "artist": "Tomokazu Komiya", "hp": "50", "_lang": "en"}
+        card = {"id": "b", "number": "031", "printed_total": 128, "artist": "Atsushi Furusawa", "hp": "50", "_lang": "en"}
+        self.assertEqual(_metadata_decision(read, [dict(neighbour), dict(card)]), (False, None))
+        # A misread illustrator that names no other candidate still only ranks.
+        stranger = {**card, "artist": "Ken Sugimori"}
+        self.assertEqual(_metadata_decision(read, [dict(neighbour), stranger]), (True, "number_unique"))
+
+    def test_a_generic_energy_name_is_never_confident_from_the_number(self):
+        read = normalize_recognized_card_info(
+            {"name": "Basic Energy", "number_local": "011", "set_code": "MEE", "card_type": "Energy", "language": "en"}
+        )
+        water = {"id": "a", "name": "Basic Water Energy", "number": "011", "set_abbreviation": "MEE", "_lang": "en"}
+        lightning = {"id": "b", "name": "Basic Lightning Energy", "number": "012", "set_abbreviation": "MEE", "_lang": "en"}
+        self.assertEqual(_metadata_decision(read, [water, lightning]), (False, None))
+
+    def test_printings_of_the_read_set_size_nearest_the_read_number_come_first(self):
+        from types import SimpleNamespace
+        from api.recognize import _nearest_numbers
+
+        rows = [SimpleNamespace(number=n) for n in ("023", "024", "025", "031", "032", "SVP")]
+        self.assertEqual([r.number for r in _nearest_numbers(rows, "032")][:4], ["032", "031", "025", "024"])
+        self.assertEqual([r.number for r in _nearest_numbers(rows, None)], [r.number for r in rows])
+
     def test_a_pokedex_number_read_as_the_collector_number_is_suspected(self):
         from api.recognize import _number_is_dex_misread
 

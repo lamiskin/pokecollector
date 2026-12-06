@@ -990,6 +990,19 @@ Shared with the photo-upload scanner (`recognize.match_card_info`):
   were dropped; a misread code (85% right) hid the card.
 - **Details are fetched for the best-ranked candidates**, not the first
   inserted, so a late candidate can win on artist and HP.
+- **A number misread by one digit** named the card's neighbour, and the
+  upload path was confident and wrong on 29 of 468 such readings. Three
+  changes bring it to 2 (two Professor's Research printings that share an
+  illustrator), with no clean scan lost:
+  - printings of the read set size nearest the read number join as extras
+    (`_nearest_numbers`), so the neighbour's true card is a candidate;
+  - when the top card contradicts the read illustrator or HP and another
+    candidate matches it, the scanner is not confident
+    (`_read_details_point_elsewhere`);
+  - a generic read name ("Basic Energy": the model never names the type, even
+    when asked) is never confident from the number alone. Those 11 scans now
+    use the photo or the camera; Live scan still auto-approves them through
+    `agree-scanner-unsure`.
 - **Fetched details are kept.** The sync leaves artist, HP and regulation mark
   empty for many cards (the replay fetched 1,950 cards' details), so every scan
   refetched them. `_persist_fetched_details` fills only empty fields, on the

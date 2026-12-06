@@ -292,6 +292,10 @@ def _normalize_number(value) -> str | None:
 _GALLERY_PREFIXES = ("tg", "gg", "sv", "rc")
 GALLERY_ALTERNATIVE_LIMIT = 4
 TOTAL_MATCH_ROW_LIMIT = 4
+# Printings of the read set size are pooled, then the ones whose numbers lie
+# nearest the read number are kept: a number misread by one digit names the
+# card's neighbour, and the true card must be there to be told apart.
+TOTAL_MATCH_POOL_LIMIT = 60
 
 
 def _gallery_number_match(row_number, target_number) -> bool:
@@ -984,6 +988,44 @@ def _confirmed_identity_signals(card_info: dict, candidate: dict) -> set[str]:
     }
 
 
+def _nearest_numbers(rows: list, target_number: str | None) -> list:
+    """Order rows by how far their collector number lies from the read one.
+
+    Stable, so rows keep their id order when no number was read or a number
+    is not numeric (those sort last).
+    """
+    digits = re.sub(r"\D", "", str(target_number or ""))
+    if not digits:
+        return list(rows)
+
+    def distance(row) -> int:
+        number = re.sub(r"\D", "", str(row.number or ""))
+        return abs(int(number) - int(digits)) if number else 10**9
+
+    return sorted(rows, key=distance)
+
+
+def _read_details_point_elsewhere(card_info: dict, top: dict, ranked: list[dict]) -> bool:
+    """Whether the read illustrator or HP names another candidate, not the top.
+
+    A collector number misread by one digit names the card's neighbour, often
+    another printing of the same Pokemon in the same set, so name, set and
+    total all agree and only the illustrator or HP can tell. Either may be
+    misread on its own, which is why a mismatch alone only ranks; but when the
+    top card contradicts the read and another candidate matches it, the number
+    is not unique evidence. On the corpus this cost no correct confident scan.
+    """
+    for field, matcher in (("artist", _artists_match), ("hp", _numbers_match)):
+        if _identity_signal(card_info.get(field), top.get(field), matcher) != 2:
+            continue
+        if any(
+            card is not top and _identity_signal(card_info.get(field), card.get(field), matcher) == 0
+            for card in ranked
+        ):
+            return True
+    return False
+
+
 def _metadata_decision(card_info: dict, candidates: list[dict]) -> tuple[bool, str | None]:
     """Decide only when reliable metadata isolates one candidate."""
     if not candidates:
@@ -998,6 +1040,14 @@ def _metadata_decision(card_info: dict, candidates: list[dict]) -> tuple[bool, s
     # individual scan may still use visual verification; a composite safely
     # falls back to recognizing only that source photo again.
     if 2 in top_key:
+        return False, None
+
+    if _read_details_point_elsewhere(card_info, top, ranked):
+        return False, None
+    if _name_is_generic(card_info.get("name")):
+        # "Basic Energy" leaves the number as the only evidence, and each
+        # number in an energy set is another type: one misread digit names a
+        # different card. The photo or the camera settles the type instead.
         return False, None
 
     signals = _confirmed_identity_signals(card_info, top)
@@ -1709,7 +1759,7 @@ async def _search_and_rank_candidates(
                             continue
                     if len(rows) < SEARCH_CANDIDATE_QUERY_LIMIT:
                         rows.append(row)
-                    if row.set_id in total_set_ids and len(total_rows) < TOTAL_MATCH_ROW_LIMIT:
+                    if row.set_id in total_set_ids and len(total_rows) < TOTAL_MATCH_POOL_LIMIT:
                         total_rows.append(row)
                     if (
                         target_number
@@ -1727,11 +1777,13 @@ async def _search_and_rank_candidates(
                     # change the selected local candidates.
                     if (
                         len(rows) >= SEARCH_CANDIDATE_QUERY_LIMIT
-                        and (not total_set_ids or len(total_rows) >= TOTAL_MATCH_ROW_LIMIT)
+                        and (not total_set_ids or len(total_rows) >= TOTAL_MATCH_POOL_LIMIT)
                         and (not target_number or len(matching_rows) >= 12)
                         and (not target_number or len(gallery_rows) >= GALLERY_ALTERNATIVE_LIMIT)
                     ):
                         break
+
+                total_rows = _nearest_numbers(total_rows, target_number)[:TOTAL_MATCH_ROW_LIMIT]
 
                 if _name_is_generic(card_name):
                     # "Basic Energy" identifies no particular card; let the
