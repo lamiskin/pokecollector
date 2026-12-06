@@ -12,9 +12,9 @@ own copies of the list.
 
 ## Reference and evidence conventions
 
-Code reference: `fork/main` through the sync merge `d31beec2`, synchronized
-with upstream `v1.64.2` (`9327cb14`). The comparison `v1.64.2..d31beec2`
-contains 478 changed files, +86,716/−990, including supporting documentation,
+Code reference: `fork/main` through merge `8812fdb2` (entry 13), synchronized
+with upstream `v1.64.2` (`9327cb14`). The comparison `v1.64.2..8812fdb2`
+contains 485 changed files, +87,143/−996, including supporting documentation,
 tests, translations and assets; Live scan (entry 11) is most of the growth.
 Later documentation commits change the totals without changing application
 behaviour.
@@ -73,6 +73,7 @@ Rules:
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
 | 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
 | 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | `fork-v1.62.1-2` |
+| 13 | Collection list-membership filter and unfiled entry | `upstream-in-review` | not yet released |
 
 ### 1. Batch-scan Binder and Real Deck destinations
 
@@ -429,6 +430,32 @@ Rules:
   real printing difference stays visible. A fit outside sane limits abstains.
 - **Upstream overlap:** none.
 - **Evidence:** `test_card_tone.py`, `test_live_scan_crops.py`.
+
+### 13. Collection list-membership filter and unfiled entry
+
+- **Purpose:** Find collected cards that are not filed in a physical Card List,
+  instead of opening cards one at a time to check their binder locations.
+- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#493 is
+  open from `feature/collection-unfiled-filter`; it contains no fork-only files.
+- **Next:** retire when #493 merges. If maintainers decline, keep the filter as
+  `fork-only` and record why in that entry.
+- **Fork source:** #72 (`8812fdb`).
+- **Scope:** `api/collection.py` (`GET /unfiled-summary`), the Card list filter
+  and deep-link panel in `Collection.jsx`, the derived entry in `Binders.jsx`,
+  `api/client.js`, `components/binders/CardLocations.jsx` (refresh after a
+  binder copy leaves), `en.json`, `Collection.test.jsx`,
+  `tests/test_collection_unfiled_summary.py`.
+- **Intentional behavior:** Membership is derived, never stored: a row counts as
+  filed when at least one of its copies is allocated to a binder or Real Deck,
+  and planned binders and decks reserve nothing. The Card Lists entry uses the
+  same rule, disappears when nothing is unfiled, and cannot be edited, shared
+  or filled.
+- **Upstream overlap:** Builds on upstream's existing `allocated_quantity`/
+  `available_quantity` collection annotation and physical-list allocation rules.
+- **Evidence:** coverage inventory `test_collection_unfiled_summary.py` (4 tests)
+  and `Collection.test.jsx` (4 list-membership cases). Recorded: PR #72 checks;
+  screenshots on branch `assets/collection-unfiled`; the query was exercised
+  against Dev Postgres.
 
 ## Small behaviour deltas
 
