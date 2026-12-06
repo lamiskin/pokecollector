@@ -15,6 +15,15 @@ try:
 except ModuleNotFoundError:
     DEPS_AVAILABLE = False
 
+# Turning a photo for a rotated retry uses OpenCV, which only the Live scan
+# image installs (backend/Dockerfile); the release gate runs without it.
+try:
+    import cv2  # noqa: F401
+
+    CV2_AVAILABLE = True
+except ModuleNotFoundError:
+    CV2_AVAILABLE = False
+
 
 RED = (255, 0, 0)
 BLUE = (0, 0, 255)
@@ -1228,6 +1237,7 @@ class CvCropTests(unittest.TestCase):
         engine, detector, _detection = _engine(results)
         return self._propose(engine, image), detector
 
+    @unittest.skipUnless(CV2_AVAILABLE, "OpenCV is not installed")
     def test_each_rotation_is_accepted_and_maps_its_corners_back(self):
         # A card upright in a 300x400 frame; the detector reports it in the
         # turned frame's coordinates and the crop must still come back upright.
@@ -1293,6 +1303,7 @@ class CvCropTests(unittest.TestCase):
             proposal = self._propose(engine)
         return proposal, native, "\n".join(logs.output)
 
+    @unittest.skipUnless(CV2_AVAILABLE, "OpenCV is not installed")
     def test_a_quad_degenerate_after_mapping_is_refused_and_never_warped(self):
         # Every turned attempt maps back to a coincident pair, so no attempt is
         # accepted: the chain ends with no proposal and nothing was warped.
@@ -1327,6 +1338,7 @@ class CvCropTests(unittest.TestCase):
             "retry_rotated at 270 degrees quad rejected (corners 0 and 1", output
         )
 
+    @unittest.skipUnless(CV2_AVAILABLE, "OpenCV is not installed")
     def test_a_mapped_refusal_continues_to_the_next_turned_attempt(self):
         # Only the 90-degree mapping collapses; the chain must carry on to 270
         # and warp that attempt, never the refused one.
