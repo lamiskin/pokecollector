@@ -30,6 +30,20 @@ intentionally excludes tests, documentation and translation catalogs.
   upstream status with a next action, and retire it when upstream adopts it. It
   is the single inventory of fork differences; the status vocabulary is defined
   there.
+- Work in neither `fork/main` nor upstream is not registry material; track it
+  where its state can change without a PR to this public repository:
+  - A pushed branch with a destination gets a **draft PR** whose description
+    carries its status: fork-only `personal/*` into `fork/main`; upstream-bound
+    work not ready for maintainers as a draft PR in the fork against `main`.
+    When it is ready, open the upstream PR from the same branch and close the
+    draft (a PR cannot move between repositories).
+  - Everything else (local-only branches, experiments, backups, decisions to
+    drop) goes in the "Branches in flight" table of the maintainer's private
+    project notes (the `vault-docs` skill's `Projects/pokecollector.md`), never
+    in a tracked file. Add, update or remove its row when you create, park, PR
+    or retire such a branch.
+  - Never delete a branch without approval. First check whether a PR
+    description links images at one of its commits; deleting it breaks them.
 - Prefix every PR title with its Conventional Commit type (`feat:`, `fix:`,
   `docs:`, `chore:`, `build:`, etc.; an optional scope is fine, e.g.
   `docs(fork):`). Keep the summary concise and lowercase after the prefix.
