@@ -994,7 +994,11 @@ Shared with the photo-upload scanner (`recognize.match_card_info`):
   empty for many cards (the replay fetched 1,950 cards' details), so every scan
   refetched them. `_persist_fetched_details` fills only empty fields, on the
   row of the fetched language, plus a set's printed total when it is 0, in its
-  own transaction.
+  own transaction. That alone saved little (1,940 → 1,923 fetches over the
+  corpus): most fetches asked for a regulation mark the card never had. A card
+  from a set older than the first marks (November 2019 in western languages,
+  December 2018 in Japanese and other Asian printings) is no longer fetched
+  for one.
 - **A gallery printing of another set size casts no doubt** on a number match
   (Orbeetle PAR 012/182 against TG12/TG30).
 - **A Pokédex number read as the collector number** ("0735" for Gumshoos,

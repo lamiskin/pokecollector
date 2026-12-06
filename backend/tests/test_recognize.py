@@ -2767,6 +2767,21 @@ class FetchedDetailPersistenceTests(unittest.IsolatedAsyncioTestCase):
         client.get.assert_not_called()
         self.assertEqual(again["artist"], "Artist A")
 
+    async def test_a_card_older_than_regulation_marks_is_not_fetched_for_one(self):
+        from api.recognize import _fill_candidate_details
+
+        patcher, client = self._client({"regulationMark": None})
+        old = {"id": "base1-4_en", "tcg_card_id": "base1-4", "_lang": "en", "_set_release_date": "1999-01-09"}
+        # Unbroken Bonds has no mark in English; its Japanese sets (SM10) print "C".
+        sm_en = {"id": "sm10-59_en", "tcg_card_id": "sm10-59", "_lang": "en", "_set_release_date": "2019-05-03"}
+        sm_ja = {"id": "SM10-1_ja", "tcg_card_id": "SM10-1", "_lang": "ja", "_set_release_date": "2019-03-01"}
+        new = {"id": "sv99-10_en", "tcg_card_id": "sv99-10", "_lang": "en", "_set_release_date": "2023-03-31"}
+        with patcher:
+            await _fill_candidate_details(self.db, [old, sm_en, sm_ja, new], {"regulation_mark": "G"})
+        fetched = sorted(call.args[0] for call in client.get.call_args_list)
+        self.assertEqual(fetched, ["https://api.tcgdex.net/v2/en/cards/sv99-10",
+                                   "https://api.tcgdex.net/v2/ja/cards/SM10-1"])
+
     async def test_a_detail_fetched_in_another_language_is_not_kept(self):
         from api.recognize import _fill_candidate_details
 

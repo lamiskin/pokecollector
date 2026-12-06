@@ -1233,6 +1233,28 @@ def _phash_best_match(
     return accepted
 
 
+# Regulation marks began with Sword & Shield: the November 2019 promos in
+# English and the other western languages, but Sun & Moon SM9 (December 2018)
+# in Japanese, which the other Asian printings follow. A card from an older
+# set has no mark, so its empty mark is known, not missing: fetching it finds
+# nothing, again on every scan of that card.
+FIRST_REGULATION_MARK_RELEASE = "2019-11-01"
+FIRST_ASIAN_REGULATION_MARK_RELEASE = "2018-12-01"
+ASIAN_PRINTING_LANGUAGES = {"ja", "ko", "zh-tw", "zh-cn", "th", "id"}
+
+
+def _known_absent(card: dict, field: str) -> bool:
+    release = str(card.get("_set_release_date") or "")
+    if field != "regulation_mark" or not release:
+        return False
+    first = (
+        FIRST_ASIAN_REGULATION_MARK_RELEASE
+        if card.get("_lang", "en") in ASIAN_PRINTING_LANGUAGES
+        else FIRST_REGULATION_MARK_RELEASE
+    )
+    return release < first
+
+
 async def _fill_candidate_details(
     db: Session,
     candidates: list[dict],
@@ -1271,7 +1293,10 @@ async def _fill_candidate_details(
     missing = [
         card
         for card in targets
-        if any(not card.get(field) for field in required_fields)
+        if any(
+            not card.get(field) and not _known_absent(card, field)
+            for field in required_fields
+        )
     ]
     if not missing:
         return
@@ -2007,6 +2032,7 @@ async def _search_and_rank_candidates(
             candidate["set"] = local_set.name
             candidate["set_abbreviation"] = local_set.abbreviation
             candidate["printed_total"] = local_set.printed_total or None
+            candidate["_set_release_date"] = local_set.release_date
 
     seen = set()
     deduped = []
@@ -2278,7 +2304,7 @@ async def match_card_info(
     public_matches = [
         {
             key: value for key, value in card.items()
-            if key not in ("_number_extra", "_gallery_alternative")
+            if key not in ("_number_extra", "_gallery_alternative", "_set_release_date")
         }
         for card in retain_ranked_candidates(candidates)
     ]
