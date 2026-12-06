@@ -12,13 +12,12 @@ own copies of the list.
 
 ## Reference and evidence conventions
 
-Code reference: `fork/main` at `09b915ae`, synchronized with upstream `v1.62.1`
-(`322f2340`). The comparison `v1.62.1..09b915ae` contains 478 changed files,
-+86,679/−990, including supporting documentation, tests, translations and
-assets; Live scan (entry 11) is most of the growth. Upstream has since released
-up to `v1.64.2`; that work is not in `fork/main` until the next `sync/*`, so
-compare against the merge base, not upstream's tip. Later documentation commits
-change the totals without changing application behaviour.
+Code reference: `fork/main` through the sync merge `d31beec2`, synchronized
+with upstream `v1.64.2` (`9327cb14`). The comparison `v1.64.2..d31beec2`
+contains 478 changed files, +86,716/−990, including supporting documentation,
+tests, translations and assets; Live scan (entry 11) is most of the growth.
+Later documentation commits change the totals without changing application
+behaviour.
 
 - **Released in** means the first tag pushed to `origin` whose tree contains the
   behaviour, and the tag of its latest change when different. `fork-v1.55.1-1`
