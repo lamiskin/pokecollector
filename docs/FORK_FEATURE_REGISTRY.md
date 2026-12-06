@@ -240,25 +240,24 @@ Rules:
   candidate, and keep the batch honest about what is happening.
 - **Upstream status:** `upstream-candidate` — earlier broad scanner PRs (#324,
   #325, #346, #347) were closed unmerged; do not resubmit that shape.
-- **Next:** send the recognition/decision pieces as small PRs first, then the
-  review UX. The optional image-similarity index needs its own scope decision
-  before entry 7 can be called one clean port.
+- **Next:** send the recognition pieces as small PRs first, then the
+  review UX.
 - **Fork source:** the 2026-11 scanner campaign (`2c646ec`, `a01aeda`,
   `635ae79`, `ed1c9d9`, `88246cc`, `bf64b39`, `996ee0a`, `ae3c1b7`,
   `ecfa001`, `aaa9c46`, `0a9310f`) plus #4 (`b20e005`), #5 (`9a15e8b`), #20
   (`7dc4089`), #23 (`09c7dd9`), #26 (`bf678f5`).
-- **Scope:** `services/scan_decision.py`, `scan_quality.py`, `scan_providers.py`,
+- **Scope:** `services/scan_quality.py`, `scan_providers.py`,
   `scan_queue.py`, `scan_trace.py`, `api/recognize.py`, recovery fields in
   `api/scan_jobs.py`, scanner settings in `api/settings.py`; prompt, upload and
   review UI in `CardScanner.jsx`, `UnifiedCardScanner.jsx`, `ScanReview.jsx`,
   `ScanQueue.jsx`; `utils/photoCompression.js`, `scanSubmitLabel.js`,
   `scannerGrouping.js`, `scannerTimeout.js`, `hooks/useScanItemPhoto.js`;
   recognition and probe budgets in `frontend/nginx.conf`.
-- **Optional similarity path:** `services/artwork_index.py` and
-  `scripts/build_artwork_index.py` build an ONNX artwork index used only as an
-  extra candidate source. It defaults off through
-  `ARTWORK_CANDIDATES_ENABLED` and degrades to existing matching when its index
-  or runtime is unavailable.
+- **Removed:** the optional DINOv2 artwork index (`services/artwork_index.py`,
+  `scripts/build_artwork_index.py`, `ARTWORK_CANDIDATES_ENABLED`) and the unused
+  `services/scan_decision.py` were deleted on 2026-12-06: CollectorVision
+  identification (entry 11) replaced them, and on Dev the index never supplied a
+  confirmed card ([scanner-evaluation.md](scanner-evaluation.md)).
 - **Intentional behavior:** Keyless custom endpoints default to individual
   scans and serialize model requests. The optional reasoning retry defaults
   off. Recognition supports a 300-second response budget, queue leases are 30
@@ -271,8 +270,7 @@ Rules:
 - **Upstream overlap:** Some prompt and parse fixes have upstream equivalents
   from the same period; check before re-merging a patch that reads like a
   generic recognition fix.
-- **Evidence:** coverage inventory `test_scan_decision.py`,
-  `test_scan_quality.py`, `test_artwork_index.py`, `test_artwork_candidates.py`,
+- **Evidence:** coverage inventory `test_scan_quality.py`,
   `cardLookup.test.js`, `photoCompression.test.js`,
   `scannerGrouping.test.js`, `scanSubmitLabel.test.js`,
   `scanner-variants.spec.js`; measured limits and rejected ideas in

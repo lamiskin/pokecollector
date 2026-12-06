@@ -68,8 +68,6 @@ services:
       SCAN_UPLOAD_DIR: /app/data/scan-uploads
       SCAN_TRACE_DIR: ${SCAN_TRACE_DIR:-}
       SCAN_TRACE_STORAGE_DIR: /app/data/scan-traces
-      ARTWORK_INDEX_DIR: /app/data/artwork-index
-      ARTWORK_CANDIDATES_ENABLED: ${ARTWORK_CANDIDATES_ENABLED:-0}
       BYPARR_URL: http://byparr:8191/v1
       # Live scan (/scan/live). Every /api/live-scan route answers 404 unless
       # LIVE_SCAN_ENABLED is set on the instance. LIVE_SCAN_DIR holds Debug
@@ -90,7 +88,6 @@ services:
       - ${POKEDEX_IMAGE_DIR:-./data/pokedex-images}:/app/data/pokedex-images
       - ${SCAN_UPLOAD_HOST_DIR:-./data/scan-uploads}:/app/data/scan-uploads
       - ${SCAN_TRACE_HOST_DIR:-./data/scan-traces}:/app/data/scan-traces
-      - ${ARTWORK_INDEX_HOST_DIR:-./data/artwork-index}:/app/data/artwork-index
       # Live scan: CollectorVision's catalogue cache (seeded from the image when
       # empty, refreshed daily) and Debug Mode's full-frame snapshots.
       - ${COLLECTORVISION_HOST_DIR:-./data/collectorvision}:/app/data/collectorvision

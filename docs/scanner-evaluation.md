@@ -337,6 +337,15 @@ the channel can only widen the candidate set — it cannot make an unconfirmed m
 easier to accept. Absent index, absent photo bytes or any error leaves behaviour
 unchanged.
 
+> **Removed (2026-12-06).** CollectorVision (`services/cv_crop.py`) now identifies
+> every upload against a card-trained catalogue, so this channel was redundant. On
+> Dev, where it was on, it added 462 candidates to 130 of 420 scans (416 confirmed)
+> from 2026-12-05 to 2026-12-06: none was the confirmed card, and twice one ranked
+> first and was wrong. On 73 English collection photos it managed 36/73 top-1
+> against CollectorVision's 66/73 (`docs/LIVE_SCAN.md`). The module, its build
+> script, `ARTWORK_CANDIDATES_ENABLED` and the unused `scan_decision.py` were
+> deleted; the measurements below stay as history.
+
 ### Artwork index at catalogue scale (2026-11-11)
 
 The 3k-gallery result was measured on a hand-picked 17-set index. To test whether it
