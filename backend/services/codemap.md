@@ -211,12 +211,8 @@ fork's destination Card List) commit atomically.
 - **Pokédex**: `pokedex` (static catalogue), `pokedex_forms`, `pokedex_backfill`,
   `pokedex_images`.
 - **Scanner**: `scan_storage`, `scan_queue`, `scan_trace`, `scan_providers`,
-  `scan_candidate_images`, `scan_decision` (experimental calibrated-confidence
-  model; provisional weights, not wired into the runtime scanner),
-  `scan_quality` (deterministic preflight on a sanitized photo, used by
-  `api/recognize.py`), `artwork_index` (optional ONNX/`onnxruntime`
-  artwork-similarity candidate source; unavailable means an empty result),
-  `gemini_rate_limit`, `provider_rate_limit`, `image_url_security`.
+  `scan_candidate_images`, `scan_quality` (deterministic preflight on a
+  sanitized photo, used by `api/recognize.py`), `gemini_rate_limit`, `provider_rate_limit`, `image_url_security`.
 - **Live scan** (`LIVE_SCAN_ENABLED`): `cv_crop` (CollectorVision identification
   and the corrected tray/review crops, loaded in-process on first use),
   `cv_catalog` (the catalogue cache: seeded from the image, refreshed by the

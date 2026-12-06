@@ -1459,7 +1459,6 @@
     "into": "{name} へ",
     "mixedFinish": "仕上げ混在",
     "mixedCondition": "コンディション混在",
-    "sending": "送信中…",
     "unavailable": "このサーバーでは Live scan を利用できません。",
     "ownedChip": "所持表示：オン",
     "setAsideTitle": "取り分けるよう知らせる",
