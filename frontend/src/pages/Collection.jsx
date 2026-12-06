@@ -34,6 +34,7 @@ import { useVisibleTcgdexLanguages } from '../hooks/useVisibleTcgdexLanguages'
 import { getScanCatalogueEvidence } from '../hooks/useScanCatalogue'
 import { formatMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
 import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
+import { hasFilterUrlState } from '../utils/filterUrlState'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import PrintingDetailBadges from '../components/PrintingDetailBadges'
 import PrintingDetailSelector from '../components/PrintingDetailSelector'
@@ -1108,7 +1109,6 @@ export default function Collection() {
   const [sortBy, setSortBy] = useState('added_at')
   const [sortOrder, setSortOrder] = useState('desc')
   const [searchText, setSearchText] = useState('')
-  const [showFilters, setShowFilters] = useState(false)
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false)
   const [showCsvImportModal, setShowCsvImportModal] = useState(false)
   const [showPrintingDetailManager, setShowPrintingDetailManager] = useState(false)
@@ -1121,6 +1121,9 @@ export default function Collection() {
     searchParams,
     setSearchParams,
   } = useDynamicFilterUrlState(COLLECTION_FILTER_DEFINITIONS)
+  // A deep link that already carries filters (Card Lists -> "Not in a list") should
+  // show the panel that explains why the collection is narrowed.
+  const [showFilters, setShowFilters] = useState(() => hasFilterUrlState(searchParams, COLLECTION_FILTER_DEFINITIONS))
   const {
     filterRarity,
     filterCondition,
