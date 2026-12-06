@@ -41,8 +41,10 @@ Runtime dependencies: React 18, `react-router-dom` v7, `@tanstack/react-query`,
 `lucide-react`, `date-fns`, `clsx`, `react-hot-toast`. Scripts: `dev` (vite),
 `build` (holo CSS prebuild → `vite build` → `scripts/build-sw.mjs`), `preview`
 (vite preview), `test` (translation, holo, PWA/nginx/config script checks +
-Vitest), `test:pwa` (Playwright with `playwright.pwa.config.js`), plus the
-visual-test scripts (see `scripts/codemap.md`).
+Vitest), `test:pwa` (Playwright with `playwright.pwa.config.js`),
+`test:browser-checks` (the Chromium harness checks for the scan photo lifecycle,
+scan review layout and windowed grid; CI runs it after installing browsers),
+plus the visual-test scripts (see `scripts/codemap.md`).
 
 **Entry chain.** `index.html` at the frontend root mounts `<div id="root">`,
 declares the PWA manifest/theme/iOS meta tags, and loads `/src/main.jsx` with
