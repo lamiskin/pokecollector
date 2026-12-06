@@ -6,6 +6,7 @@ import { getPriceHistory } from '../../api/client'
 import { useSettings } from '../../contexts/SettingsContext'
 import { cardmarketLinks } from '../../utils/cardmarket'
 import { getCardPriceValue, getPrimaryCardPrice, getEffectiveCardPriceDetails, formatJpy } from '../../utils/prices'
+import { safeExternalHttpUrl } from '../../utils/externalUrl'
 
 const CARDMARKET_PRICE_KEYS = ['trend', 'avg', 'avg1', 'avg7', 'avg30', 'low']
 const CARDMARKET_REVERSE_PRICE_FIELDS = [
@@ -55,6 +56,7 @@ export default function CardPriceDetails({ card, variant = 'Normal', summary = n
 
   const safePriceHistory = Array.isArray(priceHistory) ? priceHistory : []
   const marketLinks = cardmarketLinks(card, variant)
+  const jpyListingUrl = safeExternalHttpUrl(card?.price_jpy_source_url)
   const cardmarketPrices = cardmarketPriceBreakdown(card, variant)
   const tcgplayerPrices = tcgplayerPriceBreakdown(card)
   const selectedPrimaryPrice = getPrimaryCardPrice(card, variant, pricePrimary, pricePrimaryField)
@@ -122,9 +124,9 @@ export default function CardPriceDetails({ card, variant = 'Normal', summary = n
               {t('prices.surugaYaMatch')}: {card.price_jpy_match_note}
             </p>
           )}
-          {card.price_jpy_source_url && (
+          {jpyListingUrl && (
             <a
-              href={card.price_jpy_source_url}
+              href={jpyListingUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="btn-ghost text-xs inline-flex items-center gap-1.5"

@@ -199,19 +199,23 @@ Rules:
 - **Fork source:** `personal/japanese-pricing` (`f438e30`).
 - **Scope:** `services/suruga_ya_pricing.py` (fetching through the `byparr`
   sidecar in `docker-compose.yml`), `services/card_values.py`,
-  `services/sync_service.py`, `api/sync.py`, price serialization in
-  `api/cards.py`; `utils/prices.js`, `CardPriceDetails.jsx`, `.env` examples for
-  `BYPARR_URL`.
+  `services/sync_service.py`, `api/sync.py`, price serialization and the
+  admin-only manual-value route in `api/cards.py`; `utils/prices.js`,
+  `utils/externalUrl.js`, `CardPriceDetails.jsx`, the admin-only manual-value
+  field in `Collection.jsx`, `.env` examples for `BYPARR_URL`.
 - **Intentional behavior:** A last-resort chain after Cardmarket and permitted
   TCGplayer pricing: the stored Suruga-ya EUR equivalent, then a manual EUR
   override. Neither overwrites the market-price fields. Both fallback quotes
   currently carry the `manual` source label; raw Suruga-ya listing details stay
   separately visible, and the override is stored on the card rather than per
-  user.
+  user, so only an admin can set or clear it. A scraped listing link is kept
+  only when it is an absolute HTTP(S) URL, and the UI checks it again before
+  rendering it.
 - **Upstream overlap:** Extends the upstream Cardmarket → TCGplayer chain;
   upstream has no yen equivalent.
 - **Evidence:** coverage inventory `test_suruga_ya_pricing.py`,
-  `test_jp_price_sync_guard.py`, `prices.test.js`. Recorded: release notes
+  `test_jp_price_sync_guard.py`, `test_card_manual_value_auth.py`,
+  `prices.test.js`, `externalUrl.test.js`. Recorded: release notes
   `fork-v1.57.9-*` and `fork-v1.58.4-1`.
 
 ### 6. Unmatched scan becomes a card without leaving review

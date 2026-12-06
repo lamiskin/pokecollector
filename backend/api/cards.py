@@ -1900,11 +1900,15 @@ def update_card_manual_value(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Set or clear a personal, local-only EUR fallback value for a card.
+    """Set or clear the EUR fallback value for a card. Admin only.
 
     Absolute last resort in effective_market_price() — only used when neither
-    Cardmarket nor the Suruga-ya JPY price exists for this card at all.
+    Cardmarket nor the Suruga-ya JPY price exists for this card at all. The
+    value is stored on the shared card row, so it changes the card's value for
+    every user; a trainer must not be able to set it for everyone.
     """
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
     card = db.query(Card).filter(
         Card.id == card_id,
         visible_card_filter(db, current_user.id, "all"),
