@@ -268,5 +268,24 @@ class FetchJpyToEurRateTests(unittest.TestCase):
         self.assertEqual(fetch_jpy_to_eur_rate(), 0.0054)
 
 
+class SafeProductUrlTests(unittest.TestCase):
+    """Scraped listing links are rendered as an href, so only absolute HTTP(S) survives."""
+
+    def test_only_absolute_http_links_are_kept(self):
+        from services.suruga_ya_pricing import safe_product_url
+
+        self.assertEqual(
+            safe_product_url("https://www.suruga-ya.jp/product/detail/1"),
+            "https://www.suruga-ya.jp/product/detail/1",
+        )
+        self.assertEqual(safe_product_url("  http://example.test/a  "), "http://example.test/a")
+        self.assertIsNone(safe_product_url("javascript:alert(document.cookie)"))
+        self.assertIsNone(safe_product_url("data:text/html,<script>alert(1)</script>"))
+        self.assertIsNone(safe_product_url("/relative/path"))
+        self.assertIsNone(safe_product_url("https://"))
+        self.assertIsNone(safe_product_url(""))
+        self.assertIsNone(safe_product_url(None))
+
+
 if __name__ == "__main__":
     unittest.main()

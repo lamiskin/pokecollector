@@ -11,6 +11,7 @@ import { CustomCardModal } from '../components/CardItem'
 import ActionErrorNotice, { productLinkErrorNotice } from '../components/ActionErrorNotice'
 import ProductSourceList from '../components/ProductSourceList'
 import { useSettings } from '../contexts/SettingsContext'
+import { useAuth } from '../contexts/AuthContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import WindowedCardGrid from '../components/WindowedCardGrid'
 import CollectionSpeciesView from '../components/CollectionSpeciesView'
@@ -305,6 +306,9 @@ function CsvImportModal({ t, onClose, onChooseFile, onDownloadTemplate, isImport
 // Opens when clicking any card in the collection. Allows editing + deleting.
 export function CollectionEditModal({ item, onClose }) {
   const { t, formatPrice, pricePrimaryField, exchangeRate, exchangeRateReady, settings } = useSettings()
+  const { user } = useAuth()
+  // The fallback value is stored on the shared card, so only an admin sets it.
+  const canSetManualValue = user?.role === 'admin'
   const confirmDialog = useConfirmDialog()
   const queryClient = useQueryClient()
   const card = item.card
@@ -794,6 +798,7 @@ export function CollectionEditModal({ item, onClose }) {
             </div>
             )}
           />
+          {canSetManualValue && (
           <div className="mt-3 space-y-2 rounded-xl border border-border bg-bg-card p-3">
             <p className="text-xs font-medium uppercase tracking-wide text-text-muted">{t('prices.manualValueTitle')}</p>
             <p className="text-[11px] text-text-muted">{t('prices.manualValueNote')}</p>
@@ -804,6 +809,7 @@ export function CollectionEditModal({ item, onClose }) {
               </button>
             </div>
           </div>
+          )}
         </>
       )}
 

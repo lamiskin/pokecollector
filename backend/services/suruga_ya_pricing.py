@@ -81,6 +81,29 @@ def build_search_url(query: str) -> str:
     return f"{SEARCH_URL}?search_word={quote(query)}"
 
 
+def safe_product_url(value: str | None) -> str | None:
+    """Keep only an absolute HTTP(S) listing URL from scraped marketplace HTML.
+
+    ``Card.price_jpy_source_url`` is rendered as a link in the card UI. Scraped
+    values are third-party data, so a ``javascript:`` or ``data:`` href must not
+    reach the browser even if the marketplace or the scrape is compromised.
+    """
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    if not candidate:
+        return None
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(candidate)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in {"http", "https"} or not parts.netloc:
+        return None
+    return candidate
+
+
 def _parse_yen(text: str | None) -> float | None:
     if not text:
         return None
@@ -352,7 +375,7 @@ def sync_jp_prices_for_collection(db: Session) -> dict:
                 card.price_jpy_marketplace = best.marketplace_price
                 card.price_jpy_variant = "holo" if best.is_holo else "normal"
                 card.price_jpy_match_note = f"{best.title} ({best.release_date or 'date unknown'})"
-                card.price_jpy_source_url = best.product_url
+                card.price_jpy_source_url = safe_product_url(best.product_url)
                 card.price_jpy_updated_at = datetime.datetime.utcnow()
                 representative_jpy = representative_jpy_price(
                     best.price_low, best.price_high, best.marketplace_price
