@@ -61,7 +61,7 @@ Rules:
 
 | # | Patch | Status | Released in |
 | --- | --- | --- | --- |
-| 1 | Batch-scan Binder and Real Deck destinations | `upstream-candidate` | `fork-v1.57.9-1` |
+| 1 | Batch-scan Binder and Real Deck destinations | `upstream-in-review` | `fork-v1.57.9-1` |
 | 2 | Physical binder pages, slots and layout integrity | `upstream-candidate` | `fork-v1.57.9-5` |
 | 3 | Binder removal actions | `upstream-candidate` | `fork-v1.58.4-1` |
 | 4 | Catalogue artwork recovery and warming | `upstream-candidate` | `fork-v1.58.4-1` |
@@ -81,10 +81,15 @@ Rules:
   an owned physical Binder or Real Deck. Allocation is best-effort; adding the
   card to the collection still succeeds if the destination is unavailable or
   cannot accept another copy.
-- **Upstream status:** `upstream-candidate` — a clean port exists on
-  `feature/scan-binder-destination` (`9d6d9b9`, `020c763`) from upstream `main`
-  at `56cc1bb`; no PR is open.
-- **Next:** decide the PR shape and open it from `main`.
+- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#505
+  (draft, opened 2026-12-07) from `feature/scan-card-list-quick-add` on
+  upstream `v1.64.3`. It carries this destination and the scan review quick add
+  from entry 7, which there uses upstream's default finish rather than entry
+  8's catalogue rules. It does not carry the scan-date ordering of binder
+  entries described below.
+- **Next:** mark #505 ready after review; retire this entry when it merges,
+  keeping the scan-date ordering as a fork difference unless it is offered
+  separately.
 - **Fork source:** `personal/scan-binder-destination`, commits `b3320ef`
   (destination selection, persistence and allocation) and `72d5824` (shorter
   destination hint).
