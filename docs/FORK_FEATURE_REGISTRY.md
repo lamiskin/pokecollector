@@ -82,12 +82,12 @@ Rules:
   card to the collection still succeeds if the destination is unavailable or
   cannot accept another copy.
 - **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#505
-  (draft, opened 2026-12-07) from `feature/scan-card-list-quick-add` on
+  (opened 2026-12-07, ready for review) from `feature/scan-card-list-quick-add` on
   upstream `v1.64.3`. It carries this destination and the scan review quick add
   from entry 7, which there uses upstream's default finish rather than entry
   8's catalogue rules. It does not carry the scan-date ordering of binder
   entries described below.
-- **Next:** mark #505 ready after review; retire this entry when it merges,
+- **Next:** wait for maintainer review; retire this entry when #505 merges,
   keeping the scan-date ordering as a fork difference unless it is offered
   separately.
 - **Fork source:** `personal/scan-binder-destination`, commits `b3320ef`
@@ -307,11 +307,11 @@ Rules:
   records for the selected catalogue language, instead of the scanner's foil
   guess.
 - **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#506
-  (draft, opened 2026-12-07) from `fix/finish-options-follow-catalogue` on
+  (opened 2026-12-07, ready for review) from `fix/finish-options-follow-catalogue` on
   upstream `v1.64.3`. It covers scan add, the card dialog and collection edit.
   It leaves out the scan review quick add, which upstream does not have yet
   (#505 adds it with upstream's default finish).
-- **Next:** mark #506 ready after review. Once #505 and #506 both merge, a
+- **Next:** wait for maintainer review. Once #505 and #506 both merge, a
   small follow-up makes quick add use the catalogue lookup; retire this entry
   then.
 - **Fork source:** #27 (`3b808b8`), #33 (`cb41e25`).
