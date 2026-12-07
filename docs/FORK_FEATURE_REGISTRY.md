@@ -68,7 +68,7 @@ Rules:
 | 5 | Suruga-ya yen and manual-value pricing | `fork-only` | `fork-v1.55.1-2` |
 | 6 | Unmatched scan becomes a card without leaving review | `upstream-candidate` | `fork-v1.58.4-1` |
 | 7 | Scanner decision, quality and review UX | `upstream-candidate` | `fork-v1.57.9-1`, changes to `fork-v1.62.1-2` |
-| 8 | Finish options follow the catalogue | `upstream-candidate` | `fork-v1.57.9-8`, changes to `fork-v1.57.9-9` |
+| 8 | Finish options follow the catalogue | `upstream-in-review` | `fork-v1.57.9-8`, changes to `fork-v1.57.9-9` |
 | 9 | Instance isolation and deployment | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-10` |
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
 | 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
@@ -306,9 +306,14 @@ Rules:
 - **Purpose:** Adding or editing a card offers the finishes the catalogue
   records for the selected catalogue language, instead of the scanner's foil
   guess.
-- **Upstream status:** `upstream-candidate` — plain correctness fix with no
-  fork dependency.
-- **Next:** open a small PR from `main`.
+- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#506
+  (draft, opened 2026-12-07) from `fix/finish-options-follow-catalogue` on
+  upstream `v1.64.3`. It covers scan add, the card dialog and collection edit.
+  It leaves out the scan review quick add, which upstream does not have yet
+  (#505 adds it with upstream's default finish).
+- **Next:** mark #506 ready after review. Once #505 and #506 both merge, a
+  small follow-up makes quick add use the catalogue lookup; retire this entry
+  then.
 - **Fork source:** #27 (`3b808b8`), #33 (`cb41e25`).
 - **Scope:** `utils/cardVariants.js`, `hooks/useScanCatalogue.js` (catalogue
   evidence and language), `CardItem.jsx` (selected-language catalogue identity),
