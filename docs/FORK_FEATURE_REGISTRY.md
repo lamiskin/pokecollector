@@ -61,14 +61,14 @@ Rules:
 
 | # | Patch | Status | Released in |
 | --- | --- | --- | --- |
-| 1 | Batch-scan Binder and Real Deck destinations | `upstream-candidate` | `fork-v1.57.9-1` |
+| 1 | Batch-scan Binder and Real Deck destinations | `upstream-in-review` | `fork-v1.57.9-1` |
 | 2 | Physical binder pages, slots and layout integrity | `upstream-candidate` | `fork-v1.57.9-5` |
 | 3 | Binder removal actions | `upstream-candidate` | `fork-v1.58.4-1` |
 | 4 | Catalogue artwork recovery and warming | `upstream-candidate` | `fork-v1.58.4-1` |
 | 5 | Suruga-ya yen and manual-value pricing | `fork-only` | `fork-v1.55.1-2` |
 | 6 | Unmatched scan becomes a card without leaving review | `upstream-candidate` | `fork-v1.58.4-1` |
 | 7 | Scanner decision, quality and review UX | `upstream-candidate` | `fork-v1.57.9-1`, changes to `fork-v1.62.1-2` |
-| 8 | Finish options follow the catalogue | `upstream-candidate` | `fork-v1.57.9-8`, changes to `fork-v1.57.9-9` |
+| 8 | Finish options follow the catalogue | `upstream-in-review` | `fork-v1.57.9-8`, changes to `fork-v1.57.9-9` |
 | 9 | Instance isolation and deployment | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-10` |
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
 | 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
@@ -81,10 +81,15 @@ Rules:
   an owned physical Binder or Real Deck. Allocation is best-effort; adding the
   card to the collection still succeeds if the destination is unavailable or
   cannot accept another copy.
-- **Upstream status:** `upstream-candidate` — a clean port exists on
-  `feature/scan-binder-destination` (`9d6d9b9`, `020c763`) from upstream `main`
-  at `56cc1bb`; no PR is open.
-- **Next:** decide the PR shape and open it from `main`.
+- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#505
+  (opened 2026-12-07, ready for review) from `feature/scan-card-list-quick-add` on
+  upstream `v1.64.3`. It carries this destination and the scan review quick add
+  from entry 7, which there uses upstream's default finish rather than entry
+  8's catalogue rules. It does not carry the scan-date ordering of binder
+  entries described below.
+- **Next:** wait for maintainer review; retire this entry when #505 merges,
+  keeping the scan-date ordering as a fork difference unless it is offered
+  separately.
 - **Fork source:** `personal/scan-binder-destination`, commits `b3320ef`
   (destination selection, persistence and allocation) and `72d5824` (shorter
   destination hint).
@@ -303,9 +308,14 @@ Rules:
 - **Purpose:** Adding or editing a card offers the finishes the catalogue
   records for the selected catalogue language, instead of the scanner's foil
   guess.
-- **Upstream status:** `upstream-candidate` — plain correctness fix with no
-  fork dependency.
-- **Next:** open a small PR from `main`.
+- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#506
+  (opened 2026-12-07, ready for review) from `fix/finish-options-follow-catalogue` on
+  upstream `v1.64.3`. It covers scan add, the card dialog and collection edit.
+  It leaves out the scan review quick add, which upstream does not have yet
+  (#505 adds it with upstream's default finish).
+- **Next:** wait for maintainer review. Once #505 and #506 both merge, a
+  small follow-up makes quick add use the catalogue lookup; retire this entry
+  then.
 - **Fork source:** #27 (`3b808b8`), #33 (`cb41e25`).
 - **Scope:** `utils/cardVariants.js`, `hooks/useScanCatalogue.js` (catalogue
   evidence and language), `CardItem.jsx` (selected-language catalogue identity),
