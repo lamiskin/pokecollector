@@ -12,9 +12,9 @@ own copies of the list.
 
 ## Reference and evidence conventions
 
-Code reference: `fork/main` through merge `8812fdb2` (entry 13), synchronized
-with upstream `v1.64.2` (`9327cb14`). The comparison `v1.64.2..8812fdb2`
-contains 485 changed files, +87,143/−996, including supporting documentation,
+Code reference: `fork/main` through the sync merge `251bea95`, synchronized
+with upstream `v1.64.3` (`a52d9757`). The comparison `v1.64.3..251bea95`
+contains 485 changed files, +87,170/−996, including supporting documentation,
 tests, translations and assets; Live scan (entry 11) is most of the growth.
 Later documentation commits change the totals without changing application
 behaviour.
@@ -212,7 +212,9 @@ Rules:
   only when it is an absolute HTTP(S) URL, and the UI checks it again before
   rendering it.
 - **Upstream overlap:** Extends the upstream Cardmarket → TCGplayer chain;
-  upstream has no yen equivalent.
+  upstream has no yen equivalent. Since upstream `v1.64.3` (upstream #503) the
+  search grid and set-page sort price through `getPrimaryCardPrice` and
+  `getEffectiveCardPrice`, so the fallback chain applies there too.
 - **Evidence:** coverage inventory `test_suruga_ya_pricing.py`,
   `test_jp_price_sync_guard.py`, `test_card_manual_value_auth.py`,
   `prices.test.js`, `externalUrl.test.js`. Recorded: release notes
