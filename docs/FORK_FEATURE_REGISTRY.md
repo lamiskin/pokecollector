@@ -12,9 +12,9 @@ own copies of the list.
 
 ## Reference and evidence conventions
 
-Code reference: `fork/main` through the sync merge `251bea95`, synchronized
-with upstream `v1.64.3` (`a52d9757`). The comparison `v1.64.3..251bea95`
-contains 485 changed files, +87,170/−996, including supporting documentation,
+Code reference: `fork/main` through the sync merge `07deafb6`, synchronized
+with upstream `v1.65.0` (`b17242fe`). The comparison `v1.65.0..07deafb6`
+contains 482 changed files, +86,921/−989, including supporting documentation,
 tests, translations and assets; Live scan (entry 11) is most of the growth.
 Later documentation commits change the totals without changing application
 behaviour.
