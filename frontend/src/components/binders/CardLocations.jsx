@@ -77,7 +77,7 @@ export default function CardLocations({ cardId, collectionItemId, handle }) {
         remove_owned_copy: false,
       })
       toast.success(t('binderLayout.removedFromBinder'))
-      for (const queryKey of [['card-locations'], ['binder-cards'], ['binders'], ['binder-layout']]) client.invalidateQueries({ queryKey })
+      for (const queryKey of [['card-locations'], ['binder-cards'], ['binders'], ['binder-layout'], ['collection']]) client.invalidateQueries({ queryKey })
       setRetry(n => n + 1)
     } catch (error) {
       // Keep the row until the server confirms, so a refused removal never
