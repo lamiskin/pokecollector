@@ -64,7 +64,7 @@ Rules:
 | 1 | Batch-scan Binder and Real Deck destinations | `upstream-in-review` | `fork-v1.57.9-1` |
 | 2 | Physical binder pages, slots and layout integrity | `upstream-candidate` | `fork-v1.57.9-5` |
 | 3 | Binder removal actions | `upstream-candidate` | `fork-v1.58.4-1` |
-| 4 | Catalogue artwork recovery and warming | `upstream-candidate` | `fork-v1.58.4-1` |
+| 4 | Catalogue artwork recovery and warming | `upstream-in-review` | `fork-v1.58.4-1` |
 | 5 | Suruga-ya yen and manual-value pricing | `fork-only` | `fork-v1.55.1-2` |
 | 6 | Unmatched scan becomes a card without leaving review | `upstream-candidate` | `fork-v1.58.4-1` |
 | 7 | Scanner decision, quality and review UX | `upstream-candidate` | `fork-v1.57.9-1`, changes to `fork-v1.62.1-2` |
@@ -172,8 +172,11 @@ Rules:
 - **Purpose:** Cards whose artwork TCGdex published after their set sync no
   longer stay on the card back, and card art appears immediately instead of
   after a multi-second wait.
-- **Upstream status:** `upstream-candidate` — needs no fork configuration.
-- **Next:** propose the recovery sweep as a set-sync follow-up.
+- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#515 (opened
+  2026-12-07, ready for review) from `feat/artwork-recovery-warming`. It carries
+  the recovery sweep, warming on add/bulk-add/import, and the progressive
+  underlay; needs no fork configuration.
+- **Next:** wait for maintainer review; retire this entry when #515 merges.
 - **Fork source:** #44 (`e825330`), #47 (`bd3588d`).
 - **Scope:** `services/artwork_backfill.py`, `services/card_artwork.py`,
   `services/pokemon_api.py` (set-card brief), `scripts/warm_collection_artwork.py`,
@@ -476,17 +479,17 @@ a status; promote one to a full entry if it grows beyond a fix.
 
 | Delta | Where | Status | Next | Why it exists |
 | --- | --- | --- | --- | --- |
-| Mobile viewport directive (`interactive-widget=resizes-content`) | `frontend/index.html` | `fork-only` | none | Chrome shrinks the visual viewport instead of reflowing when the address bar or keyboard shows, so `dvh` and fixed overlays keep the retracted size and hide content. Upstream #381 shipped only `dvh`/safe-area mitigations; the directive has no upstream PR |
-| Global text wrapping | `frontend/src/index.css` (`09bb02a1`) | `fork-only` | none | Removes global `word-break: break-word` and retains `overflow-wrap: break-word` |
-| Automatic offline-download wake guard | `frontend/src/offline/AutomaticCollectionProvider.jsx` | `fork-only` | none | Ignores the initial non-persisted `pageshow` so a failed automatic download is not silently restarted, while keeping bfcache, visibility and online wakes |
+| Mobile viewport directive (`interactive-widget=resizes-content`) | `frontend/index.html` | `upstream-in-review` | Git-Romer/pokecollector#512 open, ready for review; retire when merged | Chrome shrinks the visual viewport instead of reflowing when the address bar or keyboard shows, so `dvh` and fixed overlays keep the retracted size and hide content. Upstream #381 shipped only `dvh`/safe-area mitigations |
+| Global text wrapping | `frontend/src/index.css` (`09bb02a1`) | `upstream-in-review` | Git-Romer/pokecollector#513 open, ready for review; retire when merged | Removes global `word-break: break-word` and retains `overflow-wrap: break-word`; `word-break` is an alias for `overflow-wrap: anywhere`, which splits words character by character in narrow columns |
+| Automatic offline-download wake guard | `frontend/src/offline/AutomaticCollectionProvider.jsx` | `upstream-in-review` | Git-Romer/pokecollector#509 open, ready for review; retire when merged | Ignores the initial non-persisted `pageshow` so a failed automatic download is not silently restarted, while keeping bfcache, visibility and online wakes |
 | Species-duplicate photo refresh | `frontend/src/utils/queryInvalidation.js` | `fork-only` | none | Own-photo changes also invalidate the `species-duplicates` query |
-| Kana-preserving text normalization | `backend/services/text_search.py` (`a01aeda6`) | `fork-only` | none | Keeps kana voicing marks while normalizing Latin accents; the helper is shared beyond scanner matching (entry 7) |
+| Kana-preserving text normalization | `backend/services/text_search.py` (`a01aeda6`) | `upstream-in-review` | Git-Romer/pokecollector#510 open, ready for review; retire when merged | Keeps kana voicing marks while normalizing Latin accents; the helper is shared beyond scanner matching (entry 7) |
 | New physical sets announced to Telegram once per sync | `services/telegram.py` (`send_new_sets_notification`), `services/sync_service.py` | `fork-only` | none | Announces newly discovered physical sets after catalogue sync, excluding the initial empty-catalogue sync and digital sets. Recipients come from complete per-user bot configurations, falling back to the global target; a notification failure does not fail the sync |
-| Full-sync cadence derived from `sync_log` | `backend/services/scheduler.py` | `fork-only` | none | Startup scheduling and the scheduled-run guard use the last successful full-sync completion in `sync_log`; a manual sync bypasses the cadence guard, and startup marks sufficiently old running rows as interrupted |
+| Full-sync cadence derived from `sync_log` | `backend/services/scheduler.py` | `upstream-in-review` | Git-Romer/pokecollector#508 open, ready for review; retire when merged | Startup scheduling and the scheduled-run guard use the last successful full-sync completion in `sync_log`; a manual sync bypasses the cadence guard, and startup marks sufficiently old running rows as interrupted |
 | TCGdex vintage-JP name override | `services/card_upsert.py` (`KNOWN_NAME_OVERRIDES`) | `fork-only` | none | Preserves one explicit correction (`VS1-041_ja`) during upsert instead of restoring the source's incorrect name |
-| Card-picker "show unavailable" toggle | `components/card-lists/CardListPicker.jsx`, `utils/cardListPicker.js` | `fork-only` | none | Goes beyond #10's hide-added behaviour so a full binder can still be inspected |
+| Card-picker "show unavailable" toggle | `components/card-lists/CardListPicker.jsx`, `utils/cardListPicker.js` | `upstream-in-review` | Git-Romer/pokecollector#511 open, ready for review; retire when merged | Goes beyond #10's hide-added behaviour so a full binder can still be inspected |
 | Image-cache size must not fail a clear | `api/backup.py` (`_image_cache_byte_size`) | `fork-only` | none | Dialect-aware, best-effort sizing (PostgreSQL `octet_length`, SQLite `length`). Clearing also removes the legacy image-cache directory and returns both `deleted` and `deleted_count`, plus `bytes_freed` when known; the broader cache policy is entry 4 |
-| Windowed grid inside a dialog keeps its scroll position | `frontend/src/components/WindowedCardGrid.jsx` (#63) | `upstream-candidate` | Reproduce in an upstream dialog that hosts a grid (scan review or the card-list picker), then open a small fix PR from `main` | The virtualizer attached before its first measurement and wrote the window's offset (0 while a dialog locks the body) to the dialog's scroller, throwing the dialog to the top; it now waits for the first measurement |
+| Windowed grid inside a dialog keeps its scroll position | `frontend/src/components/WindowedCardGrid.jsx` (#63) | `upstream-in-review` | Git-Romer/pokecollector#514 open, ready for review; retire when merged | The virtualizer attached before its first measurement and wrote the window's offset (0 while a dialog locks the body) to the dialog's scroller, throwing the dialog to the top; it now waits for the first measurement |
 | Local state kept out of the image build context | `.dockerignore` (`personal/dockerignore-local-state`) | `upstream-candidate` | Upstream PR #490 open for `backend/data/auth` (upstream's own `.gitignore` names that key); `instances`, `test-images`, `reports`, `research_notes` and `frontend/.pw-browsers` are fork layout | The root build context once copied the ignored local JWT signing key into the backend image, so secrets, instance state, test images and research notes must never reach a build context |
 
 ## Auth integration exceptions
