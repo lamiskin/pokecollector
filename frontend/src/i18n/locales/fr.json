@@ -1241,27 +1241,7 @@
   "artists": {
     "galleryView": "Vue galerie",
     "listView": "Vue liste",
-    "featuredCards": "Cartes à la une",
-    "label": "Variante",
-    "none": "- Aucune variante -",
-    "Normal": "Normal",
-    "Holo": "Holo",
-    "Reverse Holo": "Reverse Holo",
-    "First Edition": "First Edition",
-    "Full Art": "Full Art",
-    "Alt Art": "Alt Art",
-    "Gold": "Gold",
-    "Rainbow": "Rainbow",
-    "Illustration Rare": "Illustration Rare",
-    "Special Illustration Rare": "Special Illustration Rare",
-    "Crown Rare": "Crown Rare",
-    "Promo": "Promo",
-    "Art Rare": "Art Rare",
-    "Ultra Rare": "Ultra Rare",
-    "Secret Rare": "Secret Rare",
-    "Shiny": "Shiny",
-    "allVariants": "Toutes les variantes",
-    "filterVariant": "Variante"
+    "featuredCards": "Cartes à la une"
   },
   "migration": {
     "title": "Migration de cartes",

@@ -511,6 +511,13 @@
     "ruleTextSearchFailed": "Kollektion konnte nicht geladen werden. Bitte erneut versuchen."
   },
   "printingDetails": {
+    "customOnly": "Eigene Tags ohne Effektzuordnung",
+    "unselected": "Effektzuordnung verfügbar, keine ausgewählt",
+    "oneMapped": "Pro Eintrag ist nur ein Tag mit Effektzuordnung möglich.",
+    "incompatible": "Dieser Effekt ist für die gewählte Karte, Sprache und Variante nicht veröffentlicht. Das gespeicherte Tag wurde nicht geändert.",
+    "availabilityUnavailable": "Die verfügbaren Effekte konnten nicht geprüft werden. Deine gespeicherten Tags wurden nicht geändert.",
+    "availabilityLoading": "Veröffentlichte Effekte werden geprüft…",
+    "mappedEffect": "Zugeordneter Holo-Effekt",
     "label": "Druckdetails",
     "all": "Alle Druckdetails",
     "searchOrCreate": "Druckdetail suchen oder erstellen",
@@ -643,6 +650,9 @@
     "searchOwned": "In deiner Sammlung suchen",
     "noOwnedCards": "Keine passenden eigenen Karten gefunden.",
     "clearFilters": "Zurücksetzen",
+    "showUnavailable": "Nicht verfügbare anzeigen",
+    "hideUnavailable": "Nicht verfügbare ausblenden",
+    "allUnavailable": "Alle passenden Karten sind bereits hinzugefügt oder nicht verfügbar.",
     "filterType": "Nach Kartentyp filtern",
     "filterSet": "Nach Set filtern",
     "filterLanguage": "Nach Sprache filtern",

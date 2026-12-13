@@ -5,7 +5,7 @@ import { useSettings } from '../contexts/SettingsContext'
 import { getCollectionOfflineManifest } from '../api/client'
 import { readPwaFlags } from '../pwa/flags'
 import { addUpdateGuard, isOfflineResetting } from '../pwa/register'
-import { createAutomaticCollection } from './automaticCollection'
+import { createAutomaticCollection, shouldWake } from './automaticCollection'
 import { clearCollectionArtwork, downloadCollection, setCollectionCachePolicy } from './collectionDownload'
 import { saveCollectionSnapshot } from './readCache'
 
@@ -51,11 +51,7 @@ export default function AutomaticCollectionProvider({ children, clearMetadata, o
     const removeGuard = addUpdateGuard(() => coordinator.busy())
     let debounce
     const wake = (event) => {
-      // A first page load already configured and started one run; waking on that
-      // pageshow would silently restart a download that just failed and hide the
-      // error state the Sync center is supposed to show. A bfcache restore
-      // (persisted) still resumes, and visibility/online wakes are unaffected.
-      if (event?.type === 'pageshow' && !event.persisted) return
+      if (!shouldWake(event)) return
       if (document.visibilityState === 'visible') coordinator.run()
       else coordinator.pause()
     }

@@ -38,34 +38,43 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+# Kana voicing marks; NFKD separates them from the syllable they modify.
+_KANA_VOICING_MARKS = frozenset("\u3099\u309a")
+
+
 def _is_kana(character: str) -> bool:
-    """True for hiragana, katakana, and their half-width forms."""
-    code = ord(character)
-    return 0x3040 <= code <= 0x30FF or 0xFF66 <= code <= 0xFF9F
+    """True for a hiragana or katakana character.
+
+    NFKD has already turned half-width kana into these full-width forms, so the
+    half-width blocks need no separate case here.
+    """
+    return 0x3040 <= ord(character) <= 0x30FF
 
 
 def strip_diacritics(value: str | None) -> str:
     """Return a case-folded, accent-insensitive representation of text.
 
-    Accents are dropped for Latin text ("Pokémon" matches "Pokemon"), but kana
-    keep their dakuten and handakuten: those marks change the syllable, so
-    dropping them would merge ガ/カ, ダ/タ, ボ/ホ — and Japanese card names do
-    differ by exactly that. The kana marks are recombined rather than discarded,
-    which also keeps this consistent with the SQL-side normalisation, where only
-    Latin letters are replaced.
+    Accents are dropped for Latin text ("Pokémon" matches "Pokemon"), but a
+    kana voicing mark is kept: it names a different syllable, so dropping it
+    merges distinct card names (ガラル is not カラル, and バ is not パ) and stops
+    a Japanese form marker from matching at all. The result is returned in NFC,
+    so a kept mark is rejoined to its syllable rather than left decomposed.
     """
     if value is None:
         return ""
     normalized = unicodedata.normalize("NFKD", str(value))
     kept: list[str] = []
-    for char in normalized:
-        if unicodedata.combining(char) and kept and _is_kana(kept[-1]):
-            kept[-1] = unicodedata.normalize("NFC", kept[-1] + char)
-            continue
-        if unicodedata.combining(char):
-            continue
-        kept.append(char)
-    return "".join(kept).casefold()
+    for character in normalized:
+        if not unicodedata.combining(character):
+            kept.append(character)
+        elif (
+            character in _KANA_VOICING_MARKS
+            and kept
+            and _is_kana(kept[-1])
+            and not unicodedata.combining(kept[-1])
+        ):
+            kept.append(character)
+    return unicodedata.normalize("NFC", "".join(kept)).casefold()
 
 
 def _portable_unaccent_expr(column):

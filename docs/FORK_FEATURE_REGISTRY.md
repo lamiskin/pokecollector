@@ -68,7 +68,6 @@ Rules:
 | 5 | Suruga-ya yen and manual-value pricing | `fork-only` | `fork-v1.55.1-2` |
 | 6 | Unmatched scan becomes a card without leaving review | `upstream-candidate` | `fork-v1.58.4-1` |
 | 7 | Scanner decision, quality and review UX | `upstream-candidate` | `fork-v1.57.9-1`, changes to `fork-v1.62.1-2` |
-| 8 | Finish options follow the catalogue | `upstream-in-review` | `fork-v1.57.9-8`, changes to `fork-v1.57.9-9` |
 | 9 | Instance isolation and deployment | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-10` |
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
 | 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
@@ -287,7 +286,7 @@ Rules:
   `utils/cardLookup.js`; photo search downloads the private scan and opens
   Google Lens for the user to upload manually — it never uploads the photo
   itself. Quick-add uses the catalogue finish defaults; the finish rules
-  themselves are entry 8. When the scanner never offered the right card,
+  themselves were entry 8 (retired; upstream #506). When the scanner never offered the right card,
   "Find the card" looks it up by set and printed number, adds it to the item's
   candidates and continues with the ordinary add. Review suggests the
   condition, variant, printing tags and language from the collector's most
@@ -305,35 +304,6 @@ Rules:
   rejected ideas in
   [scanner-evaluation.md](scanner-evaluation.md). Recorded: release notes
   `fork-v1.57.9-1` to `fork-v1.57.9-8`.
-
-### 8. Finish options follow the catalogue
-
-- **Purpose:** Adding or editing a card offers the finishes the catalogue
-  records for the selected catalogue language, instead of the scanner's foil
-  guess.
-- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#506
-  (opened 2026-12-07, ready for review) from `fix/finish-options-follow-catalogue` on
-  upstream `v1.64.3`. It covers scan add, the card dialog and collection edit.
-  It leaves out the scan review quick add, which upstream does not have yet
-  (#505 adds it with upstream's default finish).
-- **Next:** wait for maintainer review. Once #505 and #506 both merge, a
-  small follow-up makes quick add use the catalogue lookup; retire this entry
-  then.
-- **Fork source:** #27 (`3b808b8`), #33 (`cb41e25`).
-- **Scope:** `utils/cardVariants.js`, `hooks/useScanCatalogue.js` (catalogue
-  evidence and language), `CardItem.jsx` (selected-language catalogue identity),
-  the add/edit forms and scan review.
-- **Intentional behavior:** Finish selection uses evidence from the selected
-  catalogue language. Unknown or all-false catalogue data does not prohibit
-  finishes: explicit false flags disable a choice only when positive catalogue
-  evidence exists, and positive price evidence can override a contradictory
-  flag. Edit forms keep the stored finish selectable, and disabled options stay
-  visible rather than disappearing.
-- **Upstream overlap:** None recorded; reconcile on sight if upstream changes
-  variant handling.
-- **Evidence:** coverage inventory `cardVariants.test.js`,
-  `collection-edit-variants.spec.js`, `scanner-variants.spec.js`. Recorded:
-  release notes `fork-v1.57.9-8` and `fork-v1.57.9-9`.
 
 ### 9. Instance isolation and deployment
 
@@ -479,18 +449,13 @@ a status; promote one to a full entry if it grows beyond a fix.
 
 | Delta | Where | Status | Next | Why it exists |
 | --- | --- | --- | --- | --- |
-| Mobile viewport directive (`interactive-widget=resizes-content`) | `frontend/index.html` | `upstream-in-review` | Git-Romer/pokecollector#512 open, ready for review; retire when merged | Chrome shrinks the visual viewport instead of reflowing when the address bar or keyboard shows, so `dvh` and fixed overlays keep the retracted size and hide content. Upstream #381 shipped only `dvh`/safe-area mitigations |
-| Global text wrapping | `frontend/src/index.css` (`09bb02a1`) | `upstream-in-review` | Git-Romer/pokecollector#513 open, ready for review; retire when merged | Removes global `word-break: break-word` and retains `overflow-wrap: break-word`; `word-break` is an alias for `overflow-wrap: anywhere`, which splits words character by character in narrow columns |
-| Automatic offline-download wake guard | `frontend/src/offline/AutomaticCollectionProvider.jsx` | `upstream-in-review` | Git-Romer/pokecollector#509 open, ready for review; retire when merged | Ignores the initial non-persisted `pageshow` so a failed automatic download is not silently restarted, while keeping bfcache, visibility and online wakes |
 | Species-duplicate photo refresh | `frontend/src/utils/queryInvalidation.js` | `fork-only` | none | Own-photo changes also invalidate the `species-duplicates` query |
-| Kana-preserving text normalization | `backend/services/text_search.py` (`a01aeda6`) | `upstream-in-review` | Git-Romer/pokecollector#510 open, ready for review; retire when merged | Keeps kana voicing marks while normalizing Latin accents; the helper is shared beyond scanner matching (entry 7) |
 | New physical sets announced to Telegram once per sync | `services/telegram.py` (`send_new_sets_notification`), `services/sync_service.py` | `fork-only` | none | Announces newly discovered physical sets after catalogue sync, excluding the initial empty-catalogue sync and digital sets. Recipients come from complete per-user bot configurations, falling back to the global target; a notification failure does not fail the sync |
 | Full-sync cadence derived from `sync_log` | `backend/services/scheduler.py` | `upstream-in-review` | Git-Romer/pokecollector#508 open, ready for review; retire when merged | Startup scheduling and the scheduled-run guard use the last successful full-sync completion in `sync_log`; a manual sync bypasses the cadence guard, and startup marks sufficiently old running rows as interrupted |
+| Explicit module extension for the holo profile import | `frontend/src/utils/printingDetails.js` | `upstream-candidate` | Send with the next upstream fix touching this file; retire when merged | Upstream imports `./holoProfileInputs` without `.js`, which Vite resolves but plain Node cannot; the fork's `check-scan-defaults.mjs` loads this module under Node, so the one-line `.js` suffix keeps `npm test` passing |
 | TCGdex vintage-JP name override | `services/card_upsert.py` (`KNOWN_NAME_OVERRIDES`) | `fork-only` | none | Preserves one explicit correction (`VS1-041_ja`) during upsert instead of restoring the source's incorrect name |
-| Card-picker "show unavailable" toggle | `components/card-lists/CardListPicker.jsx`, `utils/cardListPicker.js` | `upstream-in-review` | Git-Romer/pokecollector#511 open, ready for review; retire when merged | Goes beyond #10's hide-added behaviour so a full binder can still be inspected |
 | Image-cache size must not fail a clear | `api/backup.py` (`_image_cache_byte_size`) | `fork-only` | none | Dialect-aware, best-effort sizing (PostgreSQL `octet_length`, SQLite `length`). Clearing also removes the legacy image-cache directory and returns both `deleted` and `deleted_count`, plus `bytes_freed` when known; the broader cache policy is entry 4 |
-| Windowed grid inside a dialog keeps its scroll position | `frontend/src/components/WindowedCardGrid.jsx` (#63) | `upstream-in-review` | Git-Romer/pokecollector#514 open, ready for review; retire when merged | The virtualizer attached before its first measurement and wrote the window's offset (0 while a dialog locks the body) to the dialog's scroller, throwing the dialog to the top; it now waits for the first measurement |
-| Local state kept out of the image build context | `.dockerignore` (`personal/dockerignore-local-state`) | `upstream-candidate` | Upstream PR #490 open for `backend/data/auth` (upstream's own `.gitignore` names that key); `instances`, `test-images`, `reports`, `research_notes` and `frontend/.pw-browsers` are fork layout | The root build context once copied the ignored local JWT signing key into the backend image, so secrets, instance state, test images and research notes must never reach a build context |
+| Local state kept out of the fork's image build context | `.dockerignore` | `fork-only` | none | Upstream adopted `backend/data/auth` (#490, in `v1.66.3`). The fork additionally excludes `instances`, `test-images`, `reports`, `research_notes` and `frontend/.pw-browsers`, which are fork layout, so secrets, instance state, test images and research notes never reach a build context |
 
 ## Auth integration exceptions
 
@@ -523,9 +488,16 @@ that an entry must still change behaviour does not apply to them.
 | --- | --- | --- | --- |
 | Native auth and OIDC sign-in, account linking, prompt-only re-auth, throttling, metadata caching | `2f3c2b86`, `e09e08da`, #36 | Upstream #471 (`187e8f3`, in `v1.62.0`) | Only the auth integration exceptions above. Every OIDC source, test and doc path is byte-identical to upstream |
 | Artist directory, artist checklist and ownership filters | #7 (`f3f47b1`) | Upstream #472 (`d9d2ffea`), released in `v1.59.0` | Identical `Artists.jsx`, `ArtistChecklist.jsx`, `artist_gallery.py`; fork keeps `test_artist_index.py` and `test_artist_checklist.py` coverage |
-| Collection grouped by Pokémon species, species duplicates in Analytics | #13 (`fd82813`) | Upstream #473 (`9e815212`), released in `v1.60.0` | Identical `species.js`; fork keeps a small difference in `test_collection_species_view.py` |
-| PWA install, offline scan queue, Sync center, windowed grids | — (arrived with upstream) | Upstream 1.58.4 | Destination persistence in queued scan submission (entry 1) and the automatic-download wake guard (small deltas) |
+| Collection grouped by Pokémon species, species duplicates in Analytics | #13 (`fd82813`) | Upstream #473 (`9e815212`), released in `v1.60.0` | Identical `species.js`; `test_collection_species_view.py` is now byte-identical too (upstream #527) |
+| PWA install, offline scan queue, Sync center, windowed grids | — (arrived with upstream) | Upstream 1.58.4 | Destination persistence in queued scan submission (entry 1) |
 | TCGplayer price fallback | — (arrived with upstream) | Upstream 1.58.4 | The last-resort Suruga-ya/manual chain and provenance labels (entry 5) |
+| Finish options follow the catalogue (entry 8) | #27 (`3b808b8`), #33 (`cb41e25`) | Upstream #506, integrated by #527 (`9c215764`), released in `v1.66.3` | Byte-identical `cardVariants.js` and `useScanCatalogue.js`; no fork difference |
+| Mobile viewport directive (`interactive-widget=resizes-content`) | `frontend/index.html` | Upstream #512, integrated by #527, released in `v1.66.3` | Byte-identical `index.html` |
+| Global text wrapping (`overflow-wrap` only) | `09bb02a1` | Upstream #513, integrated by #527, released in `v1.66.3` | Nothing; the fork's later CSS additions are unrelated |
+| Automatic offline-download wake guard | `AutomaticCollectionProvider.jsx` | Upstream #509, integrated by #527, released in `v1.66.3` (`shouldWake`) | Byte-identical `AutomaticCollectionProvider.jsx` |
+| Kana-preserving text normalization | `a01aeda6` | Upstream #510, integrated by #527, released in `v1.66.3` | Byte-identical `text_search.py` |
+| Card-picker "show unavailable" toggle | `CardListPicker.jsx`, `cardListPicker.js` | Upstream #511, integrated by #527, released in `v1.66.3` | Byte-identical files; upstream keeps physical copies listed when they have no free quantity |
+| Windowed grid inside a dialog keeps its scroll position | #63 | Upstream #514, integrated by #527, released in `v1.66.3` | Byte-identical `WindowedCardGrid.jsx` |
 
 ## Excluded material
 
