@@ -160,7 +160,6 @@ export const getArtistChecklist = (params) => api.get('/cards/artist-checklist',
 export const getArtistsIndex = (params) => api.get('/cards/artists', { params })
 export const getCard = (id) => api.get(`/cards/${id}`)
 export const getPricingWarnings = (cardIds) => api.post('/cards/pricing-warnings', { card_ids: cardIds }).then(r => r.data)
-export const getCard = (id) => api.get(`/cards/${id}`)
 export const getPriceHistory = (id) => api.get(`/cards/${id}/price-history`)
 export const createCustomCard = (data) => api.post('/cards/custom', data)
 export const updateCustomCard = (cardId, data) => api.put(`/cards/custom/${cardId}`, data).then(r => r.data)

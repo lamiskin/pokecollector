@@ -1,4 +1,4 @@
-import { HOLO_PROFILE_INPUTS } from './holoProfileInputs'
+import { HOLO_PROFILE_INPUTS } from './holoProfileInputs.js'
 
 export const PRINTING_DETAIL_MAX_TAGS = 10
 
