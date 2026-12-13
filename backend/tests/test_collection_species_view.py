@@ -27,14 +27,13 @@ class CollectionSpeciesViewTests(unittest.TestCase):
 
     def test_grouped_endpoint_counts_a_card_once_and_preserves_rows(self):
         # A synchronous in-memory SQLite session cannot cross the worker thread.
-        # Invoke the matched endpoint directly after checking route registration.
-        # FastAPI 0.165 exposes included routers as `_IncludedRouter` wrappers in
-        # `app.routes` (no `.path`), so assert through the OpenAPI schema instead.
-        assert '/api/collection/by-species' in self.app.openapi()['paths'], (
-            'The collection grouping must be available through the API'
+        # Reverse lookup checks registration without assuming FastAPI flattens
+        # included routers into entries with a public .path attribute.
+        self.assertEqual(
+            str(self.app.url_path_for('get_collection_by_species')),
+            '/api/collection/by-species',
         )
-        from api.collection import get_collection_by_species
-        result = get_collection_by_species(current_user=self.user, db=self.db, price_field='price_trend', rule_text=None, language='en')
+        result = self._grouped(price_field='price_trend', rule_text=None, language='en')
         self.assertEqual(len(result['groups']), 1)
         self.assertEqual(result['groups'][0]['dex_id'], 25)
         self.assertEqual(result['groups'][0]['name'], 'Pikachu')

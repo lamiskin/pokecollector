@@ -51,7 +51,9 @@ class ScanQueueTests(unittest.TestCase):
             poolclass=StaticPool,
         )
         Base.metadata.create_all(self.engine)
-        self.Session = sessionmaker(bind=self.engine)
+        # Mirror production (database.SessionLocal is autoflush=False), so the
+        # job-status tests below fail if the status refresh stops flushing.
+        self.Session = sessionmaker(bind=self.engine, autoflush=False)
         self.db = self.Session()
         self.users = [
             User(username="queue-a", hashed_password="x"),

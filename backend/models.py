@@ -1,3 +1,4 @@
+from services.printing_treatments import printing_effect_for
 from sqlalchemy import (
     Column, String, Integer, Float, DateTime, Date, Boolean,
     CheckConstraint, ForeignKey, Text, JSON, UniqueConstraint, LargeBinary, Index, Table
@@ -357,6 +358,15 @@ class PrintingDetailTag(Base):
 
     __tablename__ = "printing_detail_tags"
 
+    @property
+    def effect_key(self):
+        from services.printing_treatments import treatment_key
+        return treatment_key(self.normalized_name)
+
+    @property
+    def value(self):
+        return self.normalized_name if self.effect_key else self.name
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(80), nullable=False)
@@ -414,6 +424,13 @@ class CollectionItem(Base):
     @property
     def printing_details(self):
         return self.printing_detail_tags
+
+    printing_effect = property(printing_effect_for)
+
+    @property
+    def mapped_treatment_available(self):
+        from services.printing_treatments import treatment_options
+        return bool(treatment_options(self.card_id, self.lang, self.variant))
 
 
 class CollectionCardPhoto(Base):
@@ -662,7 +679,9 @@ class ProductCard(Base):
 
     @property
     def printing_details(self):
-        return [tag.name for tag in self.printing_detail_tags]
+        return [tag.value for tag in self.printing_detail_tags]
+
+    printing_effect = property(printing_effect_for)
 
     __table_args__ = (
         CheckConstraint("initial_quantity >= 1", name="ck_product_cards_initial_quantity_positive"),
@@ -710,7 +729,9 @@ class ProductLedgerEntry(Base):
 
     @property
     def printing_details(self):
-        return [tag.name for tag in self.printing_detail_tags]
+        return [tag.value for tag in self.printing_detail_tags]
+
+    printing_effect = property(printing_effect_for)
 
     __table_args__ = (
         CheckConstraint("quantity >= 1", name="ck_product_ledger_quantity_positive"),
@@ -788,7 +809,9 @@ class TradeItem(Base):
 
     @property
     def printing_details(self):
-        return [tag.name for tag in self.printing_detail_tags]
+        return [tag.value for tag in self.printing_detail_tags]
+
+    printing_effect = property(printing_effect_for)
 
     __table_args__ = (
         CheckConstraint("direction IN ('outgoing', 'incoming')", name="ck_trade_items_direction"),

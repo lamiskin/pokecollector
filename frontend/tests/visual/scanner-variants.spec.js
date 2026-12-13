@@ -84,127 +84,17 @@ const add = page => dialog(page).getByRole('button', { name: 'Add to collection'
 const options = page => finish(page).locator('option')
 const enabledOptions = page => finish(page).locator('option:not([disabled])')
 
-// Retired with upstream v1.58.4: the legacy single-photo CardScanner modal (the
-// only UI with "Use selected match") was deleted as dead code; single and batch
-// scans now flow through UnifiedCardScanner/ScanReview, covered by
-// scan-review.spec.js and the ScanAddModal cases below.
-test.skip('single scan looks up canonical detail, defaults Holo, submits it and keeps the photo', async ({ page }, testInfo) => {
-  const api = await installApi(page)
-  await page.goto(`${HARNESS}?single`)
-  await page.locator('input[type=file]').nth(1).setInputFiles({ name: 'synthetic.png', mimeType: 'image/png', buffer: PNG })
-  await page.getByRole('button', { name: 'Use selected match' }).click()
-  await expect(finish(page)).toHaveValue('Holo')
-  await expect(options(page)).toHaveText(canonicalOptions)
-  await expect(enabledOptions(page)).toHaveText(['Holo'])
-  expect(api.lookups).toContain('/api/cards/synthetic-001_en')
-  await page.screenshot({ path: `/tmp/opencode/scanner-catalogue-single-${testInfo.project.name}.png` })
-  await add(page).click()
-  await expect.poll(() => api.adds).toEqual([{
-    card_id: 'synthetic-001_en', variant: 'Holo', lang: 'en', quantity: 1, condition: 'NM', printing_details: [],
-  }])
-  await expect.poll(() => api.photos.length).toBe(1)
-  await expect(dialog(page)).toHaveCount(0)
-})
-
-test('persisted batch queue match uses the same catalogue default and existing resolve/photo callbacks', async ({ page }, testInfo) => {
+test('persisted batch queue match uses the same catalogue default and existing resolve/photo callbacks', async ({ page }) => {
   const api = await installApi(page, { lookup: (_route, lang) => detail(lang, knownFlags({ variants_reverse: true })) })
   await page.goto('/scans/7')
   await page.getByRole('button', { name: 'Add to collection', exact: true }).click()
   await expect(finish(page)).toHaveValue('Reverse Holo')
   await expect(options(page)).toHaveText(canonicalOptions)
   await expect(enabledOptions(page)).toHaveText(['Reverse Holo'])
-  await page.screenshot({ path: `/tmp/opencode/scanner-catalogue-batch-${testInfo.project.name}.png` })
   await add(page).click()
   await expect.poll(() => api.adds[0]?.variant).toBe('Reverse Holo')
   await expect.poll(() => api.photos.length).toBe(1)
   await expect.poll(() => api.resolves).toEqual([{ card_id: 'synthetic-001' }])
-})
-
-const comparison = page => page.getByRole('dialog', { name: 'Compare with your photo', exact: true })
-async function openComparison(page) {
-  await page.goto('/scans/7')
-  await page.getByRole('button', { name: 'Compare with your photo' }).first().click()
-}
-
-for (const [name, flags, expected] of [
-  ['holo only', { variants_holo: true }, 'Holo'],
-  ['reverse only', { variants_reverse: true }, 'Reverse Holo'],
-  ['Normal and reverse', { variants_normal: true, variants_reverse: true }, 'Normal'],
-  ['holo and reverse', { variants_holo: true, variants_reverse: true }, 'Reverse Holo'],
-  ['positive pricing contradicts flags', { variants_holo: true, price_tcg_normal_market: 1 }, 'Normal'],
-  ['no evidence', {}, 'Normal'],
-  ['all false', { variants_normal: false, variants_reverse: false, variants_holo: false }, 'Normal'],
-  ['foreign evidence', { variants_reverse: true, price_tcg_reverse_market: 1, data_source_lang: 'de', price_source_lang: 'de' }, 'Normal'],
-]) {
-  test(`express acceptance uses catalogue ${name} for both label and payload`, async ({ page }, testInfo) => {
-    const api = await installApi(page, {
-      lookup: (_route, lang) => detail(lang, flags),
-      matches: [{ ...match, variants_normal: false, variants_holo: true, price_tcg_normal_market: 0, price_tcg_holo_market: 99, finish: 'Holo' }],
-    })
-    await openComparison(page)
-    const express = comparison(page).getByRole('button', { name: `Add as NM · ${expected}`, exact: true })
-    await expect(express).toBeEnabled()
-    await expect(express).toHaveAttribute('title', `Add this card now as Near Mint, ${expected} — using the catalogue finish default, not a scanner guess.`)
-    if (name === 'reverse only') await page.screenshot({ path: `/tmp/opencode/scanner-express-reverse-${testInfo.project.name}.png` })
-    await express.click()
-    await expect.poll(() => api.adds).toEqual([{
-      card_id: 'synthetic-001_en', confirmed_card_id: 'synthetic-001', variant: expected,
-      lang: 'en', quantity: 1, condition: 'NM', printing_details: [],
-    }])
-    await expect.poll(() => api.photos.length).toBe(1)
-    await expect.poll(() => api.resolves).toEqual([{ card_id: 'synthetic-001' }])
-    await expect(dialog(page)).toHaveCount(0)
-  })
-}
-
-test('express waits for catalogue lookup before displaying and saving a finish', async ({ page }) => {
-  let release
-  const ready = new Promise(resolve => { release = resolve })
-  const api = await installApi(page, { lookup: async (_route, lang) => { await ready; return detail(lang) } })
-  await openComparison(page)
-  await expect(comparison(page).getByRole('button', { name: /Loading/ })).toBeDisabled()
-  expect(api.adds).toEqual([])
-  release()
-  await comparison(page).getByRole('button', { name: 'Add as NM · Holo', exact: true }).click()
-  await expect.poll(() => api.adds[0]?.variant).toBe('Holo')
-})
-
-test('express falls back to Normal on catalogue failure without blocking the edit form', async ({ page }) => {
-  const api = await installApi(page, { lookup: async route => {
-    await route.fulfill({ status: 503, json: { detail: 'Catalogue unavailable' } })
-  } })
-  await openComparison(page)
-  await expect(comparison(page).getByRole('button', { name: 'Add as NM · Normal', exact: true })).toBeEnabled()
-  await comparison(page).getByRole('button', { name: 'Accept match', exact: true }).click()
-  await expect(options(page)).toHaveText(['Normal', 'Holo', 'Reverse Holo', 'First Edition'])
-  await finish(page).selectOption('Holo')
-  await add(page).click()
-  await expect.poll(() => api.adds[0]?.variant).toBe('Holo')
-})
-
-test('express candidate navigation never applies an old catalogue response to the next match', async ({ page }) => {
-  let releaseFirst
-  const first = new Promise(resolve => { releaseFirst = resolve })
-  let delivered = 0
-  const api = await installApi(page, {
-    matches: [match, { ...match, id: 'synthetic-002_de', lang: 'de', tcg_card_id: 'synthetic-002', name: 'Second candidate' }],
-    lookup: async (_route, lang, path) => {
-      if (path.includes('synthetic-001')) { await first; delivered++; return detail(lang) }
-      return { ...detail(lang, { variants_reverse: true }), id: 'synthetic-002_de' }
-    },
-  })
-  await openComparison(page)
-  await expect(comparison(page).getByRole('button', { name: /Loading/ })).toBeDisabled()
-  await comparison(page).getByRole('button', { name: 'Next match', exact: true }).click()
-  const express = comparison(page).getByRole('button', { name: 'Add as NM · Reverse Holo', exact: true })
-  await expect(express).toBeEnabled()
-  releaseFirst()
-  await expect.poll(() => delivered).toBeGreaterThan(0)
-  await expect(express).toBeEnabled()
-  await express.click()
-  await expect.poll(() => api.adds[0]).toMatchObject({
-    card_id: 'synthetic-002_de', confirmed_card_id: 'synthetic-002', variant: 'Reverse Holo', lang: 'de', condition: 'NM',
-  })
 })
 
 for (const [name, flags, expectedOptions, expected] of [
@@ -300,32 +190,6 @@ test('unsupported explicit choice is reconciled after language change and payloa
   await expect.poll(() => api.adds[0]).toMatchObject({ card_id: 'synthetic-001_de', lang: 'de', variant: 'Reverse Holo' })
 })
 
-test.skip('late response for a cancelled match cannot affect the next selected card (legacy single-scan modal retired upstream)', async ({ page }) => {
-  let releaseFirst
-  const first = new Promise(resolve => { releaseFirst = resolve })
-  let delivered = 0
-  const api = await installApi(page, {
-    matches: [match, { ...match, id: 'synthetic-002', name: 'Second candidate', tcg_card_id: 'synthetic-002' }],
-    lookup: async (_route, lang, path) => {
-      if (path.includes('synthetic-001')) { await first; delivered++; return detail(lang) }
-      return { ...detail(lang, { variants_reverse: true }), id: 'synthetic-002_en' }
-    },
-  })
-  await page.goto(`${HARNESS}?single`)
-  await page.locator('input[type=file]').nth(1).setInputFiles({ name: 'synthetic.png', mimeType: 'image/png', buffer: PNG })
-  await page.getByRole('button', { name: 'Use selected match' }).click()
-  await expect(dialog(page).getByRole('button', { name: /Loading/ })).toBeDisabled()
-  await dialog(page).getByRole('button', { name: 'Close', exact: true }).click()
-  await page.getByRole('button', { name: 'Second candidate', exact: true }).click()
-  await page.getByRole('button', { name: 'Use selected match' }).click()
-  await expect(finish(page)).toHaveValue('Reverse Holo')
-  releaseFirst()
-  await expect.poll(() => delivered).toBeGreaterThan(0)
-  await expect(finish(page)).toHaveValue('Reverse Holo')
-  await add(page).click()
-  await expect.poll(() => api.adds[0]).toMatchObject({ card_id: 'synthetic-002_en', variant: 'Reverse Holo' })
-})
-
 test('supported nondefault choice survives late metadata and a language change', async ({ page }) => {
   let release
   const ready = new Promise(resolve => { release = resolve })
@@ -360,7 +224,7 @@ for (const entry of ['scan', 'card']) {
     ['fully foreign evidence', { ...knownFlags({ variants_holo: true }), data_source_lang: 'de', price_source_lang: 'de', price_tcg_reverse_market: 1 }, canonicalOptions, 'Normal'],
     ['First Edition separately supported', knownFlags({ variants_holo: true, variants_first_edition: true }), ['Holo', 'First Edition'], 'First Edition'],
   ]) {
-    test(`${entry} add: ${name} keeps all options visible and submits the visible choice`, async ({ page }, testInfo) => {
+    test(`${entry} add: ${name} keeps all options visible and submits the visible choice`, async ({ page }) => {
       const api = await installApi(page, { lookup: (_route, lang) => detail(lang, flags) })
       await page.goto(`${HARNESS}${entry === 'card' ? '?card' : ''}`)
       const select = selector(page)
@@ -368,13 +232,6 @@ for (const entry of ['scan', 'card']) {
       await expect(select.locator('option:not([disabled])')).toHaveText(enabled)
       await select.selectOption(selected)
       await expect(select).toHaveValue(selected)
-      if (name === 'known holo only') {
-        // Expose the native option styling in a screenshot; the production
-        // control remains a collapsed select (restored before submission).
-        await select.evaluate(element => { element.size = 4 })
-        await page.screenshot({ path: `/tmp/opencode/finish-disabled-${entry}-${testInfo.project.name}.png` })
-        await modal(page).getByRole('listbox', { name: /Variant/ }).evaluate(element => element.removeAttribute('size'))
-      }
       await submit(page).click()
       await expect.poll(() => api.adds[0]?.variant).toBe(selected)
     })

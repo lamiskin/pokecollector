@@ -47,17 +47,3 @@ test('manage copies keeps every finish editable without catalogue evidence', asy
   await expect(select.locator('option:not([disabled])')).toHaveText(canonicalOptions)
   await expect(manageDialog(page).getByText(/Available:/)).toHaveCount(0)
 })
-
-test('capture the gated selector for release notes', async ({ page }, testInfo) => {
-  await installApi(page)
-  await page.goto(HARNESS)
-  const select = variantSelect(page)
-  await expect(select.locator('option:not([disabled])')).toHaveText(['Holo'])
-  await select.scrollIntoViewIfNeeded()
-  // A collapsed native select cannot show per-option state in a screenshot.
-  // A handle keeps working after size changes the element's role.
-  const handle = await select.elementHandle()
-  await handle.evaluate(element => { element.size = 4 })
-  await page.screenshot({ path: `/tmp/opencode/manage-copies-${testInfo.project.name}.png` })
-  await handle.evaluate(element => element.removeAttribute('size'))
-})

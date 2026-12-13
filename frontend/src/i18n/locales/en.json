@@ -727,6 +727,13 @@
     "speciesHint": "Cards with several Pokémon appear once, under the first listed species."
   },
   "printingDetails": {
+    "customOnly": "Custom tags without an effect mapping",
+    "unselected": "Mapped treatment available, none selected",
+    "oneMapped": "Only one effect-mapped tag can be selected per entry.",
+    "incompatible": "This effect is not published for the selected card, language and finish. The saved tag has not been changed.",
+    "availabilityUnavailable": "Effect availability could not be checked. Your saved tags have not been changed.",
+    "availabilityLoading": "Checking published effects…",
+    "mappedEffect": "Mapped holo effect",
     "label": "Printing details",
     "all": "All printing details",
     "searchOrCreate": "Search or create a printing detail",
