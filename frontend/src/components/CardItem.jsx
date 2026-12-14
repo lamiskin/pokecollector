@@ -14,6 +14,7 @@ import { CARD_VARIANTS, getAvailableVariants, getSelectableVariants, getDefaultV
 import { getScanCatalogueEvidence, getScanCatalogueId } from '../hooks/useScanCatalogue'
 import MoneyInput from './MoneyInput'
 import CardLocations from './binders/CardLocations'
+import AuthenticatedCardImage from './AuthenticatedCardImage'
 import { getCardPriceValue, getEffectiveCardPrice, getPrimaryCardPrice } from '../utils/prices'
 import { normalizeTcgdexLanguage, tcgdexLanguageLabel } from '../utils/tcgdexLanguages'
 import TcgdexLanguageSelect from './TcgdexLanguageSelect'
@@ -315,7 +316,7 @@ export function CustomCardModal({ onClose, onCreated, sets: setsProp = [], autoA
             <div className="space-y-4">
               <div className="flex items-center gap-4 p-3 bg-bg-card rounded-xl border border-border">
                 {resolveCardImageUrl(createdCard) ? (
-                  <img src={resolveCardImageUrl(createdCard)} alt={createdCard.name} className="w-16 h-20 object-cover rounded" />
+                  <AuthenticatedCardImage src={resolveCardImageUrl(createdCard)} alt={createdCard.name} className="w-16 h-20 object-cover rounded" />
                 ) : (
                   <div className="w-16 h-20 bg-bg-surface rounded flex items-center justify-center text-text-muted text-xl">🃏</div>
                 )}
@@ -829,7 +830,7 @@ export function CardModal({ card, onClose, onEdit, defaultLang = 'en', ownedItem
                 />
                 {customImageProxyUrl && (
                   <div className="w-20 h-28 rounded overflow-hidden border border-border">
-                    <img src={customImageProxyUrl} alt="" className="w-full h-full object-cover" />
+                    <AuthenticatedCardImage src={customImageProxyUrl} alt="" className="w-full h-full object-cover" />
                   </div>
                 )}
                 <div className="flex gap-2">

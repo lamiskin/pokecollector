@@ -133,7 +133,9 @@ orchestration.
    `withCollectionItemState` (owned/quantity/variant), and render through
    `CollectionCardDisplay` / `CollectionCardIdentity` / `CollectionCardRow` or a
    bare `UnifiedCard`/`CardImage`. `CardImage` lazy-loads on viewport
-   intersection, retries failed URLs, and falls back to the card back.
+   intersection, retries failed URLs, and falls back to the card back. Card image
+   proxy URLs (and the underlay) load with the signed-in token and are cached per
+   account through `useCardImageSource`.
 3. **Detail.** `CardItem`'s `CardModal` / `UnifiedCardDialog` open a portal dialog
    with artwork, tabbed content, and an `ImageZoomOverlay` for full-size pan/zoom;
    `CardListItem` / `CompactCardIdentity` provide the compact clickable-row

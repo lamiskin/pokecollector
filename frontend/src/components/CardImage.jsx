@@ -13,6 +13,7 @@
 import { AlertTriangle } from 'lucide-react'
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
+import { useCardImageSource } from './useCardImageSource'
 import { useSettings } from '../contexts/SettingsContext'
 import { ARTWORK_RETRY_EVENT, artworkRetryAttempt, markArtworkMissing, markArtworkLoaded } from '../utils/artworkRetry'
 
@@ -132,6 +133,15 @@ export default function CardImage({
     ? underlaySrc
     : null
 
+  const artwork = useCardImageSource(displaySrc, shouldLoad)
+  // Same signed-in (and offline-cached) path as the main image.
+  const underlayArtwork = useCardImageSource(resolvedUnderlay, Boolean(resolvedUnderlay))
+
+  useEffect(() => {
+    if (!artwork.failed) return
+    setStatus({ source: src, failed: true, loaded: true, attempt })
+  }, [artwork.failed, src, attempt])
+
   useEffect(() => {
     if (shouldLoad) return undefined
     if (loading !== 'lazy' || typeof IntersectionObserver === 'undefined') {
@@ -187,7 +197,7 @@ export default function CardImage({
         attempt: nextAttempt,
       }
     })
-  }, [displaySrc, shouldLoad, src])
+  }, [displaySrc, artwork.src, shouldLoad, src])
 
   const handleError = () => {
     setStatus(previous => ({
@@ -222,9 +232,9 @@ export default function CardImage({
           aria-hidden
         />
       )}
-      {resolvedUnderlay && (
+      {resolvedUnderlay && underlayArtwork.src && (
         <img
-          src={resolvedUnderlay}
+          src={underlayArtwork.src}
           alt=""
           aria-hidden="true"
           className={clsx('unified-card-underlay pointer-events-none absolute inset-0', imageClassName)}
@@ -232,11 +242,11 @@ export default function CardImage({
           draggable={false}
         />
       )}
-      {shouldLoad && !failed && (
+      {shouldLoad && !failed && artwork.src && (
         <img
           ref={imageRef}
           key={`${src || CARD_BACK}-${attempt}`}
-          src={displaySrc}
+          src={artwork.src}
           alt={alt}
           className={clsx(imageClassName, resolvedUnderlay && 'unified-card-image-crossfade')}
           style={{ ...(src ? {} : { opacity: 0.8 }), ...(resolvedUnderlay ? { opacity: loaded ? 1 : 0 } : {}), ...style }}

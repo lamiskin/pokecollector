@@ -203,7 +203,8 @@ Cross-module dependencies are minimal and always import "down": `cardListPicker`
 `moneyInput`; `portfolioChart` → `date-fns`; `holoMotion` → `holoDeviceMotion`;
 `navigation` → URL builders. `prices`, `cardVariants`, `textSearch`,
 `imageUrl` (including its small-scan underlay derivation for large catalogue
-frames), `cardmarket`, `cardLookup` and the three URL-state modules are leaf
+frames), `authenticatedCardImage` (signed-in card proxy loading, backed by
+`offline/accountArtwork`), `cardmarket`, `cardLookup` and the three URL-state modules are leaf
 dependencies used widely and imported by nothing else in this folder.
 
 Most modules (42 of 50) ship a matching `*.test.js` (Vitest) that locks the behaviour;
