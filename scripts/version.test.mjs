@@ -49,7 +49,7 @@ test('upstream Compose image tags are still checked and updated', () => {
   const files = readVersionFiles(root)
   const before = files.VERSION.trim()
   files['docker-compose.yml'] = files['docker-compose.yml']
-    .replace('image: ${BACKEND_IMAGE:-pokecollector-backend:local}', `image: ghcr.io/git-romer/pokecollector-backend:\${POKECOLLECTOR_VERSION:-${before}}`)
+    .replaceAll('image: ${BACKEND_IMAGE:-pokecollector-backend:local}', `image: ghcr.io/git-romer/pokecollector-backend:\${POKECOLLECTOR_VERSION:-${before}}`)
     .replace('image: ${FRONTEND_IMAGE:-pokecollector-frontend:local}', `image: ghcr.io/git-romer/pokecollector-frontend:\${POKECOLLECTOR_VERSION:-${before}}`)
   const next = nextPatch(before)
   const updated = bumpVersionFiles(files, next)

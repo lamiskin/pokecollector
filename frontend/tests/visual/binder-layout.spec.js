@@ -477,7 +477,6 @@ test('pocket artwork names the printing and shows the owner photo only in privat
   await expect(publicTile).toBeVisible()
   await expect(publicTile.locator('.card-variant-effect')).toHaveCount(0)
   await expect(publicTile.getByTitle('Your own photo of this card')).toHaveCount(0)
-  await expect(page.locator('img[src^="blob:"]')).toHaveCount(0)
   expect(publicPhotos).toHaveLength(0)
 })
 

@@ -148,7 +148,8 @@ diagnostics.
 
 ## Flow
 
-**Startup** (`main.py` lifespan → services): pre-upgrade backup
+**Startup** (`main.py` lifespan → services): upgrade guard (`startup_checks`,
+also run read-only by Compose's `update_preflight`) → pre-upgrade backup
 (`pre_upgrade_backup`) → `init_db` → `auth.bootstrap_admin` →
 `public_profile.migrate_public_profile_handles` → `debug_logging.configure_debug_logging`
 → `scheduler.start_scheduler`.

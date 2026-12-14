@@ -17,6 +17,12 @@ vi.mock('@tanstack/react-query', async importOriginal => {
   return { ...actual, useQuery: queryState.useQuery }
 })
 
+// Proxy artwork is fetched with the bearer token on the client, which server
+// rendering cannot run; pass the source through so the layering stays testable.
+vi.mock('./useCardImageSource', () => ({
+  useCardImageSource: src => ({ src, failed: false }),
+}))
+
 vi.mock('../contexts/SettingsContext', () => ({
   useSettings: () => ({
     settings: { holo_effects_enabled: 'false' },
