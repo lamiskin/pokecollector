@@ -133,6 +133,12 @@ Rules:
   binder-type and bulk operations refuse to discard placed copies. Public
   layouts omit collection IDs, conditions, purchase data and private photos.
   HTML5 drag is mouse-only, so the same grip also drives a pointer drag.
+- **Card dialog and tray (`personal/binder-card-actions`):** the binder card
+  dialog can open the collection editor for the owned copy, and each owned
+  equivalent print can be opened and links to its binder pages and slots
+  (physical binders only, not Real Decks). Not placed thumbnails open a
+  full-screen zoom, also while arranging, and a browser-remembered "Large
+  images" option makes each tray card fill the column.
 - **Upstream overlap:** Builds on upstream binders and membership.
 - **Evidence:** coverage inventory `test_binder_layouts.py`,
   `test_binder_layouts_postgres.py` (13 cases), `BinderWorkspace.test.jsx`,
