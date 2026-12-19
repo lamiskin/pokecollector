@@ -4,8 +4,12 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, GripVertical, LayoutGrid, Mo
 import Modal from '../ui/Modal'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import Artwork from './BinderArtwork'
+import ImageZoomOverlay from '../ImageZoomOverlay'
 import BinderRemoveDialog from './BinderRemoveDialog'
 import { binderLocationHref, binderMessage, resolveBinderTarget, visibleBinderPages } from '../../utils/binderLayout'
+import { resolveCardImageUrl } from '../../utils/imageUrl'
+import { showsOwnPhoto, useCollectionPhotoUrl } from '../CollectionCardImage'
+import { useSettings } from '../../contexts/SettingsContext'
 import './binder-layout.css'
 
 // Keyboard movement inside the destination grid mirrors the pockets themselves,
@@ -121,6 +125,19 @@ function DestinationGrid({ t, page, layout, placements, entries, selected, value
   </div>
 }
 
+const TRAY_LARGE_KEY = 'pokecollector.binderTray.largeImages'
+
+// The thumbnail's own source is the small scan, so the viewer resolves the
+// large one itself, keeping the owner's photo where the thumbnail prefers it.
+function TrayZoom({ entry, readOnly, onClose }) {
+  const { settings } = useSettings()
+  const card = { ...entry, id: entry.card_id }
+  const item = { id: entry.collection_item_id, card, has_scan_photo: entry.has_scan_photo }
+  const own = !readOnly && showsOwnPhoto(item, card, settings.prefer_own_card_photos === 'true')
+  const photo = useCollectionPhotoUrl(own ? item : null)
+  return <ImageZoomOverlay src={(own && photo) || resolveCardImageUrl(card, 'large')} alt={entry.name} onClose={onClose} />
+}
+
 export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onMove, onUndo, onRemove, t, accent }) {
   const [params, setParams] = useSearchParams()
   const [page, setPage] = useState(() => Number(params.get('page')) || 1)
@@ -158,6 +175,12 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
   const dragOrigin = useRef(null)
   const pointerDrag = useRef(null)
   const handlers = useRef({})
+  const [largeImages, setLargeImages] = useState(() => globalThis.localStorage?.getItem(TRAY_LARGE_KEY) === '1')
+  const [zoom, setZoom] = useState(null)
+  const toggleLargeImages = event => {
+    setLargeImages(event.target.checked)
+    globalThis.localStorage?.setItem(TRAY_LARGE_KEY, event.target.checked ? '1' : '0')
+  }
   const dwellTimer = useRef(null)
   const dwellLatched = useRef(false)
   const savedTimer = useRef(null)
@@ -471,7 +494,8 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
           <p className="text-xs text-text-secondary">{readOnly ? t('binderLayout.trayHelpPublic') : t('binderLayout.trayHelp')}</p>
           {snapshot.placed_count >= pageSlotCount && snapshot.unplaced_count > 0 && <p className="text-xs text-yellow">{t('binderLayout.full')}</p>}
           <label className="block text-xs text-text-secondary">{t('binderLayout.filterTray')}<input className="input mt-1 w-full" value={trayFilter} onChange={e => setTrayFilter(e.target.value)} /></label>
-          <ul className="max-h-[32rem] overflow-y-auto space-y-2">
+          <label className="flex min-h-11 items-center gap-2 text-xs text-text-secondary"><input type="checkbox" checked={largeImages} onChange={toggleLargeImages} />{t('binderLayout.largeImages')}</label>
+          <ul className={`overflow-y-auto space-y-2 ${largeImages ? 'max-h-[75vh]' : 'max-h-[32rem]'}`}>
             {trayEntries.filter(e => e.name?.toLocaleLowerCase().includes(trayFilter.toLocaleLowerCase())).map(entry => <li
               key={entry.binder_card_id}
               data-tray-row={entry.binder_card_id}
@@ -480,7 +504,15 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
               onDragStart={arranging && !entry.unresolved && !busy ? event => startDrag(event, { binder_card_id: entry.binder_card_id, entry }) : undefined}
               onDragEnd={arranging && !entry.unresolved ? endDrag : undefined}
             >
-              <div className="flex items-center gap-3"><div className="w-12 shrink-0" aria-hidden="true"><Artwork entry={entry} readOnly={readOnly} /></div><div className="min-w-0 flex-1"><button data-tray-member={entry.binder_card_id} className="min-h-11 text-left text-sm font-medium underline-offset-4 hover:underline" disabled={busy || (arranging && entry.unresolved)} onClick={() => arranging ? select({ binder_card_id: entry.binder_card_id, entry }) : onOpen?.(entry)}>{entry.name} <span className="text-text-secondary">×{entry.unplaced_quantity}</span></button><p className="text-xs text-text-secondary">{[entry.variant, entry.lang].filter(Boolean).join(' · ')}</p></div>
+              {/* Large images put the name above a full-width card. While arranging
+                  the thumbnail stays inert so the whole row remains draggable. */}
+              <div className={`flex items-center gap-3 ${largeImages ? 'flex-wrap' : ''}`}>{(() => {
+                const sizing = largeImages ? 'order-last mx-auto w-full max-w-72 basis-full' : 'w-12 shrink-0'
+                const art = <Artwork entry={entry} readOnly={readOnly} size={largeImages ? 'large' : 'small'} />
+                return arranging
+                  ? <div className={sizing} aria-hidden="true">{art}</div>
+                  : <button type="button" data-tray-zoom={entry.binder_card_id} className={`${sizing} cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red`} aria-label={`${t('card.zoomImage')}: ${entry.name}`} onClick={() => setZoom(entry)}><span className="pointer-events-none block">{art}</span></button>
+              })()}<div className="min-w-0 flex-1"><button data-tray-member={entry.binder_card_id} className="min-h-11 text-left text-sm font-medium underline-offset-4 hover:underline" disabled={busy || (arranging && entry.unresolved)} onClick={() => arranging ? select({ binder_card_id: entry.binder_card_id, entry }) : onOpen?.(entry)}>{entry.name} <span className="text-text-secondary">×{entry.unplaced_quantity}</span></button><p className="text-xs text-text-secondary">{[entry.variant, entry.lang].filter(Boolean).join(' · ')}</p></div>
                 {arranging && !entry.unresolved && <button type="button" draggable={!busy} className="binder-tray-drag" aria-label={`${t('binderLayout.drag')} ${entry.name}`} title={t('binderLayout.dragHint')} onDragStart={event => startDrag(event, { binder_card_id: entry.binder_card_id, entry })} onDragEnd={endDrag} onPointerDown={event => startPointerDrag(event, { binder_card_id: entry.binder_card_id, entry })}><GripVertical size={16} aria-hidden /></button>}
               </div>
               {entry.unresolved && !readOnly && <p className="mt-2 text-xs text-yellow">{t('binderLayout.unresolved')}</p>}
@@ -490,6 +522,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
         </div>}
       </section>
     </div>
+    {zoom && <TrayZoom entry={zoom} readOnly={readOnly} onClose={() => setZoom(null)} />}
     {dragGhost && dragSource.current?.entry && <div className="binder-drag-ghost" aria-hidden="true" style={{ left: `${dragGhost.x}px`, top: `${dragGhost.y}px`, '--binder-ghost-tilt': `${dragGhost.tilt}deg` }}><Artwork entry={dragSource.current.entry} readOnly={readOnly} /></div>}
     {selected && !dragging && <BinderSelectionBar t={t} selected={selected} readOnly={readOnly} busy={busy} sideTray={sideTray} frame={frame} onMove={openChooser} onReturn={() => returnToTray(selected)} onRemove={onRemove ? openRemove : undefined} onCancel={() => { setSelected(null); endDrag() }} />}
     <div ref={statusRef} tabIndex={-1} className="text-sm text-text-secondary" role="status" aria-live="polite">{busy ? t('binderLayout.saving') : message}</div>

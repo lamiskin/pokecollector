@@ -1,5 +1,6 @@
 {
   "binderLayout": {
+    "largeImages": "Large images",
     "workspace": "Physical binder",
     "view": "Binder view",
     "pages": "Pages",

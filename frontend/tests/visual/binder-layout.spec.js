@@ -718,3 +718,22 @@ test('removing the owned copy needs the confirm step and keeps Back safe', async
   expect(fixture.writes[0]).toMatchObject({ binder_card_id: 71, remove_owned_copy: true })
   expect(fixture.state().entries[0]).toMatchObject({ quantity: 2, owned_quantity: 2 })
 })
+
+test('tray images enlarge on click and can fill the column', async ({ page, isMobile }, testInfo) => {
+  await install(page)
+  await page.goto('/binders/11')
+  if (isMobile) await page.getByRole('button', { name: 'Not placed', exact: false }).click()
+  const thumbnail = page.locator('[data-tray-zoom="71"]')
+  const small = (await thumbnail.boundingBox()).width
+  await page.getByLabel('Large images').check()
+  await expect.poll(async () => (await thumbnail.boundingBox()).width).toBeGreaterThan(small * 3)
+  await page.screenshot({ path: testInfo.outputPath('tray-large.png') })
+  await thumbnail.click()
+  const dialog = page.getByRole('dialog', { name: /Zoom image/ })
+  await expect(dialog.getByRole('img', { name: 'Sample Pikachu' })).toHaveAttribute('src', /\/large$/)
+  await page.screenshot({ path: testInfo.outputPath('tray-zoom.png') })
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await page.reload()
+  if (isMobile) await page.getByRole('button', { name: 'Not placed', exact: false }).click()
+  await expect(page.getByLabel('Large images')).toBeChecked()
+})
