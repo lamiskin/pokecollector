@@ -27,6 +27,17 @@ Nothing here is run automatically; each step is deliberate.
 The base Compose file no longer hard-codes container names or relative data
 paths, which is what makes two stacks on one machine safe.
 
+## Startup check under podman-compose
+
+`scripts/instance.sh` adds `docker-compose.podman-reset.yml` and
+`docker-compose.podman.yml` when it runs podman-compose. podman-compose turns
+`depends_on` into a hard Podman requirement, so a finished one-shot
+`update-check` would stop the backend and frontend from starting. The check
+still runs on `up` (read it with `./scripts/instance.sh <instance> logs
+update-check`), and the backend enforces the same guard itself before migrating.
+Containers created before this change keep the old requirement until they are
+recreated (`down`, then `up -d`).
+
 ## First-time setup
 
 ```bash

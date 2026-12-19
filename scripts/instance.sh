@@ -38,6 +38,9 @@ fi
 
 compose_bin=${COMPOSE_BIN:-podman-compose}
 compose_files=(-f "$compose_file")
+if [ "${compose_bin##*/}" = podman-compose ]; then
+  compose_files+=(-f "$root/docker-compose.podman-reset.yml" -f "$root/docker-compose.podman.yml")
+fi
 if [ -f "$override_file" ]; then
   compose_files+=(-f "$override_file")
 fi

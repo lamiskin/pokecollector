@@ -1,0 +1,12 @@
+# Applied by scripts/instance.sh when the compose binary is podman-compose.
+#
+# podman-compose turns every depends_on into `podman create --requires`, even for
+# a one-shot that has already exited, and Podman then refuses to start the backend
+# and frontend. So the backend stops waiting for update-check here. The check
+# still runs and logs on `up`, and the backend applies the same guard itself
+# before any backup or migration (docs/DEPLOYMENT.md#compose-startup-guard).
+services:
+  backend:
+    depends_on:
+      postgres:
+        condition: service_healthy

@@ -276,6 +276,7 @@ Rules:
 - **Fork source:** `personal/dual-instance-deployment` (`897aa57`, `792c416`),
   #32 (`12744ec`), #11 (`88110eb`).
 - **Scope:** `scripts/instance.sh`, `scripts/backup-instance.sh`,
+  `docker-compose.podman-reset.yml`, `docker-compose.podman.yml`,
   `docker-compose.yml` (including the `byparr` sidecar, joined to the explicit
   `app` network, used by entry 5 and the CollectorVision and Live scan frame
   mounts from entry 11),
@@ -286,6 +287,10 @@ Rules:
   loopback backends, its own volumes, secrets and backups. Normal Prod
   promotion uses published digests without rebuilding; an exceptional local
   build follows the separately evidenced fallback procedure, not promotion.
+  Under podman-compose the backend does not depend on the one-shot
+  `update-check` (`docker-compose.podman.yml`), because Podman would refuse to
+  start it once the check had exited; the backend's own startup guard still
+  blocks an unsafe upgrade.
 - **Upstream overlap:** Upstream's inherited Compose names and image references
   are deliberately replaced. Since upstream #501 (`v1.66.9`) upstream's Compose
   also declares the `app` network, a static frontend address and the trusted

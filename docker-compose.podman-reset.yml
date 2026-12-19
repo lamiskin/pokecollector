@@ -1,0 +1,6 @@
+# First half of docker-compose.podman.yml: drops the backend's dependencies so
+# the next file can restate them. podman-compose 1.6.0 cannot do this in one
+# file (`!override` crashes on a nested mapping).
+services:
+  backend:
+    depends_on: !reset null
