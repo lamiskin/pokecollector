@@ -999,7 +999,7 @@
     "nextMatch": "下一个匹配",
     "acceptMatch": "接受匹配",
     "quickAdd": "以 NM 添加 · {variant}",
-    "quickAddHint": "立即以 Near Mint、{variant} 添加此卡牌 — 使用目录中的收藏版本默认值，而非扫描器的猜测。",
+    "quickAddHint": "立即将此卡牌添加为一张默认表面处理的 Near Mint 副本 — 无需填写任何细节。",
     "arrowKeyHint": "使用方向键浏览",
     "zoomHint": "滚动或点击以缩放",
     "expandCard": "展开照片",

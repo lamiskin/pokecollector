@@ -338,8 +338,7 @@ def get_set_cards(set_id: str, lang: str = "en") -> Dict:
 def get_set_card_briefs(tcg_id: str, lang: str = "en") -> List[Dict]:
     """Get the brief card list for one set in a single request.
 
-    Unlike ``get_set_cards``, whose ``cards`` entries carry no artwork, each
-    brief here includes an ``image`` base URL (no extension) when TCGdex has
+    Each brief includes an ``image`` base URL (no extension) when TCGdex has
     artwork for that card. Used by the set-level artwork sweep.
     """
     base_url = get_base_url(lang)
@@ -347,7 +346,9 @@ def get_set_card_briefs(tcg_id: str, lang: str = "en") -> List[Dict]:
         response = client.get(f"{base_url}/cards", params={"set": tcg_id})
         response.raise_for_status()
         payload = response.json()
-    return payload if isinstance(payload, list) else []
+    if not isinstance(payload, list):
+        raise ValueError("TCGdex returned an invalid card list")
+    return payload
 
 
 def strip_lang_suffix(card_db_id: str) -> tuple:

@@ -20,9 +20,9 @@ Be kind. Be clear. Assume good intent. Keep feedback constructive.
 - 👤 **Creator:** [Gilles Romer](https://romerg.de/)
 - ✉️ **Contact:** [info@romerg.de](mailto:info@romerg.de)
 
-![Version](https://img.shields.io/badge/version-v1.66.4-e3000b?style=flat-square) ![Dark Theme](https://img.shields.io/badge/theme-dark-1a1a2e?style=flat-square) ![TCGdex](https://img.shields.io/badge/card%20data-TCGdex-e3000b?style=flat-square) ![Docker](https://img.shields.io/badge/deploy-Docker-2496ed?style=flat-square) ![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688?style=flat-square) ![React](https://img.shields.io/badge/frontend-React%2018-61dafb?style=flat-square) [![Support animal rescue](https://img.shields.io/badge/support-animal%20rescue-e3000b?style=flat-square)](https://pokecollector.romerg.de/#support)
+![Version](https://img.shields.io/badge/version-v1.67.1-e3000b?style=flat-square) ![Dark Theme](https://img.shields.io/badge/theme-dark-1a1a2e?style=flat-square) ![TCGdex](https://img.shields.io/badge/card%20data-TCGdex-e3000b?style=flat-square) ![Docker](https://img.shields.io/badge/deploy-Docker-2496ed?style=flat-square) ![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688?style=flat-square) ![React](https://img.shields.io/badge/frontend-React%2018-61dafb?style=flat-square) [![Support animal rescue](https://img.shields.io/badge/support-animal%20rescue-e3000b?style=flat-square)](https://pokecollector.romerg.de/#support)
 
-**Current version:** `v1.66.4` · Releases are tracked on the [GitHub Releases page](https://github.com/Git-Romer/pokecollector/releases).
+**Current version:** `v1.67.1` · Releases are tracked on the [GitHub Releases page](https://github.com/Git-Romer/pokecollector/releases).
 
 ![WebApp Preview](preview-homescreen.png)
 
@@ -67,7 +67,7 @@ Be kind. Be clear. Assume good intent. Keep feedback constructive.
 - Short-code search like `PFL 001`
 - Accent-insensitive, URL-backed filters make advanced searches bookmarkable and preserve them across navigation
 - Multi-select search results and bulk-add matching cards to the collection
-- Unified persistent scanner with individual and composite batch recognition, via Gemini or any OpenAI-compatible vision endpoint
+- Unified persistent scanner with individual and composite batch recognition, via Gemini, Anthropic Claude, or any OpenAI-compatible vision endpoint
 - Persistent, restart-safe scan queue with a review inbox, 14-day expiry, and automatic retries that do not consume recognition attempts for rate limits
 - Shared provider quota handling honors reset metadata and prevents queued scans from repeatedly hitting a blocked key or local endpoint; Gemini keeps its existing daily-quota classification and pacing
 - Deterministic matching ranks local number, printed total, set code, regulation mark, artist, and HP before optional visual verification
@@ -256,13 +256,14 @@ Planned Deck, and Real Deck behavior, including shared owned-copy allocation.
 See [Deployment and releases](docs/DEPLOYMENT.md) for image names, supported
 platforms, version pinning, updates, rollback, and the automated release flow.
 
-For scanner keys, hosted OpenAI, Ollama, and other compatible vision servers, see the [scanner provider setup guide](docs/scanner-providers.md).
+For scanner keys, hosted OpenAI, Anthropic Claude, Ollama, and other compatible vision servers, see the [scanner provider setup guide](docs/scanner-providers.md).
 
 ### 5. Login
 
 - In single-user mode, login is skipped and the app auto-authenticates as admin
 - In multi-user mode, use the admin account created from `ADMIN_USERNAME` / `ADMIN_PASSWORD`
-- If `ADMIN_PASSWORD` is omitted, a random password may be logged during bootstrap
+- If `ADMIN_PASSWORD` is omitted, a random password is generated and written to `data/auth/initial_admin_password` (mode `0600`). The first-run log names that file and never prints the password; read it with `docker compose exec backend cat data/auth/initial_admin_password`, keep it safe, then delete it. The first multi-user sign-in requires choosing a new password.
+- In single-user mode the app signs in as the bootstrap admin directly, so any forced password change waits until multi-user mode is enabled and a password login happens.
 
 > [!WARNING]
 > Single-user mode has no authentication: every client that can reach the app is treated as the administrator. Use it only on a trusted local network. Do not expose a single-user installation to the internet; enable multi-user mode and protect public deployments with HTTPS and an appropriately configured reverse proxy.
@@ -299,7 +300,7 @@ The **Users** tab is only visible to admin users and only while multi-user mode 
 
 ### Enabling multi-user mode without locking yourself out
 
-Turning on multi-user mode enforces the login screen immediately and signs you out, and you then sign back in as the bootstrap admin. In single-user mode you never had to enter that password, so if you did not set `ADMIN_PASSWORD` it is the random one from the first-run log and you may not know it. Set a known password **before** enabling multi-user mode. From the host:
+Turning on multi-user mode enforces the login screen immediately and signs you out, and you then sign back in as the bootstrap admin. In single-user mode you never had to enter that password, so if you did not set `ADMIN_PASSWORD` it is the generated one in `data/auth/initial_admin_password` (the first-run log names the file); the first multi-user sign-in then requires choosing a new password. If that file is no longer available, reset the password **before** enabling multi-user mode. From the host:
 
 ```bash
 # Docker
@@ -352,7 +353,7 @@ registration, rollout, account linking/unlinking, recovery, and security details
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `ADMIN_USERNAME` | Username for the bootstrap admin account | `admin` |
-| `ADMIN_PASSWORD` | Password for the bootstrap admin account | Random, optionally logged |
+| `ADMIN_PASSWORD` | Password for the bootstrap admin account | Random; written to `data/auth/initial_admin_password` (mode `0600`) |
 | `GEMINI_API_KEY` | Initial Gemini key for the admin user; other users configure their own key in Settings | *(empty)* |
 | `GEMINI_MODEL` | Gemini model used by the card scanner. Change this if Google retires the default model for new API keys. | `gemini-flash-latest` |
 | `OPENAI_SCANNER_ENABLED` | Exposes the OpenAI-compatible provider in Scanner Settings. It stays hidden until deliberately enabled by an administrator. | `false` |
@@ -362,10 +363,13 @@ registration, rollout, account linking/unlinking, recovery, and security details
 | `OPENAI_ALLOWED_MODELS` | Comma-separated administrator allowlist shown as a guarded dropdown. The installation default is always included. | `OPENAI_MODEL` only |
 | `OPENAI_API_KEY_REQUIRED` | Explicitly require or omit a per-user key. If unset, hosted OpenAI requires a key and custom endpoints do not. | *(automatic)* |
 | `GEMINI_ALLOWED_MODELS` | Comma-separated administrator allowlist shown as a guarded dropdown. | `GEMINI_MODEL` only |
+| `ANTHROPIC_SCANNER_ENABLED` | Exposes the Anthropic Claude provider (native Messages API) in Scanner Settings. It stays hidden until deliberately enabled by an administrator. Each user adds their own key. | `false` |
+| `ANTHROPIC_MODEL` | Installation-default Claude model for the card scanner. | `claude-haiku-5-5` |
+| `ANTHROPIC_ALLOWED_MODELS` | Comma-separated administrator allowlist shown as a guarded dropdown. The installation default is always included. | `ANTHROPIC_MODEL` only |
 | `SCAN_TRACE_DIR` | Enables consent-controlled scanner diagnostics when set to a writable container path. With the standard compose volume, use `/app/data/scan-traces`. Each user must still opt in separately in Settings. | *(empty / disabled)* |
 | `SCAN_TRACE_STORAGE_DIR` | Stable cleanup path for previously stored scanner diagnostics. Standard Docker Compose sets this to `/app/data/scan-traces`; custom deployments should keep it pointed at the storage location even when `SCAN_TRACE_DIR` is unset. | `/app/data/scan-traces` with Docker Compose |
-| `TELEGRAM_BOT_TOKEN` | Initial Telegram bot token for the admin user | *(empty)* |
-| `TELEGRAM_CHAT_ID` | Initial Telegram chat ID for the admin user | *(empty)* |
+| `TELEGRAM_BOT_TOKEN` | Fallback Telegram bot token for the admin user. Resolved from the environment at request time rather than copied into the database; Settings reports it as environment-provided. Existing stored values, including legacy values, remain overrides until explicitly cleared with **Use server configuration** in Settings. | *(empty)* |
+| `TELEGRAM_CHAT_ID` | Fallback Telegram chat ID for the admin user. Resolved from the environment at request time rather than copied into the database. Existing stored values, including legacy values, remain overrides until explicitly cleared with **Use server configuration** in Settings. | *(empty)* |
 | `TCGDEX_SYNC_LANGUAGES` | Initial admin default for TCGdex set/card sync languages on first launch only. After bootstrap, the DB setting in Settings is authoritative. Comma-separated TCGdex language codes, or `all` to enable every supported TCGdex language. Empty or invalid values safely fall back to `en,de`. Extra languages increase sync time, API calls, and database size. | `en,de` |
 | `USER_MODE` | Pin the legacy local single-user or multi-user mode from the environment, overriding the stored setting and disabling the in-app toggle. `single` forces single-user (no login screen) and is a recovery hatch only when `AUTH_MODE=local`; it conflicts with OIDC-enabled modes. `multi` forces multi-user. Unset means the in-app setting controls the mode when `AUTH_MODE=local`. | *(unset)* |
 | `AUTH_MODE` | Pin authentication policy: `local` preserves existing behavior, `mixed` enables local passwords plus OIDC, and `oidc-only` disables password login and requires an active linked administrator at startup. `mixed` and `oidc-only` conflict with `USER_MODE=single`; changing the value requires a backend restart. | `local` |
@@ -386,12 +390,27 @@ registration, rollout, account linking/unlinking, recovery, and security details
 | `PRE_UPGRADE_BACKUP_KEEP` | Number of automatic pre-upgrade backups to retain in `/app/backups`; minimum `1` | `10` |
 | `BACKEND_PORT` | Host port the backend is published on. Change it if another stack on the same host already uses `8000`. The container port is unaffected. | `8000` |
 | `FRONTEND_PORT` | Host port the frontend is published on. Change it if another stack on the same host already uses `3000`. The container port is unaffected. | `3000` |
+| `FORWARDED_ALLOW_IPS` | Comma-separated proxy addresses whose `X-Forwarded-For` header the backend trusts. Defaults to `POKECOLLECTOR_FRONTEND_IP`. To add a reverse proxy in front of the bundled nginx, list every proxy address including the frontend's; never use `*` while the backend port is reachable from outside the Compose network. | `POKECOLLECTOR_FRONTEND_IP` |
+| `POKECOLLECTOR_FRONTEND_IP` | Fixed address for the bundled frontend container on the `app` network, outside its dynamic range. It is the proxy address the backend trusts. | `172.16.238.250` |
+| `POKECOLLECTOR_NETWORK_SUBNET` | Subnet for the bundled `app` network. Change it, `POKECOLLECTOR_NETWORK_IP_RANGE` and `POKECOLLECTOR_FRONTEND_IP` together only if it is already used on the host. | `172.16.238.0/24` |
+| `POKECOLLECTOR_NETWORK_IP_RANGE` | Dynamic address range inside that subnet for the other containers. The frontend address must lie outside it. | `172.16.238.0/25` |
 
 This table covers variables passed through by the bundled Compose file. Custom
 backend deployments can also set advanced process-level variables such as
 `ADMIN_BOOTSTRAP_LOG` and the `POKEDEX_METADATA_BACKFILL_*` controls directly;
 adding those names only to the project `.env` file does not configure the
 standard Compose service.
+
+Passwords are never logged, including when the generated-password file cannot
+be written or already exists. The legacy `ADMIN_BOOTSTRAP_LOG` variable no longer
+enables password logging. If the file cannot be created, the log explains how to
+recover: run `docker compose exec backend python -m scripts.set_admin_password`
+and enter the new password at its hidden prompts. Add `--username <name>` if you
+changed `ADMIN_USERNAME`; do not pass the password as a command argument.
+`AUTH_DIR` overrides the directory that receives the generated-password file
+(default `data/auth/`, beside the JWT signing key; `DATA_DIR` and
+`JWT_SECRET_FILE` move that default as well). The file is created once and is
+never overwritten. Existing accounts and passwords are unchanged on upgrade.
 
 The bundled exact version is the safe default. The separate frontend and
 backend `latest` aliases cannot be updated as one atomic registry operation, so
@@ -481,7 +500,7 @@ The old nested `pokemon-tcg-collection/` layout is no longer used.
 | Backend | Python 3.11, FastAPI, SQLAlchemy, APScheduler, Pydantic |
 | Database | PostgreSQL 18 |
 | Card Data | [TCGdex](https://tcgdex.dev/) |
-| AI Scanner | Google Gemini (default) or an administrator-enabled OpenAI-compatible vision endpoint, including local Ollama, llama.cpp and LM Studio. Users only choose from approved providers and models; prompts and the scanner workflow stay provider-neutral. |
+| AI Scanner | Google Gemini (default), administrator-enabled Anthropic Claude, or an administrator-enabled OpenAI-compatible vision endpoint, including local Ollama, llama.cpp and LM Studio. Users only choose from approved providers and models; prompts and the scanner workflow stay provider-neutral. |
 | Deploy | Docker + Docker Compose |
 
 ---
@@ -496,6 +515,7 @@ PokéCollector is self-hosted, but it can call these external sources depending 
 | PokeAPI sprites | `raw.githubusercontent.com/PokeAPI/sprites` | Profile/avatar GIFs, achievement badges, binder icons, National Pokédex sprites, and official artwork cache | Browser image display, Pokédex image cache misses, and `scripts.cache_pokedex_images` |
 | Google Gemini | `generativelanguage.googleapis.com` | AI card scanner recognition | Only when scanner recognition is used and `GEMINI_API_KEY` is configured |
 | OpenAI-compatible endpoint | `OPENAI_BASE_URL`, by default `api.openai.com` | AI card scanner recognition | Only after an administrator enables the provider and a user selects it. Card photos are sent to the configured endpoint, which may be a server on your own network. |
+| Anthropic Claude | `api.anthropic.com` | AI card scanner recognition | Only after an administrator enables the provider and a user selects it and adds a key |
 | Telegram Bot API | `api.telegram.org` | Telegram notifications and alerts | Only when Telegram settings are configured and an alert/notification is sent |
 | Frankfurter | `api.frankfurter.dev` | Currency exchange rates | Currency conversion and Telegram price formatting when non-EUR values are needed |
 | PokéCollector supporter registry | `pokecollector.romerg.de` | Strictly limited public supporter names, profile links, crowns, and aggregated support details | The self-hosted backend fetches the public registry when the Settings Community view is opened; there is no recurring polling |
@@ -533,7 +553,7 @@ require the runbook's explicit migration before using it operationally.
 | [`docs/POKEDEX.md`](docs/POKEDEX.md) | National Pokédex completion, metadata, images, routes, and Cardmarket links |
 | [`docs/REVERSE_PROXY_AUTH.md`](docs/REVERSE_PROXY_AUTH.md) | Forward-auth exceptions for public profiles and binders |
 | [`docs/OIDC_AUTHENTICATION.md`](docs/OIDC_AUTHENTICATION.md) | Native OIDC setup, rollout, account linking, recovery, and security notes |
-| [`docs/scanner-providers.md`](docs/scanner-providers.md) | Gemini, hosted OpenAI, Ollama, and compatible scanner-provider setup |
+| [`docs/scanner-providers.md`](docs/scanner-providers.md) | Gemini, hosted OpenAI, Anthropic Claude, Ollama, and compatible scanner-provider setup |
 
 ---
 

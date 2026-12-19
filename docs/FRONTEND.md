@@ -514,6 +514,8 @@ Large photos are shrunk in the browser before they are sent, in `utils/photoComp
 
 With the offline queue enabled, submissions use `offline/ops/scanSubmit.js` to save the batch before upload, wait at most five seconds for immediate delivery and otherwise show the saved-on-device state. Staged photos and in-progress submissions block service-worker updates. With the queue disabled, the existing online upload path is retained.
 
+The staging screen also offers an optional **File cards into** destination (`components/ScanDestinationField.jsx`): a Binder or Real Deck, the only Card List types that hold exact owned copies. Planned binders and decks are not offered — they are targets, not places a card can go. The choice is validated when the job is enqueued and travels with the job, including through the offline outbox, so a scan queued on the device still files into the same list when it is uploaded later. Filing itself happens inside the atomic add-and-resolve transaction, on the copies that request adds: it is capped by the item's unallocated quantity and the per-card 1–99 range, and a shortfall never rolls back the collection add. The review page then explains a partial or skipped filing in a second toast. One limitation follows from that: if the chosen list is deleted (or stops being a Binder/Real Deck) while a scan is still queued, the queued upload is rejected as an unknown card list rather than silently filing into the collection only; the item stays in the Sync center with its photos and can be discarded there.
+
 `pages/ScanQueue.jsx` and `components/ScanReview.jsx` show job progress, retry countdowns/reasons, sanitized source photos, ranked candidates, failed items, individual retry, dismissal, and collection-add review. The navigation badge counts outstanding items. A confirmed candidate id is sent when resolving an item so opted-in diagnostics can be labelled with human-reviewed ground truth.
 
 Opening a candidate starts a full-screen linked pan/zoom comparison (`CardZoomModal`, `useLinkedZoom` in `components/ScanReview.jsx`): scroll or click to zoom toward the pointer (up to 6x), drag to pan, arrow keys step through the other candidates for that photo while the zoom/pan position is preserved, and Escape backs out of the zoom before closing the modal. Candidate images load progressively (`useCandidateFullImage`): a blurred thumbnail stand-in shows instantly and crossfades to the full-resolution image once decoded, sourced from the backend's candidate-image cache with a CDN fallback. Thumbnails are prefetched as soon as a photo's candidates arrive; the high-resolution image prefetches on hover/touch (`usePrefetchMatchImages`, `prefetchImage`).
@@ -526,10 +528,12 @@ card/language and use advertised flags or positive finish-specific prices.
 Explicitly foreign-source flags/prices are ignored independently. Normal is
 preferred when available; otherwise the order is Reverse Holo, Holo, First
 Edition. Unknown evidence or a failed lookup falls back to Normal, with all
-finishes editable through the regular add form. Express acceptance waits for
-the lookup, retains quantity 1/NM/no printing details/no purchase price, and
-still saves the scan photo best-effort. Explicit user edits survive late
-catalogue responses while the chosen finish remains selectable.
+finishes editable through the regular add form. That quick add is explicit
+rather than an automatic accept: it waits for the lookup, sends the form's
+defaults (quantity 1, no printing details, no purchase price, the match's
+language), and still retains and attaches the scan photo best-effort.
+Explicit user edits survive late catalogue responses while the chosen finish
+remains selectable.
 
 Both the scan-add and card-detail add forms keep all four finish options
 visible. With positive catalogue evidence, an explicit false flag disables

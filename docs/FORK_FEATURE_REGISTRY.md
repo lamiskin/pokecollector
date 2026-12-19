@@ -12,9 +12,10 @@ own copies of the list.
 
 ## Reference and evidence conventions
 
-Code reference: `fork/main` through the sync merge `07deafb6`, synchronized
-with upstream `v1.65.0` (`b17242fe`). The comparison `v1.65.0..07deafb6`
-contains 482 changed files, +86,921/−989, including supporting documentation,
+Code reference: the sync merge `662ad038` (branch `sync/upstream-1.67.1`, on
+`fork/main` `38b4b47f`), synchronized with upstream `v1.67.1` (`505bf9de`),
+the newest upstream tag on 2026-12-19. The comparison `v1.67.1..662ad038`
+contains 446 changed files, +82,441/−890, including supporting documentation,
 tests, translations and assets; Live scan (entry 11) is most of the growth.
 Later documentation commits change the totals without changing application
 behaviour.
@@ -61,10 +62,9 @@ Rules:
 
 | # | Patch | Status | Released in |
 | --- | --- | --- | --- |
-| 1 | Batch-scan Binder and Real Deck destinations | `upstream-in-review` | `fork-v1.57.9-1` |
+| 1 | Batch-scan binder ordering, destination override and request identity | `upstream-candidate` | `fork-v1.57.9-1` |
 | 2 | Physical binder pages, slots and layout integrity | `upstream-candidate` | `fork-v1.57.9-5` |
 | 3 | Binder removal actions | `upstream-candidate` | `fork-v1.58.4-1` |
-| 4 | Catalogue artwork recovery and warming | `upstream-in-review` | `fork-v1.58.4-1` |
 | 5 | Suruga-ya yen and manual-value pricing | `fork-only` | `fork-v1.55.1-2` |
 | 6 | Unmatched scan becomes a card without leaving review | `upstream-candidate` | `fork-v1.58.4-1` |
 | 7 | Scanner decision, quality and review UX | `upstream-candidate` | `fork-v1.57.9-1`, changes to `fork-v1.62.1-2` |
@@ -72,48 +72,41 @@ Rules:
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
 | 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
 | 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | `fork-v1.62.1-2` |
-| 13 | Collection list-membership filter and unfiled entry | `upstream-in-review` | not yet released |
 
-### 1. Batch-scan Binder and Real Deck destinations
+### 1. Batch-scan binder ordering, destination override and request identity
 
-- **Purpose:** Let users optionally file confirmed cards from a batch scan into
-  an owned physical Binder or Real Deck. Allocation is best-effort; adding the
-  card to the collection still succeeds if the destination is unavailable or
-  cannot accept another copy.
-- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#505
-  (opened 2026-12-07, ready for review) from `feature/scan-card-list-quick-add` on
-  upstream `v1.64.3`. It carries this destination and the scan review quick add
-  from entry 7, which there uses upstream's default finish rather than entry
-  8's catalogue rules. It does not carry the scan-date ordering of binder
-  entries described below.
-- **Next:** wait for maintainer review; retire this entry when #505 merges,
-  keeping the scan-date ordering as a fork difference unless it is offered
-  separately.
-- **Fork source:** `personal/scan-binder-destination`, commits `b3320ef`
-  (destination selection, persistence and allocation) and `72d5824` (shorter
-  destination hint).
-- **Scope:** scan-job request identity, destination persistence and allocation
-  (`api/scan_jobs.py`, `services/scan_storage.py`); the available-copy helper
-  `collection_item_available_quantity` in `services/binder_allocations.py`;
-  queued submission (`offline/ops/scanSubmit.js`, `outbox/ops/scanUpload.js`);
-  destination feedback (`utils/scanAllocationNotice.js`); API client, English
-  strings and focused tests.
-- **Intentional behavior:** Planned lists are not destinations. Collection add
-  and allocation run in one transaction, but allocation is best-effort and a
-  shortage never prevents the collection add. Allocation may be partial or
-  skipped at the per-card limit of 99 copies. Real Deck allocations also update
-  the deck plan, and a queued scan keeps its destination across a replay.
-  A scanned copy's binder entry is dated by when it was scanned, not approved,
-  and the physical binder's unplaced tray lists entries by that date, so cards
-  scanned in binder order can be placed in that order (2026-12-06).
-- **Upstream overlap:** Relies on upstream's Binder and Real Deck model and
-  allocation.
+- **Purpose:** Keep cards filed from a batch scan in the order they were
+  scanned, let review override the batch destination per card, and make a
+  replayed scan upload recognise itself.
+- **Upstream status:** `upstream-candidate` — the destination itself (choosing an
+  owned Binder or Real Deck, best-effort allocation, the scan card-list picker and
+  quick add from the comparison) shipped upstream as Git-Romer/pokecollector#505
+  in `v1.66.17` and is no longer a fork difference (see *Retired*). What remains
+  is small and builds on it.
+- **Next:** offer the scan-date ordering as a small upstream PR; decide whether
+  the idempotency fingerprint and per-card override are worth separating.
+- **Fork source:** `personal/scan-binder-destination` (`b3320ef`, `72d5824`), as
+  later extended on `fork/main`.
+- **Scope:** `api/scan_jobs.py` and `services/scan_storage.py` (allocation
+  dating, the per-card `binder_id` override on resolve-and-add, the upload
+  fingerprint); `offline/ops/scanSubmit.js` (`toBinderId`, destination carried on
+  every queued chunk).
+- **Intentional behavior:** A scanned copy's binder entry is dated by when it was
+  scanned (`scanned_at`), not approved, and the physical binder's unplaced tray
+  lists entries by that date, so cards scanned in binder order can be placed in
+  that order (2026-12-06). Resolving an item may name a different destination
+  than the job's, or none. The keyed upload fingerprint is `fingerprint_json`
+  over the destination plus rotations, capture geometry and capture defaults
+  when present (upstream fingerprints only the selection, photo digests and
+  destination); a client that sends none of those keeps the older fingerprint.
+  A queued scan stores `binderId` only when it is a positive integer, so an older
+  queued batch replays unchanged.
+- **Upstream overlap:** Relies on upstream's Binder and Real Deck model and on
+  #505's destination.
 - **Evidence:** coverage inventory `test_scan_jobs_api.py`,
   `scanJobBinder.test.js`, `scanJobUpload.test.js`,
-  `offline/ops/scanSubmit.test.js`, `scanAllocationNotice.test.js`.
-  Recorded: the `fork-v1.57.9-1` release. Historical execution not verified in
-  this registry.
-
+  `offline/ops/scanSubmit.test.js`. Recorded: the `fork-v1.57.9-1` release.
+  Historical execution not verified in this registry.
 ### 2. Physical binder pages, slots and layout integrity
 
 - **Purpose:** Lay out collection binders as numbered physical pages with
@@ -165,37 +158,6 @@ Rules:
 - **Evidence:** coverage inventory `BinderRemoveDialog.test.jsx`,
   `BinderWorkspace.test.jsx`, `CardLocations.test.jsx`. Recorded: release notes
   `fork-v1.58.4-1`.
-
-### 4. Catalogue artwork recovery and warming
-
-- **Purpose:** Cards whose artwork TCGdex published after their set sync no
-  longer stay on the card back, and card art appears immediately instead of
-  after a multi-second wait.
-- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#515 (opened
-  2026-12-07, ready for review) from `feat/artwork-recovery-warming`. It carries
-  the recovery sweep, warming on add/bulk-add/import, and the progressive
-  underlay; needs no fork configuration.
-- **Next:** wait for maintainer review; retire this entry when #515 merges.
-- **Fork source:** #44 (`e825330`), #47 (`bd3588d`).
-- **Scope:** `services/artwork_backfill.py`, `services/card_artwork.py`,
-  `services/pokemon_api.py` (set-card brief), `scripts/warm_collection_artwork.py`,
-  warming after single add, bulk add and CSV import (`api/collection.py`),
-  `api/images.py`, the artwork scheduling settings in `api/settings.py`
-  (six-hour cadence, 40-set cap, positive-integer validation), `api/sync.py`
-  and `services/scheduler.py`; the `CardImage.jsx`/`UnifiedCard.jsx` underlay
-  and card-system CSS, `utils/imageUrl.js`, the Settings panel.
-- **Intentional behavior:** The sweep fills only cards with no artwork,
-  prioritises sets you collect or wish for, and backs off 3/7/14/30/90 days.
-  Cached artwork lives in the database and is therefore part of database
-  backups; catalogue responses are cached in the browser for an hour.
-- **Upstream overlap:** Builds on upstream's database-backed image proxy cache
-  (`ImageCache`). The fork adds missing-artwork sweeps, warming on add,
-  progressive small-image underlays, longer browser caching and artwork
-  administration controls.
-- **Evidence:** coverage inventory `test_artwork_backfill.py`,
-  `test_card_artwork_warm.py`, `test_clear_image_cache.py`,
-  `test_custom_card_migration_artwork.py`, `CardArtworkUnderlay.test.jsx`.
-  Recorded: release notes `fork-v1.58.4-1`.
 
 ### 5. Suruga-ya yen and manual-value pricing
 
@@ -285,8 +247,9 @@ Rules:
   persist into review and traces. Review offers external candidate links via
   `utils/cardLookup.js`; photo search downloads the private scan and opens
   Google Lens for the user to upload manually — it never uploads the photo
-  itself. Quick-add uses the catalogue finish defaults; the finish rules
-  themselves were entry 8 (retired; upstream #506). When the scanner never offered the right card,
+  itself. Quick-add from the comparison is upstream's (#505, `v1.66.17`) and uses the
+  catalogue finish defaults; the finish rules themselves were entry 8 (retired;
+  upstream #506). When the scanner never offered the right card,
   "Find the card" looks it up by set and printed number, adds it to the item's
   candidates and continues with the ordinary add. Review suggests the
   condition, variant, printing tags and language from the collector's most
@@ -314,8 +277,9 @@ Rules:
   #32 (`12744ec`), #11 (`88110eb`).
 - **Scope:** `scripts/instance.sh`, `scripts/backup-instance.sh`,
   `docker-compose.podman-reset.yml`, `docker-compose.podman.yml`,
-  `docker-compose.yml` (including the `byparr` sidecar used by entry 5 and the
-  CollectorVision and Live scan frame mounts from entry 11),
+  `docker-compose.yml` (including the `byparr` sidecar, joined to the explicit
+  `app` network, used by entry 5 and the CollectorVision and Live scan frame
+  mounts from entry 11),
   `backend/Dockerfile`, `backend/requirements-fork.txt`, `.env.dev.example`,
   `.env.prod.example`, `docs/FORK_DEPLOYMENT.md`, and the repository-state
   ignores in `.gitignore`.
@@ -328,7 +292,12 @@ Rules:
   start it once the check had exited; the backend's own startup guard still
   blocks an unsafe upgrade.
 - **Upstream overlap:** Upstream's inherited Compose names and image references
-  are deliberately replaced. Never run `podman-compose` directly; never point
+  are deliberately replaced. Since upstream #501 (`v1.66.9`) upstream's Compose
+  also declares the `app` network, a static frontend address and the trusted
+  proxy setting (`POKECOLLECTOR_NETWORK_SUBNET`/`_IP_RANGE`); the fork's
+  `.env.dev.example` and `.env.prod.example` carry those variables and upstream's
+  Anthropic scanner variables (`ANTHROPIC_SCANNER_ENABLED`, `ANTHROPIC_MODEL`,
+  `ANTHROPIC_ALLOWED_MODELS`) alongside the fork's own. Never run `podman-compose` directly; never point
   upstream's `release.yml` at fork commits.
 - **Evidence:** rendered-Compose review and real Dev/Prod runs recorded in the
   project notes (*not verified in this registry*); no automated test covers
@@ -388,6 +357,10 @@ Rules:
   collector already owns a card. `services/rate_limit.py` moves the app-wide
   SlowAPI limiter out of `main.py` so the Live scan routes can be exempt from
   the 60-per-minute default (`2a9d632c`); the default itself is unchanged.
+  `main.py` keeps upstream's `RouterAwareSlowAPIMiddleware` (upstream #488,
+  `v1.66.8`), which applies that default to included-router routes, and mounts
+  the three Live scan routers; the exemption uses `@limiter.exempt` in
+  `api/live_scan.py`.
 - **Intentional behavior:** Off unless the instance sets `LIVE_SCAN_ENABLED`
   (it also widens the frontend CSP for the detector). Auto-capture holds back a
   card among the last three captured; a card already in the tray or the scan
@@ -421,32 +394,6 @@ Rules:
 - **Upstream overlap:** none.
 - **Evidence:** `test_card_tone.py`, `test_live_scan_crops.py`.
 
-### 13. Collection list-membership filter and unfiled entry
-
-- **Purpose:** Find collected cards that are not filed in a physical Card List,
-  instead of opening cards one at a time to check their binder locations.
-- **Upstream status:** `upstream-in-review` — Git-Romer/pokecollector#493 is
-  open from `feature/collection-unfiled-filter`; it contains no fork-only files.
-- **Next:** retire when #493 merges. If maintainers decline, keep the filter as
-  `fork-only` and record why in that entry.
-- **Fork source:** #72 (`8812fdb`).
-- **Scope:** `api/collection.py` (`GET /unfiled-summary`), the Card list filter
-  and deep-link panel in `Collection.jsx`, the derived entry in `Binders.jsx`,
-  `api/client.js`, `components/binders/CardLocations.jsx` (refresh after a
-  binder copy leaves), `en.json`, `Collection.test.jsx`,
-  `tests/test_collection_unfiled_summary.py`.
-- **Intentional behavior:** Membership is derived, never stored: a row counts as
-  filed when at least one of its copies is allocated to a binder or Real Deck,
-  and planned binders and decks reserve nothing. The Card Lists entry uses the
-  same rule, disappears when nothing is unfiled, and cannot be edited, shared
-  or filled.
-- **Upstream overlap:** Builds on upstream's existing `allocated_quantity`/
-  `available_quantity` collection annotation and physical-list allocation rules.
-- **Evidence:** coverage inventory `test_collection_unfiled_summary.py` (4 tests)
-  and `Collection.test.jsx` (4 list-membership cases). Recorded: PR #72 checks;
-  screenshots on branch `assets/collection-unfiled`; the query was exercised
-  against Dev Postgres.
-
 ## Small behaviour deltas
 
 Real fork differences that are too small to carry a full entry. Each still has
@@ -455,11 +402,11 @@ a status; promote one to a full entry if it grows beyond a fix.
 | Delta | Where | Status | Next | Why it exists |
 | --- | --- | --- | --- | --- |
 | Species-duplicate photo refresh | `frontend/src/utils/queryInvalidation.js` | `fork-only` | none | Own-photo changes also invalidate the `species-duplicates` query |
-| New physical sets announced to Telegram once per sync | `services/telegram.py` (`send_new_sets_notification`), `services/sync_service.py` | `fork-only` | none | Announces newly discovered physical sets after catalogue sync, excluding the initial empty-catalogue sync and digital sets. Recipients come from complete per-user bot configurations, falling back to the global target; a notification failure does not fail the sync |
-| Full-sync cadence derived from `sync_log` | `backend/services/scheduler.py` | `upstream-in-review` | Git-Romer/pokecollector#508 open, ready for review; retire when merged | Startup scheduling and the scheduled-run guard use the last successful full-sync completion in `sync_log`; a manual sync bypasses the cadence guard, and startup marks sufficiently old running rows as interrupted |
+| New physical sets announced to Telegram once per sync | `services/telegram.py` (`send_new_sets_notification`), `services/sync_service.py` (`_notify_new_sets`) | `fork-only` | none | Upstream #502 (bot tokens out of logs and settings, `v1.66.5`) does not add it: both functions exist only in the fork (checked against `v1.67.1`). Announces newly discovered physical sets after catalogue sync, excluding the initial empty-catalogue sync and digital sets. Recipients come from complete per-user bot configurations, falling back to the global target; a notification failure does not fail the sync |
+| Catalogue image browser cache | `api/images.py` (`get_card_image`) | `fork-only` | none | Catalogue artwork is sent with `public, max-age=3600, s-maxage=60, must-revalidate` where upstream uses `max-age=0`; the cache key embeds a hash of the source URL, so a changed URL busts the entry, while an in-place blob refill can stay stale in a browser for up to an hour. Custom artwork stays `private, no-store` |
 | Explicit module extension for the holo profile import | `frontend/src/utils/printingDetails.js` | `upstream-candidate` | Send with the next upstream fix touching this file; retire when merged | Upstream imports `./holoProfileInputs` without `.js`, which Vite resolves but plain Node cannot; the fork's `check-scan-defaults.mjs` loads this module under Node, so the one-line `.js` suffix keeps `npm test` passing |
 | TCGdex vintage-JP name override | `services/card_upsert.py` (`KNOWN_NAME_OVERRIDES`) | `fork-only` | none | Preserves one explicit correction (`VS1-041_ja`) during upsert instead of restoring the source's incorrect name |
-| Image-cache size must not fail a clear | `api/backup.py` (`_image_cache_byte_size`) | `fork-only` | none | Dialect-aware, best-effort sizing (PostgreSQL `octet_length`, SQLite `length`). Clearing also removes the legacy image-cache directory and returns both `deleted` and `deleted_count`, plus `bytes_freed` when known; the broader cache policy is entry 4 |
+| Image-cache size must not fail a clear | `api/backup.py` (`_image_cache_byte_size`) | `fork-only` | none | Dialect-aware, best-effort sizing (PostgreSQL `octet_length`, SQLite `length`). Clearing also removes the legacy image-cache directory and returns both `deleted` and `deleted_count`, plus `bytes_freed` when known; the browser cache policy is the *Catalogue image browser cache* delta; artwork recovery itself is upstream's (#515) |
 | Local state kept out of the fork's image build context | `.dockerignore` | `fork-only` | none | Upstream adopted `backend/data/auth` (#490, in `v1.66.3`). The fork additionally excludes `instances`, `test-images`, `reports`, `research_notes` and `frontend/.pw-browsers`, which are fork layout, so secrets, instance state, test images and research notes never reach a build context |
 
 ## Auth integration exceptions
@@ -480,7 +427,7 @@ that remain:
   upstream `AUTH_MODE`/`OIDC_*` variables unchanged (entry 9). Status:
   `fork-only`.
 - **Unrelated settings panels are not part of the auth surface.** The artwork,
-  binder and scanner panels are entries 4, 2 and 7; their upstream intent is
+  binder and scanner panels are entries 2 and 7 (artwork recovery is upstream's, #515); their upstream intent is
   recorded there, not here.
 
 ## Retired: behaviour upstream now owns
@@ -503,6 +450,11 @@ that an entry must still change behaviour does not apply to them.
 | Kana-preserving text normalization | `a01aeda6` | Upstream #510, integrated by #527, released in `v1.66.3` | Byte-identical `text_search.py` |
 | Card-picker "show unavailable" toggle | `CardListPicker.jsx`, `cardListPicker.js` | Upstream #511, integrated by #527, released in `v1.66.3` | Byte-identical files; upstream keeps physical copies listed when they have no free quantity |
 | Windowed grid inside a dialog keeps its scroll position | #63 | Upstream #514, integrated by #527, released in `v1.66.3` | Byte-identical `WindowedCardGrid.jsx` |
+| Full-sync cadence derived from `sync_log` (small delta) | `backend/services/scheduler.py` | Upstream #508, released in `v1.66.13` | Nothing; the scheduler differences that remain are the Suruga-ya and CollectorVision jobs (entries 5, 11) |
+| Catalogue artwork recovery sweep, warming on add/bulk-add/import, progressive underlay (entry 4) | #44 (`e825330`), #47 (`bd3588d`) | Upstream #515, released in `v1.66.11` | Only a longer browser cache for catalogue images (small delta *Catalogue image browser cache*) |
+| Collection list-membership filter and unfiled entry (entry 13) | #72 (`8812fdb`) | Upstream #493, released in `v1.66.14` | Byte-identical `GET /unfiled-summary` in `api/collection.py`, `Binders.jsx` and `test_collection_unfiled_summary.py`; `Collection.jsx` and `client.js` differ only for other fork entries |
+| Batch-scan destination selection, the scan card-list picker and quick add from the comparison | `personal/scan-binder-destination` (`b3320ef`, `72d5824`) | Upstream #505, released in `v1.66.17` | Byte-identical `binder_allocations.py`, `scanUpload.js` and `scanAllocationNotice.js`; the remainder is the reduced entry 1 |
+| Per-user custom images for catalogue cards | — (arrived with upstream) | Upstream #504, released in `v1.66.16` | Nothing separate |
 
 ## Excluded material
 

@@ -2,6 +2,7 @@ import datetime
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -14,6 +15,9 @@ except ModuleNotFoundError:
 
 
 class _FakeSession:
+    def get_bind(self):
+        return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+
     def __enter__(self):
         return self
 
@@ -35,11 +39,14 @@ class _FakeSession:
     def all(self):
         return []
 
-    def rollback(self):
-        return None
-
     def count(self):
         return 1
+
+    def commit(self):
+        return None
+
+    def rollback(self):
+        return None
 
 
 class _LateScanQueueScheduler:
@@ -66,7 +73,7 @@ class _LateScanQueueScheduler:
 
 @unittest.skipUnless(DEPS, "backend scheduler dependencies are not installed")
 class SchedulerMisfireTests(unittest.TestCase):
-    def test_per_job_misfire_config_and_late_scan_queue_dispatch(self):
+    def test_misfire_config_and_late_scan_queue_dispatch(self):
         scheduler = _LateScanQueueScheduler()
         calls = []
         completed = threading.Event()
@@ -109,9 +116,9 @@ class SchedulerMisfireTests(unittest.TestCase):
                 scan_job = scheduler.inner.get_job("scan_queue_maintenance_job")
                 self.assertEqual(scan_job.misfire_grace_time, 60)
                 self.assertTrue(scan_job.coalesce)
-                # The full sync tolerates a late wakeup (restart/suspend) because
-                # its cadence is re-derived from sync_log, and only one run may
-                # ever be in flight.
+                # A late wakeup (restart/suspend) may still start the full sync
+                # because its cadence is re-derived from sync_log, and only one
+                # run may ever be in flight.
                 full_job = scheduler.inner.get_job("full_sync_job")
                 self.assertEqual(
                     full_job.misfire_grace_time,

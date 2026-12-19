@@ -13,6 +13,7 @@ import FallbackBadges from './FallbackBadges'
 import CardStateIndicators from './CardStateIndicators'
 import ImageZoomOverlay from './ImageZoomOverlay'
 import { CARD_SYSTEM_TOKENS } from './card-system/tokens'
+import useArtworkCompletion from './card-system/useArtworkCompletion'
 
 export const FALLBACK_KIND_ORDER = ['data', 'price', 'image']
 
@@ -28,7 +29,7 @@ export function getCardFallbackKinds(card = {}, priceField = 'price_trend') {
     || card.image,
   )
   const hasManualArtworkFallback = Boolean(card.has_custom_image_fallback)
-    || (Boolean(card.custom_image_url) && !hasOfficialArtwork)
+    || (Boolean(card.custom_image_url || card.custom_image_url_override) && !hasOfficialArtwork)
 
   return FALLBACK_KIND_ORDER.filter((kind) => (
     Boolean(card?.[`${kind}_source_lang`])
@@ -113,6 +114,7 @@ export function CardArtworkFrame({
   showStateIndicators = true,
   stateIndicatorProps = {},
   dimmed = false,
+  completionFraction,
   thumbnail = false,
   holoMode = 'subtle',
   onLoadingChange,
@@ -128,10 +130,20 @@ export function CardArtworkFrame({
   const kinds = getCardFallbackKinds(card, pricePrimaryField)
   const label = fallbackAriaLabel(t, kinds)
   const resolvedActionLabel = actionLabel || [alt, label].filter(Boolean).join(' · ') || undefined
-  // Derived from the card rather than a caller prop, so every frame that shows
-  // the catalogue large proxy gets the small-scan underlay for free. Compact
-  // thumbnails are single-image surfaces: a second load there is pure cost.
+  // Derived from the card rather than a caller prop, so every full-size frame
+  // that shows the catalogue large proxy gets the small-scan underlay for free.
+  // Compact/thumbnail frames keep a single image: they are small, often repeated
+  // in long lists, and a second request there costs more than it saves.
   const underlayImage = thumbnail ? null : resolveCardArtworkUnderlay(card, image)
+  const progress = Number.isFinite(completionFraction)
+    ? Math.min(1, Math.max(0, completionFraction))
+    : undefined
+  const [readyImage, setReadyImage] = useState(null)
+  const progressMask = useArtworkCompletion(progress, readyImage === image)
+  const handleImageStatus = useCallback(status => {
+    if (status.loaded || status.failed) setReadyImage(image)
+    onImageStatusChange?.(status)
+  }, [image, onImageStatusChange])
 
   return (
     <div
@@ -151,7 +163,7 @@ export function CardArtworkFrame({
       title={label}
     >
       <div className="unified-card-action-layer" data-holo-rotator>
-        <div data-holo-artwork className={clsx('unified-card-art', getCardVariantEffectClass(variantEffectSource))}>
+        <div data-holo-artwork data-completion-fraction={progress} className={clsx('unified-card-art', getCardVariantEffectClass(variantEffectSource))}>
           {showStateIndicators && (
             <CardStateIndicators
               card={card}
@@ -172,7 +184,7 @@ export function CardArtworkFrame({
             loading={loading}
             underlaySrc={underlayImage}
             onLoadingChange={onLoadingChange}
-            onStatusChange={onImageStatusChange}
+            onStatusChange={handleImageStatus}
             compactError={thumbnail}
           />
           <HoloEffectOverlay
@@ -181,7 +193,12 @@ export function CardArtworkFrame({
             variantSource={variantEffectSource}
             mode={holoMode}
           />
-          {dimmed && <span className="unified-card-missing-overlay" aria-hidden />}
+          {progress !== undefined ? (
+            <span ref={progressMask} className="unified-card-progress-grayscale" style={{
+              '--card-missing-boundary': '100%',
+              '--card-progress-feather': '0%',
+            }} aria-hidden />
+          ) : dimmed && <span className="unified-card-missing-overlay" aria-hidden />}
           {overlay}
           {unavailableReason && (
             <span className="unified-card-unavailable-reason">{unavailableReason}</span>
@@ -540,6 +557,7 @@ export default function UnifiedCard({
   showStateIndicators = true,
   stateIndicatorProps,
   dimWhenUnowned = false,
+  completionFraction,
   overlay,
   compact = false,
   loading = 'lazy',
@@ -566,6 +584,7 @@ export default function UnifiedCard({
         showStateIndicators={showStateIndicators}
         stateIndicatorProps={stateIndicatorProps}
         dimmed={shouldDimUnownedCard(card, dimWhenUnowned)}
+        completionFraction={completionFraction}
         onLoadingChange={setArtworkLoading}
         overlay={overlay}
         loading={loading}

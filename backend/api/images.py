@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 
 from database import get_db, release_idle_connection
 from api.auth import get_current_user, oauth2_scheme
-from models import Binder, BinderCard, Card, ImageCache, ProductPurchase, Set, Setting, User
-from services import card_artwork
+from models import Binder, BinderCard, Card, CardImageOverride, ImageCache, ProductPurchase, Set, Setting, User
 from services.public_profile_feature import public_profiles_enabled
+from services.card_image_overrides import override_cache_key
 from services.card_visibility import get_configured_sync_languages, get_pinned_set_language_pairs
 from services.image_url_security import validate_public_https_image_url
 from services.product_images import (
@@ -110,11 +110,11 @@ def _is_globally_visible_set_image(db: Session, card_set: Set) -> bool:
 
 
 def _get_or_fetch(db: Session, key: str, url: str) -> tuple[bytes, str]:
-    # Kept as the images module's entry point; the shared helper owns the fetch
-    # and commit-race behavior so background warming stores images identically.
+    from services.card_artwork import CardArtworkError, get_or_fetch_card_image
+
     try:
-        return card_artwork.get_or_fetch_card_image(db, key, url, client=_client)
-    except card_artwork.CardArtworkError as exc:
+        return get_or_fetch_card_image(db, key, url, client=_client)
+    except CardArtworkError as exc:
         raise HTTPException(status_code=502, detail="Failed to fetch image from upstream") from exc
 
 
@@ -262,6 +262,10 @@ def get_card_image_fingerprint(
     ):
         raise HTTPException(status_code=404, detail="Card not found")
 
+    # Read before the fetch: _get_or_fetch commits its cache write, and an
+    # expired card would re-query a row that may no longer exist.
+    tcg_card_id = card.tcg_card_id
+    card_lang = card.lang
     url = card.images_large
     url_hash = hashlib.sha1(url.encode("utf-8")).hexdigest()
     cache_key = f"card:{card_id}:large:{url_hash}"
@@ -278,7 +282,7 @@ def get_card_image_fingerprint(
         return Response(status_code=304, headers=headers)
 
     return JSONResponse(
-        content={"tcgCardId": card.tcg_card_id, "language": card.lang, "sha256": digest},
+        content={"tcgCardId": tcg_card_id, "language": card_lang, "sha256": digest},
         headers=headers,
     )
 
@@ -351,6 +355,35 @@ def get_card_image(
     return _image_response(data, content_type, request, cache_control, custom_artwork=is_custom_artwork)
 
 
+@router.get("/card-override/{override_id}")
+def get_card_override_image(
+    override_id: str,
+    request: Request = None,
+    db: Session = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_user),
+):
+    """Serve personal artwork only to its authenticated owner, before cache reads."""
+    override = db.query(CardImageOverride).filter(
+        CardImageOverride.id == override_id,
+        CardImageOverride.user_id == current_user.id,
+    ).first()
+    if not override:
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    image_url = override.url
+    key = override_cache_key(override.id, image_url)
+    try:
+        data, content_type = _get_or_fetch_custom_image(
+            db,
+            key,
+            image_url,
+            allowed_content_types=_ALLOWED_CUSTOM_IMAGE_TYPES,
+        )
+    except (HTTPException, ValueError):
+        return _card_back_response()
+    return _image_response(data, content_type, request, "private, no-store", custom_artwork=True)
+
+
 @router.get("/set/{set_id}/{image_type}")
 def get_set_image(
     set_id: str,
@@ -416,12 +449,15 @@ def get_product_image(
     ):
         return _card_back_response()
 
+    # Read before the fetch: _get_or_fetch_custom_image commits its cache
+    # write, and an expired product would re-query a row that may be gone.
+    image_url = product.image_url
     try:
         data, content_type = _get_or_fetch_custom_image(
             db,
-            product_image_cache_key(product.image_url),
-            product.image_url,
-            before_cache=lambda: prepare_product_image_cache(db, product.image_url),
+            product_image_cache_key(image_url),
+            image_url,
+            before_cache=lambda: prepare_product_image_cache(db, image_url),
             allowed_content_types=_ALLOWED_CUSTOM_IMAGE_TYPES,
         )
     except (HTTPException, ValueError):

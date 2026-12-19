@@ -999,7 +999,7 @@
     "nextMatch": "次の候補",
     "acceptMatch": "候補を採用",
     "quickAdd": "NMとして追加 · {variant}",
-    "quickAddHint": "このカードを Near Mint、{variant} として今すぐ追加します。スキャナーの推測ではなく、カタログのコレクションバリアントの既定値を使用します。",
+    "quickAddHint": "このカードを、既定の仕上げの Near Mint コピー 1 枚として今すぐ追加します — 入力する詳細はありません。",
     "arrowKeyHint": "矢印キーで移動",
     "zoomHint": "スクロールまたはクリックで拡大",
     "expandCard": "写真を拡大",

@@ -999,7 +999,7 @@
     "nextMatch": "Nästa träff",
     "acceptMatch": "Acceptera träff",
     "quickAdd": "Lägg till som NM · {variant}",
-    "quickAddHint": "Lägg till det här kortet nu som Near Mint, {variant} — med katalogens standardvariant för samlingen, inte en gissning från skannern.",
+    "quickAddHint": "Lägg till det här kortet nu som en Near Mint-kopia i dess standardfinish — inga uppgifter att fylla i.",
     "arrowKeyHint": "Piltangenter för att bläddra",
     "zoomHint": "Scrolla eller klicka för att zooma",
     "expandCard": "Expandera foto",
