@@ -1,5 +1,5 @@
-<!-- Fork release 1.67.1-1 -->
-<!-- release-coverage: #80 #81 #82 #83 #84 #487 #488 #493 #496 #497 #498 #500 #501 #502 #504 #505 #508 #515 #519 #520 #522 #523 #525 #527 #528 #529 #530 #532 -->
+<!-- Fork release 1.67.1-2 -->
+<!-- release-coverage: #80 #81 #82 #83 #84 #487 #488 #493 #496 #497 #498 #500 #501 #502 #504 #505 #508 #515 #519 #520 #522 #523 #525 #527 #528 #529 #530 #532 #85 -->
 
 ### Features
 
@@ -7,17 +7,17 @@
 dialog, open any equivalent print you own and jump to its binder page and slot.
 Jump links cover physical binders only, not Real Decks.
 
-![Binder card dialog with the edit action](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-1/docs/release-notes/assets/fork-v1.67.1-1/edit-card.png)
+![Binder card dialog with the edit action](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-2/docs/release-notes/assets/fork-v1.67.1-2/edit-card.png)
 
-![Equivalent prints with links to their binder slots](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-1/docs/release-notes/assets/fork-v1.67.1-1/prints.png)
+![Equivalent prints with links to their binder slots](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-2/docs/release-notes/assets/fork-v1.67.1-2/prints.png)
 
 **See Not placed cards properly.** Tap a Not placed thumbnail to view it full
 screen, including while arranging. "Large images" makes each card fill the
 column.
 
-![Large Not placed images on desktop](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-1/docs/release-notes/assets/fork-v1.67.1-1/tray-desktop.png)
+![Large Not placed images on desktop](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-2/docs/release-notes/assets/fork-v1.67.1-2/tray-desktop.png)
 
-![Large Not placed images on mobile](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-1/docs/release-notes/assets/fork-v1.67.1-1/tray-mobile.png)
+![Large Not placed images on mobile](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-2/docs/release-notes/assets/fork-v1.67.1-2/tray-mobile.png)
 
 **Binders and decks keep finishes and quantities.** Each card appears once, with
 finish-specific requirements and missing copies in its details, and planned
