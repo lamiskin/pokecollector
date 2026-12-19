@@ -2360,6 +2360,8 @@
     "missingCards": "Missing cards",
     "sortBy": "Sort binder cards",
     "amountInBinder": "Copies in this binder",
+    "editCard": "Edit card",
+    "openPrint": "Open",
     "sort": {
       "recent": "Recently added",
       "number": "Collector number",

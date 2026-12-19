@@ -59,6 +59,12 @@ describe('card binder locations', () => {
     expect(markup).not.toContain('<button')
   })
 
+  it('renders a link-only row when no removal is supplied', () => {
+    const markup = row({ onRemove: undefined })
+    expect(markup).toContain('Page 2 · Slot 7')
+    expect(markup).not.toContain('<button')
+  })
+
   it('counts the copies that stay in an unplaced group', () => {
     const markup = row({ location: unplacedGroup })
     expect(markup).toContain('Not placed ×3')

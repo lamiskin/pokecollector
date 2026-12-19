@@ -5,7 +5,7 @@ import BulkRemovalToolbar, { BulkRemovalToggle, BulkRemovalActions } from '../co
 import { useState, useRef, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Plus, Minus, Trash2, Package, Star, Download, Upload, X, Heart, HelpCircle } from 'lucide-react'
+import { ArrowLeft, Plus, Minus, Trash2, Package, Star, Download, Upload, X, Heart, HelpCircle, Pencil } from 'lucide-react'
 import { getBinderCards, removeCardFromBinder, removeBinderEntry, addCardToBinder, addCollectionItemToBinder, getCollection, updateBinderEntry, getBinderEntryEquivalentPrints, getBinderPrintOptimization, applyBinderPrintOptimization, switchBinderEntryCard, addBinderEntryToWishlist, addBinderCardsToWishlist, convertWishlistBinderToCollection, convertCollectionBinderToWishlist, importBinderCsv, exportBinderCsv, getApiErrorMessage } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import toast from 'react-hot-toast'
@@ -29,6 +29,7 @@ import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
 import PrintingDetailBadges from '../components/PrintingDetailBadges'
 import BinderLayoutPanel from '../components/binders/BinderLayoutPanel'
 import CardLocations from '../components/binders/CardLocations'
+import { CollectionEditModal } from './Collection'
 
 const BINDER_FILTER_DEFINITIONS = {
   binderFilterSet: { param: 'binder_set', default: '' },
@@ -79,6 +80,7 @@ export default function BinderDetail() {
   const { binderFilterSet, binderFilterStatus } = binderFilters
   const [badgeLegendOpen, setBadgeLegendOpen] = useState(false)
   const [selectedCard, setSelectedCard] = useState(null)
+  const [editingItemId, setEditingItemId] = useState(null)
   const [selectedImageSource, setSelectedImageSource] = useState('catalogue')
   const [selectedCardTab, setSelectedCardTab] = useState('binder')
   const selectedCardPhotoItem = selectedCard
@@ -374,6 +376,26 @@ export default function BinderDetail() {
   useEffect(() => {
     if (binderType === 'deck') navigate(`/decks/${binderId}`, { replace: true })
   }, [binderId, binderType, navigate])
+
+  // A planned binder entry names a card, not a copy, so it only resolves when
+  // exactly one owned row could be meant.
+  const ownedItemFor = (collectionItemId, cardId) => {
+    const items = collectionData || []
+    if (collectionItemId) return items.find(item => item.id === collectionItemId)
+    const matches = items.filter(item => item.card_id === cardId)
+    return matches.length === 1 ? matches[0] : undefined
+  }
+  const editingItem = (collectionData || []).find(item => item.id === editingItemId)
+  const selectedOwnedItem = selectedCard ? ownedItemFor(selectedCard.collection_item_id, selectedCard.card_id || selectedCard.id) : undefined
+  // Only one dialog at a time: the editor replaces the binder card dialog.
+  const editItem = (itemId) => {
+    setSelectedCard(null)
+    setEditingItemId(itemId)
+  }
+  const closeEditor = () => {
+    setEditingItemId(null)
+    for (const key of ['binder-cards', 'binder-layout', 'binder-entry-equivalents', 'binders']) queryClient.invalidateQueries({ queryKey: [key] })
+  }
 
   const cards = data?.cards || []
   const unavailableCollectionItemIds = new Set(data?.unavailable_collection_item_ids || [])
@@ -866,6 +888,8 @@ export default function BinderDetail() {
         isSubmitting={convertWishlistMutation.isPending || convertCollectionMutation.isPending}
       />
 
+      {editingItem && <CollectionEditModal key={editingItem.id} item={editingItem} onClose={closeEditor} />}
+
       {selectedCard && (
         <CardDialog
           card={selectedCard}
@@ -916,7 +940,7 @@ export default function BinderDetail() {
         >
           {selectedCardTab === 'binder' && (
             <div className="space-y-4">
-              {isCollection && <CardLocations cardId={selectedCard.card_id || selectedCard.id} collectionItemId={selectedCard.collection_item_id} />}
+              {isCollection && <CardLocations cardId={selectedCard.card_id || selectedCard.id} collectionItemId={selectedCard.collection_item_id} onNavigate={() => setSelectedCard(null)} />}
                 <div className="space-y-3 text-sm">
                   <div className="grid grid-cols-2 gap-2">
                     <div className="rounded-lg bg-bg-card p-2"><p className="text-xs text-text-muted">{t('binderTypes.owned')}</p><p className="font-bold text-green">{isCollection ? (selectedCard.collection_quantity || 0) : (selectedCard.owned_quantity || 0)}</p></div>
@@ -943,6 +967,12 @@ export default function BinderDetail() {
                   {(selectedCard.variant || selectedCard.condition) && <p className="text-xs text-text-muted">{[selectedCard.variant, selectedCard.condition].filter(Boolean).join(' · ')}</p>}
                   <PrintingDetailBadges details={selectedCard.printing_details} />
                 </div>
+
+              {selectedOwnedItem && (
+                <button type="button" className="btn-ghost w-full justify-center" onClick={() => editItem(selectedOwnedItem.id)}>
+                  <Pencil size={16} /> {t('binderTypes.editCard')}
+                </button>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button className="btn-ghost justify-center" onClick={() => {
@@ -977,11 +1007,13 @@ export default function BinderDetail() {
                   )}
 
                   {(equivalentPrintsData?.equivalents || []).length > 0 && (
-                    <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    <div className="space-y-2 pr-1 sm:max-h-80 sm:overflow-y-auto">
                       {equivalentPrintsData.equivalents.map((print) => {
                         const imageUrl = resolveCardImageUrl(print)
+                        const ownedItem = print.owned ? ownedItemFor(print.collection_item_id, print.id) : undefined
                         return (
-                          <div key={print.collection_item_id || print.id} className={`flex items-center gap-3 rounded-lg border p-2 ${print.is_current ? 'border-yellow/40 bg-yellow/5' : 'border-border bg-bg/40'}`}>
+                          <div key={print.collection_item_id || print.id} className={`rounded-lg border p-2 ${print.is_current ? 'border-yellow/40 bg-yellow/5' : 'border-border bg-bg/40'}`}>
+                          <div className="flex items-center gap-3">
                             <CollectionCardDisplay
                               variant="compact-artwork"
                               item={{ id: print.collection_item_id, has_scan_photo: print.has_scan_photo, card: print.card }}
@@ -1004,6 +1036,12 @@ export default function BinderDetail() {
                                 {print.is_current && <span className="text-yellow font-semibold">{t('binderTypes.currentPrint')}</span>}
                               </div>
                             </div>
+                            <div className="flex flex-shrink-0 flex-col gap-1 sm:flex-row sm:gap-3">
+                            {ownedItem && (
+                              <button type="button" className="btn-ghost px-2 py-1 text-xs flex-shrink-0" onClick={() => editItem(ownedItem.id)}>
+                                {t('binderTypes.openPrint')}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn-ghost px-2 py-1 text-xs flex-shrink-0"
@@ -1012,6 +1050,9 @@ export default function BinderDetail() {
                             >
                               {print.is_current ? t('binderTypes.currentPrint') : t('binderTypes.switchPrint')}
                             </button>
+                            </div>
+                          </div>
+                          {print.owned && <CardLocations compact cardId={print.id} collectionItemId={print.collection_item_id} onNavigate={() => setSelectedCard(null)} />}
                           </div>
                         )
                       })}

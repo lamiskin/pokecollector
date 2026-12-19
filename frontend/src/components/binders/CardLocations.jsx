@@ -27,16 +27,16 @@ export function locationRemovalPrompt(t, location) {
   }
 }
 
-export function CardLocationRow({ location, t, handle, pending = false, disabled = false, onRemove }) {
+export function CardLocationRow({ location, t, handle, pending = false, disabled = false, onRemove, onNavigate }) {
   const removeLabel = binderMessage(t, 'removeLocation', { binder: location.binder_name })
   return <li className="flex items-center gap-1">
     {/* The link keeps the whole row except the remove target, so a phone tap
         still opens the binder without landing on the destructive button. */}
-    <Link className="group flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 rounded-lg p-2 text-sm text-text-primary hover:bg-bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red" to={binderLocationHref(location, handle)}>
+    <Link className="group flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 rounded-lg p-2 text-sm text-text-primary hover:bg-bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red" to={binderLocationHref(location, handle)} onClick={onNavigate}>
       <span className="min-w-0 truncate group-hover:underline underline-offset-4">{location.binder_name}</span>
       <span className="shrink-0 rounded-full bg-bg-elevated px-2 py-0.5 text-xs tabular-nums text-text-secondary group-hover:bg-bg-surface">{location.page ? binderMessage(t, 'location', location) : binderMessage(t, 'unplacedCopies', { count: location.quantity })}</span>
     </Link>
-    {!handle && <button
+    {!handle && onRemove && <button
       type="button"
       className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-brand-red hover:bg-brand-red/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red disabled:opacity-50"
       aria-label={removeLabel}
@@ -49,7 +49,9 @@ export function CardLocationRow({ location, t, handle, pending = false, disabled
   </li>
 }
 
-export default function CardLocations({ cardId, collectionItemId, handle }) {
+// `compact` is the links-only form for lists of prints: no heading, no removal,
+// and nothing at all until there is somewhere to jump to.
+export default function CardLocations({ cardId, collectionItemId, handle, compact = false, onNavigate }) {
   const { t } = useSettings()
   const confirm = useConfirmDialog()
   const client = useQueryClient()
@@ -88,6 +90,13 @@ export default function CardLocations({ cardId, collectionItemId, handle }) {
     }
   }
 
+  if (compact) {
+    if (!state.locations.length) return null
+    return <ul aria-label={t('binderLayout.locations')}>
+      {state.locations.map(location => <CardLocationRow key={locationKey(location)} location={location} t={t} handle={handle} onNavigate={onNavigate} />)}
+    </ul>
+  }
+
   return <section className="rounded-xl border border-border bg-bg-card p-3 space-y-2" aria-label={t('binderLayout.locations')}>
     <h3 className="flex items-center gap-2 text-sm font-semibold"><MapPin size={15} aria-hidden />{t('binderLayout.locations')}</h3>
     {state.loading ? <p className="text-xs text-text-secondary" role="status">{t('common.loading')}</p> : state.error ? <button className="btn-ghost text-xs" onClick={() => setRetry(n => n + 1)}>{t('binderLayout.retryLocations')}</button> : state.locations.length ? <ul className="max-h-48 overflow-y-auto space-y-1">
@@ -99,6 +108,7 @@ export default function CardLocations({ cardId, collectionItemId, handle }) {
         pending={pendingKey === locationKey(location)}
         disabled={Boolean(pendingKey)}
         onRemove={removeOne}
+        onNavigate={onNavigate}
       />)}
     </ul> : <p className="text-xs text-text-secondary">{t('binderLayout.noLocations')}</p>}
   </section>
