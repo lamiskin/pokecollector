@@ -93,25 +93,7 @@ def collection_item_allocated_quantity(
     ).get(collection_item_id, 0)
 
 
-def collection_item_available_quantity(
-    db: Session,
-    user_id: int,
-    collection_item: CollectionItem,
-    exclude_binder_card_id: int | None = None,
-) -> int:
-    """Unallocated copies of one collection item.
-
-    Kept for the fork's scan-to-list flow (backend/api/scan_jobs.py); upstream
-    removed it as dead code in #470 because nothing on the upstream scan path
-    files scanned cards into a Card List.
-    """
-    allocated = collection_item_allocated_quantity(
-        db,
-        user_id,
-        collection_item.id,
-        exclude_binder_card_id=exclude_binder_card_id,
-    )
-    return max(int(collection_item.quantity or 0) - allocated, 0)
+_ALL_FINISHES = object()
 
 
 def trim_deck_allocations(
@@ -119,13 +101,17 @@ def trim_deck_allocations(
     binder_id: int,
     card_id: str,
     required_quantity: int,
+    required_variant=_ALL_FINISHES,
 ) -> None:
-    """Keep exact Deck allocations at or below the matching plan quantity."""
-    allocations = db.query(BinderCard).filter(
+    """Trim one requirement's allocations, or the whole card when unspecified."""
+    query = db.query(BinderCard).filter(
         BinderCard.binder_id == binder_id,
         BinderCard.card_id == card_id,
         BinderCard.collection_item_id.isnot(None),
-    ).order_by(BinderCard.id.asc()).with_for_update(of=BinderCard).all()
+    )
+    if required_variant is not _ALL_FINISHES:
+        query = query.filter(BinderCard.required_variant == required_variant)
+    allocations = query.order_by(BinderCard.id.asc()).with_for_update(of=BinderCard).all()
     remaining = max(
         sum(stored_binder_quantity(row.required_quantity) for row in allocations)
         - max(int(required_quantity or 0), 0),

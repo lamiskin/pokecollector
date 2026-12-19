@@ -31,17 +31,12 @@
     border-radius: var(--pc-card-art-radius);
     background: var(--color-elevated);
   }
-  /* Paint order, not a new stacking context: the underlay and the shimmer sit
-     below the real image, which is positioned so it paints above them. The
-     error panel keeps its z-index 40 in the frame's context so it still beats
-     the primary action layer (25) — isolating this subtree would trap it. */
-  .unified-card-underlay { z-index: 0; }
-  .unified-card-image-crossfade {
-    position: relative;
-    z-index: 1;
-    transition: opacity 240ms ease-out;
-  }
-  .unified-card-image-name { z-index: 2; }
+  /* Keep the underlay inside this frame's paint order: the small scan (and the
+     shimmer behind it) sit above the frame background but below the image, so
+     the frame never flashes empty while the large scan is on its way. */
+  .unified-card-image { isolation: isolate; }
+  .unified-card-underlay { z-index: -1; }
+  .unified-card-image-crossfade { transition: opacity 240ms ease-out; }
   @media (prefers-reduced-motion: reduce) {
     .unified-card-image-crossfade { transition: none; }
   }
@@ -110,6 +105,23 @@
     border-radius: var(--pc-card-frame-radius-comparison);
   }
   .unified-card-frame-comparison .unified-card-art { border-radius: var(--pc-card-art-radius-comparison); }
+  /* Rounded overflow clipping can discard the backdrop mask in Chromium.
+     Clip the combined artwork stack instead, preserving the soft colour fade. */
+  .unified-card-art:has(> .unified-card-progress-grayscale) {
+    overflow: visible;
+    clip-path: inset(0 round var(--card-radius, var(--pc-card-art-radius)));
+  }
+  .unified-card-progress-grayscale {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+    -webkit-backdrop-filter: grayscale(1);
+    backdrop-filter: grayscale(1);
+    /* Feather symmetrically around the true completion boundary. */
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--card-missing-boundary) - var(--card-progress-feather, 6%)), transparent calc(var(--card-missing-boundary) + var(--card-progress-feather, 6%)));
+    mask-image: linear-gradient(to bottom, #000 calc(var(--card-missing-boundary) - var(--card-progress-feather, 6%)), transparent calc(var(--card-missing-boundary) + var(--card-progress-feather, 6%)));
+  }
   .unified-card-missing-overlay {
     position: absolute;
     inset: 0;

@@ -23,7 +23,9 @@ from services.gemini_rate_limit import (
     penalize_gemini_key,
     record_gemini_success,
 )
-from services.scan_candidate_images import TRUSTED_REFERENCE_IMAGE_HOSTS, prewarm_candidate_images
+from services.scan_candidate_images import (
+    TRUSTED_REFERENCE_IMAGE_HOSTS, prewarm_candidate_images, start_candidate_prewarm,
+)
 from services.scan_quality import (
     ROTATION_ORIENTATIONS,
     ScanQuality,
@@ -60,9 +62,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# The event loop only keeps weak references to fire-and-forget tasks. Retain
-# candidate prewarms until completion so they cannot disappear mid-download.
-_candidate_prewarm_tasks: set[asyncio.Task] = set()
 
 GEMINI_TRANSIENT_STATUS_CODES = {408, 425, 500, 502, 503, 504}
 DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
@@ -1350,6 +1349,9 @@ async def _fill_candidate_details(
     if not missing:
         return
 
+    # Candidate fields are plain values now; do not hold the read transaction
+    # while the catalogue supplies missing metadata.
+    release_idle_connection(db)
     fetched: list[tuple[dict, dict]] = []
 
     async with httpx.AsyncClient(timeout=8) as client:
@@ -1863,6 +1865,8 @@ async def _search_and_rank_candidates(
             for card in cards
         ))
         if not cards or (target_number and not local_has_number_match):
+            # Local rows have been copied to dictionaries before network work.
+            release_idle_connection(db)
             # The live search is a substring match too: try separator and
             # qualifier variants, then a longest-token fallback, until one
             # returns compatible cards. Bound all serial catalogue requests
@@ -2121,6 +2125,9 @@ async def match_card_info(
             )
         ):
             card_info, candidates, number_match_count = retry_info, retry, retry_count
+    # Candidate downloads and visual verification can take seconds; ranking
+    # produced plain dicts, so no ORM state is still needed here.
+    release_idle_connection(db)
     confident, decision = _metadata_decision(card_info, candidates)
 
     top_candidates = retain_ranked_candidates(candidates)
@@ -2280,9 +2287,7 @@ async def match_card_info(
     # failing CDN fetch here can never add latency to recognition itself.
     if public_matches and prewarm_candidates:
         try:
-            task = asyncio.create_task(prewarm_candidate_images(public_matches))
-            _candidate_prewarm_tasks.add(task)
-            task.add_done_callback(_candidate_prewarm_tasks.discard)
+            start_candidate_prewarm(prewarm_candidate_images(public_matches))
         except RuntimeError:
             # No running event loop (e.g. certain sync test harnesses) — a
             # cold cache on first review is the only consequence.

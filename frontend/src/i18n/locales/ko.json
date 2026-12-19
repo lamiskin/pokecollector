@@ -999,7 +999,7 @@
     "nextMatch": "다음 일치 항목",
     "acceptMatch": "일치 항목 수락",
     "quickAdd": "NM으로 추가 · {variant}",
-    "quickAddHint": "이 카드를 Near Mint, {variant}으로 지금 추가합니다 — 스캐너의 추측이 아닌 카탈로그의 컬렉션 변형 기본값을 사용합니다.",
+    "quickAddHint": "이 카드를 기본 마감의 Near Mint 사본 1개로 지금 추가합니다 — 입력할 세부 정보가 없습니다.",
     "arrowKeyHint": "화살표 키로 탐색",
     "zoomHint": "스크롤하거나 클릭하여 확대",
     "expandCard": "사진 확대",

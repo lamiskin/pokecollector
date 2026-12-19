@@ -41,6 +41,7 @@ import {
   reviewLog,
   writeReviewDefaultView,
 } from '../utils/reviewEventLog'
+import { getDefaultVariant } from '../utils/cardVariants'
 
 // Shared between the queue page (ScanQueue) and, previously, the capture
 // modal — the capture modal now has its own inline results grid and its own
@@ -238,7 +239,7 @@ const zoomStyle = ({ scale, x, y }) => scale === 1 ? undefined : {
 
 export function CardZoomModal({
   card, photoUrl, photoSource = null, photoStatus = null, photoCutOff = false, onClose, t, matches, index = 0, onIndex, onAccept, onQuickAdd, quickAddPending = false,
-  quickAddVariant = null, quickAddLoading = false,
+  quickAddVariant = getDefaultVariant(card), quickAddLoading = false,
   photoOriginalUrl = null, photoOriginalStatus = 'idle', onLoadOriginal = null,
   jobId, itemId, itemPosition = null, nameEn, footer,
   // Only the decision surfaces (the matched comparison and the no-match
@@ -1153,13 +1154,13 @@ export function CardZoomModal({
               onClick={() => onQuickAdd(card)}
               disabled={quickAddPending || quickAddLoading || !quickAddVariant}
               aria-busy={quickAddPending || quickAddLoading || undefined}
-              title={quickAddLoading ? t('common.loading') : t('scanner.quickAddHint').replace('{variant}', quickAddVariant || '')}
+              title={t('scanner.quickAddHint')}
               className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/25 bg-white/[0.06] px-3.5 py-2 text-sm font-semibold text-white/90 transition-colors hover:border-white/40 hover:bg-white/15 disabled:cursor-default disabled:opacity-60"
             >
               {quickAddPending || quickAddLoading
                 ? <Loader2 size={15} className="animate-spin" aria-hidden />
                 : <Plus size={15} aria-hidden />}
-              {quickAddLoading ? t('common.loading') : t('scanner.quickAdd').replace('{variant}', quickAddVariant || '')}
+              {t('scanner.quickAdd').replace('{variant}', quickAddLoading ? '…' : (quickAddVariant || ''))}
             </button>
           )}
         </div>

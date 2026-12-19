@@ -22,7 +22,7 @@ from database import get_db
 from models import Binder, BinderCard, Card, CollectionItem, ScanJob, ScanJobItem, User
 from schemas import CollectionItemCreate, CollectionItemResponse
 from services.binder_allocations import (
-    collection_item_available_quantity,
+    collection_item_allocated_quantity,
     lock_user_card_allocations,
     stored_binder_quantity,
 )
@@ -35,7 +35,7 @@ from services.idempotency import (
     has_idempotency_key,
     replay_response,
 )
-from services.scan_candidate_images import fetch_and_cache_candidate_image
+from services.scan_candidate_images import candidate_prewarm_scope, fetch_and_cache_candidate_image
 from services.scan_queue import (
     MAX_CONCURRENT_SCAN_PROCESSING,
     _refresh_job_status,
@@ -69,8 +69,12 @@ _drain_executor = ThreadPoolExecutor(
 
 
 def _run_drain(drain, max_items: int) -> None:
+    async def run():
+        async with candidate_prewarm_scope():
+            await drain(max_items=max_items)
+
     try:
-        asyncio.run(drain(max_items=max_items))
+        asyncio.run(run())
     except Exception:
         logger.exception("Scan queue processing failed")
 
@@ -228,13 +232,25 @@ def _allocate_scan_item_to_binder(
         return allocation
 
     allocation["binder_name"] = binder.name
-    available = collection_item_available_quantity(db, user.id, collection_item)
+    already_allocated = collection_item_allocated_quantity(db, user.id, collection_item.id)
+    available = max(int(collection_item.quantity or 0) - already_allocated, 0)
     existing = db.query(BinderCard).filter(
         BinderCard.binder_id == binder.id,
         BinderCard.collection_item_id == collection_item.id,
     ).first()
     current_quantity = stored_binder_quantity(existing.required_quantity) if existing else 0
-    allocated = max(min(requested, available, 99 - current_quantity), 0)
+    deck_allocated = sum(
+        stored_binder_quantity(row.required_quantity)
+        for row in db.query(BinderCard).filter(
+            BinderCard.binder_id == binder.id,
+            BinderCard.card_id == collection_item.card_id,
+            BinderCard.collection_item_id.isnot(None),
+        ).all()
+    ) if _binder_type(binder) == "physical_deck" else 0
+    capacity = 99 - current_quantity
+    if _binder_type(binder) == "physical_deck":
+        capacity = min(capacity, 99 - deck_allocated)
+    allocated = max(min(requested, available, capacity), 0)
 
     if allocated > 0:
         if existing is not None:
@@ -261,9 +277,9 @@ def _allocate_scan_item_to_binder(
                 BinderCard.collection_item_id.is_(None),
             ).first()
             if plan_entry is not None:
-                plan_entry.required_quantity = min(
-                    stored_binder_quantity(plan_entry.required_quantity) + allocated,
-                    99,
+                plan_entry.required_quantity = max(
+                    stored_binder_quantity(plan_entry.required_quantity),
+                    min(deck_allocated + allocated, 99),
                 )
             else:
                 db.add(
@@ -790,8 +806,10 @@ async def enqueue_scan_job(
     # and a per-photo abstention must not depend on anything read later.
     requested_geometry = _requested_capture_geometry(capture_geometry, len(files))
     requested_defaults = _requested_capture_defaults(capture_defaults, len(files))
-    # Validate the optional destination before any upload bytes are read or a
-    # job row exists, so a rejected list leaves no trace.
+    # The optional destination Card List is parsed up front but validated just
+    # below and after the idempotent replay. A queued upload replayed after the
+    # list was deleted must still return its original job instead of failing on
+    # a destination that no longer exists.
     destination_id: int | None = None
     raw_binder_id = (binder_id or "").strip()
     if raw_binder_id:
@@ -799,7 +817,6 @@ async def enqueue_scan_job(
             destination_id = int(raw_binder_id)
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid card list.")
-        _get_scan_destination(db, current_user, destination_id)
 
     idem = None
     if has_idempotency_key(headers):
@@ -846,6 +863,11 @@ async def enqueue_scan_job(
         )
     if idem is None:
         requested_individual = _requested_individual_positions(individual_positions, len(files))
+
+    # A rejected list leaves no trace: nothing has been persisted yet, and no
+    # job row exists until create_scan_job runs below.
+    if destination_id is not None:
+        _get_scan_destination(db, current_user, destination_id)
 
     # A composite asks the model to read several cards out of one image, which
     # needs the same multi-image capability visual verification does. A model
@@ -1139,6 +1161,11 @@ def resolve_and_add_scan_job_item(
         tcg_card_id, _ = pokemon_api.strip_lang_suffix(collection_data.card_id)
         ensure_card_exists(db, f"{tcg_card_id}_{item_lang}", lang=item_lang)
 
+    # Serialize before reading collection quantities, not merely before the
+    # flush: distinct scans can otherwise overwrite each other's increments.
+    # Keep the user lock ahead of scan and collection rows, matching list edits.
+    with db.no_autoflush:
+        lock_user_card_allocations(db, current_user.id)
     item = _get_own_item(db, job_id, item_id, current_user, for_update=True)
     # Revalidate under the row lock: another tab may have resolved it between
     # the harmless precheck and this transaction.

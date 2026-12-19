@@ -6,7 +6,7 @@ import { Camera, Check, HelpCircle, ImagePlus, Loader2, ScanLine, Trash2, Upload
 import toast from 'react-hot-toast'
 
 import { enqueueScanJob, getBinders, getScannerConfiguration } from '../api/client'
-import { ScanDestinationField, ScanDestinationSummary } from './CardScanner'
+import { ScanDestinationField, ScanDestinationSummary } from './ScanDestinationField'
 import { useSettings } from '../contexts/SettingsContext'
 import { MAX_PHOTO_BYTES } from '../offline/constants'
 import { submitScanBatch } from '../offline/ops/scanSubmit'
@@ -235,8 +235,8 @@ export default function UnifiedCardScanner({ isOpen, onClose }) {
           outbox,
           reachability: reachabilityRef.current,
         })
-        clearFiles()
         setDestinationBinderId('')
+        clearFiles()
         onClose?.()
         if (result.mode === 'sent' && result.jobIds.length === 1) navigate(`/scans/${result.jobIds[0]}`)
         else if (result.mode === 'sent') navigate('/scans')
@@ -553,7 +553,7 @@ export default function UnifiedCardScanner({ isOpen, onClose }) {
             </button>
           )}
 
-          {mode === 'staging' && (
+          {mode === 'staging' && stagedFiles.length > 0 && (
             <>
               <ScanDestinationField
                 id="unified-scanner-destination"
@@ -564,17 +564,19 @@ export default function UnifiedCardScanner({ isOpen, onClose }) {
               />
 
               <ScanDestinationSummary binder={destinationBinder} />
-
-              <button
-                type="button"
-                onClick={startScanning}
-                disabled={!stagedFiles.length || submitting}
-                className="btn-primary flex w-full items-center justify-center gap-2 py-3"
-              >
-                {submitting ? <Loader2 size={16} className="animate-spin" /> : <ImagePlus size={16} />}
-                <span>{submitLabel()}</span>
-              </button>
             </>
+          )}
+
+          {mode === 'staging' && (
+            <button
+              type="button"
+              onClick={startScanning}
+              disabled={!stagedFiles.length || submitting}
+              className="btn-primary flex w-full items-center justify-center gap-2 py-3"
+            >
+              {submitting ? <Loader2 size={16} className="animate-spin" /> : <ImagePlus size={16} />}
+              <span>{submitLabel()}</span>
+            </button>
           )}
         </div>
       </Modal>

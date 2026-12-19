@@ -18,7 +18,12 @@ test('the version workflow checks all pushes and PR updates without path filters
 
 test('the write workflow runs trusted main and uses a dedicated token for fresh CI', () => {
   const source = readFileSync(resolve(root, '.github/workflows/weblate-version.yml'), 'utf8')
-  assert.match(source, /pull_request_target:/)
+  assert.match(source, /workflow_run:/)
+  assert.match(source, /workflows: \[Version Consistency\]/)
+  assert.match(source, /branches: \[weblate-translations\]/)
+  assert.match(source, /types: \[requested, completed\]/)
+  assert.match(source, /workflow_run.head_repository.full_name == github.repository/)
+  assert.doesNotMatch(source, /pull_request_target|download-artifact|workflow_run.head_sha/)
   assert.match(source, /refs\/heads\/main/)
   assert.match(source, /secrets\.WEBLATE_VERSION_TOKEN/)
   assert.match(source, /cancel-in-progress: false/)
