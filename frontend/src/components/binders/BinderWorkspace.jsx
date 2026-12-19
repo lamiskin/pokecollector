@@ -504,15 +504,10 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
               onDragStart={arranging && !entry.unresolved && !busy ? event => startDrag(event, { binder_card_id: entry.binder_card_id, entry }) : undefined}
               onDragEnd={arranging && !entry.unresolved ? endDrag : undefined}
             >
-              {/* Large images put the name above a full-width card. While arranging
-                  the thumbnail stays inert so the whole row remains draggable. */}
-              <div className={`flex items-center gap-3 ${largeImages ? 'flex-wrap' : ''}`}>{(() => {
-                const sizing = largeImages ? 'order-last mx-auto w-full max-w-72 basis-full' : 'w-12 shrink-0'
-                const art = <Artwork entry={entry} readOnly={readOnly} size={largeImages ? 'large' : 'small'} />
-                return arranging
-                  ? <div className={sizing} aria-hidden="true">{art}</div>
-                  : <button type="button" data-tray-zoom={entry.binder_card_id} className={`${sizing} cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red`} aria-label={`${t('card.zoomImage')}: ${entry.name}`} onClick={() => setZoom(entry)}><span className="pointer-events-none block">{art}</span></button>
-              })()}<div className="min-w-0 flex-1"><button data-tray-member={entry.binder_card_id} className="min-h-11 text-left text-sm font-medium underline-offset-4 hover:underline" disabled={busy || (arranging && entry.unresolved)} onClick={() => arranging ? select({ binder_card_id: entry.binder_card_id, entry }) : onOpen?.(entry)}>{entry.name} <span className="text-text-secondary">×{entry.unplaced_quantity}</span></button><p className="text-xs text-text-secondary">{[entry.variant, entry.lang].filter(Boolean).join(' · ')}</p></div>
+              {/* Large images put the name above a full-width card. The thumbnail
+                  is a div rather than a button so that, while arranging, a drag
+                  can start on it too (Firefox never drags from a button). */}
+              <div className={`flex items-center gap-3 ${largeImages ? 'flex-wrap' : ''}`}><div role="button" tabIndex={0} data-tray-zoom={entry.binder_card_id} className={`${largeImages ? 'order-last mx-auto w-full max-w-72 basis-full' : 'w-12 shrink-0'} cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red`} aria-label={`${t('card.zoomImage')}: ${entry.name}`} onClick={() => setZoom(entry)} onKeyDown={event => { if (event.key !== 'Enter' && event.key !== ' ') return; event.preventDefault(); setZoom(entry) }}><div className="pointer-events-none"><Artwork entry={entry} readOnly={readOnly} size={largeImages ? 'large' : 'small'} /></div></div><div className="min-w-0 flex-1"><button data-tray-member={entry.binder_card_id} className="min-h-11 text-left text-sm font-medium underline-offset-4 hover:underline" disabled={busy || (arranging && entry.unresolved)} onClick={() => arranging ? select({ binder_card_id: entry.binder_card_id, entry }) : onOpen?.(entry)}>{entry.name} <span className="text-text-secondary">×{entry.unplaced_quantity}</span></button><p className="text-xs text-text-secondary">{[entry.variant, entry.lang].filter(Boolean).join(' · ')}</p></div>
                 {arranging && !entry.unresolved && <button type="button" draggable={!busy} className="binder-tray-drag" aria-label={`${t('binderLayout.drag')} ${entry.name}`} title={t('binderLayout.dragHint')} onDragStart={event => startDrag(event, { binder_card_id: entry.binder_card_id, entry })} onDragEnd={endDrag} onPointerDown={event => startPointerDrag(event, { binder_card_id: entry.binder_card_id, entry })}><GripVertical size={16} aria-hidden /></button>}
               </div>
               {entry.unresolved && !readOnly && <p className="mt-2 text-xs text-yellow">{t('binderLayout.unresolved')}</p>}

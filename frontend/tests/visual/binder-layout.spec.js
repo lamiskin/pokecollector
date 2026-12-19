@@ -737,3 +737,21 @@ test('tray images enlarge on click and can fill the column', async ({ page, isMo
   if (isMobile) await page.getByRole('button', { name: 'Not placed', exact: false }).click()
   await expect(page.getByLabel('Large images')).toBeChecked()
 })
+
+test('tray images still enlarge while arranging and can be dragged', async ({ page, isMobile }) => {
+  const fixture = await install(page)
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+  if (isMobile) await page.getByRole('button', { name: 'Not placed', exact: false }).click()
+  const thumbnail = page.locator('[data-tray-zoom="71"]')
+  await thumbnail.click()
+  const dialog = page.getByRole('dialog', { name: /Zoom image/ })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toBeHidden()
+  expect(fixture.writes).toHaveLength(0)
+  if (isMobile) return
+  await thumbnail.dragTo(page.locator('[data-page="1"][data-slot="1"]'))
+  await expect.poll(() => fixture.writes.length).toBe(1)
+  expect(fixture.writes[0]).toMatchObject({ binder_card_id: 71, page: 1, slot: 1 })
+})
