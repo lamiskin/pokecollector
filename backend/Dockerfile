@@ -48,8 +48,8 @@ ARG COLLECTORVISION_COMMIT=8b295ab80a997766afc00c640a616c1f2716df21
 # The seed version must still be served: CollectorVision serves only its
 # current English catalogue (version 75 stopped building on 2026-12-04, when
 # only 80 was advertised), so bump this when a clean build reports it.
-ARG COLLECTORVISION_CATALOG_VERSION=80
-ARG COLLECTORVISION_JA_CATALOG_VERSION=35
+ARG COLLECTORVISION_CATALOG_VERSION=91
+ARG COLLECTORVISION_JA_CATALOG_VERSION=44
 RUN if [ "${WITH_LIVE_SCAN}" = "true" ]; then \
         apt-get update && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 git \
         && pip install --no-cache-dir \
