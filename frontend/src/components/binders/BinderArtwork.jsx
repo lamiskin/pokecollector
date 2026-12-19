@@ -7,7 +7,7 @@ import { resolveCardImageUrl } from '../../utils/imageUrl'
 // else, and the owner's photo follows the normal preference rules. Shared by
 // the pages, the Not placed tray, the chooser and the remove dialog so every
 // surface shows the same copy.
-export default function Artwork({ entry, readOnly }) {
+export default function Artwork({ entry, readOnly, size = 'small' }) {
   const card = { ...entry, id: entry.card_id }
   const stateIndicatorProps = {
     card: { owned_variants: entry.variant ? [{ variant: entry.variant, quantity: 1 }] : [] },
@@ -17,12 +17,12 @@ export default function Artwork({ entry, readOnly }) {
   const props = {
     variant: 'artwork',
     card,
-    image: resolveCardImageUrl(card),
+    image: resolveCardImageUrl(card, size),
     alt: entry.name,
     interactive: false,
     variantEffectSource: entry.variant,
     showStateIndicators: Boolean(entry.variant),
     stateIndicatorProps,
   }
-  return readOnly ? <CardDisplay {...props} /> : <CollectionCardDisplay {...props} item={{ id: entry.collection_item_id, card, has_scan_photo: entry.has_scan_photo }} />
+  return readOnly ? <CardDisplay {...props} /> : <CollectionCardDisplay {...props} size={size} item={{ id: entry.collection_item_id, card, has_scan_photo: entry.has_scan_photo }} />
 }
