@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { collectionFixture, expectNoCardPageErrors } from './helpers/windowed-cards'
+import { collectionFixture, expectNoCardPageErrors, leaveCardPage } from './helpers/windowed-cards'
 
 for (const width of [1100, 390]) for (const type of ['deck', 'physical_deck']) for (const createNew of [false, true]) {
   test(`${createNew ? 'new' : 'existing'} ${type} picker preserves finish and quantity at ${width}px`, async ({ page }) => {
@@ -26,6 +26,7 @@ for (const width of [1100, 390]) for (const type of ['deck', 'physical_deck']) f
       await page.getByRole('button', { name: 'Save', exact: true }).click()
       await expect.poll(() => created.length).toBe(1)
       expect(created[0].binder_type).toBe(type)
+      await leaveCardPage(page)
       await page.goto('/decks/1')
     }
     await page.route('**/api/decks/1/entries', route => {

@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: unit, build and WebKit, suite: static, browsers: webkit }
+          - { name: "unit, build and WebKit", suite: static, browsers: webkit }
           - { name: visual 1/2, suite: visual, shard: 1/2, browsers: chromium }
           - { name: visual 2/2, suite: visual, shard: 2/2, browsers: chromium }
           - { name: PWA 1/3, suite: pwa, shard: 1/3, browsers: chromium webkit }

@@ -8,6 +8,14 @@ export function expectNoCardPageErrors(page) {
   expect(fixtureErrors.get(page) ?? []).toEqual([])
 }
 
+// WebKit reports a fetch started during page teardown as a page error. The app's
+// reachability monitor can do that, so stop the outgoing page's requests first.
+export async function leaveCardPage(page) {
+  await page.evaluate(() => {
+    window.fetch = () => Promise.reject(new TypeError('Leaving this page'))
+  })
+}
+
 export async function collectionFixture(page, { holo = false, holoProfile = 'swholo', readySelector = '.unified-card-caption', routePath = '/collection', extraResponses = () => ({}), artworkRoute = null } = {}) {
   const user = { id: 1, username: 'Fixture owner', role: 'admin', must_change_password: false }
   await page.addInitScript(user => {

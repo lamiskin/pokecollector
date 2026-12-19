@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { collectionFixture, expectNoCardPageErrors } from './helpers/windowed-cards'
+import { collectionFixture, expectNoCardPageErrors, leaveCardPage } from './helpers/windowed-cards'
 
 async function setup(page, { lang = 'en', count = 4, holoOnly = false } = {}) {
   const requests = []
@@ -179,6 +179,7 @@ for (const width of [1100, 390]) test(`clicking Select uses the binder selection
     available_collection_item_quantities: {},
   } }))
   const enterSelection = async (path, actions, cancelLabel) => {
+    await leaveCardPage(page)
     await page.goto(path)
     const select = page.getByRole('button', { name: 'Select cards', exact: true })
     await expect(select).toBeEnabled()
