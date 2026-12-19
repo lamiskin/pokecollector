@@ -414,6 +414,7 @@ a status; promote one to a full entry if it grows beyond a fix.
 | TCGdex vintage-JP name override | `services/card_upsert.py` (`KNOWN_NAME_OVERRIDES`) | `fork-only` | none | Preserves one explicit correction (`VS1-041_ja`) during upsert instead of restoring the source's incorrect name |
 | Image-cache size must not fail a clear | `api/backup.py` (`_image_cache_byte_size`) | `fork-only` | none | Dialect-aware, best-effort sizing (PostgreSQL `octet_length`, SQLite `length`). Clearing also removes the legacy image-cache directory and returns both `deleted` and `deleted_count`, plus `bytes_freed` when known; the browser cache policy is the *Catalogue image browser cache* delta; artwork recovery itself is upstream's (#515) |
 | Local state kept out of the fork's image build context | `.dockerignore` | `fork-only` | none | Upstream adopted `backend/data/auth` (#490, in `v1.66.3`). The fork additionally excludes `instances`, `test-images`, `reports`, `research_notes` and `frontend/.pw-browsers`, which are fork layout, so secrets, instance state, test images and research notes never reach a build context |
+| Public shared decks open again | `api/public.py` (`_public_deck_payload`) | `upstream-candidate` | Send upstream; retire when merged | `v1.67.1` calls `_deck_response` without `db`, so opening a publicly shared deck fails. The fork passes it; `test_public_wishlists_decks` covers it |
 
 ## Auth integration exceptions
 

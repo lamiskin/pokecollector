@@ -36,6 +36,7 @@ recovery of artwork published after a set was synced.
 
 ### Fixes and changes
 
+- Opening a publicly shared deck no longer fails.
 - Purchase prices and sources are hidden on shared collections.
 - Private custom-card artwork requires sign-in, and is kept offline per account.
 - Sync rescheduling is admin-only, CSV exports neutralise spreadsheet formulas,
