@@ -3,7 +3,7 @@ import { formatDistanceToNow } from 'date-fns'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Crown, RefreshCw, Download, Upload, Plus, Pencil, Trash2, User, UserCheck, UserX, Copy, Link2, ShieldCheck, Unlink } from 'lucide-react'
 import api, {
-  downloadBackup, restoreBackup, exportCSV,
+  downloadBackup, restoreBackup, exportCSV, clearImageCache,
   getArtworkStatus, startArtworkRecheck,
   getSetting, setSetting, getTelegramStatus, setAuthMode,
   getUsers, createUser, updateUser, deleteUser, changePassword, changeAvatar, changeUsername,
@@ -306,6 +306,8 @@ export default function Settings() {
   const [scanDiagnosticsDeleting, setScanDiagnosticsDeleting] = useState(false)
   const [geminiFallbackSaving, setGeminiFallbackSaving] = useState(false)
   const [thinkingFallbackSaving, setThinkingFallbackSaving] = useState(false)
+  const [cacheClearing, setCacheClearing] = useState(false)
+  const [cacheClearResult, setCacheClearResult] = useState(null)
   const [cardPhotosDeleting, setCardPhotosDeleting] = useState(false)
   const [sweepPhase, setSweepPhase] = useState('idle')
   const [sweepError, setSweepError] = useState('')
@@ -784,6 +786,30 @@ export default function Settings() {
         ? `${t('settings.currencyRateCached')} ${exchangeRateDate || ''}`.trim()
         : t('settings.currencyDesc')))
   const exportParams = { price_field: pricePrimaryField, currency: displayCurrency }
+  const handleClearImageCache = async () => {
+    const confirmed = await confirmDialog({
+      title: t('settings.clearImageCache'),
+      message: t('settings.clearImageCacheConfirm'),
+      confirmLabel: t('settings.clearImageCache'),
+      destructive: true,
+    })
+    if (!confirmed) return
+    setCacheClearing(true)
+    try {
+      const data = await clearImageCache()
+      const bytes = data?.bytes_freed == null ? null : Number(data.bytes_freed)
+      setCacheClearResult({
+        deleted: Number(data?.deleted) || 0,
+        bytes: Number.isFinite(bytes) ? bytes : null,
+      })
+      toast.success(t('settings.clearImageCacheSuccess'))
+    } catch (err) {
+      toast.error(err.response?.data?.detail || t('settings.clearImageCacheFailed'))
+    } finally {
+      setCacheClearing(false)
+    }
+  }
+
   const handleCsvExport = async () => {
     try {
       await exportCSV(exportParams)
@@ -1581,6 +1607,25 @@ export default function Settings() {
                   </div>
                 </SettingsRow>
               )}
+              <SettingsRow label={t('settings.clearImageCache')} description={t('settings.clearImageCacheDesc')}>
+                <div className="flex flex-col items-stretch sm:items-end gap-1.5">
+                  <button
+                    onClick={handleClearImageCache}
+                    disabled={cacheClearing}
+                    className="flex items-center justify-center gap-1.5 w-full sm:w-auto text-xs font-semibold px-3 py-1.5 rounded-lg transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+                    style={{ background: 'rgba(239,68,68,0.12)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.25)' }}
+                  >
+                    <Trash2 size={13} />
+                    {cacheClearing ? t('settings.clearImageCacheClearing') : t('settings.clearImageCache')}
+                  </button>
+                  {cacheClearResult && (
+                    <p className="text-[11px] text-text-muted text-left sm:text-right">
+                      {t('settings.clearImageCacheRemoved')} {cacheClearResult.deleted} {t('settings.clearImageCacheImages')}
+                      {cacheClearResult.bytes != null ? ` · ${formatBytes(cacheClearResult.bytes)} ${t('settings.clearImageCacheFreed')}` : ''}
+                    </p>
+                  )}
+                </div>
+              </SettingsRow>
               <SettingsRow label={t('settings.csvExport')} description={t('settings.csvExportDesc')}>
                 <button
                   onClick={handleCsvExport}

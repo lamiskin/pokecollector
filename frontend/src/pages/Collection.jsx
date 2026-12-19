@@ -36,7 +36,6 @@ import { useVisibleTcgdexLanguages } from '../hooks/useVisibleTcgdexLanguages'
 import { getScanCatalogueEvidence } from '../hooks/useScanCatalogue'
 import { formatMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
 import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
-import { hasFilterUrlState } from '../utils/filterUrlState'
 import CollectionFilterPanel from '../components/CollectionFilterPanel'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import PrintingDetailBadges from '../components/PrintingDetailBadges'
@@ -1150,7 +1149,7 @@ export default function Collection() {
     searchParams,
     setSearchParams,
   } = useDynamicFilterUrlState(COLLECTION_FILTER_DEFINITIONS)
-  const [showFilters, setShowFilters] = useState(() => hasFilterUrlState(searchParams, COLLECTION_FILTER_DEFINITIONS))
+  const [showFilters, setShowFilters] = useState(false)
   const {
     filterRarity,
     filterCondition,
