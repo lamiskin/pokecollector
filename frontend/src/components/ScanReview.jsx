@@ -1154,13 +1154,13 @@ export function CardZoomModal({
               onClick={() => onQuickAdd(card)}
               disabled={quickAddPending || quickAddLoading || !quickAddVariant}
               aria-busy={quickAddPending || quickAddLoading || undefined}
-              title={quickAddLoading ? t('common.loading') : t('scanner.quickAddHint').replace('{variant}', quickAddVariant || '')}
+              title={t('scanner.quickAddHint')}
               className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/25 bg-white/[0.06] px-3.5 py-2 text-sm font-semibold text-white/90 transition-colors hover:border-white/40 hover:bg-white/15 disabled:cursor-default disabled:opacity-60"
             >
               {quickAddPending || quickAddLoading
                 ? <Loader2 size={15} className="animate-spin" aria-hidden />
                 : <Plus size={15} aria-hidden />}
-              {quickAddLoading ? t('common.loading') : t('scanner.quickAdd').replace('{variant}', quickAddVariant || '')}
+              {t('scanner.quickAdd').replace('{variant}', quickAddLoading ? '…' : (quickAddVariant || ''))}
             </button>
           )}
         </div>
