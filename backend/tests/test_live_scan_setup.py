@@ -132,8 +132,7 @@ class GenericSettingsLeaveTheSetupAloneTests(unittest.TestCase):
         with sessionmaker(bind=engine)() as db:
             db.add(UserSetting(user_id=7, key="live_scan_setup", value=json.dumps({"lang": "en"})))
             db.commit()
-            with patch.object(settings, "_is_admin", return_value=False):
-                self.assertNotIn("live_scan_setup", settings._get_user_settings(db, 7))
+            self.assertNotIn("live_scan_setup", settings._get_user_settings(db, 7))
         engine.dispose()
 
 

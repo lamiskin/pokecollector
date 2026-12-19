@@ -41,9 +41,14 @@ def release_idle_connection(db) -> None:
     ends, so a request that reads, then waits seconds on the network or the
     CPU, holds a pooled connection idle the whole time; enough of those at once
     empty the pool and every other request waits. Ends the transaction only
-    when nothing is pending, so it never commits a caller's changes. Loaded
-    objects stay usable: the next attribute read or query starts a new
-    transaction on a fresh connection.
+    when the session has no pending object changes (``new``/``dirty``/
+    ``deleted``), so it never commits an unflushed change. Work that was
+    already flushed is not detected: ``autoflush`` is off, so this is safe for
+    its current callers, but a caller that flushes explicitly must not release
+    changes it still needs to roll back. Loaded objects stay usable, but the
+    commit expires them: the next attribute read re-queries the row, on a
+    fresh connection, so a row deleted in the meantime raises
+    ``ObjectDeletedError``.
     """
     in_transaction = getattr(db, "in_transaction", None)
     if in_transaction is None or not in_transaction():
@@ -256,6 +261,9 @@ def _run_migrations(conn):
            ON binders(user_id, auto_owned_set_id)
            WHERE auto_owned_set_id IS NOT NULL""",
         "ALTER TABLE binder_cards ADD COLUMN IF NOT EXISTS required_quantity INTEGER DEFAULT 1",
+        # Optional planned-finish tracking is additive. Existing lists keep
+        # card-only requirements; no owned copies or allocations are changed.
+        "ALTER TABLE binder_cards ADD COLUMN IF NOT EXISTS required_variant VARCHAR",
         # v47: Store gameplay data for playable-equivalent print matching.
         "ALTER TABLE cards ADD COLUMN IF NOT EXISTS stage VARCHAR",
         "ALTER TABLE cards ADD COLUMN IF NOT EXISTS evolve_from VARCHAR",
@@ -302,12 +310,11 @@ def _run_migrations(conn):
         "ALTER TABLE binder_cards DROP CONSTRAINT IF EXISTS uq_binder_card",
         """DO $$
         BEGIN
-            IF NOT EXISTS (
-                SELECT 1 FROM pg_constraint
-                WHERE conname = 'uq_binder_collection_item'
-            ) THEN
-                ALTER TABLE binder_cards ADD CONSTRAINT uq_binder_collection_item UNIQUE (binder_id, collection_item_id);
-            END IF;
+            -- One owned row may supply both exact-finish and legacy requirements.
+            -- Build the replacement first; keep NULL requirements unique too.
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_binder_collection_item_finish
+                ON binder_cards (binder_id, collection_item_id, COALESCE(required_variant, ''));
+            ALTER TABLE binder_cards DROP CONSTRAINT IF EXISTS uq_binder_collection_item;
         END$$""",
         # v50: Product card ledger for dynamic product valuation and durable sold-card history.
         """CREATE TABLE IF NOT EXISTS product_cards (
@@ -765,6 +772,26 @@ def _run_migrations(conn):
             CONSTRAINT uq_push_subscription_endpoint UNIQUE (endpoint)
         )""",
         "CREATE INDEX IF NOT EXISTS ix_push_subscriptions_user_id ON push_subscriptions(user_id)",
+        # Set-level artwork sweep bookkeeping. Card art TCGdex publishes after a
+        # card was synced is picked up by services/artwork_backfill.py, which
+        # records when each set was last checked and how many consecutive checks
+        # found nothing (backoff).
+        "ALTER TABLE sets ADD COLUMN IF NOT EXISTS artwork_checked_at TIMESTAMP",
+        "ALTER TABLE sets ADD COLUMN IF NOT EXISTS artwork_check_attempts INTEGER DEFAULT 0",
+        # Per-user manual image fallbacks for catalogue cards without official
+        # artwork. The shared cards.custom_image_url stays admin-managed, so this
+        # table is the only place a trainer's own fallback is stored.
+        """CREATE TABLE IF NOT EXISTS card_image_overrides (
+            id VARCHAR(36) PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            card_id VARCHAR NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            url VARCHAR NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_card_image_override_user_card UNIQUE (user_id, card_id)
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_card_image_overrides_card_id ON card_image_overrides(card_id)",
+        "CREATE INDEX IF NOT EXISTS ix_card_image_overrides_user_id ON card_image_overrides(user_id)",
     ]
     for stmt in migrations:
         try:
@@ -1593,6 +1620,43 @@ def migrate_card_ids():
         db.close()
 
 
+def migrate_admin_user_settings(db) -> bool:
+    """Move legacy global per-user settings to the first administrator.
+
+    Environment credentials are deliberately not copied. Telegram values are
+    resolved from the environment at read time, so a copy would leave a stale
+    row behind when the environment is rotated. The Gemini key keeps its
+    environment seed because the scanner reads it only from the user row.
+    """
+    from models import Setting, User, UserSetting
+
+    admin = db.query(User).filter(User.role == "admin").first()
+    if not admin:
+        return False
+
+    per_user_keys = {
+        "language", "currency", "price_primary", "price_display",
+        "telegram_bot_token", "telegram_chat_id", "telegram_enabled",
+        "price_alerts_enabled", "price_alert_threshold",
+        "gemini_api_key", "trainer_name", "portfolio_display_mode",
+    }
+    for key in per_user_keys:
+        existing_user_setting = db.query(UserSetting).filter(
+            UserSetting.user_id == admin.id, UserSetting.key == key
+        ).first()
+        if existing_user_setting:
+            continue
+        global_row = db.query(Setting).filter(Setting.key == key).first()
+        if global_row:
+            db.add(UserSetting(user_id=admin.id, key=key, value=global_row.value))
+        elif key == "gemini_api_key":
+            value = os.environ.get("GEMINI_API_KEY", "")
+            if value:
+                db.add(UserSetting(user_id=admin.id, key=key, value=value))
+    db.commit()
+    return True
+
+
 def init_db(*, enable_oidc_schema: bool | None = None):
     """Initialize the database: create tables, run migrations, seed settings.
 
@@ -1691,39 +1755,10 @@ def init_db(*, enable_oidc_schema: bool | None = None):
         db.rollback()
         logger.warning("Digital catalogue flag refresh: %s", e)
 
-    # v42: Migrate per-user settings from global to admin user
+    # v42: Move legacy global per-user settings to the first admin. Environment
+    # credentials are resolved at read time instead of being copied into rows.
     try:
-        from models import UserSetting
-        admin = db.query(User).filter(User.role == "admin").first()
-        if admin:
-            per_user_keys = {
-                "language", "currency", "price_primary", "price_display",
-                "telegram_bot_token", "telegram_chat_id", "telegram_enabled",
-                "price_alerts_enabled", "price_alert_threshold",
-                "gemini_api_key", "trainer_name", "portfolio_display_mode",
-            }
-            for key in per_user_keys:
-                existing_user_setting = db.query(UserSetting).filter(
-                    UserSetting.user_id == admin.id, UserSetting.key == key
-                ).first()
-                if existing_user_setting:
-                    continue
-                global_row = db.query(Setting).filter(Setting.key == key).first()
-                if global_row:
-                    db.add(UserSetting(user_id=admin.id, key=key, value=global_row.value))
-                elif key == "telegram_bot_token":
-                    val = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-                    if val:
-                        db.add(UserSetting(user_id=admin.id, key=key, value=val))
-                elif key == "telegram_chat_id":
-                    val = os.environ.get("TELEGRAM_CHAT_ID", "")
-                    if val:
-                        db.add(UserSetting(user_id=admin.id, key=key, value=val))
-                elif key == "gemini_api_key":
-                    val = os.environ.get("GEMINI_API_KEY", "")
-                    if val:
-                        db.add(UserSetting(user_id=admin.id, key=key, value=val))
-            db.commit()
+        migrate_admin_user_settings(db)
     except Exception as e:
         db.rollback()
         logger.warning("User settings migration: %s", e)

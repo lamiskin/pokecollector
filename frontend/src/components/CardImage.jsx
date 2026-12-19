@@ -2,16 +2,9 @@
  * CardImage — uses the Pokemon card back when artwork is missing and shows an
  * explicit retry state when a supplied image URL fails to load.
  *
- * `underlaySrc` is an optional smaller copy of the same artwork: it paints
- * immediately while `src` loads, and the real image fades in over it. It is
- * purely decorative — never the image this component reports on, and never a
- * click target — so retry, status reporting and the zoom overlay keep naming
- * `src`.
- *
  * Usage: <CardImage src={url} alt={card.name} className="w-full h-full object-cover" />
  */
 import { AlertTriangle } from 'lucide-react'
-import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import { useCardImageSource } from './useCardImageSource'
 import { useSettings } from '../contexts/SettingsContext'
@@ -101,6 +94,7 @@ function observeWebKitViewport(element, reveal) {
 
 export default function CardImage({
   src,
+  underlaySrc,
   alt,
   className,
   showName = false,
@@ -108,7 +102,6 @@ export default function CardImage({
   loading = 'lazy',
   onLoadingChange,
   onStatusChange,
-  underlaySrc,
   compactError = false,
 }) {
   const { t } = useSettings()
@@ -126,16 +119,12 @@ export default function CardImage({
   const displaySrc = !src
     ? CARD_BACK
     : `${src}${attempt > 0 ? `${String(src).includes('?') ? '&' : '?'}retry=${attempt}` : ''}`
-  const imageClassName = className || 'w-full h-full object-cover'
-  // Gated by the same viewport reveal as the real image: an underlay must not
-  // fetch artwork that native lazy loading would have kept below the fold.
-  const resolvedUnderlay = shouldLoad && underlaySrc && underlaySrc !== displaySrc
-    ? underlaySrc
-    : null
 
   const artwork = useCardImageSource(displaySrc, shouldLoad)
-  // Same signed-in (and offline-cached) path as the main image.
-  const underlayArtwork = useCardImageSource(resolvedUnderlay, Boolean(resolvedUnderlay))
+  // Use the same bearer-authenticated, account-isolated resolver as the primary
+  // image. A failed/denied primary must not be hidden by stale underlay bytes.
+  const hasUnderlay = Boolean(src && underlaySrc && underlaySrc !== src)
+  const underlay = useCardImageSource(underlaySrc, shouldLoad && hasUnderlay && !failed && !artwork.failed)
 
   useEffect(() => {
     if (!artwork.failed) return
@@ -226,20 +215,15 @@ export default function CardImage({
 
   return (
     <div ref={containerRef} className="unified-card-image relative w-full h-full bg-bg-elevated">
-      {!loaded && (
-        <div
-          className={clsx('unified-card-skeleton absolute inset-0', resolvedUnderlay && 'unified-card-underlay')}
-          aria-hidden
-        />
-      )}
-      {resolvedUnderlay && underlayArtwork.src && (
+      {!loaded && <div className={`unified-card-skeleton absolute inset-0${hasUnderlay ? ' unified-card-underlay' : ''}`} aria-hidden />}
+      {shouldLoad && hasUnderlay && !failed && !artwork.failed && !underlay.failed && underlay.src && (
         <img
-          src={underlayArtwork.src}
+          src={underlay.src}
           alt=""
           aria-hidden="true"
-          className={clsx('unified-card-underlay pointer-events-none absolute inset-0', imageClassName)}
-          loading="eager"
-          draggable={false}
+          className={`unified-card-underlay pointer-events-none absolute inset-0 ${className || 'w-full h-full object-cover'}`}
+          style={style}
+          loading={loading}
         />
       )}
       {shouldLoad && !failed && artwork.src && (
@@ -248,8 +232,8 @@ export default function CardImage({
           key={`${src || CARD_BACK}-${attempt}`}
           src={artwork.src}
           alt={alt}
-          className={clsx(imageClassName, resolvedUnderlay && 'unified-card-image-crossfade')}
-          style={{ ...(src ? {} : { opacity: 0.8 }), ...(resolvedUnderlay ? { opacity: loaded ? 1 : 0 } : {}), ...style }}
+          className={`${className || 'w-full h-full object-cover'}${hasUnderlay ? ' unified-card-image-crossfade relative' : ''}`}
+          style={{ ...(src ? {} : { opacity: 0.8 }), ...style, ...(hasUnderlay ? { opacity: loaded ? 1 : 0 } : {}) }}
           loading={loading}
           onError={handleError}
           onLoad={() => setStatus(previous => ({
@@ -272,7 +256,7 @@ export default function CardImage({
       )}
       {!failed && showOverlay && alt && (
         <div
-          className="unified-card-image-name absolute bottom-0 left-0 right-0 px-1 pb-2 pt-4"
+          className="absolute bottom-0 left-0 right-0 px-1 pb-2 pt-4"
           style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.85) 0%, transparent 100%)' }}
         >
           <span className="text-sm text-white font-semibold leading-tight block text-center truncate">

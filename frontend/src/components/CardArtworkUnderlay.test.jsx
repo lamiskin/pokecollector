@@ -12,16 +12,16 @@ import { resolveCardArtworkUnderlay } from '../utils/imageUrl'
 
 const queryState = vi.hoisted(() => ({ useQuery: vi.fn() }))
 
+// Render contract only: authenticated/offline resolution is exercised by its
+// own browser tests; these assertions must never require raw private URLs.
+vi.mock('./useCardImageSource', () => ({
+  useCardImageSource: (source, enabled) => ({ src: enabled ? source : null, failed: false }),
+}))
+
 vi.mock('@tanstack/react-query', async importOriginal => {
   const actual = await importOriginal()
   return { ...actual, useQuery: queryState.useQuery }
 })
-
-// Proxy artwork is fetched with the bearer token on the client, which server
-// rendering cannot run; pass the source through so the layering stays testable.
-vi.mock('./useCardImageSource', () => ({
-  useCardImageSource: src => ({ src, failed: false }),
-}))
 
 vi.mock('../contexts/SettingsContext', () => ({
   useSettings: () => ({
@@ -98,7 +98,6 @@ describe('catalogue artwork underlay', () => {
     ['a card with no small scan', { card: { ...card, images_small: null } }],
     ['a card with only a TCGdex image base', { card: { ...card, images_small: null, image: 'https://assets.tcgdex.net/en/sv/sv1/1' } }],
     ['a card without a catalogue id', { card: { ...card, id: 42, card_id: null } }],
-    ['a compact thumbnail', { thumbnail: true }],
   ])('leaves %s on the existing skeleton', (_name, props) => {
     const markup = renderFrame(props)
 

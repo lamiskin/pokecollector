@@ -999,7 +999,7 @@
     "nextMatch": "Siguiente coincidencia",
     "acceptMatch": "Aceptar coincidencia",
     "quickAdd": "Agregar como NM · {variant}",
-    "quickAddHint": "Agrega ahora esta carta como Near Mint, {variant}, usando el valor predeterminado de variante de colección del catálogo, no una suposición del escáner.",
+    "quickAddHint": "Agrega ahora esta carta como una copia Near Mint en su acabado predeterminado — no hay detalles que llenar.",
     "arrowKeyHint": "Flechas para navegar",
     "zoomHint": "Desplázate o haz clic para ampliar",
     "expandCard": "Ampliar foto",

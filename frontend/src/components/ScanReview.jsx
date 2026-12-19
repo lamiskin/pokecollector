@@ -41,6 +41,7 @@ import {
   reviewLog,
   writeReviewDefaultView,
 } from '../utils/reviewEventLog'
+import { getDefaultVariant } from '../utils/cardVariants'
 
 // Shared between the queue page (ScanQueue) and, previously, the capture
 // modal — the capture modal now has its own inline results grid and its own
@@ -238,7 +239,7 @@ const zoomStyle = ({ scale, x, y }) => scale === 1 ? undefined : {
 
 export function CardZoomModal({
   card, photoUrl, photoSource = null, photoStatus = null, photoCutOff = false, onClose, t, matches, index = 0, onIndex, onAccept, onQuickAdd, quickAddPending = false,
-  quickAddVariant = null, quickAddLoading = false,
+  quickAddVariant = getDefaultVariant(card), quickAddLoading = false,
   photoOriginalUrl = null, photoOriginalStatus = 'idle', onLoadOriginal = null,
   jobId, itemId, itemPosition = null, nameEn, footer,
   // Only the decision surfaces (the matched comparison and the no-match

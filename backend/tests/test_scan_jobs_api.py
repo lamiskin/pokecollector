@@ -118,7 +118,7 @@ class ScanJobsApiTests(unittest.TestCase):
         if binder_id is not None:
             payload["binder_id"] = str(binder_id)
         with patch("api.recognize.get_gemini_key", return_value="secret-key"), \
-                patch("api.scan_jobs.drain_scan_queue", new=AsyncMock(return_value=0)):
+                patch("api.scan_jobs._kick_drain", new=AsyncMock(return_value=0)):
             return self.client.post(
                 "/api/cards/recognize/jobs",
                 data=payload or None,
@@ -263,7 +263,7 @@ class ScanJobsApiTests(unittest.TestCase):
 
     def test_enqueue_preserves_order_and_individual_choices(self):
         with patch("api.recognize.get_gemini_key", return_value="secret-key"), \
-                patch("api.scan_jobs.drain_scan_queue", new=AsyncMock(return_value=0)):
+                patch("api.scan_jobs._kick_drain", new=AsyncMock(return_value=0)):
             response = self.client.post(
                 "/api/cards/recognize/jobs",
                 data={"individual_positions": "[1]"},
@@ -602,7 +602,7 @@ class ScanJobsApiTests(unittest.TestCase):
         self.db.commit()
 
         with patch.dict(os.environ, env), patch(
-            "api.scan_jobs.drain_scan_queue", new=AsyncMock(return_value=0)
+            "api.scan_jobs._kick_drain", new=AsyncMock(return_value=0)
         ):
             response = self.client.post(
                 "/api/cards/recognize/jobs",
@@ -642,7 +642,7 @@ class ScanJobsApiTests(unittest.TestCase):
         self.db.commit()
 
         with patch.dict(os.environ, second), patch(
-            "api.scan_jobs.drain_scan_queue", new=AsyncMock(return_value=0)
+            "api.scan_jobs._kick_drain", new=AsyncMock(return_value=0)
         ) as drain:
             response = self.client.post(
                 "/api/cards/recognize/jobs",
@@ -665,7 +665,7 @@ class ScanJobsApiTests(unittest.TestCase):
         self.db.commit()
 
         with patch.dict(os.environ, {"OPENAI_SCANNER_ENABLED": "false"}), patch(
-            "api.scan_jobs.drain_scan_queue", new=AsyncMock(return_value=0)
+            "api.scan_jobs._kick_drain", new=AsyncMock(return_value=0)
         ) as drain:
             response = self.client.post(
                 "/api/cards/recognize/jobs",
@@ -885,7 +885,7 @@ class ScanJobsApiTests(unittest.TestCase):
         item.error = "unreadable"
         self.db.commit()
 
-        with patch("api.scan_jobs.drain_scan_queue", new=AsyncMock(return_value=0)):
+        with patch("api.scan_jobs._kick_drain", new=AsyncMock(return_value=0)):
             response = self.client.post(
                 f"/api/cards/recognize/jobs/{created['id']}/items/{item.id}/retry"
             )
@@ -1027,6 +1027,55 @@ class ScanJobsApiTests(unittest.TestCase):
             self.client.get(f"/api/cards/recognize/jobs/{plain_job['id']}").json()["binder"]
         )
 
+    def test_keyed_enqueue_rejects_changed_destination(self):
+        first_binder = self._create_binder("collection", "First")
+        second_binder = self._create_binder("collection", "Second")
+        headers = {"Idempotency-Key": "scan-destination-changed"}
+        first = self._post_job(first_binder.id, headers=headers)
+        self.assertEqual(first.status_code, 200, first.text)
+        changed = self._post_job(second_binder.id, headers=headers)
+        self.assertEqual(changed.status_code, 422, changed.text)
+        self.assertEqual(changed.json()["detail"]["code"], "idempotency_key_reused")
+        self.assertEqual(self.db.query(ScanJob).count(), 1)
+        self.assertEqual(self.db.query(ScanJob).one().binder_id, first_binder.id)
+
+    def test_keyed_enqueue_replays_with_the_recorded_destination(self):
+        # The offline outbox retries with the same Idempotency-Key. A replay must
+        # return the original job, destination included, instead of enqueuing a
+        # second batch.
+        binder = self._create_binder("collection", "Trade Binder")
+        headers = {"Idempotency-Key": "scan-destination-replay"}
+
+        first = self._post_job(binder.id, headers=headers)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["binder"]["id"], binder.id)
+
+        replay = self._post_job(binder.id, headers=headers)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.headers.get("Idempotent-Replayed"), "true")
+        self.assertEqual(replay.json()["id"], first.json()["id"])
+        self.assertEqual(replay.json()["binder"]["id"], binder.id)
+        self.assertEqual(self.db.query(ScanJob).count(), 1)
+
+    def test_replay_survives_deleting_the_destination_after_the_first_send(self):
+        # A queued upload can be replayed long after it was accepted. If the
+        # chosen list is gone by then, the replay must still return the original
+        # job rather than 404 on a destination that no longer exists.
+        binder = self._create_binder("collection", "Trade Binder")
+        headers = {"Idempotency-Key": "scan-destination-deleted"}
+        first = self._post_job(binder.id, headers=headers)
+        self.assertEqual(first.status_code, 200, first.text)
+
+        self.db.delete(binder)
+        self.db.commit()
+
+        replay = self._post_job(binder.id, headers=headers)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.headers.get("Idempotent-Replayed"), "true")
+        self.assertEqual(replay.json()["id"], first.json()["id"])
+        self.assertEqual(replay.json()["binder"]["name"], "Trade Binder")
+        self.assertEqual(self.db.query(ScanJob).count(), 1)
+
     def test_enqueue_rejects_planned_and_foreign_destinations(self):
         for binder_type in ("wishlist", "deck"):
             planned = self._create_binder(binder_type, f"Planned {binder_type}")
@@ -1154,6 +1203,7 @@ class ScanJobsApiTests(unittest.TestCase):
         self.assertEqual([row.card_id for row in rows], ["card-1_en", "card-2_en"])
         self.assertEqual(rows[0].added_at, datetime.datetime(2026, 12, 5, 7, 0, 0, first.position))
 
+
     def test_an_earlier_scan_of_the_same_card_moves_its_entry_earlier(self):
         self._add_catalogue_card()
         binder = self._create_binder()
@@ -1170,6 +1220,46 @@ class ScanJobsApiTests(unittest.TestCase):
 
         row = self.db.query(BinderCard).filter(BinderCard.binder_id == binder.id).one()
         self.assertEqual((row.required_quantity, row.added_at), (2, datetime.datetime(2026, 12, 5, 7, 0, 0, early.position)))
+
+    def test_real_deck_scan_fills_existing_requirement_without_growing_it(self):
+        self._add_catalogue_card()
+        deck = self._create_binder("physical_deck", "Real Deck")
+        plan = BinderCard(binder_id=deck.id, card_id="card-1_en", required_quantity=2)
+        self.db.add(plan)
+        self.db.commit()
+        created = self._enqueue(binder_id=deck.id)
+        scan_item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
+        self._mark_ready(scan_item)
+        response = self._resolve_and_add(created["id"], scan_item.id)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.db.refresh(plan)
+        self.assertEqual(plan.required_quantity, 2)
+        self.assertEqual(response.json()["binder_allocation"]["allocated"], 1)
+
+    def test_real_deck_scan_caps_total_across_copy_identities(self):
+        self._add_catalogue_card()
+        deck = self._create_binder("physical_deck", "Real Deck")
+        prior = CollectionItem(card_id="card-1_en", user_id=self.user.id,
+                               quantity=98, condition="LP", variant="Normal", lang="en")
+        self.db.add(prior)
+        self.db.flush()
+        self.db.add_all([
+            BinderCard(binder_id=deck.id, card_id="card-1_en", required_quantity=99),
+            BinderCard(binder_id=deck.id, card_id="card-1_en",
+                       collection_item_id=prior.id, required_quantity=98),
+        ])
+        self.db.commit()
+        created = self._enqueue(binder_id=deck.id)
+        scan_item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
+        self._mark_ready(scan_item)
+        response = self._resolve_and_add(created["id"], scan_item.id, quantity=2)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["binder_allocation"]["allocated"], 1)
+        self.assertEqual(response.json()["binder_allocation"]["reason"], "partial")
+        self.assertEqual(response.json()["collection_item"]["quantity"], 2)
+        total = sum(row.required_quantity for row in self.db.query(BinderCard).filter(
+            BinderCard.binder_id == deck.id, BinderCard.collection_item_id.isnot(None)))
+        self.assertEqual(total, 99)
 
     def test_real_deck_scan_add_creates_plan_and_exact_allocation(self):
         self._add_catalogue_card()
