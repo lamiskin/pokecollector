@@ -29,13 +29,27 @@ gateway" between the user and the binder CSV import endpoint.
   uses `CardDisplay` and a sanitized snapshot, so no photo wrapper, scan flag or
   variant marker can appear. Only occupied pockets (or every pocket while
   arranging) are buttons, so browsing and the public page never expose empty
-  controls. Container width determines readable two-page spreads versus
+  controls. *Fit page* (default from 700px) sizes pages from the window height
+  left under the controls, so the whole spread is on screen, and gives spare
+  width to the tray; *Fit width* fills the column. The choice is remembered per
+  browser. Container width determines readable two-page spreads versus
   one-page viewing; `layout.first_page_single` makes page 1 stand alone and
   pairs 2|3, 4|5 afterwards (see `utils/binderLayout.js`). A single visible page
   (the cover, or a lone final page) is sized to one page and centred in the
   spread column — there is no decorative facing panel. The Not placed tray is
   alongside wide workspaces or expandable below a page, and doubles as a drop
   zone for returning a placed copy.
+- Phones (below `sm`) keep the controls to four short rows: title with *Add* and
+  a "More actions" sheet, view switch, page navigation, and find/Arrange.
+  Arranging swaps find for *Next empty slot*; the gesture hints are screen-reader
+  text only there.
+- The tray names set, number, printing and condition (`withPrintDetails` joins
+  them from the card list; the layout snapshot has none) and its filter matches
+  set and number too. Placing a tapped tray copy selects the next one
+  (`nextTrayEntry`), and *Place in next empty slot* / *Next empty slot* use
+  `nextEmptySlot`; a drag never advances the selection. `onEdit` opens the
+  collection editor from tray rows and the selection bar. `BinderMiniGrid` draws
+  miniature pages for the overview and the layout preview.
 - Arrange mode separates browsing from selection. Its gestures are advertised
   as three hint chips (select-then-slot, drag, hold-arrow paging) with the full
   sentence kept for assistive tech. One-copy tap/place, a spatial destination
@@ -80,12 +94,15 @@ gateway" between the user and the binder CSV import endpoint.
   dialog with a hint to re-select after a stale revision. The binder only changes
   from the returned snapshot (invalidate the `binder-cards` prefix, `binders`,
   `card-locations`, plus `collection` when an owned copy went); nothing is
-  removed locally, and the status line receives focus afterwards.
+  removed locally, and Arrange receives focus afterwards. Save, undo and error
+  outcomes are toasts; a saved move carries its own Undo.
 - `BinderLayoutSettings` requires a server preview before saving. The preview's
   revision and exact affected placement IDs accompany confirmation; geometry
   changes and disabling pages return occupied copies to Not placed, never repack.
   Preview is a review step: its own footer keeps Update preview, a neutral or
-  warning-toned summary, and a separately labelled save button. The
+  warning-toned summary, and a separately labelled save button.
+  `BinderLayoutComparison` draws the current and resulting pages side by side
+  from the snapshot and the server's affected IDs, outlining cards that leave. The
   first-page-single option is presentation only, so it is sent with both the
   preview and save bodies and never adds to the affected list.
 - `CardLocations` fetches all placed copies and grouped unplaced memberships for

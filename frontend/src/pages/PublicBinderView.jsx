@@ -12,6 +12,7 @@ import BinderWorkspace from '../components/binders/BinderWorkspace'
 import CardLocations from '../components/binders/CardLocations'
 import { resolveCardImageUrl } from '../utils/imageUrl'
 import PrintingDetailBadges from '../components/PrintingDetailBadges'
+import { withPrintDetails } from '../utils/binderLayout'
 import PublicProfileShell from '../components/public/PublicProfileShell'
 
 export default function PublicBinderView() {
@@ -70,7 +71,7 @@ export default function PublicBinderView() {
         </div>
 
         {layoutError && <p role="alert" className="mb-4 text-sm text-text-secondary">{t('binderLayout.loadFailed')} <button className="btn-ghost" onClick={() => setLayoutRetry(n => n + 1)}>{t('binderLayout.retry')}</button></p>}
-        {!layout && !layoutError ? <p role="status" className="text-sm text-text-secondary">{t('common.loading')}</p> : layout?.layout ? <BinderWorkspace snapshot={layout} binderId={binderId} handle={handle} readOnly t={t} accent={binder.color} onOpen={entry => setSelectedCard({ ...entry, id: entry.card_id })} /> : <>
+        {!layout && !layoutError ? <p role="status" className="text-sm text-text-secondary">{t('common.loading')}</p> : layout?.layout ? <BinderWorkspace snapshot={withPrintDetails(layout, binder.cards, 'card_id')} binderId={binderId} handle={handle} readOnly t={t} accent={binder.color} onOpen={entry => setSelectedCard({ ...entry, id: entry.card_id })} /> : <>
         <div className="mb-3 flex justify-end">
           <button
             type="button"
@@ -124,7 +125,7 @@ export default function PublicBinderView() {
           )
         }} />
         </>}
-        {selectedCard && <CardDialog card={selectedCard} image={resolveCardImageUrl(selectedCard)} onClose={() => setSelectedCard(null)}><CardLocations cardId={selectedCard.card_id} handle={handle} /></CardDialog>}
+        {selectedCard && <CardDialog card={selectedCard} image={resolveCardImageUrl(selectedCard)} onClose={() => setSelectedCard(null)}><CardLocations cardId={selectedCard.card_id} handle={handle} onNavigate={() => setSelectedCard(null)} /></CardDialog>}
     </PublicProfileShell>
   )
 }

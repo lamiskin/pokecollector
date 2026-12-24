@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Modal from '../ui/Modal'
+import BinderLayoutComparison from './BinderLayoutComparison'
 import { binderMessage } from '../../utils/binderLayout'
 
 export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onSave, t }) {
@@ -10,6 +11,9 @@ export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onS
   const [preview, setPreview] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const previewRef = useRef(null)
+  // The preview opens below the form, so bring it up instead of leaving it hidden.
+  useEffect(() => { if (preview) previewRef.current?.scrollIntoView({ block: 'start' }) }, [preview])
   const change = setter => event => { setter(event.target.type === 'checkbox' ? event.target.checked : event.target.value); setPreview(null); setError('') }
   const layoutBody = () => ({ page_count: enabled ? Number(pages) : null, rows: 3, columns: Number(columns), first_page_single: enabled ? firstPageSingle : false })
   const review = async () => {
@@ -45,14 +49,15 @@ export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onS
         <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" checked={firstPageSingle} onChange={change(setFirstPageSingle)} disabled={!enabled || busy} />{t('binderLayout.firstPageSingle')}</label>
         <p className="pl-7 text-xs text-text-secondary">{t('binderLayout.firstPageSingleHelp')}</p>
       </div>
-      {preview && <section className={`space-y-3 rounded-xl border p-3 ${preview.affected.length ? 'border-yellow/40 bg-yellow/5' : 'border-border bg-bg-surface'}`} aria-live="polite">
+      {preview && <section ref={previewRef} className={`scroll-mt-4 space-y-3 rounded-xl border p-3 ${preview.affected.length ? 'border-yellow/40 bg-yellow/5' : 'border-border bg-bg-surface'}`} aria-live="polite">
         <h3 className="text-sm font-semibold">{preview.affected.length ? binderMessage(t, 'affected', { count: preview.affected.length }) : t('binderLayout.noAffected')}</h3>
         <p className="text-sm text-text-secondary">{preview.layout ? binderMessage(t, 'previewLayout', { pages: preview.layout.page_count, slots: preview.layout.rows * preview.layout.columns }) : t('binderLayout.pagesOff')}</p>
+        <BinderLayoutComparison key={`${preview.revision}-${pages}-${columns}-${firstPageSingle}-${enabled}`} snapshot={snapshot} preview={preview} after={preview.layout && { ...preview.layout, first_page_single: firstPageSingle }} t={t} />
         {preview.affected.length > 0 && <><p className="text-sm text-text-secondary">{t('binderLayout.affectedHelp')}</p><ul className="max-h-52 space-y-1 overflow-y-auto text-sm">{preview.affected.map(p => <li key={p.id}>{p.name || p.card_id} · {binderMessage(t, 'location', p)}</li>)}</ul></>}
         <p className="text-xs text-text-muted">{t('binderLayout.previewBadge')}</p>
       </section>}
       {error && <p role="alert" className="text-sm text-brand-red">{error}</p>}
-      <div className="sticky bottom-0 -mx-5 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-bg-card px-5 py-4">
+      <div className="sticky bottom-0 z-10 -mx-5 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-bg-card px-5 py-4">
         <button type="button" className="btn-ghost min-h-11" disabled={busy} onClick={onClose}>{t('common.cancel')}</button>
         {preview && <button type="button" className="btn-secondary min-h-11" disabled={busy} onClick={review}>{t('binderLayout.previewAgain')}</button>}
         <button type="submit" className="btn-primary min-h-11" disabled={busy}>{busy ? t('binderLayout.saving') : preview ? saveLabel : t('binderLayout.preview')}</button>

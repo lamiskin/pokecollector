@@ -139,6 +139,14 @@ Rules:
   (physical binders only, not Real Decks). Not placed thumbnails open a
   full-screen zoom, also while arranging, and a browser-remembered "Large
   images" option makes each tray card fill the column.
+- **Desktop fit and layout preview (`personal/binder-ux-review`):** pages fit
+  the window height by default, with a browser-remembered Fit page / Fit width
+  switch, and Layout settings draws the pages before and after a change. In a
+  binder with pages, the card dialog removes linked copies by location only.
+  Placing from the tray moves on to the next card, with a "next empty slot"
+  action; the tray shows set and number, cards can be edited from the tray and
+  Arrange, and the page overview draws each page's cards.
+  On phones the binder's occasional actions sit in one menu.
 - **Upstream overlap:** Builds on upstream binders and membership.
 - **Evidence:** coverage inventory `test_binder_layouts.py`,
   `test_binder_layouts_postgres.py` (13 cases), `BinderWorkspace.test.jsx`,
