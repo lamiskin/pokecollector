@@ -40,6 +40,11 @@ describe('physical pages', () => {
     const arranging = renderToStaticMarkup(createElement(BinderPage, { ...props, arranging: true }))
     expect((arranging.match(/data-slot="/g) || [])).toHaveLength(9)
   })
+  it('offers empty pockets as controls when they can be filled', () => {
+    const markup = renderToStaticMarkup(createElement(BinderPage, { ...props, canFill: true }))
+    expect((markup.match(/data-slot="/g) || [])).toHaveLength(9)
+    expect(markup).toContain('Page 2 · Slot 1 · Empty slot · binderLayout.addToSlot')
+  })
   it('search highlights without compacting slots or hiding other cards', () => {
     const markup = renderToStaticMarkup(createElement(BinderPage, { ...props, filter: 'sample' }))
     expect((markup.match(/<li class="binder-pocket/g) || [])).toHaveLength(9)

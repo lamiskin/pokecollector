@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { Settings2 } from 'lucide-react'
-import { getApiErrorMessage, getBinderLayout, moveBinderPlacement, previewBinderLayout, removeBinderCopy, saveBinderLayout, undoBinderLayout } from '../../api/client'
+import { fillBinderSlot, getApiErrorMessage, getBinderLayout, moveBinderPlacement, previewBinderLayout, removeBinderCopy, saveBinderLayout, undoBinderLayout } from '../../api/client'
 import { useSettings } from '../../contexts/SettingsContext'
 import BinderWorkspace from './BinderWorkspace'
 import BinderLayoutSettings from './BinderLayoutSettings'
 import { binderMessage, resolveBinderTarget, withPrintDetails } from '../../utils/binderLayout'
 
-export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewChange, onOpen, onEdit }) {
+export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewChange, onOpen, onEdit, fillItems, moveRequest, onMoveRequestDone }) {
   const { t } = useSettings()
   const client = useQueryClient()
   const [params, setParams] = useSearchParams()
@@ -26,6 +26,7 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
       try {
         if (operation === 'layout') return await saveBinderLayout(binder.id, body)
         if (operation === 'undo') return await undoBinderLayout(binder.id, data.revision)
+        if (operation === 'fill') return await fillBinderSlot(binder.id, body)
         if (operation === 'remove') return await removeBinderCopy(binder.id, { ...body, expected_revision: body.expected_revision || data.revision })
         return await moveBinderPlacement(binder.id, { ...body, expected_revision: body.expected_revision || data.revision })
       } catch (e) {
@@ -40,7 +41,7 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
     onSuccess: (snapshot, variables) => {
       client.setQueryData(key, snapshot)
       client.invalidateQueries({ queryKey: ['card-locations'] })
-      if (variables.operation === 'remove') {
+      if (['remove', 'fill', 'undo'].includes(variables.operation)) {
         // BinderDetail keys this list with the string route param, so only the
         // prefix is guaranteed to match. A numeric id here would no-op.
         client.invalidateQueries({ queryKey: ['binder-cards'] })
@@ -62,7 +63,7 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
     {isLoading && <p role="status" className="text-sm text-text-secondary">{t('common.loading')}</p>}
     {error && <p role="alert" className="text-sm text-brand-red">{t('binderLayout.loadFailed')} <button className="btn-ghost" onClick={() => refetch()}>{t('binderLayout.retry')}</button></p>}
     {data && !data.layout && target && <div role="status" className="rounded-xl border border-yellow/30 bg-yellow/5 p-3 text-sm space-y-2"><p>{t(target.kind === 'missing' ? 'binderLayout.targetMissing' : 'binderLayout.layoutDisabled')}</p>{target.entry && <button className="btn-secondary" onClick={() => onOpen(target.entry)}>{t('binderLayout.openAssociatedCard')}</button>}</div>}
-    {view === 'pages' && data?.layout && <BinderWorkspace key={binder.id} snapshot={detailed} binderId={binder.id} onOpen={onOpen} onEdit={onEdit} onMove={body => mutation.mutateAsync({ operation: 'move', body })} onUndo={() => mutation.mutateAsync({ operation: 'undo' })} onRemove={body => mutation.mutateAsync({ operation: 'remove', body })} t={t} accent={binder.color} />}
+    {view === 'pages' && data?.layout && <BinderWorkspace key={binder.id} snapshot={detailed} binderId={binder.id} onOpen={onOpen} onEdit={onEdit} onMove={body => mutation.mutateAsync({ operation: 'move', body })} onUndo={() => mutation.mutateAsync({ operation: 'undo' })} onRemove={body => mutation.mutateAsync({ operation: 'remove', body })} onFill={body => mutation.mutateAsync({ operation: 'fill', body })} fillItems={fillItems} moveRequest={moveRequest} onMoveRequestDone={onMoveRequestDone} t={t} accent={binder.color} />}
     {settingsOpen && data && <BinderLayoutSettings snapshot={data} t={t} onClose={() => setSettingsOpen(false)} onPreview={async body => { try { return await previewBinderLayout(binder.id, body) } catch (e) { throw new Error(getApiErrorMessage(e, t('binderLayout.failed'))) } }} onSave={async body => { await mutation.mutateAsync({ operation: 'layout', body }); setSettingsOpen(false) }} />}
   </section>
 }

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { ArrowLeft, ArrowRight, Check, ChevronDown, GripVertical, LayoutGrid, MousePointerClick, Move, Pencil, SearchX, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, GripVertical, LayoutGrid, MousePointerClick, Move, Pencil, Plus, SearchX, Trash2, Undo2, X } from 'lucide-react'
 import Modal from '../ui/Modal'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import Artwork from './BinderArtwork'
 import ImageZoomOverlay from '../ImageZoomOverlay'
+import BinderFillDialog from './BinderFillDialog'
 import BinderMiniGrid from './BinderMiniGrid'
 import BinderRemoveDialog from './BinderRemoveDialog'
 import { binderLocationHref, binderMessage, fittedPageWidth, nextEmptySlot, nextTrayEntry, resolveBinderTarget, visibleBinderPages } from '../../utils/binderLayout'
@@ -47,7 +48,7 @@ export function BinderSelectionBar({ t, selected, readOnly = false, busy, trayIn
   </div>
 }
 
-export function BinderPage({ number, layout, placements, entries, selected, highlight, dragTarget, saved, dragging, arranging, busy, readOnly, filter, onActivate, onDragStart, onDragEnd, onPointerDragStart, onDragTarget, onDrop, t }) {
+export function BinderPage({ number, layout, placements, entries, selected, highlight, dragTarget, saved, dragging, arranging, canFill = false, busy, readOnly, filter, onActivate, onDragStart, onDragEnd, onPointerDragStart, onDragTarget, onDrop, t }) {
   const pageRef = useRef(null)
   const slots = Array.from({ length: layout.rows * layout.columns }, (_, i) => i + 1)
   const occupied = new Map(placements.filter(p => p.page === number).map(p => [p.slot, p]))
@@ -71,18 +72,18 @@ export function BinderPage({ number, layout, placements, entries, selected, high
         const isHighlight = (highlight?.page === number && highlight?.slot === slot) || (dragTarget?.page === number && dragTarget?.slot === slot)
         const isSaved = saved?.page === number && saved?.slot === slot
         const matches = filter && entry?.name?.toLocaleLowerCase().includes(filter.toLocaleLowerCase())
-        const name = `${binderMessage(t, 'location', { page: number, slot })} · ${entry ? [entry.name, entry.variant, entry.condition].filter(Boolean).join(' · ') : t('binderLayout.emptySlot')}`
-        // Empty pockets are not controls in browse mode (or on the public page):
-        // a button that does nothing reads as a broken card. They still accept a
-        // drop while arranging, where every pocket is a destination.
-        const actionable = arranging || Boolean(entry)
+        const name = `${binderMessage(t, 'location', { page: number, slot })} · ${entry ? [entry.name, entry.variant, entry.condition].filter(Boolean).join(' · ') : t('binderLayout.emptySlot')}${!entry && canFill && !arranging ? ` · ${t('binderLayout.addToSlot')}` : ''}`
+        // An empty pocket is a control only where it can be filled, so never on
+        // the public page: a button that does nothing reads as a broken card.
+        // While arranging, every pocket is a destination.
+        const actionable = arranging || canFill || Boolean(entry)
         // In arrange mode the whole copy is the mouse drag source; the grip stays
         // as the visible affordance and as the touch handle (touch-action: none),
         // so a finger can still scroll the page over the card body.
         const grabbable = !readOnly && arranging && Boolean(placement)
         const isDragging = Boolean(grabbable && dragging?.placement_id === placement.id)
         return <li key={slot} className={`binder-pocket relative ${entry ? '' : 'binder-pocket-empty'} ${isSelected ? 'binder-pocket-selected' : ''} ${isDragging ? 'binder-pocket-dragging' : ''} ${isHighlight || matches ? 'binder-pocket-highlight' : ''} ${isSaved ? 'binder-pocket-saved' : ''}`}>
-          <div className="pointer-events-none" aria-hidden="true">{entry ? <Artwork entry={entry} readOnly={readOnly} /> : <span className="binder-empty" />}</div>
+          <div className="pointer-events-none" aria-hidden="true">{entry ? <Artwork entry={entry} readOnly={readOnly} /> : <span className="binder-empty">{canFill && !arranging && <Plus size={20} className="binder-empty-add" />}</span>}</div>
           {actionable ? <button type="button" data-slot={slot} data-page={number} data-placement={placement?.id} className={`binder-pocket-action ${grabbable ? 'binder-pocket-grab' : ''}`} aria-label={name} aria-pressed={arranging ? Boolean(isSelected) : undefined} disabled={busy} draggable={(grabbable && !busy) || undefined} onClick={() => onActivate({ page: number, slot, placement, entry })} onKeyDown={event => keyMove(event, slot)} onDragStart={grabbable ? event => onDragStart(event, { placement_id: placement.id, binder_card_id: placement.binder_card_id, entry }) : undefined} onDragEnd={grabbable ? onDragEnd : undefined} onDragOver={event => { if (arranging && selected) { event.preventDefault(); onDragTarget?.({ page: number, slot }) } }} onDragLeave={() => onDragTarget?.(null)} onDrop={event => { event.preventDefault(); onDrop(number, slot) }} /> : <span className="sr-only">{name}</span>}
           <span className="binder-slot-number" aria-hidden="true">{slot}</span>
           {arranging && placement && <button type="button" draggable={!busy} className="binder-drag-handle" aria-label={`${t('binderLayout.drag')} ${entry?.name || ''}`} title={t('binderLayout.dragHint')} onDragStart={event => onDragStart(event, { placement_id: placement.id, binder_card_id: placement.binder_card_id, entry })} onDragEnd={onDragEnd} onPointerDown={event => onPointerDragStart(event, { placement_id: placement.id, binder_card_id: placement.binder_card_id, entry })}><GripVertical size={15} aria-hidden /></button>}
@@ -145,7 +146,7 @@ function TrayZoom({ entry, readOnly, onClose }) {
   return <ImageZoomOverlay src={(own && photo) || resolveCardImageUrl(card, 'large')} alt={entry.name} onClose={onClose} />
 }
 
-export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, t, accent }) {
+export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, onFill, fillItems = [], moveRequest, onMoveRequestDone, t, accent }) {
   const [params, setParams] = useSearchParams()
   const [page, setPage] = useState(() => Number(params.get('page')) || 1)
   const [arranging, setArranging] = useState(false)
@@ -158,6 +159,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
   const [destinationPage, setDestinationPage] = useState(1)
   const [destinationSlot, setDestinationSlot] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
+  const [filling, setFilling] = useState(null)
   const [removing, setRemoving] = useState(false)
   const [removeStep, setRemoveStep] = useState('choose')
   const [removePending, setRemovePending] = useState(null)
@@ -377,10 +379,10 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       : source?.binder_card_id ? { tray: source.binder_card_id } : null)
     savedTimer.current = setTimeout(() => setSavedPocket(null), 1400)
   }
-  const report = (text, { undoable = false } = {}) => {
+  const report = (text, { undoable = false, undoLabel = t('binderLayout.undo') } = {}) => {
     setMessage('')
     toast.success(undoable
-      ? <span className="flex items-center gap-3">{text}<button type="button" className="min-h-11 shrink-0 font-semibold underline underline-offset-4" onClick={() => handlers.current.undo()}>{t('binderLayout.undoMove')}</button></span>
+      ? <span className="flex items-center gap-3">{text}<button type="button" className="min-h-11 shrink-0 font-semibold underline underline-offset-4" onClick={() => handlers.current.undo()}>{undoLabel}</button></span>
       : text, { id: TOAST_ID, duration: undoable ? 6000 : 4000 })
   }
   const reportError = text => {
@@ -403,10 +405,10 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       const result = await onMove({ binder_card_id: source.binder_card_id, placement_id: source.placement_id || null, page: destination.page, slot: destination.slot, confirm_occupied: occupied, expected_revision: source.revision })
       const following = keepGoing && result?.entries ? nextTrayEntry(result.entries.map(e => ({ ...entryById.get(e.binder_card_id), ...e })), source.binder_card_id, matchesTray) : null
       setSelected(following ? { binder_card_id: following.binder_card_id, entry: following, revision: result.revision } : null)
-      setConfirmation(null); setChooser(false)
+      setConfirmation(null); setChooser(false); setFilling(null)
       if (destination.page) navigatePage(destination.page)
       else setTrayOpen(true)
-      report(t('binderLayout.saved'), { undoable: true })
+      report(t('binderLayout.saved'), { undoable: true, undoLabel: t('binderLayout.undoMove') })
       flashSaved(destination, source)
       if (following && fromBar) refocusBar.current = true
       else focusSlot(destination, source)
@@ -424,7 +426,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     // A tray source has no placement id; comparing it to an empty slot would
     // match undefined === undefined and silently swallow the placement.
     if (source.placement_id && occupant?.id === source.placement_id) return
-    const keepGoing = !dragSource.current && !source.placement_id
+    const keepGoing = arranging && !dragSource.current && !source.placement_id
     if (occupant) { setChooser(false); setConfirmation({ keepGoing, source, destination, occupant: entries.find(e => e.binder_card_id === occupant.binder_card_id) }) }
     else commit(destination, source, false, { keepGoing })
   }
@@ -503,13 +505,35 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
   }
   const stopDwell = () => { cancelDwell(); dwellTimer.current = null }
   const activate = ({ page: number, slot, placement, entry }) => {
-    if (!arranging) { if (entry) onOpen?.(entry); return }
+    if (!arranging) { if (entry) onOpen?.(entry, placement); else if (onFill) setFilling({ page: number, slot }); return }
     if (selected) place({ page: number, slot }, selected)
     else if (placement) select({ placement_id: placement.id, binder_card_id: placement.binder_card_id, entry })
+    else if (onFill) setFilling({ page: number, slot })
+  }
+  const fillFromCollection = async item => {
+    if (busy || !filling) return
+    setBusy(true); setError(''); setMessage(t('binderLayout.saving'))
+    try {
+      await onFill({ collection_item_id: item.id, page: filling.page, slot: filling.slot, expected_revision: snapshot.revision })
+      setFilling(null)
+      report(t('binderLayout.filled'), { undoable: true })
+      flashSaved(filling)
+      focusSlot(filling)
+    } catch (e) { reportError(e.message) }
+    finally { setBusy(false) }
   }
   const showEmpty = () => { if (!emptySlot) return; navigatePage(emptySlot.page); flashSaved(emptySlot); focusSlot(emptySlot) }
   // Start on a page with room instead of one that is already full.
   const openChooser = () => { setDestinationPage(freeOn(currentPage) ? currentPage : emptySlot?.page || currentPage); setDestinationSlot(null); setError(''); setChooser(true) }
+  // Outside Arrange a selection only exists for the open chooser.
+  const dropSelection = () => { if (!arranging) setSelected(null) }
+  // The card dialog hands over the exact copy it was opened from.
+  useEffect(() => {
+    if (!moveRequest) return
+    const entry = entryById.get(moveRequest.binder_card_id)
+    if (entry) { select({ ...moveRequest, entry }); openChooser() }
+    onMoveRequestDone?.()
+  }, [moveRequest])
   const openRemove = () => { setRemoveStep('choose'); setRemovePending(null); setRemoveError(''); setRemoveStale(false); setRemoving(true) }
   const closeRemove = () => {
     if (busy) return
@@ -525,7 +549,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     try {
       await onRemove({ binder_card_id: source.binder_card_id, placement_id: source.placement_id || null, remove_owned_copy: removeOwned, expected_revision: source.revision })
       setRemoving(false); setRemoveStep('choose'); setSelected(null); endDrag()
-      report(removeOwned ? t('binderLayout.removedFromCollection') : t('binderLayout.removedFromBinder'))
+      report(removeOwned ? t('binderLayout.removedFromCollection') : t('binderLayout.removedFromBinder'), { undoable: !removeOwned })
       requestAnimationFrame(() => arrangeRef.current?.focus())
     } catch (e) {
       setRemoveError(e.message)
@@ -575,7 +599,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     {!readOnly && !arranging && snapshot.placed_count === 0 && snapshot.unplaced_count > 0 && <p className="binder-empty-state">{t('binderLayout.emptyBinder')}</p>}
     <div className="grid items-start gap-4" style={{ gridTemplateColumns: sideTray ? `minmax(0,1fr) ${trayWidth}px` : 'minmax(0,1fr)' }}>
       <div ref={spreadRef} style={fitting ? { width: '100%', maxWidth: `${spreadWidth}px`, marginInline: 'auto' } : undefined} className={`binder-spread gap-3 ${spreadSingle ? 'binder-spread-single' : spread ? 'grid grid-cols-2' : 'grid grid-cols-1'}`}>
-        {pages.map(number => <div key={number} className="binder-page-reveal"><BinderPage number={number} layout={layout} placements={placements} entries={entries} selected={selected} highlight={highlighted} dragTarget={pointerTarget || dragOver} saved={savedPocket} dragging={dragging} arranging={arranging} busy={busy} readOnly={readOnly} filter={filter} onActivate={activate} onDragStart={startDrag} onDragEnd={endDrag} onPointerDragStart={startPointerDrag} onDragTarget={markDragTarget} onDrop={(page, slot) => { place({ page, slot }); endDrag() }} t={t} /></div>)}
+        {pages.map(number => <div key={number} className="binder-page-reveal"><BinderPage number={number} layout={layout} placements={placements} entries={entries} selected={selected} highlight={highlighted} dragTarget={pointerTarget || dragOver} saved={savedPocket} dragging={dragging} arranging={arranging} canFill={Boolean(onFill) && !readOnly} busy={busy} readOnly={readOnly} filter={filter} onActivate={activate} onDragStart={startDrag} onDragEnd={endDrag} onPointerDragStart={startPointerDrag} onDragTarget={markDragTarget} onDrop={(page, slot) => { place({ page, slot }); endDrag() }} t={t} /></div>)}
       </div>
       <section
         className={`binder-tray rounded-2xl border border-border bg-bg-card p-3 space-y-3 ${fitTray ? 'flex flex-col' : ''} ${trayTargeted ? 'binder-tray-drop' : ''}`}
@@ -621,7 +645,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     </div>
     {zoom && <TrayZoom entry={zoom} readOnly={readOnly} onClose={() => setZoom(null)} />}
     {dragGhost && dragSource.current?.entry && <div className="binder-drag-ghost" aria-hidden="true" style={{ left: `${dragGhost.x}px`, top: `${dragGhost.y}px`, '--binder-ghost-tilt': `${dragGhost.tilt}deg` }}><Artwork entry={dragSource.current.entry} readOnly={readOnly} /></div>}
-    {selected && !dragging && <BinderSelectionBar t={t} selected={selected} readOnly={readOnly} busy={busy} trayInset={sideTray ? trayWidth + TRAY_GAP : 0} frame={frame} onMove={openChooser} onPlaceNext={emptySlot ? () => commit(emptySlot, selected, false, { keepGoing: true, fromBar: true }) : undefined} onReturn={() => returnToTray(selected)} onEdit={canEdit(selected.entry) ? () => { setSelected(null); onEdit(selected.entry) } : undefined} onRemove={onRemove ? openRemove : undefined} onCancel={() => { setSelected(null); endDrag() }} />}
+    {selected && arranging && !dragging && <BinderSelectionBar t={t} selected={selected} readOnly={readOnly} busy={busy} trayInset={sideTray ? trayWidth + TRAY_GAP : 0} frame={frame} onMove={openChooser} onPlaceNext={emptySlot ? () => commit(emptySlot, selected, false, { keepGoing: true, fromBar: true }) : undefined} onReturn={() => returnToTray(selected)} onEdit={canEdit(selected.entry) ? () => { setSelected(null); onEdit(selected.entry) } : undefined} onRemove={onRemove ? openRemove : undefined} onCancel={() => { setSelected(null); endDrag() }} />}
     <div className="sr-only" role="status" aria-live="polite">{busy ? t('binderLayout.saving') : message}</div>
     <Modal isOpen={overview} onClose={() => setOverview(false)} title={t('binderLayout.overview')} size="xl">
       <div className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4 lg:grid-cols-6">{pageOptions.map(number => {
@@ -633,7 +657,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
         </button>
       })}</div>
     </Modal>
-    {selected && <Modal isOpen={chooser} onClose={busy ? undefined : () => setChooser(false)} title={t('binderLayout.moveTo')}>
+    {selected && <Modal isOpen={chooser} onClose={busy ? undefined : () => { setChooser(false); dropSelection() }} title={t('binderLayout.moveTo')}>
       <form className="space-y-4 p-4 sm:p-5" onSubmit={event => { event.preventDefault(); if (destinationSlot) place({ page: destinationPage, slot: destinationSlot }, selected) }}>
         <div className="mx-auto w-full max-w-[22rem] space-y-4">
           <div className="flex items-center gap-3 rounded-xl border border-border bg-bg-surface p-2">
@@ -652,10 +676,20 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
         {error && <p role="alert" className="text-sm text-brand-red">{error}</p>}
         <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-bg-card px-4 py-3 sm:-mx-5 sm:px-5">
           <p className="text-xs text-text-secondary" aria-live="polite">{destinationSlot ? binderMessage(t, 'location', { page: destinationPage, slot: destinationSlot }) : t('binderLayout.chooseSlot')}</p>
-          <div className="flex flex-wrap gap-2"><button type="button" className="btn-ghost min-h-11" disabled={busy} onClick={() => setChooser(false)}>{t('common.cancel')}</button><button type="submit" className="btn-primary min-h-11" disabled={busy || !destinationSlot}>{t('binderLayout.move')}</button></div>
+          <div className="flex flex-wrap gap-2"><button type="button" className="btn-ghost min-h-11" disabled={busy} onClick={() => { setChooser(false); dropSelection() }}>{t('common.cancel')}</button><button type="submit" className="btn-primary min-h-11" disabled={busy || !destinationSlot}>{t('binderLayout.move')}</button></div>
         </div>
       </form>
     </Modal>}
+    {filling && <BinderFillDialog
+      t={t}
+      destination={filling}
+      trayEntries={trayEntries}
+      items={fillItems}
+      busy={busy}
+      onPlace={entry => commit(filling, { binder_card_id: entry.binder_card_id, entry, revision: snapshot.revision })}
+      onFill={fillFromCollection}
+      onClose={() => setFilling(null)}
+    />}
     {selected && onRemove && <BinderRemoveDialog
       isOpen={removing}
       t={t}
@@ -671,6 +705,6 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       onBack={() => { setRemoveError(''); setRemoveStale(false); setRemoveStep('choose') }}
       onConfirm={() => removeCopy(true)}
     />}
-    <ConfirmDialog isOpen={Boolean(confirmation)} onClose={() => { setConfirmation(null); focusSelection() }} onConfirm={() => commit(confirmation.destination, confirmation.source, true, { keepGoing: confirmation.keepGoing })} title={selected?.placement_id ? t('binderLayout.swapTitle') : t('binderLayout.replaceTitle')} message={confirmation ? binderMessage(t, confirmation.source.placement_id ? 'swapHelp' : 'replaceHelp', { name: confirmation.source.entry.name, other: confirmation.occupant?.name, page: confirmation.destination.page, slot: confirmation.destination.slot }) : ''} confirmLabel={confirmation?.source.placement_id ? t('binderLayout.swap') : t('binderLayout.replace')} cancelLabel={t('common.cancel')} isPending={busy} />
+    <ConfirmDialog isOpen={Boolean(confirmation)} onClose={() => { setConfirmation(null); focusSelection(); dropSelection() }} onConfirm={() => commit(confirmation.destination, confirmation.source, true, { keepGoing: confirmation.keepGoing })} title={selected?.placement_id ? t('binderLayout.swapTitle') : t('binderLayout.replaceTitle')} message={confirmation ? binderMessage(t, confirmation.source.placement_id ? 'swapHelp' : 'replaceHelp', { name: confirmation.source.entry.name, other: confirmation.occupant?.name, page: confirmation.destination.page, slot: confirmation.destination.slot }) : ''} confirmLabel={confirmation?.source.placement_id ? t('binderLayout.swap') : t('binderLayout.replace')} cancelLabel={t('common.cancel')} isPending={busy} />
   </div>
 }
