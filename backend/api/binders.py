@@ -35,6 +35,7 @@ from services.wishlist_missing import plan_missing_wishlist_additions
 from services.tcgdex_languages import SUPPORTED_TCGDEX_LANGUAGES, is_supported_tcgdex_language, normalize_tcgdex_language
 from services.public_profile_feature import public_profiles_enabled
 from services.public_profile import public_deck_accepts_card
+from services.binder_wishes import clear_wishes
 from services.binder_layouts import confirm_unplaced, release_placements
 from api.binder_layouts import router as layout_router
 import datetime
@@ -133,6 +134,7 @@ def _binder_response(binder: Binder, card_count: int = 0, unique_card_count: int
         card_count=card_count,
         unique_card_count=unique_card_count,
         is_public=binder.is_public or False,
+        show_wishes=binder.show_wishes is not False,
     )
 
 
@@ -690,6 +692,7 @@ def update_binder(
         # Empty optional layouts carry no allocations and can safely be disabled
         # when the ordinary type-change workflow turns this into a planning list.
         binder.layout_pages = binder.layout_rows = binder.layout_columns = None
+        clear_wishes(db, binder.id)
         binder.layout_first_page_single = False
         binder.layout_undo = None
 
@@ -722,6 +725,8 @@ def update_binder(
         binder.icon_pokemon_id = update.icon_pokemon_id
     if "is_public" in update.model_fields_set:
         binder.is_public = update.is_public
+    if update.show_wishes is not None:
+        binder.show_wishes = update.show_wishes
     if requested_type in DECK_TYPES:
         binder.target_size = binder.target_size or 60
         binder.format = binder.format or "Casual"
@@ -909,6 +914,7 @@ def convert_collection_binder_to_wishlist(
 
     binder.binder_type = "wishlist"
     binder.layout_pages = binder.layout_rows = binder.layout_columns = None
+    clear_wishes(db, binder.id)
     binder.layout_first_page_single = False
     binder.layout_undo = None
     binder.is_public = False

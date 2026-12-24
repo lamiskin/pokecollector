@@ -10,11 +10,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from api.binder_layouts import fill_binder_slot, move_binder_copy, remove_binder_copy, update_binder_layout, undo_binder_layout
+from api.binder_layouts import fill_binder_slot, move_binder_copy, remove_binder_copy, set_binder_wish, update_binder_layout, undo_binder_layout
 from api.binders import delete_binder, remove_binder_entry, update_binder_entry
 from database import Base
-from models import Binder, BinderCard, BinderPlacement, Card, CollectionItem, User
-from schemas import BinderCardUpdate, BinderCopyRemoval, BinderLayoutUpdate, BinderLayoutUndo, BinderPlacementMove, BinderSlotFill
+from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionItem, User
+from schemas import BinderCardUpdate, BinderCopyRemoval, BinderLayoutUpdate, BinderLayoutUndo, BinderPlacementMove, BinderSlotFill, BinderWishSet
 from services.binder_layout_schema import migrate_binder_layout_schema
 from services.binder_layouts import layout_state
 
@@ -99,6 +99,31 @@ class BinderLayoutPostgresTests(unittest.TestCase):
             expected_revision=self.state()["revision"]), current_user=user, db=self.db)
         self.assertTrue(removed["can_undo"])
         self.assertEqual(undo()["placements"], [placed])
+
+    def test_wishes_survive_undo_and_leave_with_their_binder(self):
+        user = self.db.get(User, self.user_id)
+        def wish(**target):
+            return set_binder_wish(self.binder_id, BinderWishSet(
+                expected_revision=self.state()["revision"], **target), current_user=user, db=self.db)
+        wish(page=1, slot=1, card_id="example-1_en", variant="Normal")
+        before = wish(page=1, slot=2, dex_id=6)["wishes"]
+        self.assertEqual([len(w["matches"]) for w in before], [1, 0])
+        self.assertEqual(len(self.move()["wishes"]), 1)
+        undone = undo_binder_layout(self.binder_id, BinderLayoutUndo(expected_revision=self.state()["revision"]),
+                                    current_user=user, db=self.db)
+        self.assertEqual(undone["wishes"], before)
+        delete_binder(self.binder_id, current_user=user, db=self.db)
+        self.assertEqual(self.db.query(BinderWish).count(), 0)
+
+    def test_upgrade_adds_wishes_to_an_existing_binder(self):
+        self.db.close()
+        with self.engine.begin() as conn:
+            conn.execute(text("DROP TABLE binder_wishes"))
+            conn.execute(text("ALTER TABLE binders DROP COLUMN show_wishes"))
+        for _ in range(2):
+            migrate_binder_layout_schema(self.engine)
+        self.assertEqual(self.state()["wishes"], [])
+        self.assertTrue(self.db.get(Binder, self.binder_id).show_wishes)
 
     def test_confirmed_release_passes_the_real_constraints(self):
         user = self.db.get(User, self.user_id)

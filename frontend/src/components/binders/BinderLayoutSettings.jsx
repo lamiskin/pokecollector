@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Modal from '../ui/Modal'
 import BinderLayoutComparison from './BinderLayoutComparison'
-import { binderMessage } from '../../utils/binderLayout'
+import { binderMessage, wishTitle } from '../../utils/binderLayout'
 
 export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onSave, t }) {
   const [enabled, setEnabled] = useState(Boolean(snapshot.layout))
@@ -14,6 +14,7 @@ export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onS
   const previewRef = useRef(null)
   // The preview opens below the form, so bring it up instead of leaving it hidden.
   useEffect(() => { if (preview) previewRef.current?.scrollIntoView({ block: 'start' }) }, [preview])
+  const lostWishes = preview?.affected_wishes || []
   const change = setter => event => { setter(event.target.type === 'checkbox' ? event.target.checked : event.target.value); setPreview(null); setError('') }
   const layoutBody = () => ({ page_count: enabled ? Number(pages) : null, rows: 3, columns: Number(columns), first_page_single: enabled ? firstPageSingle : false })
   const review = async () => {
@@ -29,13 +30,13 @@ export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onS
     setBusy(true)
     setError('')
     try {
-      await onSave({ ...preview.layout, ...layoutBody(), expected_revision: preview.revision, confirmed_unplace_ids: preview.affected.map(p => p.id) })
+      await onSave({ ...preview.layout, ...layoutBody(), expected_revision: preview.revision, confirmed_unplace_ids: preview.affected.map(p => p.id), confirmed_wish_ids: lostWishes.map(w => w.id) })
     } catch (e) { setError(e.message); setPreview(null) }
     finally { setBusy(false) }
   }
   // Preview is a review step, not a hidden second submit: the footer keeps the
   // destructive save as its own labelled button once a preview exists.
-  const saveLabel = !preview ? '' : preview.affected.length ? binderMessage(t, 'confirmLayout', { count: preview.affected.length }) : t('binderLayout.saveLayout')
+  const saveLabel = !preview ? '' : preview.affected.length ? binderMessage(t, 'confirmLayout', { count: preview.affected.length }) : lostWishes.length ? binderMessage(t, 'wishConfirmLayout', { count: lostWishes.length }) : t('binderLayout.saveLayout')
   return <Modal isOpen onClose={busy ? undefined : onClose} title={t('binderLayout.settings')} size="lg">
     <form className="space-y-4 p-5" onSubmit={save}>
       <p className="text-sm text-text-secondary">{t('binderLayout.setupHelp')}</p>
@@ -54,6 +55,7 @@ export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onS
         <p className="text-sm text-text-secondary">{preview.layout ? binderMessage(t, 'previewLayout', { pages: preview.layout.page_count, slots: preview.layout.rows * preview.layout.columns }) : t('binderLayout.pagesOff')}</p>
         <BinderLayoutComparison key={`${preview.revision}-${pages}-${columns}-${firstPageSingle}-${enabled}`} snapshot={snapshot} preview={preview} after={preview.layout && { ...preview.layout, first_page_single: firstPageSingle }} t={t} />
         {preview.affected.length > 0 && <><p className="text-sm text-text-secondary">{t('binderLayout.affectedHelp')}</p><ul className="max-h-52 space-y-1 overflow-y-auto text-sm">{preview.affected.map(p => <li key={p.id}>{p.name || p.card_id} · {binderMessage(t, 'location', p)}</li>)}</ul></>}
+        {lostWishes.length > 0 && <div className="rounded-lg border border-yellow/40 bg-yellow/5 p-3 text-sm"><p className="font-semibold">{binderMessage(t, 'wishAffected', { count: lostWishes.length })}</p><ul className="mt-1 max-h-40 space-y-1 overflow-y-auto text-text-secondary">{lostWishes.map(w => <li key={w.id}>{wishTitle(t, w)} · {binderMessage(t, 'location', w)}</li>)}</ul></div>}
         <p className="text-xs text-text-muted">{t('binderLayout.previewBadge')}</p>
       </section>}
       {error && <p role="alert" className="text-sm text-brand-red">{error}</p>}

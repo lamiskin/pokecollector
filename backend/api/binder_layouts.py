@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from api.auth import get_current_user
 from database import get_db
 from models import User
-from schemas import BinderCopyRemoval, BinderLayoutPreview, BinderLayoutUpdate, BinderLayoutUndo, BinderPlacementMove, BinderSlotFill
+from schemas import BinderCopyRemoval, BinderLayoutPreview, BinderLayoutUpdate, BinderLayoutUndo, BinderPlacementMove, BinderSlotFill, BinderWishClear, BinderWishSet
 from services import binder_layouts as layouts
 
 router = APIRouter()
@@ -48,6 +48,23 @@ def move_binder_copy(binder_id: int, request: BinderPlacementMove,
 def fill_binder_slot(binder_id: int, request: BinderSlotFill,
                      current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return _write(db, lambda: layouts.fill_slot(db, current_user.id, binder_id, request))
+
+
+@router.post("/{binder_id}/wishes")
+def set_binder_wish(binder_id: int, request: BinderWishSet,
+                    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if request.card_id:
+        from api.collection import ensure_card_exists
+        # May fetch and commit a catalogue card, so it runs before any lock.
+        layouts.owned_binder(db, current_user.id, binder_id)
+        ensure_card_exists(db, request.card_id, user_id=current_user.id)
+    return _write(db, lambda: layouts.set_wish(db, current_user.id, binder_id, request))
+
+
+@router.post("/{binder_id}/wishes/clear")
+def clear_binder_wish(binder_id: int, request: BinderWishClear,
+                      current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _write(db, lambda: layouts.clear_wish(db, current_user.id, binder_id, request))
 
 
 @router.post("/{binder_id}/copies/remove")

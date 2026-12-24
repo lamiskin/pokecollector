@@ -13,10 +13,12 @@ from collections import Counter
 from fastapi import HTTPException
 from sqlalchemy.orm import joinedload
 
-from models import Binder, BinderCard, BinderPlacement, CollectionCardPhoto, CollectionItem, User
+from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionCardPhoto, CollectionItem, User, WishlistItem
 from services.binder_allocations import (
     collection_binder_allocation_counts, lock_user_card_allocations, stored_binder_quantity,
 )
+from services.binder_wishes import binder_wishes, wish_matches, wish_payload, wish_values
+from services.display_language import get_tcgdex_display_language
 from services.product_sources import product_sources_by_collection_item
 
 
@@ -57,11 +59,12 @@ def _placement_dict(p, entries):
             "card_id": entries[p.binder_card_id].card_id, "page": p.page, "slot": p.slot}
 
 
-def _snapshot(binder, entries, placements):
+def _snapshot(db, binder, entries, placements):
     by_id = {entry.id: entry for entry in entries}
     return {
         "layout": layout_metadata(binder),
         "placements": [_placement_dict(p, by_id) for p in placements],
+        "wishes": [wish_values(wish) for wish in binder_wishes(db, binder.id)],
         "memberships": [{"id": e.id, "card_id": e.card_id, "collection_item_id": e.collection_item_id,
                          "quantity": stored_binder_quantity(e.required_quantity),
                          "owned_quantity": e.collection_item.quantity if e.collection_item else None,
@@ -132,12 +135,28 @@ def layout_state(db, binder, *, public=False):
                        condition=item.condition if resolved else None,
                        has_scan_photo=entry.card_id in scan_photos)
         payload["entries"].append(row)
+    payload["wishes"] = _wish_rows(db, binder, public)
     payload["placed_count"] = len(placements)
     payload["unplaced_count"] = sum(e["unplaced_quantity"] for e in payload["entries"])
     if not public:
-        revision = _revision(binder, _snapshot(binder, entries, placements))
+        revision = _revision(binder, _snapshot(db, binder, entries, placements))
         payload.update(revision=revision, can_undo=bool(binder.layout_undo and binder.layout_undo.get("expected") == revision))
     return payload
+
+
+def _wish_rows(db, binder, public):
+    if public and not binder.show_wishes:
+        return []
+    wishes = binder_wishes(db, binder.id)
+    if public:
+        # Manual cards stay private, as they do on the public wishlist.
+        return [{key: value for key, value in wish_payload(wish, public=True).items() if key != "id"}
+                for wish in wishes if not (wish.card and wish.card.is_custom)]
+    if not wishes:
+        return []
+    language = get_tcgdex_display_language(db, binder.user_id)
+    matches = wish_matches(db, binder.user_id, wishes)
+    return [{**wish_payload(wish, language=language), "matches": matches[wish.id]} for wish in wishes]
 
 
 def _check_revision(binder, snapshot, expected):
@@ -148,16 +167,17 @@ def _check_revision(binder, snapshot, expected):
 def _start_write(db, user_id, binder_id, expected):
     binder = owned_binder(db, user_id, binder_id, write=True)
     entries, placements = _entries(db, binder), _placements(db, binder)
-    before = _snapshot(binder, entries, placements)
+    before = _snapshot(db, binder, entries, placements)
     _check_revision(binder, before, expected)
     return binder, entries, placements, before
 
 
-def _finish(db, binder, before, *, membership=None):
+def _finish(db, binder, before, *, membership=None, wishlist_item_id=None):
     """Save one write and its undo token.
 
     `membership` names the one binder copy the write added or removed, so undo
-    can reverse that as well as replaying the placements.
+    can reverse that as well as replaying the placements. `wishlist_item_id` is
+    the wishlist row a new wish created.
     """
     binder.layout_revision = (binder.layout_revision or 0) + 1
     binder.updated_at = datetime.datetime.utcnow()
@@ -167,7 +187,8 @@ def _finish(db, binder, before, *, membership=None):
     db.refresh(binder)
     payload = layout_state(db, binder)
     binder.layout_undo = {"before": before, "expected": payload["revision"],
-                          **({"membership": membership} if membership else {})}
+                          **({"membership": membership} if membership else {}),
+                          **({"wishlist_item_id": wishlist_item_id} if wishlist_item_id else {})}
     payload["can_undo"] = True
     db.commit()
     return payload
@@ -186,13 +207,20 @@ def _affected(binder, placements, layout):
     return [p for p in placements if not layout or geometry_changed or p.page > layout["page_count"]]
 
 
+def _affected_wishes(db, binder, layout):
+    geometry_changed = layout and (layout["rows"] != binder.layout_rows or layout["columns"] != binder.layout_columns)
+    return [wish for wish in binder_wishes(db, binder.id)
+            if not layout or geometry_changed or wish.page > layout["page_count"]]
+
+
 def preview_layout(db, binder, request):
     entries, placements = _entries(db, binder), _placements(db, binder)
     by_id = {e.id: e for e in entries}
     layout = _new_layout(request)
     affected = [{**_placement_dict(p, by_id), "name": by_id[p.binder_card_id].card.name}
                 for p in _affected(binder, placements, layout)]
-    return {"revision": _revision(binder, _snapshot(binder, entries, placements)), "layout": layout, "affected": affected}
+    return {"revision": _revision(binder, _snapshot(db, binder, entries, placements)), "layout": layout, "affected": affected,
+            "affected_wishes": [wish_payload(wish) for wish in _affected_wishes(db, binder, layout)]}
 
 
 def configure_layout(db, user_id, binder_id, request):
@@ -201,8 +229,11 @@ def configure_layout(db, user_id, binder_id, request):
     affected = _affected(binder, placements, layout)
     if sorted(request.confirmed_unplace_ids) != sorted(p.id for p in affected):
         raise HTTPException(409, "Review the layout preview and confirm the exact copies returning to Not placed.")
-    for p in affected:
-        db.delete(p)
+    wishes = _affected_wishes(db, binder, layout)
+    if sorted(request.confirmed_wish_ids) != sorted(wish.id for wish in wishes):
+        raise HTTPException(409, "Review the layout preview and confirm the wanted cards that will be cleared.")
+    for row in (*affected, *wishes):
+        db.delete(row)
     binder.layout_pages = layout["page_count"] if layout else None
     binder.layout_rows = layout["rows"] if layout else None
     binder.layout_columns = layout["columns"] if layout else None
@@ -254,6 +285,7 @@ def move_copy(db, user_id, binder_id, request):
     for p in (source, occupant):
         if p is not None:
             db.delete(p)
+    _drop_wish(db, binder, request)
     db.flush()
     db.add(BinderPlacement(id=source_id, binder_id=binder.id, binder_card_id=entry.id,
                            page=request.page, slot=request.slot))
@@ -289,10 +321,51 @@ def fill_slot(db, user_id, binder_id, request):
         entry = BinderCard(binder_id=binder.id, card_id=item.card_id, collection_item_id=item.id,
                            required_quantity=1, added_at=datetime.datetime.utcnow())
         db.add(entry)
+    _drop_wish(db, binder, request)
     db.flush()
     db.add(BinderPlacement(id=str(uuid.uuid4()), binder_id=binder.id, binder_card_id=entry.id,
                            page=request.page, slot=request.slot))
     return _finish(db, binder, before, membership={"change": "added", "binder_card_id": entry.id})
+
+
+def _drop_wish(db, binder, request):
+    """A slot stops waiting once a card goes in; undo brings the wish back."""
+    wish = next((w for w in binder_wishes(db, binder.id) if (w.page, w.slot) == (request.page, request.slot)), None)
+    if wish:
+        db.delete(wish)
+    return wish
+
+
+def set_wish(db, user_id, binder_id, request):
+    """Save or replace what one empty slot is waiting for."""
+    binder, _entries_, placements, before = _start_write(db, user_id, binder_id, request.expected_revision)
+    if binder.layout_pages is None:
+        raise HTTPException(409, "Enable a physical layout before adding wanted cards")
+    if not (request.page <= binder.layout_pages and request.slot <= binder.layout_rows * binder.layout_columns):
+        raise HTTPException(422, "Destination is outside this binder's layout")
+    if any(p.page == request.page and p.slot == request.slot for p in placements):
+        raise HTTPException(409, "This slot is no longer empty. Nothing was changed.")
+    _drop_wish(db, binder, request)
+    db.flush()
+    db.add(BinderWish(id=str(uuid.uuid4()), binder_id=binder.id, page=request.page, slot=request.slot,
+                      card_id=request.card_id, dex_id=request.dex_id,
+                      variant=request.variant, condition=request.condition))
+    listed = None
+    if request.card_id and not db.query(WishlistItem.id).filter(
+            WishlistItem.user_id == user_id, WishlistItem.card_id == request.card_id).first():
+        # A wanted card is also an ordinary wishlist card, so price alerts work.
+        listed = WishlistItem(user_id=user_id, card_id=request.card_id, quantity=1,
+                              created_at=datetime.datetime.utcnow())
+        db.add(listed)
+    db.flush()
+    return _finish(db, binder, before, wishlist_item_id=listed.id if listed else None)
+
+
+def clear_wish(db, user_id, binder_id, request):
+    binder, _entries_, _placements_, before = _start_write(db, user_id, binder_id, request.expected_revision)
+    if not _drop_wish(db, binder, request):
+        raise HTTPException(404, "This slot has no wanted card")
+    return _finish(db, binder, before)
 
 
 def _has_free_copy(db, user_id, item):
@@ -315,7 +388,7 @@ def remove_copy(db, user_id, binder_id, request):
         # overwrite another move. The binder workspace keeps sending the revision.
         binder = owned_binder(db, user_id, binder_id, write=True)
         entries, placements = _entries(db, binder), _placements(db, binder)
-        before = _snapshot(binder, entries, placements)
+        before = _snapshot(db, binder, entries, placements)
     if binder.layout_pages is None:
         raise HTTPException(409, "Enable a physical layout before removing copies")
     entry = next((e for e in entries if e.id == request.binder_card_id), None)
@@ -391,9 +464,15 @@ def undo_layout(db, user_id, binder_id, expected_revision):
         raise HTTPException(409, "Undo is no longer available because the binder changed. Nothing was overwritten.")
     before = undo["before"]
     layout = before["layout"]
-    for p in placements:
-        db.delete(p)
+    for row in (*placements, *binder_wishes(db, binder.id)):
+        db.delete(row)
     db.flush()
+    if undo.get("wishlist_item_id"):
+        # Take back the wishlist card the wish added, unless it was edited since.
+        db.query(WishlistItem).filter(
+            WishlistItem.id == undo["wishlist_item_id"], WishlistItem.user_id == user_id, WishlistItem.quantity == 1,
+            WishlistItem.price_alert_above.is_(None), WishlistItem.price_alert_below.is_(None),
+        ).delete(synchronize_session=False)
     if undo.get("membership"):
         _reverse_membership(db, user_id, binder, entries, undo["membership"])
     binder.layout_pages = layout["page_count"] if layout else None
@@ -402,6 +481,10 @@ def undo_layout(db, user_id, binder_id, expected_revision):
     binder.layout_first_page_single = layout.get("first_page_single", False) if layout else False
     for p in before["placements"]:
         db.add(BinderPlacement(id=p["id"], binder_id=binder.id, binder_card_id=p["binder_card_id"], page=p["page"], slot=p["slot"]))
+    for wish in before.get("wishes", []):
+        # A manual card can be deleted between the write and its undo.
+        if wish["card_id"] is None or db.get(Card, wish["card_id"]):
+            db.add(BinderWish(binder_id=binder.id, **wish))
     binder.layout_revision = (binder.layout_revision or 0) + 1
     binder.layout_undo = None
     db.commit()

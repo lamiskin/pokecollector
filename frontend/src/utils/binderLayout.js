@@ -57,7 +57,18 @@ export function fittedPageWidth(height, { rows, columns }) {
   return Math.floor(columns * pocketWidth + (columns - 1) * POCKET_GAP + PAGE_CHROME.width)
 }
 
-// The first empty pocket at or after a page, wrapping to the start; null when full.
+// "Any Charizard" for a species, the card's own name otherwise.
+export const wishTitle = (t, wish) => wish.dex_id ? binderMessage(t, 'wishAny', { name: wish.name }) : wish.name
+
+// The finish and lowest condition a wish accepts, in words.
+export const wishDetails = (t, wish) => [
+  wish.number && `#${wish.number}`,
+  wish.variant || t('binderLayout.wishAnyFinish'),
+  !wish.condition ? t('binderLayout.wishAnyCondition') : wish.condition === 'Mint' ? 'Mint' : binderMessage(t, 'wishOrBetter', { condition: wish.condition }),
+].filter(Boolean).join(' · ')
+
+// The first empty pocket at or after a page, wrapping to the start; null when
+// full. Pass placements plus wishes to leave the wanted slots alone.
 export function nextEmptySlot(layout, placements, fromPage = 1) {
   const count = layout.rows * layout.columns
   const taken = new Set(placements.map(p => `${p.page}:${p.slot}`))

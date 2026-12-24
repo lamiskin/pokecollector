@@ -40,6 +40,9 @@ const placedParams = releasePlaced => ({ params: { release_placed: releasePlaced
 // Removes one binder copy; with remove_owned_copy it also deletes one owned
 // collection copy in the same revisioned operation.
 export const removeBinderCopy = (id, data) => api.post(`/binders/${id}/copies/remove`, data).then(r => r.data)
+// What an empty slot is waiting for: a card, or any card of a Pokémon.
+export const setBinderWish = (id, data) => api.post(`/binders/${id}/wishes`, data).then(r => r.data)
+export const clearBinderWish = (id, data) => api.post(`/binders/${id}/wishes/clear`, data).then(r => r.data)
 export const undoBinderLayout = (id, expected_revision) => api.post(`/binders/${id}/layout/undo`, { expected_revision }).then(r => r.data)
 export const getCardLocations = (cardId, collectionItemId) => api.get(`/cards/${encodeURIComponent(cardId)}/locations`, {
   params: collectionItemId ? { collection_item_id: collectionItemId } : {},
@@ -394,6 +397,7 @@ export const markSetsSeen = (setIds) => api.post('/sets/mark-seen', Array.isArra
 
 // Wishlist
 export const getWishlist = () => api.get('/wishlist/')
+export const getBinderWishes = () => api.get('/wishlist/binder-wishes').then(r => r.data)
 export const addToWishlist = (data) => api.post('/wishlist/', data)
 export const updateWishlistItem = (id, data) => api.put(`/wishlist/${id}`, data)
 export const removeFromWishlist = (id) => api.delete(`/wishlist/${id}`)

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { Settings2 } from 'lucide-react'
-import { fillBinderSlot, getApiErrorMessage, getBinderLayout, moveBinderPlacement, previewBinderLayout, removeBinderCopy, saveBinderLayout, undoBinderLayout } from '../../api/client'
+import { clearBinderWish, fillBinderSlot, getApiErrorMessage, getBinderLayout, moveBinderPlacement, previewBinderLayout, removeBinderCopy, saveBinderLayout, setBinderWish, undoBinderLayout } from '../../api/client'
 import { useSettings } from '../../contexts/SettingsContext'
 import BinderWorkspace from './BinderWorkspace'
 import BinderLayoutSettings from './BinderLayoutSettings'
@@ -27,6 +27,8 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
         if (operation === 'layout') return await saveBinderLayout(binder.id, body)
         if (operation === 'undo') return await undoBinderLayout(binder.id, data.revision)
         if (operation === 'fill') return await fillBinderSlot(binder.id, body)
+        if (operation === 'wish') return await setBinderWish(binder.id, body)
+        if (operation === 'clearWish') return await clearBinderWish(binder.id, body)
         if (operation === 'remove') return await removeBinderCopy(binder.id, { ...body, expected_revision: body.expected_revision || data.revision })
         return await moveBinderPlacement(binder.id, { ...body, expected_revision: body.expected_revision || data.revision })
       } catch (e) {
@@ -41,6 +43,9 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
     onSuccess: (snapshot, variables) => {
       client.setQueryData(key, snapshot)
       client.invalidateQueries({ queryKey: ['card-locations'] })
+      client.invalidateQueries({ queryKey: ['binder-wishes'] })
+      // A wanted card joins the wishlist, and undo can take it off again.
+      if (['wish', 'undo'].includes(variables.operation)) client.invalidateQueries({ queryKey: ['wishlist'] })
       if (['remove', 'fill', 'undo'].includes(variables.operation)) {
         // BinderDetail keys this list with the string route param, so only the
         // prefix is guaranteed to match. A numeric id here would no-op.
@@ -57,13 +62,13 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
         <button type="button" className={`${viewReady && view === 'pages' ? 'btn-primary' : 'btn-ghost'} min-h-11`} aria-pressed={viewReady && view === 'pages'} disabled={!data?.layout || mutation.isPending} onClick={() => changeView('pages')}>{t('binderLayout.pages')}</button>
         <button type="button" className={`${viewReady && view === 'cards' ? 'btn-primary' : 'btn-ghost'} min-h-11`} aria-pressed={viewReady && view === 'cards'} disabled={mutation.isPending} onClick={() => changeView('cards')}>{t('binderLayout.cards')}</button>
       </div>
-      {view === 'pages' && data?.layout && <p className="min-w-0 flex-1 text-xs text-text-secondary sm:text-sm">{binderMessage(t, 'summary', { placed: data.placed_count, unplaced: data.unplaced_count, total: data.layout.page_count * data.layout.rows * data.layout.columns })}</p>}
+      {view === 'pages' && data?.layout && <p className="min-w-0 flex-1 text-xs text-text-secondary sm:text-sm">{binderMessage(t, 'summary', { placed: data.placed_count, unplaced: data.unplaced_count, total: data.layout.page_count * data.layout.rows * data.layout.columns })}{data.wishes?.length > 0 && ` · ${binderMessage(t, 'wantedCount', { count: data.wishes.length })}`}</p>}
       <button type="button" className="btn-secondary min-h-11 min-w-11 shrink-0 px-3 sm:px-4" title={data?.layout ? t('binderLayout.settings') : undefined} onClick={() => setSettingsOpen(true)} disabled={!data || mutation.isPending}><Settings2 size={16} aria-hidden />{data?.layout ? <span className="sr-only sm:not-sr-only">{t('binderLayout.settings')}</span> : t('binderLayout.setup')}</button>
     </div>
     {isLoading && <p role="status" className="text-sm text-text-secondary">{t('common.loading')}</p>}
     {error && <p role="alert" className="text-sm text-brand-red">{t('binderLayout.loadFailed')} <button className="btn-ghost" onClick={() => refetch()}>{t('binderLayout.retry')}</button></p>}
     {data && !data.layout && target && <div role="status" className="rounded-xl border border-yellow/30 bg-yellow/5 p-3 text-sm space-y-2"><p>{t(target.kind === 'missing' ? 'binderLayout.targetMissing' : 'binderLayout.layoutDisabled')}</p>{target.entry && <button className="btn-secondary" onClick={() => onOpen(target.entry)}>{t('binderLayout.openAssociatedCard')}</button>}</div>}
-    {view === 'pages' && data?.layout && <BinderWorkspace key={binder.id} snapshot={detailed} binderId={binder.id} onOpen={onOpen} onEdit={onEdit} onMove={body => mutation.mutateAsync({ operation: 'move', body })} onUndo={() => mutation.mutateAsync({ operation: 'undo' })} onRemove={body => mutation.mutateAsync({ operation: 'remove', body })} onFill={body => mutation.mutateAsync({ operation: 'fill', body })} fillItems={fillItems} moveRequest={moveRequest} onMoveRequestDone={onMoveRequestDone} t={t} accent={binder.color} />}
+    {view === 'pages' && data?.layout && <BinderWorkspace key={binder.id} snapshot={detailed} binderId={binder.id} onOpen={onOpen} onEdit={onEdit} onMove={body => mutation.mutateAsync({ operation: 'move', body })} onUndo={() => mutation.mutateAsync({ operation: 'undo' })} onRemove={body => mutation.mutateAsync({ operation: 'remove', body })} onFill={body => mutation.mutateAsync({ operation: 'fill', body })} onWish={body => mutation.mutateAsync({ operation: 'wish', body })} onClearWish={body => mutation.mutateAsync({ operation: 'clearWish', body })} fillItems={fillItems} moveRequest={moveRequest} onMoveRequestDone={onMoveRequestDone} t={t} accent={binder.color} />}
     {settingsOpen && data && <BinderLayoutSettings snapshot={data} t={t} onClose={() => setSettingsOpen(false)} onPreview={async body => { try { return await previewBinderLayout(binder.id, body) } catch (e) { throw new Error(getApiErrorMessage(e, t('binderLayout.failed'))) } }} onSave={async body => { await mutation.mutateAsync({ operation: 'layout', body }); setSettingsOpen(false) }} />}
   </section>
 }

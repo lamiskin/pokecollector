@@ -7,8 +7,10 @@ from database import get_db
 from models import WishlistItem, Card, User
 from schemas import WishlistItemCreate, WishlistItemUpdate, WishlistItemResponse
 from api.collection import ensure_card_exists
+from services.binder_wishes import user_wishes
 from services.card_visibility import visible_any_card_filter
 from services.card_image_overrides import decorate_cards_with_overrides
+from services.display_language import get_tcgdex_display_language
 from services.idempotency import (
     SCOPE_WISHLIST_ADD,
     begin_idempotent,
@@ -45,6 +47,15 @@ def get_wishlist(
     ).order_by(WishlistItem.created_at.desc()).all()
     decorate_cards_with_overrides(db, current_user.id, [item.card for item in items])
     return items
+
+
+@router.get("/binder-wishes")
+def get_binder_wishes(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Slots across the owner's binders that are waiting for a card."""
+    return user_wishes(db, current_user.id, language=get_tcgdex_display_language(db, current_user.id))
 
 
 @router.post("/", response_model=WishlistItemResponse)

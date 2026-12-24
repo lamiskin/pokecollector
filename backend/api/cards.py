@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from typing import Optional, List
 from api.auth import get_current_user
 from database import get_db
-from models import Binder, BinderCard, Card, CardImageOverride, Set, PriceHistory, CustomCardMatch, CollectionCardPhoto, CollectionItem, WishlistItem, User, ImageCache, ProductCard, ProductLedgerEntry, TradeItem
+from models import Binder, BinderCard, BinderWish, Card, CardImageOverride, Set, PriceHistory, CustomCardMatch, CollectionCardPhoto, CollectionItem, WishlistItem, User, ImageCache, ProductCard, ProductLedgerEntry, TradeItem
 from schemas import CardBase, PriceHistoryResponse, CardCustomCreate, CustomCardUpdate, CardCustomImageUpdate, CardManualValueUpdate
 from services.collection_variants import CollectionVariant
 from services import pokemon_api
@@ -22,6 +22,7 @@ from services.card_metadata import (
     card_needs_metadata_enrichment,
     enrich_card_metadata_ids_in_background,
 )
+from services.binder_wishes import reassign_card
 from services.card_upsert import upsert_card
 from services.card_visibility import (
     get_configured_sync_languages,
@@ -681,6 +682,7 @@ def delete_custom_card(
         db.query(CollectionItem).filter(CollectionItem.card_id == card_id).delete(synchronize_session=False)
         db.query(WishlistItem).filter(WishlistItem.card_id == card_id).delete(synchronize_session=False)
         db.query(BinderCard).filter(BinderCard.card_id == card_id).delete(synchronize_session=False)
+        db.query(BinderWish).filter(BinderWish.card_id == card_id).delete(synchronize_session=False)
         db.query(PriceHistory).filter(PriceHistory.card_id == card_id).delete(synchronize_session=False)
         db.query(CustomCardMatch).filter(CustomCardMatch.custom_card_id == card_id).delete(synchronize_session=False)
         db.query(ImageCache).filter(
@@ -1738,6 +1740,7 @@ def migrate_custom_card(
             db.delete(binder_card)
         else:
             binder_card.card_id = composite_api_card_id
+    reassign_card(db, custom_card_id, composite_api_card_id)
     db.flush()
 
     # 5. Preserve private photos when the manual card becomes an official card.

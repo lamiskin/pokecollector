@@ -7,6 +7,7 @@ import { addToCollection, addToWishlist, cloneCustomCard, createCustomCard, upda
 import { useAuth } from '../contexts/AuthContext'
 import { useSettings } from '../contexts/SettingsContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
+import { useGotCard } from '../contexts/GotCardContext'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
 import { cardImageUrl, resolveCardImageUrl } from '../utils/imageUrl'
@@ -531,7 +532,7 @@ function OwnedVersionRow({ item, onQuantityChange, onRemove, isUpdating, isRemov
   )
 }
 
-export function CardModal({ card, onClose, onEdit, defaultLang = 'en', ownedItems = null, initialTab = 'overview', isForeignTemplate = false, onCopyTemplate, copyTemplatePending = false, image = null, imageOverlay = null, imageAccessory = null }) {
+export function CardModal({ card, onClose, wishlistItem = null, initialVariant = null, onEdit, defaultLang = 'en', ownedItems = null, initialTab = 'overview', isForeignTemplate = false, onCopyTemplate, copyTemplatePending = false, image = null, imageOverlay = null, imageAccessory = null }) {
   if (!card || !card.id) return null
 
   const [activeTab, setActiveTab] = useState(initialTab)
@@ -539,7 +540,8 @@ export function CardModal({ card, onClose, onEdit, defaultLang = 'en', ownedItem
   const [quantity, setQuantity] = useState(1)
   const validQuantity = Number.isInteger(quantity) && quantity >= 1 && quantity <= 999
   const [condition, setCondition] = useState('NM')
-  const [variantChoice, setVariantChoice] = useState(null)
+  const [variantChoice, setVariantChoice] = useState(initialVariant)
+  const gotCard = useGotCard()
   const [printingDetails, setPrintingDetails] = useState([])
   const [collectionLang, setCollectionLang] = useState(card.lang || defaultLang || 'en')
   const [purchasePrice, setPurchasePrice] = useState('')
@@ -633,11 +635,13 @@ export function CardModal({ card, onClose, onEdit, defaultLang = 'en', ownedItem
 
   const addMutation = useMutation({
     mutationFn: (data) => addToCollection(data),
-    onSuccess: () => {
+    onSuccess: response => {
       toast.success(`${t('common.add')} ${quantity}x ${card.name}!`)
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
+      queryClient.invalidateQueries({ queryKey: ['binder-wishes'] })
       onClose()
+      gotCard(response?.data, { name: card.name, wishlistItem })
     },
     onError: () => toast.error(t('card.addFailed')),
   })
