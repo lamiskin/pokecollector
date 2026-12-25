@@ -57,6 +57,10 @@ any TCGplayer price also save a `price_tcg_usd_to_eur` rate, resolved once per
 session through `exchange_rates.get_exchange_rate("USD", "EUR")` so valuation
 never needs a live lookup.
 
+**Rarities.** `rarities.py` owns the common-to-rare order and maps the names
+different sources and languages use for one rarity. Card Search, the public
+wishlist, rarity statistics and `CardBase.rarity_rank` all read from it.
+
 **Price resolution.** Stored `price_market`/`price_trend`/`*_holo` fields stay
 Cardmarket EUR data (zero treated as missing). `card_values.effective_price_quote`
 is the single resolver: Cardmarket → an allowed TCGplayer market price (permitted
