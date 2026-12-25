@@ -1386,6 +1386,7 @@ def delete_user(
         Binder,
         BinderCard,
         BinderPlacement,
+        BinderWish,
         Card,
         CardImageOverride,
         CollectionCardPhoto,
@@ -1415,6 +1416,9 @@ def delete_user(
     lock_user_card_allocations(db, user_id)
     db.query(BinderPlacement).filter(
         BinderPlacement.binder_id.in_(db.query(Binder.id).filter(Binder.user_id == user_id))
+    ).delete(synchronize_session=False)
+    db.query(BinderWish).filter(
+        BinderWish.binder_id.in_(db.query(Binder.id).filter(Binder.user_id == user_id))
     ).delete(synchronize_session=False)
     # Cached bytes for this trainer's manual image fallbacks are keyed by the
     # override UUID, not by a card id, so gather the ids before the cascade (and

@@ -35,7 +35,7 @@ WHERE (b.id IS NULL OR b.user_id IS NULL OR bc.id IS NULL OR c.id IS NULL
 
 
 def migrate_binder_layout_schema(target_engine):
-    from models import BinderPlacement
+    from models import BinderPlacement, BinderWish
 
     dialect = target_engine.dialect.name
     if dialect not in {"postgresql", "sqlite"}:
@@ -49,10 +49,12 @@ def migrate_binder_layout_schema(target_engine):
             "layout_first_page_single": "BOOLEAN NOT NULL DEFAULT false",
             "layout_revision": "INTEGER NOT NULL DEFAULT 0",
             "layout_undo": "JSON",
+            "show_wishes": "BOOLEAN NOT NULL DEFAULT true",
         }.items():
             if name not in existing:
                 conn.execute(text(f"ALTER TABLE binders ADD COLUMN {name} {definition}"))
         BinderPlacement.__table__.create(conn, checkfirst=True)
+        BinderWish.__table__.create(conn, checkfirst=True)
         inspector = inspect(conn)
         checks = {c["name"] for c in inspector.get_check_constraints("binder_placements")}
         unique = {tuple(c["column_names"]) for c in inspector.get_unique_constraints("binder_placements")}

@@ -17,13 +17,15 @@ import {
 import MoneyInput from '../components/MoneyInput'
 import { CustomCardModal } from '../components/CardItem'
 import { useSettings } from '../contexts/SettingsContext'
+import { useGotCards } from '../contexts/GotCardContext'
+import { isCancelled, usePlacedRelease } from '../hooks/usePlacedRelease'
 import { CARD_VARIANTS, getDefaultVariantOrNull } from '../utils/cardVariants'
 import { resolveCardImageUrl } from '../utils/imageUrl'
 import { CardIdentity } from '../components/card-system'
 import { CollectionCardIdentity } from '../components/CollectionCardImage'
 import { getEffectiveCardPrice, priceFieldFromPrimary } from '../utils/prices'
 import { formatMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
-import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
+import { invalidateBinderState, invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { buildTradeUpdatePayload, findNewTradeDraftItem, isCashTradeItem, snapshotTradeCard, tradeToDraft } from '../utils/tradeDraft'
 import PrintingDetailBadges from '../components/PrintingDetailBadges'
 import PrintingDetailSelector from '../components/PrintingDetailSelector'
@@ -446,8 +448,17 @@ export default function Trades() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  const withRelease = usePlacedRelease()
+  const gotCards = useGotCards()
+  // Only cards this save brought in; an edited trade also lists earlier ones.
+  const offerReceived = trade => {
+    const known = new Set(incoming.map(item => item.trade_item_id).filter(Boolean))
+    gotCards((trade?.items || [])
+      .filter(item => item.direction === 'incoming' && item.created_collection_item_id && !known.has(item.id))
+      .map(item => ({ id: item.created_collection_item_id, card_id: item.card_id, name: item.card_name, quantity: item.quantity })))
+  }
   const createMutation = useMutation({
-    mutationFn: () => createTrade({
+    mutationFn: () => withRelease(token => createTrade({
       partner_name: partnerName || null,
       trade_date: tradeDate,
       notes: notes || null,
@@ -473,8 +484,10 @@ export default function Trades() {
           notes: item.notes || null,
         }
       }),
-    }, { price_field: priceField }),
-    onSuccess: () => {
+    }, { price_field: priceField, release_binder_copies: token })),
+    onSuccess: trade => {
+      offerReceived(trade)
+      invalidateBinderState(queryClient)
       toast.success(t('trades.saved'))
       resetDraft()
       queryClient.invalidateQueries({ queryKey: ['trades'] })
@@ -483,11 +496,11 @@ export default function Trades() {
       invalidateTcgdexFilterLanguages(queryClient)
       setTab('history')
     },
-    onError: (error) => toast.error(getApiErrorMessage(error, t('trades.saveFailed'))),
+    onError: (error) => { if (!isCancelled(error)) toast.error(getApiErrorMessage(error, t('trades.saveFailed'))) },
   })
 
   const updateMutation = useMutation({
-    mutationFn: () => updateTrade(editingTradeId, buildTradeUpdatePayload({
+    mutationFn: () => withRelease(token => updateTrade(editingTradeId, buildTradeUpdatePayload({
       partnerName,
       tradeDate,
       notes,
@@ -495,8 +508,10 @@ export default function Trades() {
       incomingCash,
       outgoing,
       incoming,
-    }, exchangeRate), { price_field: priceField }),
-    onSuccess: () => {
+    }, exchangeRate), { price_field: priceField, release_binder_copies: token })),
+    onSuccess: trade => {
+      offerReceived(trade)
+      invalidateBinderState(queryClient)
       toast.success(t('common.saved'))
       resetDraft()
       queryClient.invalidateQueries({ queryKey: ['trades'] })
@@ -507,6 +522,8 @@ export default function Trades() {
       setTab('history')
     },
     onError: async (error) => {
+      // Keeping the cards in the binder leaves the draft as it was.
+      if (isCancelled(error)) return
       toast.error(getApiErrorMessage(error, t('trades.saveFailed')))
       queryClient.invalidateQueries({ queryKey: ['trades'] })
       invalidateCardState(queryClient)

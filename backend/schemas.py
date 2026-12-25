@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Optional, List, Any, Literal, Dict, Annotated
 from datetime import datetime, date
 from services.collection_variants import CollectionVariant
@@ -232,11 +232,20 @@ class BulkCollectionAddRequest(BaseModel):
     items: List[CollectionItemCreate]
 
 
+class BulkCollectionAddedItem(BaseModel):
+    id: int
+    card_id: str
+    name: Optional[str] = None
+    quantity: int
+
+
 class BulkCollectionAddResponse(BaseModel):
     added: int
     updated: int
     failed: int
     errors: List[str] = []
+    # The rows the copies went into, so the client can offer them to wanted slots.
+    items: List[BulkCollectionAddedItem] = []
 
 
 class CollectionProductSourceResponse(BaseModel):
@@ -346,6 +355,7 @@ class BinderUpdate(BaseModel):
     target_size: Optional[Literal[20, 40, 60]] = None
     icon_pokemon_id: Optional[int] = None
     is_public: Optional[bool] = None
+    show_wishes: Optional[bool] = None
 
 
 class BinderCardUpdate(BaseModel):
@@ -364,6 +374,7 @@ class BinderLayoutPreview(BaseModel):
 class BinderLayoutUpdate(BinderLayoutPreview):
     expected_revision: str = Field(min_length=64, max_length=64)
     confirmed_unplace_ids: List[str] = Field(default_factory=list, max_length=6000)
+    confirmed_wish_ids: List[str] = Field(default_factory=list, max_length=6000)
 
 
 class BinderPlacementMove(BaseModel):
@@ -381,6 +392,27 @@ class BinderSlotFill(BaseModel):
     page: int = Field(ge=1, le=500)
     slot: int = Field(ge=1, le=12)
     expected_revision: str = Field(min_length=64, max_length=64)
+
+
+class BinderWishClear(BaseModel):
+    page: int = Field(ge=1, le=500)
+    slot: int = Field(ge=1, le=12)
+    expected_revision: str = Field(min_length=64, max_length=64)
+
+
+class BinderWishSet(BinderWishClear):
+    """Want one card, or any card of a species, in an empty slot."""
+    card_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    dex_id: Optional[int] = Field(default=None, ge=1, le=1025)
+    variant: Optional[Literal["Normal", "Holo", "Reverse Holo", "First Edition"]] = None
+    # The lowest condition that is still acceptable.
+    condition: Optional[Literal["Mint", "NM", "LP", "MP", "HP"]] = None
+
+    @model_validator(mode="after")
+    def one_target(self):
+        if (self.card_id is None) == (self.dex_id is None):
+            raise ValueError("Choose either a card or a Pokémon")
+        return self
 
 
 class BinderCopyRemoval(BaseModel):
@@ -419,6 +451,7 @@ class BinderResponse(BaseModel):
     card_count: int = 0
     unique_card_count: int = 0
     is_public: bool = False
+    show_wishes: bool = True
 
     class Config:
         from_attributes = True

@@ -154,9 +154,24 @@ Rules:
   to the binder in the same write. The card dialog marks and moves the copy it
   was opened from. The add picker hides copies with no free quantity until
   asked and skips the quantity step when every selected card has one free copy.
+- **Wanted cards (`personal/binder-wishes`):** an empty slot can wait for a
+  card, or any card of a Pokémon, optionally with a finish and lowest accepted
+  condition (`binder_wishes`, `services/binder_wishes.py`). A wish is not a
+  placement and is never counted as owned; placing any card in its slot clears
+  it. Card wishes join the wishlist, Pokémon wishes do not. Layout changes
+  confirm the wishes they clear. Public binders show wishes unless
+  `binders.show_wishes` is off, never which owned copies match.
+  The Wishlist page adds catalogue cards with the same search. Adding a wanted
+  card to the collection (Got it, or any card dialog) asks once whether to put
+  that copy in the slot that wants it and to clear the wish
+  (`GotCardContext.jsx`). Scans, trades and bulk adds ask in one summary; scans
+  wait until the review is left. Filling a wanted slot, clearing its wish or
+  removing the wishlist entry offers to clear the other one too. A trade that
+  needs copies held by binders names them and takes them out after one
+  confirmation (`release_traded_copies`), never from Real Decks.
 - **Upstream overlap:** Builds on upstream binders and membership.
 - **Evidence:** coverage inventory `test_binder_layouts.py`,
-  `test_binder_layouts_postgres.py` (13 cases), `BinderWorkspace.test.jsx`,
+  `test_binder_layouts_postgres.py`, `BinderWorkspace.test.jsx`,
   `binderLayout.test.js`, `binder-layout.spec.js` (desktop and mobile).
   Recorded: release notes `fork-v1.57.9-5` and `fork-v1.58.4-1`, plus the
   real-stack exercise recorded in the project notes. Not re-run here.
@@ -441,7 +456,7 @@ OIDC are upstream-owned. The registry records only the integration exceptions
 that remain:
 
 - **Account deletion cleans up binder locations.** `backend/api/auth.py`
-  `delete_user` purges `BinderPlacement` rows under
+  `delete_user` purges `BinderPlacement` and `BinderWish` rows under
   `lock_user_card_allocations`, because erasing an account must not leave the
   fork's binder pockets pointing at a deleted collection. This is active binder
   integrity (entry 2), not authentication work. Status: `fork-only`.

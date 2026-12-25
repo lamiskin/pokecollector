@@ -8,6 +8,7 @@ import toast from 'react-hot-toast'
 import { searchCards, getSets, getCustomCards, bulkAddToCollection, getScanJobs } from '../api/client'
 import { CardItem, CustomCardModal, CardModal } from '../components/CardItem'
 import { useSettings } from '../contexts/SettingsContext'
+import { useGotCards } from '../contexts/GotCardContext'
 import Sheet from '../components/ui/Sheet'
 import CardScanner from '../components/UnifiedCardScanner'
 import { getDefaultVariant, getDefaultVariantOrNull } from '../utils/cardVariants'
@@ -521,6 +522,7 @@ export default function CardSearch() {
     onError: () => toast.error(t('cardSearch.searchFailed')),
   })
 
+  const gotCards = useGotCards()
   const bulkAddMutation = useMutation({
     mutationFn: () => {
       const items = Array.from(selectedItems.values()).map(({ card_id, lang, variant }) => ({
@@ -544,6 +546,7 @@ export default function CardSearch() {
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
       exitSelectMode()
+      gotCards(result.items)
     },
     onError: () => toast.error(t('cardSearch.bulkAddFailed')),
   })

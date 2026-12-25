@@ -262,6 +262,15 @@ export default function Binders() {
     onError: (error) => toast.error(error.response?.data?.detail || t('binders.updateFailed')),
   })
 
+  const showWishesMutation = useMutation({
+    mutationFn: ({ id, show_wishes }) => updateBinder(id, { show_wishes }),
+    onSuccess: () => {
+      toast.success(t('binders.publicUpdated'))
+      queryClient.invalidateQueries({ queryKey: ['binders'] })
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error, t('binders.updateFailed'))),
+  })
+
   const copyPublicBinderLink = async (binderId, isDeck = false) => {
     const url = `${window.location.origin}/u/${publicHandle}/${isDeck ? 'deck' : 'binder'}/${binderId}`
     try {
@@ -407,6 +416,18 @@ export default function Binders() {
                             <p className="text-[10px] text-text-muted leading-snug">
                               {t('binders.enablePublicProfileHint')}
                             </p>
+                          )}
+                          {!isDeck && binder.is_public && profileIsPublic && (
+                            <label className="mt-1 flex cursor-pointer items-center justify-between gap-2 text-[11px] text-text-muted">
+                              {t('binderLayout.wishPublic')}
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 accent-brand-red"
+                                checked={binder.show_wishes !== false}
+                                disabled={showWishesMutation.isPending}
+                                onChange={event => showWishesMutation.mutate({ id: binder.id, show_wishes: event.target.checked })}
+                              />
+                            </label>
                           )}
                           {binder.is_public && profileIsPublic && publicHandle && (
                             <button

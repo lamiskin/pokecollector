@@ -535,6 +535,8 @@ class Binder(Base):
     layout_first_page_single = Column(Boolean, nullable=False, default=False, server_default="false")
     layout_revision = Column(Integer, nullable=False, default=0, server_default="0")
     layout_undo = Column(JSON, nullable=True)
+    # Visitors of a public binder see its wanted slots unless this is off.
+    show_wishes = Column(Boolean, nullable=False, default=True, server_default="true")
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
@@ -585,6 +587,31 @@ class BinderPlacement(Base):
     __table_args__ = (
         UniqueConstraint("binder_id", "page", "slot", name="uq_binder_placement_slot"),
         CheckConstraint("page >= 1 AND slot BETWEEN 1 AND 12", name="ck_binder_placement_position"),
+    )
+
+
+class BinderWish(Base):
+    """What an empty pocket is waiting for: one card, or any card of a species.
+
+    A null finish or condition accepts anything; a condition is a minimum.
+    """
+    __tablename__ = "binder_wishes"
+
+    id = Column(String(36), primary_key=True)
+    binder_id = Column(Integer, ForeignKey("binders.id", ondelete="CASCADE"), nullable=False, index=True)
+    page = Column(Integer, nullable=False)
+    slot = Column(Integer, nullable=False)
+    card_id = Column(String, ForeignKey("cards.id", ondelete="CASCADE"), nullable=True, index=True)
+    dex_id = Column(Integer, nullable=True)
+    variant = Column(String, nullable=True)
+    condition = Column(String, nullable=True)
+
+    card = relationship("Card")
+
+    __table_args__ = (
+        UniqueConstraint("binder_id", "page", "slot", name="uq_binder_wish_slot"),
+        CheckConstraint("page >= 1 AND slot BETWEEN 1 AND 12", name="ck_binder_wish_position"),
+        CheckConstraint("(card_id IS NULL) <> (dex_id IS NULL)", name="ck_binder_wish_target"),
     )
 
 

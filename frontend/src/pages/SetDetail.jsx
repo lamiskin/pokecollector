@@ -14,6 +14,7 @@ import { getDefaultVariant } from '../utils/cardVariants'
 import { useDetailBackNavigation } from '../hooks/useListScrollRestoration'
 import { CardDisplay, CardLegend } from '../components/card-system'
 import { CardModal } from '../components/CardItem'
+import { useGotCards } from '../contexts/GotCardContext'
 import BulkCollectionAddReview from '../components/BulkCollectionAddReview'
 import SetSelectionListReview from '../components/SetSelectionListReview'
 import SelectionActions, { SelectionToggle } from '../components/SelectionActions'
@@ -74,6 +75,7 @@ export default function SetDetail() {
 }
 
 function SetDetailContent({ setId }) {
+  const gotCards = useGotCards()
   const goBack = useDetailBackNavigation('sets', '/sets')
   const { t, pricePrimaryField, formatPrice } = useSettings()
   const queryClient = useQueryClient()
@@ -388,6 +390,7 @@ function SetDetailContent({ setId }) {
           invalidateCardState(queryClient, { setId })
           invalidateTcgdexFilterLanguages(queryClient)
           if (result && result.failed === 0) toast.success(`${result.added} ${t('cardSearch.bulkAddedNew')} · ${result.updated} ${t('cardSearch.bulkAddedExisting')}`)
+          gotCards(result?.items)
         }} />}
 
       {selectedCard && <CardModal

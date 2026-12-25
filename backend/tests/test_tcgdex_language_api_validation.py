@@ -39,6 +39,7 @@ class _FakeCollectionDb:
 
     def add(self, item):
         self.added.append(item)
+        item.id = len(self.added)
 
     def commit(self):
         pass

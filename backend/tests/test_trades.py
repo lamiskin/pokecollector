@@ -17,7 +17,7 @@ try:
     from api.products import unlink_product_card
     from api.trades import create_trade, get_trades, update_trade, value_trade
     from database import Base
-    from models import Binder, BinderCard, Card, CollectionItem, PrintingDetailTag, ProductCard, ProductLedgerEntry, ProductPurchase, Trade, TradeItem, User
+    from models import Binder, BinderCard, BinderPlacement, Card, CollectionItem, PrintingDetailTag, ProductCard, ProductLedgerEntry, ProductPurchase, Trade, TradeItem, User
     from schemas import (
         TradeCreate,
         TradeIncomingItemCreate,
@@ -181,6 +181,76 @@ class TradeApiTests(unittest.TestCase):
         self.assertEqual(context.exception.status_code, 409)
         self.assertEqual(self.db.query(CollectionItem).filter(CollectionItem.id == outgoing.id).one().quantity, 2)
         self.assertEqual(self.db.query(Trade).count(), 0)
+
+    def reserve(self, item, quantity, placed=(), *, name="Example Binder", binder_type="collection"):
+        binder = Binder(name=name, user_id=self.user.id, binder_type=binder_type,
+                        **({"layout_pages": 2, "layout_rows": 3, "layout_columns": 3} if binder_type == "collection" else {}))
+        self.db.add(binder)
+        self.db.commit()
+        entry = BinderCard(binder_id=binder.id, card_id=item.card_id, collection_item_id=item.id, required_quantity=quantity)
+        self.db.add(entry)
+        self.db.commit()
+        for page, slot in placed:
+            self.db.add(BinderPlacement(id=str(uuid.uuid4()), binder_id=binder.id, binder_card_id=entry.id, page=page, slot=slot))
+        self.db.commit()
+        return entry
+
+    def trade_away(self, item, quantity, token=None):
+        return create_trade(TradeCreate(trade_date=datetime.date(2026, 7, 15), outgoing=[
+            TradeOutgoingItemCreate(collection_item_id=item.id, quantity=quantity)]),
+            current_user=self.user, db=self.db, price_field="price_trend", release_binder_copies=token)
+
+    def refusal(self, call):
+        with self.assertRaises(HTTPException) as context:
+            call()
+        self.assertEqual(context.exception.status_code, 409)
+        return context.exception.detail
+
+    def test_trade_takes_the_last_binder_copy_after_confirmation(self):
+        item = self.add_collection_item(quantity=1)
+        self.reserve(item, 1, [(1, 4)])
+        detail = self.refusal(lambda: self.trade_away(item, 1))
+        self.assertEqual((detail["code"], detail["count"]), ("trade_binder_copies", 1))
+        self.assertEqual(detail["locations"], [{"name": "Sprigatito", "binder_name": "Example Binder", "page": 1, "slot": 4}])
+        self.assertEqual((self.db.query(Trade).count(), self.db.query(BinderPlacement).count()), (0, 1))
+        self.assertEqual(self.refusal(lambda: self.trade_away(item, 1, "stale"))["release_token"], detail["release_token"])
+        self.trade_away(item, 1, detail["release_token"])
+        for model in (CollectionItem, BinderCard, BinderPlacement):
+            self.assertEqual(self.db.query(model).count(), 0)
+
+    def test_trade_takes_free_then_unplaced_then_last_placed_copies(self):
+        item = self.add_collection_item(quantity=4)
+        entry = self.reserve(item, 3, [(1, 1), (2, 5)])
+        # One free copy covers a single trade without asking.
+        self.trade_away(item, 1)
+        detail = self.refusal(lambda: self.trade_away(item, 2))
+        self.assertEqual([(l["page"], l["slot"]) for l in detail["locations"]], [(None, None), (2, 5)])
+        self.trade_away(item, 2, detail["release_token"])
+        self.db.refresh(entry)
+        self.assertEqual(entry.required_quantity, 1)
+        self.assertEqual([(p.page, p.slot) for p in self.db.query(BinderPlacement).all()], [(1, 1)])
+        self.assertEqual(self.db.query(CollectionItem).one().quantity, 1)
+
+    def test_trade_never_takes_copies_from_a_real_deck(self):
+        item = self.add_collection_item(quantity=2)
+        self.reserve(item, 1, [(1, 1)])
+        self.reserve(item, 1, name="Example Deck", binder_type="physical_deck")
+        self.assertIsInstance(self.refusal(lambda: self.trade_away(item, 2)), str)
+        self.assertEqual(self.db.query(BinderPlacement).count(), 1)
+
+    def test_edited_trade_can_take_a_binder_copy_after_confirmation(self):
+        created = create_trade(TradeCreate(trade_date=datetime.date(2026, 7, 15), incoming_cash=5),
+                               current_user=self.user, db=self.db)
+        item = self.add_collection_item(quantity=1)
+        self.reserve(item, 1, [(1, 4)])
+        edit = lambda token=None: update_trade(created.id, TradeUpdate(
+            trade_date=created.trade_date, incoming_cash=5,
+            outgoing=[TradeOutgoingItemUpdate(collection_item_id=item.id, quantity=1)],
+        ), current_user=self.user, db=self.db, price_field="price_trend", release_binder_copies=token)
+        detail = self.refusal(edit)
+        self.assertEqual(self.db.query(BinderPlacement).count(), 1)
+        edit(detail["release_token"])
+        self.assertEqual((self.db.query(BinderCard).count(), self.db.query(BinderPlacement).count()), (0, 0))
 
     def test_create_trade_can_add_manual_incoming_card(self):
         response = create_trade(

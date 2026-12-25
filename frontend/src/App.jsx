@@ -12,6 +12,7 @@ import { usePageScrollReset } from './hooks/useListScrollRestoration'
 import { useSettings } from './contexts/SettingsContext'
 import PublicHomeButton from './components/PublicHomeButton'
 import { ConfirmDialogProvider } from './contexts/ConfirmDialogContext'
+import { GotCardProvider } from './contexts/GotCardContext'
 import UpdateBanner from './components/pwa/UpdateBanner'
 import { OfflineProvider } from './offline/OfflineProvider'
 
@@ -246,6 +247,7 @@ export default function App() {
         <OfflineProvider>
         <HoloDeviceMotionController />
         <ConfirmDialogProvider>
+        <GotCardProvider>
           <BrowserRouter>
             <Routes>
               {import.meta.env.DEV && <Route path="/__card-system" element={lazyRoute(<CardSystemGallery />)} />}
@@ -263,6 +265,7 @@ export default function App() {
             </Routes>
           </BrowserRouter>
           <UpdateBanner />
+        </GotCardProvider>
         </ConfirmDialogProvider>
         </OfflineProvider>
       </SettingsProvider>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { ArrowLeft, ArrowRight, Check, ChevronDown, GripVertical, LayoutGrid, MousePointerClick, Move, Pencil, Plus, SearchX, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, GripVertical, Heart, LayoutGrid, MousePointerClick, Move, Pencil, Plus, SearchX, Trash2, Undo2, X } from 'lucide-react'
 import Modal from '../ui/Modal'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import Artwork from './BinderArtwork'
@@ -9,7 +9,8 @@ import ImageZoomOverlay from '../ImageZoomOverlay'
 import BinderFillDialog from './BinderFillDialog'
 import BinderMiniGrid from './BinderMiniGrid'
 import BinderRemoveDialog from './BinderRemoveDialog'
-import { binderLocationHref, binderMessage, fittedPageWidth, nextEmptySlot, nextTrayEntry, resolveBinderTarget, visibleBinderPages } from '../../utils/binderLayout'
+import BinderWishArt from './BinderWishArt'
+import { binderLocationHref, binderMessage, fittedPageWidth, nextEmptySlot, nextTrayEntry, resolveBinderTarget, visibleBinderPages, wishDetails, wishTitle } from '../../utils/binderLayout'
 import { resolveCardImageUrl } from '../../utils/imageUrl'
 import { showsOwnPhoto, useCollectionPhotoUrl } from '../CollectionCardImage'
 import { useSettings } from '../../contexts/SettingsContext'
@@ -48,7 +49,7 @@ export function BinderSelectionBar({ t, selected, readOnly = false, busy, trayIn
   </div>
 }
 
-export function BinderPage({ number, layout, placements, entries, selected, highlight, dragTarget, saved, dragging, arranging, canFill = false, busy, readOnly, filter, onActivate, onDragStart, onDragEnd, onPointerDragStart, onDragTarget, onDrop, t }) {
+export function BinderPage({ number, layout, wishes = [], placements, entries, selected, highlight, dragTarget, saved, dragging, arranging, canFill = false, busy, readOnly, filter, onActivate, onDragStart, onDragEnd, onPointerDragStart, onDragTarget, onDrop, t }) {
   const pageRef = useRef(null)
   const slots = Array.from({ length: layout.rows * layout.columns }, (_, i) => i + 1)
   const occupied = new Map(placements.filter(p => p.page === number).map(p => [p.slot, p]))
@@ -67,12 +68,14 @@ export function BinderPage({ number, layout, placements, entries, selected, high
     <ol ref={pageRef} className="mt-2 grid gap-2" style={{ gridTemplateColumns: `repeat(${layout.columns}, minmax(0,1fr))` }}>
       {slots.map(slot => {
         const placement = occupied.get(slot)
+        const wish = placement ? null : wishes.find(w => w.page === number && w.slot === slot)
+        const owned = wish?.matches?.length > 0
         const entry = entries.find(e => e.binder_card_id === placement?.binder_card_id)
         const isSelected = placement && selected?.placement_id === placement.id
         const isHighlight = (highlight?.page === number && highlight?.slot === slot) || (dragTarget?.page === number && dragTarget?.slot === slot)
         const isSaved = saved?.page === number && saved?.slot === slot
         const matches = filter && entry?.name?.toLocaleLowerCase().includes(filter.toLocaleLowerCase())
-        const name = `${binderMessage(t, 'location', { page: number, slot })} · ${entry ? [entry.name, entry.variant, entry.condition].filter(Boolean).join(' · ') : t('binderLayout.emptySlot')}${!entry && canFill && !arranging ? ` · ${t('binderLayout.addToSlot')}` : ''}`
+        const name = `${binderMessage(t, 'location', { page: number, slot })} · ${entry ? [entry.name, entry.variant, entry.condition].filter(Boolean).join(' · ') : wish ? `${t('binderLayout.wanted')}: ${wishTitle(t, wish)} · ${wishDetails(t, wish)}${owned ? ` · ${t('binderLayout.wishOwnedBadge')}` : ''}` : t('binderLayout.emptySlot')}${!entry && !wish && canFill && !arranging ? ` · ${t('binderLayout.addToSlot')}` : ''}`
         // An empty pocket is a control only where it can be filled, so never on
         // the public page: a button that does nothing reads as a broken card.
         // While arranging, every pocket is a destination.
@@ -82,8 +85,8 @@ export function BinderPage({ number, layout, placements, entries, selected, high
         // so a finger can still scroll the page over the card body.
         const grabbable = !readOnly && arranging && Boolean(placement)
         const isDragging = Boolean(grabbable && dragging?.placement_id === placement.id)
-        return <li key={slot} className={`binder-pocket relative ${entry ? '' : 'binder-pocket-empty'} ${isSelected ? 'binder-pocket-selected' : ''} ${isDragging ? 'binder-pocket-dragging' : ''} ${isHighlight || matches ? 'binder-pocket-highlight' : ''} ${isSaved ? 'binder-pocket-saved' : ''}`}>
-          <div className="pointer-events-none" aria-hidden="true">{entry ? <Artwork entry={entry} readOnly={readOnly} /> : <span className="binder-empty">{canFill && !arranging && <Plus size={20} className="binder-empty-add" />}</span>}</div>
+        return <li key={slot} className={`binder-pocket relative ${entry ? '' : 'binder-pocket-empty'} ${wish ? 'binder-pocket-wanted' : ''} ${isSelected ? 'binder-pocket-selected' : ''} ${isDragging ? 'binder-pocket-dragging' : ''} ${isHighlight || matches ? 'binder-pocket-highlight' : ''} ${isSaved ? 'binder-pocket-saved' : ''}`}>
+          <div className="pointer-events-none" aria-hidden="true">{entry ? <Artwork entry={entry} readOnly={readOnly} /> : wish ? <><div className="binder-wish-art"><BinderWishArt wish={wish} /></div><span className={`binder-wish-badge ${owned ? 'binder-wish-badge-owned' : ''}`}><Heart size={12} fill="currentColor" />{owned && <span>{t('binderLayout.wishOwnedBadge')}</span>}</span></> : <span className="binder-empty">{canFill && !arranging && <Plus size={20} className="binder-empty-add" />}</span>}</div>
           {actionable ? <button type="button" data-slot={slot} data-page={number} data-placement={placement?.id} className={`binder-pocket-action ${grabbable ? 'binder-pocket-grab' : ''}`} aria-label={name} aria-pressed={arranging ? Boolean(isSelected) : undefined} disabled={busy} draggable={(grabbable && !busy) || undefined} onClick={() => onActivate({ page: number, slot, placement, entry })} onKeyDown={event => keyMove(event, slot)} onDragStart={grabbable ? event => onDragStart(event, { placement_id: placement.id, binder_card_id: placement.binder_card_id, entry }) : undefined} onDragEnd={grabbable ? onDragEnd : undefined} onDragOver={event => { if (arranging && selected) { event.preventDefault(); onDragTarget?.({ page: number, slot }) } }} onDragLeave={() => onDragTarget?.(null)} onDrop={event => { event.preventDefault(); onDrop(number, slot) }} /> : <span className="sr-only">{name}</span>}
           <span className="binder-slot-number" aria-hidden="true">{slot}</span>
           {arranging && placement && <button type="button" draggable={!busy} className="binder-drag-handle" aria-label={`${t('binderLayout.drag')} ${entry?.name || ''}`} title={t('binderLayout.dragHint')} onDragStart={event => onDragStart(event, { placement_id: placement.id, binder_card_id: placement.binder_card_id, entry })} onDragEnd={onDragEnd} onPointerDown={event => onPointerDragStart(event, { placement_id: placement.id, binder_card_id: placement.binder_card_id, entry })}><GripVertical size={15} aria-hidden /></button>}
@@ -95,7 +98,7 @@ export function BinderPage({ number, layout, placements, entries, selected, high
 
 // The chooser answers "which pocket?" spatially instead of asking the owner to
 // translate "slot 7" into a position on a page.
-function DestinationGrid({ t, page, layout, placements, entries, selected, value, onChange, busy, readOnly }) {
+function DestinationGrid({ t, page, layout, wishes, placements, entries, selected, value, onChange, busy, readOnly }) {
   const gridRef = useRef(null)
   const slots = Array.from({ length: layout.rows * layout.columns }, (_, i) => i + 1)
   const occupied = new Map(placements.filter(p => p.page === page).map(p => [p.slot, p]))
@@ -103,7 +106,8 @@ function DestinationGrid({ t, page, layout, placements, entries, selected, value
     const placement = occupied.get(slot)
     const entry = entries.find(e => e.binder_card_id === placement?.binder_card_id)
     const current = Boolean(placement && selected?.placement_id && placement.id === selected.placement_id)
-    return { slot, entry, current, label: `${binderMessage(t, 'location', { page, slot })} · ${entry ? entry.name : t('binderLayout.emptySlot')}${current ? ` · ${t('binderLayout.currentSlot')}` : ''}` }
+    const wish = placement ? null : wishes.find(w => w.page === page && w.slot === slot)
+    return { slot, entry, current, wish, label: `${binderMessage(t, 'location', { page, slot })} · ${entry ? entry.name : wish ? `${t('binderLayout.wanted')}: ${wishTitle(t, wish)}` : t('binderLayout.emptySlot')}${current ? ` · ${t('binderLayout.currentSlot')}` : ''}` }
   })
   const choose = option => { if (busy || option.current) return; onChange(option.slot) }
   return <div ref={gridRef} role="group" aria-label={t('binderLayout.slot')} className="binder-slot-grid grid gap-2" style={{ gridTemplateColumns: `repeat(${layout.columns}, minmax(0,1fr))` }}>
@@ -120,7 +124,7 @@ function DestinationGrid({ t, page, layout, placements, entries, selected, value
         onClick={() => choose(option)}
         onKeyDown={event => gridKeyMove(event, option.slot, layout.columns, slots.length, gridRef.current)}
       >
-        <span className="binder-slot-art" aria-hidden="true">{option.entry ? <Artwork entry={option.entry} readOnly={readOnly} /> : <span className="binder-empty" />}</span>
+        <span className="binder-slot-art" aria-hidden="true">{option.entry ? <Artwork entry={option.entry} readOnly={readOnly} /> : option.wish ? <span className="binder-wish-art block"><BinderWishArt wish={option.wish} /></span> : <span className="binder-empty" />}</span>
         <span className="binder-slot-number" aria-hidden="true">{option.slot}</span>
         {option.entry && <span className="binder-slot-name" aria-hidden="true">{option.entry.name}</span>}
         {chosen && <span className="binder-slot-check" aria-hidden="true"><Check size={13} /></span>}
@@ -146,7 +150,7 @@ function TrayZoom({ entry, readOnly, onClose }) {
   return <ImageZoomOverlay src={(own && photo) || resolveCardImageUrl(card, 'large')} alt={entry.name} onClose={onClose} />
 }
 
-export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, onFill, fillItems = [], moveRequest, onMoveRequestDone, t, accent }) {
+export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, onFill, onWish, onClearWish, wishlistOffer, fillItems = [], moveRequest, onMoveRequestDone, t, accent }) {
   const [params, setParams] = useSearchParams()
   const [page, setPage] = useState(() => Number(params.get('page')) || 1)
   const [arranging, setArranging] = useState(false)
@@ -199,7 +203,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
   const savedTimer = useRef(null)
   const query = params.toString()
   const target = useMemo(() => resolveBinderTarget(snapshot, new URLSearchParams(query)), [snapshot, query])
-  const { layout, placements = [], entries = [] } = snapshot
+  const { layout, placements = [], entries = [], wishes = [] } = snapshot
   const requestedPage = target?.kind === 'slot' ? target.placement.page : page
   // Fit page sizes pages by the window's height, so the whole spread is on
   // screen; spare width goes to the tray. Phones always use the full width.
@@ -222,14 +226,17 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
   const pageOptions = Array.from({ length: layout.page_count }, (_, index) => index + 1)
   const pageSlotCount = layout.rows * layout.columns
   const trayEntries = entries.filter(e => e.unplaced_quantity > 0)
-  const highlighted = target?.kind === 'slot' ? target.placement : null
+  // The Wishlist page links to a wanted slot, which has no copy to identify it.
+  const highlighted = target?.kind === 'slot' ? target.placement
+    : target ? null : wishes.find(w => w.page === Number(params.get('page')) && w.slot === Number(params.get('slot'))) || null
   const entryById = useMemo(() => new Map(entries.map(e => [e.binder_card_id, e])), [entries])
-  const emptySlot = nextEmptySlot(layout, placements, pages[0])
-  const freeOn = number => pageSlotCount - placements.filter(p => p.page === number).length
+  // Slots waiting for a wanted card are not offered as free space.
+  const taken = [...placements, ...wishes]
+  const emptySlot = nextEmptySlot(layout, taken, pages[0])
+  const freeOn = number => pageSlotCount - taken.filter(p => p.page === number).length
   const matchesTray = entry => [entry.name, entry.set_name, entry.number].some(value => String(value || '').toLocaleLowerCase().includes(trayFilter.trim().toLocaleLowerCase()))
   const canEdit = entry => Boolean(!readOnly && onEdit && entry?.collection_item_id)
   const matchingPlacements = filter ? placements.filter(p => entries.find(e => e.binder_card_id === p.binder_card_id)?.name?.toLocaleLowerCase().includes(filter.toLocaleLowerCase())) : []
-  const destinationOccupancy = placements.filter(p => p.page === destinationPage).length
   // The selection stores copy identity, not coordinates, so the dialog resolves
   // the pocket from the current snapshot to show where this copy sits now.
   const selectedPlacement = selected?.placement_id ? placements.find(p => p.id === selected.placement_id) : null
@@ -379,12 +386,16 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       : source?.binder_card_id ? { tray: source.binder_card_id } : null)
     savedTimer.current = setTimeout(() => setSavedPocket(null), 1400)
   }
-  const report = (text, { undoable = false, undoLabel = t('binderLayout.undo') } = {}) => {
+  const report = (text, { undoable = false, undoLabel = t('binderLayout.undo'), offWishlist = null } = {}) => {
     setMessage('')
+    const action = 'min-h-11 shrink-0 font-semibold underline underline-offset-4'
     toast.success(undoable
-      ? <span className="flex items-center gap-3">{text}<button type="button" className="min-h-11 shrink-0 font-semibold underline underline-offset-4" onClick={() => handlers.current.undo()}>{undoLabel}</button></span>
-      : text, { id: TOAST_ID, duration: undoable ? 6000 : 4000 })
+      ? <span className="flex flex-wrap items-center gap-x-3">{text}<button type="button" className={action} onClick={() => handlers.current.undo()}>{undoLabel}</button>
+        {offWishlist && <button type="button" className={action} onClick={async event => { event.currentTarget.disabled = true; if (await offWishlist()) report(t('wishlist.removed')) }}>{t('gotCard.clearWish')}</button>}</span>
+      : text, { id: TOAST_ID, duration: offWishlist ? 10000 : undoable ? 6000 : 4000 })
   }
+  // A card that lands in a slot waiting for one may still be on the wishlist.
+  const wishlistAction = (cardId, at) => (wishes.some(w => w.page === at.page && w.slot === at.slot) && wishlistOffer?.(cardId, at)) || null
   const reportError = text => {
     setMessage('')
     toast.error(text, { id: TOAST_ID, duration: 10000, ariaProps: { role: 'alert', 'aria-live': 'assertive' } })
@@ -408,7 +419,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       setConfirmation(null); setChooser(false); setFilling(null)
       if (destination.page) navigatePage(destination.page)
       else setTrayOpen(true)
-      report(t('binderLayout.saved'), { undoable: true, undoLabel: t('binderLayout.undoMove') })
+      report(t('binderLayout.saved'), { undoable: true, undoLabel: t('binderLayout.undoMove'), offWishlist: wishlistAction(source.entry?.card_id, destination) })
       flashSaved(destination, source)
       if (following && fromBar) refocusBar.current = true
       else focusSlot(destination, source)
@@ -516,7 +527,24 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     try {
       await onFill({ collection_item_id: item.id, page: filling.page, slot: filling.slot, expected_revision: snapshot.revision })
       setFilling(null)
-      report(t('binderLayout.filled'), { undoable: true })
+      report(t('binderLayout.filled'), { undoable: true, offWishlist: wishlistAction(item.card_id, filling) })
+      flashSaved(filling)
+      focusSlot(filling)
+    } catch (e) { reportError(e.message) }
+    finally { setBusy(false) }
+  }
+  const changeWish = async (request, text) => {
+    if (busy || !filling) return
+    setBusy(true); setError(''); setMessage(t('binderLayout.saving'))
+    try {
+      const result = await request({ page: filling.page, slot: filling.slot, expected_revision: snapshot.revision })
+      // Null means the owner backed out of the question; the dialog stays.
+      if (result === null) { setMessage(''); return }
+      setFilling(null)
+      // Undo brings the slot's wish back but not the wishlist entry, so it is
+      // not offered when the owner just cleared both.
+      if (result?.offWishlist) report(t('binderLayout.wishClearedBoth'))
+      else report(text, { undoable: true })
       flashSaved(filling)
       focusSlot(filling)
     } catch (e) { reportError(e.message) }
@@ -561,7 +589,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
   const targetText = target?.kind === 'missing' ? t('binderLayout.targetMissing') : target?.kind === 'choices' ? t('binderLayout.targetChoices') : target?.moved ? t('binderLayout.targetMoved') : ''
 
   return <div ref={root} className={`binder-workspace space-y-3 ${selected ? 'binder-has-selection' : ''}`} style={{ '--binder-accent': accent || 'var(--color-brand-red)', '--binder-direction': direction }} aria-busy={busy} onDragOver={event => updateGhostAt(event.clientX, event.clientY)}>
-    {readOnly && <p className="text-sm text-text-secondary">{binderMessage(t, 'summary', { placed: snapshot.placed_count, unplaced: snapshot.unplaced_count, total: layout.page_count * pageSlotCount })}</p>}
+    {readOnly && <p className="text-sm text-text-secondary">{binderMessage(t, 'summary', { placed: snapshot.placed_count, unplaced: snapshot.unplaced_count, total: layout.page_count * pageSlotCount })}{wishes.length > 0 && ` · ${binderMessage(t, 'wantedCount', { count: wishes.length })}`}</p>}
     {targetText && <p data-target-notice tabIndex={-1} role="status" className="rounded-xl border border-yellow/30 bg-yellow/5 p-3 text-sm">{targetText}</p>}
     {target?.kind === 'choices' && <ul className="flex flex-wrap gap-2">{target.placements.map(p => <li key={p.id}><Link className="btn-secondary text-xs" to={binderLocationHref({ ...p, placement_id: p.id, binder_id: binderId }, handle)}>{binderMessage(t, 'location', p)}</Link></li>)}</ul>}
     {/* One row on a wide screen: every line above the pages costs card size. */}
@@ -599,7 +627,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     {!readOnly && !arranging && snapshot.placed_count === 0 && snapshot.unplaced_count > 0 && <p className="binder-empty-state">{t('binderLayout.emptyBinder')}</p>}
     <div className="grid items-start gap-4" style={{ gridTemplateColumns: sideTray ? `minmax(0,1fr) ${trayWidth}px` : 'minmax(0,1fr)' }}>
       <div ref={spreadRef} style={fitting ? { width: '100%', maxWidth: `${spreadWidth}px`, marginInline: 'auto' } : undefined} className={`binder-spread gap-3 ${spreadSingle ? 'binder-spread-single' : spread ? 'grid grid-cols-2' : 'grid grid-cols-1'}`}>
-        {pages.map(number => <div key={number} className="binder-page-reveal"><BinderPage number={number} layout={layout} placements={placements} entries={entries} selected={selected} highlight={highlighted} dragTarget={pointerTarget || dragOver} saved={savedPocket} dragging={dragging} arranging={arranging} canFill={Boolean(onFill) && !readOnly} busy={busy} readOnly={readOnly} filter={filter} onActivate={activate} onDragStart={startDrag} onDragEnd={endDrag} onPointerDragStart={startPointerDrag} onDragTarget={markDragTarget} onDrop={(page, slot) => { place({ page, slot }); endDrag() }} t={t} /></div>)}
+        {pages.map(number => <div key={number} className="binder-page-reveal"><BinderPage number={number} layout={layout} wishes={wishes} placements={placements} entries={entries} selected={selected} highlight={highlighted} dragTarget={pointerTarget || dragOver} saved={savedPocket} dragging={dragging} arranging={arranging} canFill={Boolean(onFill) && !readOnly} busy={busy} readOnly={readOnly} filter={filter} onActivate={activate} onDragStart={startDrag} onDragEnd={endDrag} onPointerDragStart={startPointerDrag} onDragTarget={markDragTarget} onDrop={(page, slot) => { place({ page, slot }); endDrag() }} t={t} /></div>)}
       </div>
       <section
         className={`binder-tray rounded-2xl border border-border bg-bg-card p-3 space-y-3 ${fitTray ? 'flex flex-col' : ''} ${trayTargeted ? 'binder-tray-drop' : ''}`}
@@ -653,7 +681,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
         return <button key={number} className={`binder-overview-page min-h-20 ${pages.includes(number) ? 'binder-overview-page-active' : ''}`} aria-pressed={pages.includes(number)} onClick={() => { navigatePage(number); setOverview(false) }}>
           <span className="flex items-baseline justify-between gap-2"><span className="text-sm font-semibold">{binderMessage(t, 'page', { page: number })}</span><span className="text-xs tabular-nums text-text-secondary">{count} / {pageSlotCount}</span></span>
           <span className="binder-page-meter mt-2"><span style={{ width: `${pageSlotCount ? (count / pageSlotCount) * 100 : 0}%` }} /></span>
-          <span className="mt-2 block"><BinderMiniGrid number={number} layout={layout} placements={placements} entries={entryById} readOnly={readOnly} /></span>
+          <span className="mt-2 block"><BinderMiniGrid number={number} layout={layout} wishes={wishes} placements={placements} entries={entryById} readOnly={readOnly} /></span>
         </button>
       })}</div>
     </Modal>
@@ -666,11 +694,11 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
           </div>
           <div className="flex flex-wrap items-end justify-between gap-2">
             <label className="block space-y-1 text-sm"><span>{t('binderLayout.goToPage')}</span><select className="select min-h-11 w-full" value={destinationPage} disabled={busy} onChange={e => { setDestinationPage(Number(e.target.value)); setDestinationSlot(null) }}>{pageOptions.map(n => <option key={n} value={n}>{binderMessage(t, 'pageWithFree', { page: n, free: freeOn(n) })}</option>)}</select></label>
-            <p className="pb-3 text-xs text-text-secondary">{binderMessage(t, 'pageFree', { free: pageSlotCount - destinationOccupancy, total: pageSlotCount })}</p>
+            <p className="pb-3 text-xs text-text-secondary">{binderMessage(t, 'pageFree', { free: freeOn(destinationPage), total: pageSlotCount })}</p>
           </div>
           <div className="space-y-2">
             <p className="text-sm font-medium">{t('binderLayout.slot')}</p>
-            <DestinationGrid t={t} page={destinationPage} layout={layout} placements={placements} entries={entries} selected={selected} value={destinationSlot} onChange={setDestinationSlot} busy={busy} readOnly={readOnly} />
+            <DestinationGrid t={t} page={destinationPage} layout={layout} wishes={wishes} placements={placements} entries={entries} selected={selected} value={destinationSlot} onChange={setDestinationSlot} busy={busy} readOnly={readOnly} />
           </div>
         </div>
         {error && <p role="alert" className="text-sm text-brand-red">{error}</p>}
@@ -685,6 +713,9 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       destination={filling}
       trayEntries={trayEntries}
       items={fillItems}
+      wish={wishes.find(w => w.page === filling.page && w.slot === filling.slot)}
+      onWish={wish => changeWish(at => onWish({ ...at, ...wish }), t('binderLayout.wishSaved'))}
+      onClearWish={() => changeWish(onClearWish, t('binderLayout.wishCleared'))}
       busy={busy}
       onPlace={entry => commit(filling, { binder_card_id: entry.binder_card_id, entry, revision: snapshot.revision })}
       onFill={fillFromCollection}

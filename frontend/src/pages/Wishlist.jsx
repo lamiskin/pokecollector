@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Trash2, Edit2, Check, X, Heart, Filter, SortAsc, ChevronUp, ChevronDown, Library, BookOpen, Minus, Plus } from 'lucide-react'
-import { getWishlist, removeFromWishlist, updateWishlistItem } from '../api/client'
+import { addToWishlist, getBinderWishes, getWishlist, removeFromWishlist, updateWishlistItem, clearBinderWish, getApiErrorMessage, getBinderLayout } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { CardDialog, CardIdentity, CardPriceDetails, CardRow, getCardSetNumber } from '../components/card-system'
@@ -9,10 +9,16 @@ import TabNav from '../components/TabNav'
 import toast from 'react-hot-toast'
 import { resolveCardImageUrl } from '../utils/imageUrl'
 import { getEffectiveCardPrice } from '../utils/prices'
-import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
+import { invalidateBinderState, invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { tcgdexLanguageLabel } from '../utils/tcgdexLanguages'
 import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
 import { CardModal } from '../components/CardItem'
+import { Link } from 'react-router-dom'
+import BinderWishArt from '../components/binders/BinderWishArt'
+import BinderWishForm from '../components/binders/BinderWishForm'
+import Modal from '../components/ui/Modal'
+import { binderMessage, wishDetails, wishTitle } from '../utils/binderLayout'
+import '../components/binders/binder-layout.css'
 
 const WISHLIST_FILTER_DEFINITIONS = {
   filterSet: { param: 'set', default: '' },
@@ -160,12 +166,41 @@ function WishlistCardModal({ item, onClose, onAddToCollection, onRemove }) {
   )
 }
 
+function BinderWishes({ wishes, t }) {
+  if (!wishes.length) return null
+  return (
+    <section className="card space-y-3" aria-labelledby="binder-wishes">
+      <div>
+        <h2 id="binder-wishes" className="font-semibold text-text-primary">{t('binderLayout.wishPage')} ({wishes.length})</h2>
+        <p className="text-xs text-text-secondary">{t('binderLayout.wishPageHelp')}</p>
+      </div>
+      <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {wishes.map(wish => (
+          <li key={wish.id}>
+            <Link to={`/binders/${wish.binder_id}?view=pages&page=${wish.page}&slot=${wish.slot}`} className="flex h-full items-center gap-3 rounded-xl border border-border bg-bg-surface p-2 hover:border-text-muted">
+              <span className="block w-12 shrink-0" aria-hidden="true"><BinderWishArt wish={wish} /></span>
+              <span className="min-w-0 flex-1 text-xs text-text-secondary">
+                <span className="block truncate text-sm font-semibold text-text-primary">{wishTitle(t, wish)}</span>
+                <span className="block truncate">{wishDetails(t, wish)}</span>
+                <span className="block truncate">{wish.binder_name} · {binderMessage(t, 'location', wish)}</span>
+                {wish.match_count > 0 && <span className="block font-semibold text-green">{binderMessage(t, 'wishMatches', { count: wish.match_count })}</span>}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 export default function Wishlist() {
   const { t, formatPrice, pricePrimaryField } = useSettings()
   const confirmDialog = useConfirmDialog()
   const [editingId, setEditingId] = useState(null)
   const [selectedItem, setSelectedItem] = useState(null)
-  const [addCard, setAddCard] = useState(null)
+  // The wishlist item whose card is being added to the collection.
+  const [gotItem, setGotItem] = useState(null)
+  const [addingWish, setAddingWish] = useState(false)
   const [sortBy, setSortBy] = useState('created_at')
   const [sortOrder, setSortOrder] = useState('desc')
   const [showFilters, setShowFilters] = useState(false)
@@ -182,6 +217,8 @@ export default function Wishlist() {
     queryFn: () => getWishlist().then(r => r.data),
   })
 
+  const { data: binderWishes } = useQuery({ queryKey: ['binder-wishes'], queryFn: getBinderWishes, staleTime: 0 })
+
   const COLLECTION_TABS = [
     { to: '/collection', label: t('nav.collection'), icon: Library },
     { to: '/binders', label: t('nav.binders'), icon: BookOpen },
@@ -189,13 +226,55 @@ export default function Wishlist() {
   ]
 
   const removeMutation = useMutation({
-    mutationFn: (id) => removeFromWishlist(id),
-    onSuccess: () => {
-      toast.success(t('wishlist.removed'))
+    mutationFn: async ({ id, slots }) => {
+      const layouts = new Map()
+      for (const slot of slots) {
+        const layout = layouts.get(slot.binder_id) || await getBinderLayout(slot.binder_id)
+        // Already filled or changed: there is no wish left to clear.
+        if (!layout.wishes?.some(wish => wish.id === slot.id)) continue
+        layouts.set(slot.binder_id, await clearBinderWish(slot.binder_id, { page: slot.page, slot: slot.slot, expected_revision: layout.revision }))
+      }
+      return removeFromWishlist(id)
+    },
+    onSuccess: () => toast.success(t('wishlist.removed')),
+    onError: error => toast.error(getApiErrorMessage(error, t('wishlist.removeFailed'))),
+    onSettled: (_data, _error, { slots }) => {
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
+      if (slots.length) invalidateBinderState(queryClient)
     },
   })
+  // Asks once, and names the binder slots that would otherwise keep waiting.
+  const removeWish = async item => {
+    const slots = (Array.isArray(binderWishes) ? binderWishes : []).filter(wish => wish.card_id === item.card_id)
+    const answer = await confirmDialog({
+      title: t('common.remove'),
+      message: `${item.card?.name} ${t('wishlist.removeConfirm')}`,
+      confirmLabel: t('common.remove'),
+      destructive: true,
+      ...(slots.length ? { optionLabel: `${t('wishlist.removeSlots')} ${slots.map(wish => `${wish.binder_name} (${binderMessage(t, 'location', wish)})`).join(', ')}` } : {}),
+    })
+    if (!answer) return false
+    removeMutation.mutate({ id: item.id, slots: answer.option ? slots : [] })
+    return true
+  }
+
+  const addWishMutation = useMutation({
+    mutationFn: card => addToWishlist({ card_id: card.card_id, quantity: 1 }),
+    onSuccess: (_response, card) => {
+      toast.success(`${card.name} ${t('card.addedToWishlist')}`)
+      invalidateTcgdexFilterLanguages(queryClient)
+      // Awaited so the result stays disabled until it shows as added; a second
+      // tap would otherwise raise the wanted quantity.
+      invalidateCardState(queryClient)
+      return queryClient.invalidateQueries({ queryKey: ['wishlist'] })
+    },
+    onError: () => toast.error(t('card.wishlistFailed')),
+  })
+  const wishlisted = useMemo(() => new Set(items.map(item => item.card_id)), [items])
+
+  // Start on the finish a binder slot asked for, so the copy fits it.
+  const wantedVariant = card => (Array.isArray(binderWishes) ? binderWishes : []).find(wish => wish.card_id === card?.id && wish.variant)?.variant || null
 
   const quantityMutation = useMutation({
     mutationFn: ({ item, quantity }) => updateWishlistItem(item.id, { quantity }),
@@ -265,7 +344,10 @@ export default function Wishlist() {
           </h1>
           <p className="text-sm text-text-secondary mt-1">{t('wishlist.subtitle')}</p>
         </div>
+        <button type="button" className="btn-primary min-h-11" onClick={() => setAddingWish(true)}><Plus size={16} aria-hidden /> {t('wishlist.addWish')}</button>
       </div>
+
+      <BinderWishes wishes={Array.isArray(binderWishes) ? binderWishes : []} t={t} />
 
       {isLoading ? (
         <div className="space-y-3">
@@ -435,19 +517,11 @@ export default function Wishlist() {
                           </td>
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-1 justify-end">
-                              <button onClick={() => setAddCard(item.card)}
-                                className="text-text-muted hover:text-green transition-colors p-1" title={t('wishlist.addToCollection')}>
-                                <Check size={14} />
+                              <button type="button" onClick={() => setGotItem(item)}
+                                className="btn-ghost whitespace-nowrap px-2 py-1.5 text-xs text-green" title={t('wishlist.addToCollection')}>
+                                <Check size={14} aria-hidden /> {t('wishlist.gotIt')}
                               </button>
-                              <button onClick={async () => {
-                                const confirmed = await confirmDialog({
-                                  title: t('common.remove'),
-                                  message: `${card?.name} ${t('wishlist.removeConfirm')}`,
-                                  confirmLabel: t('common.remove'),
-                                  destructive: true,
-                                })
-                                if (confirmed) removeMutation.mutate(item.id)
-                              }} className="text-text-muted hover:text-brand-red transition-colors p-1">
+                              <button type="button" aria-label={t('common.remove')} onClick={() => removeWish(item)} className="text-text-muted hover:text-brand-red transition-colors p-1">
                                 <Trash2 size={14} />
                               </button>
                             </div>
@@ -490,30 +564,26 @@ export default function Wishlist() {
                       languageLabel={card?.lang ? tcgdexLanguageLabel(card.lang) : null}
                       badges={badges}
                       value={price ? formatPrice(price) : '-'}
-                      valueSecondary={item.price_alert_below ? `${t('wishlist.belowLabel')} ${formatPrice(item.price_alert_below)}` : t('wishlist.noAlerts')}
+                      valueSecondary={item.price_alert_below ? `${t('wishlist.belowLabel')} ${formatPrice(item.price_alert_below)}` : null}
                       onClick={() => setSelectedItem(item)}
                       rightAction={
-                        <div className="flex flex-col gap-1">
-                          <button onClick={(e) => { e.stopPropagation(); setEditingId(item.id) }}
-                            className="text-text-muted hover:text-text-primary transition-colors p-1">
-                            <Edit2 size={12} />
+                        <div className="flex flex-col items-stretch gap-1">
+                          <button type="button" onClick={(e) => { e.stopPropagation(); setGotItem(item) }}
+                            className="btn-ghost min-h-11 justify-center whitespace-nowrap px-2 text-xs text-green" title={t('wishlist.addToCollection')}>
+                            <Check size={14} aria-hidden /> {t('wishlist.gotIt')}
                           </button>
-                          <button onClick={(e) => { e.stopPropagation(); setAddCard(item.card) }}
-                            className="text-text-muted hover:text-green transition-colors p-1" title={t('wishlist.addToCollection')}>
-                            <Check size={12} />
+                          <div className="flex justify-between">
+                          <button type="button" aria-label={t('common.edit')} onClick={(e) => { e.stopPropagation(); setEditingId(item.id) }}
+                            className="grid h-9 w-9 place-items-center text-text-muted hover:text-text-primary transition-colors">
+                            <Edit2 size={16} />
                           </button>
-                          <button onClick={async (e) => {
+                          <button type="button" aria-label={t('common.remove')} onClick={async (e) => {
                             e.stopPropagation()
-                            const confirmed = await confirmDialog({
-                              title: t('common.remove'),
-                              message: `${card?.name} ${t('wishlist.removeConfirm')}`,
-                              confirmLabel: t('common.remove'),
-                              destructive: true,
-                            })
-                            if (confirmed) removeMutation.mutate(item.id)
-                          }} className="text-text-muted hover:text-brand-red transition-colors p-1">
-                            <Trash2 size={12} />
+                            await removeWish(item)
+                          }} className="grid h-9 w-9 place-items-center text-text-muted hover:text-brand-red transition-colors">
+                            <Trash2 size={16} />
                           </button>
+                          </div>
                         </div>
                       }
                     />
@@ -530,28 +600,28 @@ export default function Wishlist() {
           onClose={() => setSelectedItem(null)}
           onAddToCollection={(item) => {
             setSelectedItem(null)
-            setAddCard(item.card)
+            setGotItem(item)
           }}
           onRemove={async (item) => {
-            const confirmed = await confirmDialog({
-              title: t('common.remove'),
-              message: `${item.card?.name} ${t('wishlist.removeConfirm')}`,
-              confirmLabel: t('common.remove'),
-              destructive: true,
-            })
-            if (confirmed) {
-              removeMutation.mutate(item.id)
-              setSelectedItem(null)
-            }
+            if (await removeWish(item)) setSelectedItem(null)
           }}
         />
       )}
-      {addCard && (
+      {gotItem && (
         <CardModal
-          card={addCard}
+          card={gotItem.card}
           initialTab="add"
-          onClose={() => setAddCard(null)}
+          onClose={() => setGotItem(null)}
+          wishlistItem={gotItem}
+          initialVariant={wantedVariant(gotItem.card)}
         />
+      )}
+      {addingWish && (
+        <Modal isOpen onClose={() => setAddingWish(false)} title={t('wishlist.addWish')} size="lg">
+          <div className="p-4 sm:p-5">
+            <BinderWishForm t={t} busy={addWishMutation.isPending} wishlisted={wishlisted} onPickCard={card => addWishMutation.mutate(card)} />
+          </div>
+        </Modal>
       )}
     </div>
   )
