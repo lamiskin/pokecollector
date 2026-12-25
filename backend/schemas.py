@@ -375,6 +375,14 @@ class BinderPlacementMove(BaseModel):
     confirm_occupied: bool = False
 
 
+class BinderSlotFill(BaseModel):
+    """Add one owned copy straight into an empty slot."""
+    collection_item_id: int = Field(gt=0)
+    page: int = Field(ge=1, le=500)
+    slot: int = Field(ge=1, le=12)
+    expected_revision: str = Field(min_length=64, max_length=64)
+
+
 class BinderCopyRemoval(BaseModel):
     binder_card_id: int = Field(gt=0)
     # Null selects an unplaced (tray) copy; a value must name that entry's pocket.

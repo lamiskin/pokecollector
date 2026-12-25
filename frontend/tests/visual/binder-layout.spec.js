@@ -14,7 +14,11 @@ const initial = () => ({
 })
 const binder = { id: 11, name: 'Sample physical binder', color: '#3b82f6', binder_type: 'collection', card_count: 4, unique_card_count: 2, is_public: true }
 
-async function install(page, { unresolved = false, failMove = false, withoutLayout = false, scanPhoto = false, firstPageSingle = false, pageCount = 0, columns = 0 } = {}) {
+async function install(page, { unresolved = false, failMove = false, withoutLayout = false, scanPhoto = false, firstPageSingle = false, pageCount = 0, columns = 0, free = 0 } = {}) {
+  // `free` adds an owned card with that many copies outside every binder.
+  const spare = { id: 'sample-3_en', card_id: 'sample-3_en', name: 'Sample Snorlax', number: '143', set_name: 'Sample set', lang: 'en' }
+  let spareFree = free
+  const refuse = (json, placements) => json({ detail: { code: 'placed_copies', message: 'Confirm first', release_token: `token-${placements.length}`, count: placements.length, locations: placements.map(({ page, slot }) => ({ binder_name: binder.name, page, slot })) } }, 409)
   let state = initial()
   let history = null
   let serial = 1
@@ -80,15 +84,37 @@ async function install(page, { unresolved = false, failMove = false, withoutLayo
     }
     if (path === '/api/binders/11/copies/remove') {
       const body = request.postDataJSON(); writes.push(body)
+      history = structuredClone(state)
       const entry = state.entries.find(e => e.binder_card_id === body.binder_card_id)
       if (entry.quantity <= 1) state.entries = state.entries.filter(e => e !== entry)
       else entry.quantity -= 1
       if (body.placement_id) state.placements = state.placements.filter(p => p.id !== body.placement_id)
       if (body.remove_owned_copy) entry.owned_quantity -= 1
-      // A removal clears the server's layout undo token; membership cannot be replayed.
-      history = null
-      refresh(); state.can_undo = false
+      refresh()
+      // Leaving the binder can be undone; deleting the owned copy cannot.
+      if (body.remove_owned_copy) { history = null; state.can_undo = false }
       return json(state)
+    }
+    if (path === '/api/binders/11/placements/fill') {
+      const body = request.postDataJSON(); writes.push(body)
+      history = structuredClone(state)
+      spareFree -= 1
+      const entry = state.entries.find(e => e.collection_item_id === body.collection_item_id)
+      if (entry) entry.quantity += 1
+      else state.entries.push({ binder_card_id: 74, card_id: spare.id, name: spare.name, quantity: 1, owned_quantity: free, collection_item_id: body.collection_item_id, variant: 'Normal', lang: 'en', unresolved: false, has_scan_photo: false })
+      state.placements.push({ id: '55555555-5555-4555-8555-555555555555', binder_card_id: 74, card_id: spare.id, page: body.page, slot: body.slot })
+      refresh(); return json(state)
+    }
+    if (path === '/api/binders/11/entries/71' && request.method() === 'PUT') {
+      const { required_quantity: next } = request.postDataJSON()
+      const token = url.searchParams.get('release_placed')
+      writes.push({ required_quantity: next, token })
+      const placed = state.placements.filter(p => p.binder_card_id === 71)
+      const extra = placed.slice(next)
+      if (extra.length && token !== `token-${extra.length}`) return refuse(json, extra)
+      state.placements = state.placements.filter(p => !extra.includes(p))
+      state.entries[0].quantity = next; refresh()
+      return json({ required_quantity: next })
     }
     if (path === '/api/binders/11/layout') return json(state)
     if (path === '/api/public/profiles/example/binders/11/layout') {
@@ -104,8 +130,8 @@ async function install(page, { unresolved = false, failMove = false, withoutLayo
       '/api/auth/me': { id: 1, username: 'Test Trainer', role: 'admin', is_active: true, must_change_password: false },
       '/api/settings/': { language: 'en', price_primary: 'trend', currency: 'EUR', holo_effects_enabled: 'false' },
       '/api/profile/': { feature_enabled: false },
-      '/api/binders/11/cards': { binder, cards, total_count: 4, unique_count: 2, owned_count: 4, available_collection_item_quantities: {} },
-      '/api/collection/': cards.map(c => ({ id: c.collection_item_id, card_id: c.card_id, quantity: c.quantity, card: c })),
+      '/api/binders/11/cards': { binder, cards, total_count: 4, unique_count: 2, owned_count: 4, available_collection_item_quantities: free ? { 23: spareFree } : {} },
+      '/api/collection/': cards.filter(c => c.collection_item_id !== 23).map(c => ({ id: c.collection_item_id, card_id: c.card_id, quantity: c.quantity, card: c })).concat(free ? [{ id: 23, card_id: spare.id, quantity: free, variant: 'Normal', condition: 'NM', card: spare }] : []),
       '/api/cards/search': { data: [{ ...cards[0], owned: true, owned_quantity: 3, owned_items: [{ id: 21, quantity: 3, variant: 'Holo' }] }], total_count: 1, page: 1, page_size: 20 },
       '/api/binders/': [binder],
       '/api/settings/tcgdex-filter-languages': ['en'],
@@ -258,7 +284,7 @@ test('geometry changes preview all placements and render twelve stable pockets',
   expect(fixture.writes).toHaveLength(0)
   await settings.getByRole('button', { name: 'Return cards to Not placed and save (3)' }).click()
   await expect(page.locator('section[aria-label="Page 1"] li.binder-pocket')).toHaveCount(12)
-  await expect(page.getByText('No cards are placed yet. Choose Arrange to put a card from Not placed into a pocket.')).toBeVisible()
+  await expect(page.getByText('No cards are placed yet. Select an empty slot to fill it, or choose Arrange to work through Not placed.')).toBeVisible()
   await expect(page.getByText('0 placed · 4 not placed · 24 slots')).toBeVisible()
 })
 
@@ -823,7 +849,7 @@ test('the saved message can undo the move', async ({ page }) => {
   await page.locator('[data-page="1"][data-slot="2"]').click()
   await page.locator('[data-page="1"][data-slot="1"]').click()
   await page.getByRole('button', { name: 'Undo move', exact: true }).click()
-  await expect(page.getByText('Last location change undone.')).toBeVisible()
+  await expect(page.getByText('Last change undone.')).toBeVisible()
   await expect(page.locator('[data-page="1"][data-slot="2"]')).toHaveAttribute('data-placement', initial().placements[0].id)
   expect(fixture.writes).toHaveLength(2)
 })
@@ -976,4 +1002,108 @@ test('phones reach the cards quickly and keep occasional actions in a menu', asy
   await more.click()
   await expect(menu.getByRole('button').first()).toBeVisible()
   await expect(menu.getByRole('button')).toHaveCount(6)
+})
+
+test('an empty slot is filled straight from the collection, and undone', async ({ page }) => {
+  const fixture = await install(page, { free: 2 })
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Page 1 · Slot 1 · Empty slot · Add a card', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Fill page 1, slot 1' })
+  await dialog.getByRole('button', { name: /^From collection/ }).click()
+  // Only cards with a free copy are offered.
+  await expect(dialog.locator('[data-fill-option]')).toHaveCount(1)
+  await dialog.locator('[data-fill-option]').click()
+  await expect(page.getByText('Card added to this slot.')).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  expect(fixture.writes).toEqual([{ collection_item_id: 23, page: 1, slot: 1, expected_revision: 'r1' }])
+  await expect(page.locator('[data-page="1"][data-slot="1"]')).toHaveAttribute('aria-label', /Sample Snorlax/)
+  await page.getByRole('status').getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.locator('[data-page="1"][data-slot="1"]')).toHaveAttribute('aria-label', /Empty slot/)
+})
+
+test('an empty slot takes a waiting copy without entering Arrange', async ({ page }) => {
+  const fixture = await install(page)
+  await page.goto('/binders/11')
+  await page.locator('[data-page="1"][data-slot="4"]').click()
+  await page.getByRole('dialog').locator('[data-fill-option]').filter({ hasText: 'Sample Pikachu' }).click()
+  await expect(page.locator('[data-page="1"][data-slot="4"]')).toHaveAttribute('aria-label', /Sample Pikachu/)
+  expect(fixture.writes[0]).toMatchObject({ binder_card_id: 71, placement_id: null, page: 1, slot: 4 })
+  await expect(page.getByRole('region', { name: 'Selected card actions' })).toHaveCount(0)
+})
+
+test('the card dialog marks and moves the copy it was opened from', async ({ page }) => {
+  const fixture = await install(page)
+  await page.goto('/binders/11?view=pages&page=2')
+  await page.locator('[data-page="2"][data-slot="7"]').click()
+  const dialog = page.getByRole('dialog', { name: 'Sample Pikachu', exact: true })
+  await expect(dialog.locator('a[aria-current="true"]')).toContainText('This copy · Page 2 · Slot 7')
+  await dialog.getByRole('button', { name: 'Move to…', exact: true }).click()
+  const chooser = page.getByRole('dialog', { name: 'Move to…' })
+  await chooser.locator('[data-slot-target="1"]').click()
+  await chooser.getByRole('button', { name: 'Move card', exact: true }).click()
+  await expect(page.locator('[data-page="2"][data-slot="1"]')).toHaveAttribute('data-placement', initial().placements[1].id)
+  expect(fixture.writes[0]).toMatchObject({ placement_id: initial().placements[1].id, page: 2, slot: 1 })
+  // Cancelling leaves no hidden selection behind.
+  await page.locator('[data-page="2"][data-slot="1"]').click()
+  await dialog.getByRole('button', { name: 'Move to…', exact: true }).click()
+  await chooser.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.locator('[data-page="2"][data-slot="1"]').click()
+  await expect(dialog).toBeVisible()
+  expect(fixture.writes).toHaveLength(1)
+})
+
+test('lowering the count asks once about the slot it frees', async ({ page }) => {
+  const fixture = await install(page)
+  await page.goto('/binders/11')
+  await page.locator('[data-page="1"][data-slot="2"]').click()
+  const dialog = page.getByRole('dialog', { name: 'Sample Pikachu', exact: true })
+  const minus = dialog.getByText('Copies in this binder', { exact: true }).locator('..').getByRole('button').first()
+  await minus.click()
+  await expect.poll(() => fixture.state().entries[0].quantity).toBe(2)
+  await expect(dialog.getByText('2', { exact: true })).toBeVisible()
+  await minus.click()
+  const confirm = page.getByRole('dialog', { name: 'Take cards out of their slots?' })
+  await expect(confirm).toContainText('Sample physical binder (Page 2 · Slot 7)')
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(fixture.state().placements).toHaveLength(3)
+  await minus.click()
+  await confirm.getByRole('button', { name: 'Free slots and continue', exact: true }).click()
+  await expect.poll(() => fixture.state().entries[0].quantity).toBe(1)
+  expect(fixture.writes.at(-1)).toEqual({ required_quantity: 1, token: 'token-1' })
+  await expect(confirm).toHaveCount(0)
+})
+
+test('removing a copy from the card dialog can be undone', async ({ page }) => {
+  const fixture = await install(page)
+  await page.goto('/binders/11')
+  await page.locator('[data-page="1"][data-slot="2"]').click()
+  await page.getByRole('button', { name: /^Remove one copy from/ }).first().click()
+  await page.getByRole('button', { name: 'Remove copy', exact: true }).click()
+  await expect.poll(() => fixture.state().placements.length).toBe(2)
+  await page.getByRole('status').getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.getByText('Last change undone.')).toBeVisible()
+  expect(fixture.state().placements).toHaveLength(3)
+})
+
+test('adding single copies skips the quantity step and hides used cards', async ({ page }) => {
+  await install(page, { free: 1 })
+  const added = []
+  await page.route('**/api/binders/11/collection-items?*', route => {
+    added.push(Object.fromEntries(new URL(route.request().url()).searchParams))
+    return route.fulfill({ json: {} })
+  })
+  await page.goto('/binders/11')
+  const toggle = page.getByRole('button', { name: /^Add cards?$/i })
+  await toggle.click()
+  const grid = page.getByTestId('card-list-picker-grid')
+  await expect(grid.getByRole('button')).toHaveCount(1)
+  // A long list: the Add control must not scroll away with the panel.
+  await grid.evaluate(element => { element.parentElement.style.minHeight = '1500px' })
+  await grid.getByRole('button').click()
+  const add = page.getByRole('button', { name: 'Add (1)', exact: true })
+  await expect(add).toBeInViewport()
+  await add.click()
+  await expect.poll(() => added).toEqual([{ collection_item_id: '23', quantity: '1' }])
+  await toggle.click()
+  await expect(grid).toHaveCount(0)
 })

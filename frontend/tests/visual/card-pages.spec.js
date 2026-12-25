@@ -1708,7 +1708,11 @@ test('shared picker keeps exact physical Binder copies independently selectable'
   await page.goto('/binders/11')
   await page.getByRole('button', { name: 'Add cards' }).click()
   const copies = page.getByRole('button', { name: 'Select Visual card 1' })
+  // The copy filed elsewhere is listed only on request.
+  await expect(copies).toHaveCount(1)
+  await expect(copies).toBeEnabled()
+  await page.getByRole('button', { name: /^Show unavailable/ }).click()
   await expect(copies).toHaveCount(2)
-  await expect(copies.nth(0)).toBeDisabled()
-  await expect(copies.nth(1)).toBeEnabled()
+  await expect(copies.nth(0)).toBeEnabled()
+  await expect(copies.nth(1)).toBeDisabled()
 })

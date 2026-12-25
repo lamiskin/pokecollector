@@ -130,7 +130,9 @@ Rules:
 - **Intentional behavior:** Grid changes and page reduction need a server
   preview and explicit confirmation of affected placements; a geometry change
   returns placed copies to the tray instead of renumbering. Membership, print,
-  binder-type and bulk operations refuse to discard placed copies. Public
+  binder-type and bulk operations never discard placed copies silently: the
+  server names the slots and frees them only when the request is repeated with
+  the token for exactly those copies. Public
   layouts omit collection IDs, conditions, purchase data and private photos.
   HTML5 drag is mouse-only, so the same grip also drives a pointer drag.
 - **Card dialog and tray (`personal/binder-card-actions`):** the binder card
@@ -147,6 +149,11 @@ Rules:
   action; the tray shows set and number, cards can be edited from the tray and
   Arrange, and the page overview draws each page's cards.
   On phones the binder's occasional actions sit in one menu.
+- **Direct actions (`personal/binder-direct-actions`):** an empty slot can be
+  filled from Not placed or straight from the collection, which adds the copy
+  to the binder in the same write. The card dialog marks and moves the copy it
+  was opened from. The add picker hides copies with no free quantity until
+  asked and skips the quantity step when every selected card has one free copy.
 - **Upstream overlap:** Builds on upstream binders and membership.
 - **Evidence:** coverage inventory `test_binder_layouts.py`,
   `test_binder_layouts_postgres.py` (13 cases), `BinderWorkspace.test.jsx`,
@@ -167,7 +174,9 @@ Rules:
   the removal controls in `CardLocations.jsx`.
 - **Intentional behavior:** Removal is atomic. Workspace requests supply an
   expected revision; explicit per-copy controls may omit it. The confirmation
-  identifies the affected binder and the page/slot that becomes free.
+  identifies the affected binder and the page/slot that becomes free. Removing
+  a copy from a binder can be undone while that copy is still free; deleting
+  the owned copy cannot.
 - **Upstream overlap:** None.
 - **Evidence:** coverage inventory `BinderRemoveDialog.test.jsx`,
   `BinderWorkspace.test.jsx`, `CardLocations.test.jsx`. Recorded: release notes

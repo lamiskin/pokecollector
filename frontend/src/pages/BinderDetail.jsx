@@ -1,11 +1,12 @@
 import { bulkRemoveBinderEntries } from '../api/client'
 import BinderIcon from '../components/card-lists/BinderIcon'
+import { isCancelled, usePlacedRelease } from '../hooks/usePlacedRelease'
 import { useBulkRemoval } from '../hooks/useBulkRemoval'
 import BulkRemovalToolbar, { BulkRemovalToggle, BulkRemovalActions } from '../components/BulkRemovalToolbar'
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Plus, Minus, Trash2, Package, Star, Download, Upload, X, Heart, HelpCircle, Pencil, MoreHorizontal, CheckSquare } from 'lucide-react'
+import { ArrowLeft, Plus, Minus, Trash2, Package, Star, Download, Upload, X, Heart, HelpCircle, Pencil, MoreHorizontal, CheckSquare, Move } from 'lucide-react'
 import { getBinderCards, getBinderLayout, removeCardFromBinder, removeBinderEntry, addCardToBinder, addCollectionItemToBinder, getCollection, updateBinderEntry, getBinderEntryEquivalentPrints, getBinderPrintOptimization, applyBinderPrintOptimization, switchBinderEntryCard, addBinderEntryToWishlist, addBinderCardsToWishlist, convertWishlistBinderToCollection, convertCollectionBinderToWishlist, importBinderCsv, exportBinderCsv, getApiErrorMessage } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import toast from 'react-hot-toast'
@@ -71,6 +72,9 @@ export default function BinderDetail() {
   const { t, formatPrice, pricePrimaryField, settings } = useSettings()
   const label = (key, values) => Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, value), t(key))
   const queryClient = useQueryClient()
+  // Actions that need cards out of their slots ask once, then finish.
+  const withRelease = usePlacedRelease()
+  const reportFailure = (error, fallback, options) => { if (!isCancelled(error)) toast.error(getApiErrorMessage(error, fallback), options) }
   const [showSearch, setShowSearch] = useState(false)
   const [binderView, setBinderView] = useState('cards')
   const [binderFilterQuery, setBinderFilterQuery] = useState('')
@@ -83,6 +87,7 @@ export default function BinderDetail() {
   const { binderFilterSet, binderFilterStatus } = binderFilters
   const [badgeLegendOpen, setBadgeLegendOpen] = useState(false)
   const [selectedCard, setSelectedCard] = useState(null)
+  const [moveRequest, setMoveRequest] = useState(null)
   const [editingItemId, setEditingItemId] = useState(null)
   const [showActions, setShowActions] = useState(false)
   const actionsButtonRef = useRef(null)
@@ -133,6 +138,10 @@ export default function BinderDetail() {
     queryFn: () => getCollection({}).then(r => r.data),
     enabled: Boolean(binder),
   })
+  // Collection rows with a copy that is not in any binder or deck yet.
+  const fillItems = useMemo(() => (collectionData || [])
+    .map(item => ({ item, free: data?.available_collection_item_quantities?.[item.id] || 0 }))
+    .filter(({ free }) => free > 0), [collectionData, data])
 
   const pickerSelectionMutation = useMutation({
     mutationFn: async ({ items }) => {
@@ -165,20 +174,20 @@ export default function BinderDetail() {
   })
 
   const removeMutation = useMutation({
-    mutationFn: ({ cardId, binderCardId }) => binderCardId
-      ? removeBinderEntry(parseInt(binderId), binderCardId)
-      : removeCardFromBinder(parseInt(binderId), cardId),
+    mutationFn: ({ cardId, binderCardId }) => withRelease(token => binderCardId
+      ? removeBinderEntry(parseInt(binderId), binderCardId, token)
+      : removeCardFromBinder(parseInt(binderId), cardId, token)),
     onSuccess: () => {
       toast.success(t('common.remove') + ' ✓')
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
       invalidateTcgdexFilterLanguages(queryClient)
       queryClient.invalidateQueries({ queryKey: ['binders'] })
     },
-    onError: e => toast.error(getApiErrorMessage(e, t('binderLayout.failed')), { duration: 10000 }),
+    onError: e => reportFailure(e, t('binderLayout.failed'), { duration: 10000 }),
   })
 
   const updateEntryMutation = useMutation({
-    mutationFn: ({ binderCardId, requiredQuantity }) => updateBinderEntry(parseInt(binderId), binderCardId, { required_quantity: requiredQuantity }),
+    mutationFn: ({ binderCardId, requiredQuantity }) => withRelease(token => updateBinderEntry(parseInt(binderId), binderCardId, { required_quantity: requiredQuantity }, token)),
     onSuccess: (_data, variables) => {
       setSelectedCard(prev => {
         if (!prev || prev.binder_card_id !== variables.binderCardId) return prev
@@ -198,7 +207,7 @@ export default function BinderDetail() {
       invalidateTcgdexFilterLanguages(queryClient)
       queryClient.invalidateQueries({ queryKey: ['binders'] })
     },
-    onError: (e) => toast.error(e.response?.data?.detail || 'Update failed'),
+    onError: e => reportFailure(e, 'Update failed'),
   })
 
   useEffect(() => {
@@ -210,7 +219,18 @@ export default function BinderDetail() {
     document.addEventListener('keydown', handleKeyDown)
     selectedCardCloseRef.current?.focus()
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [selectedCard])
+  }, [selectedCard?.binder_card_id, Boolean(selectedCard)])
+
+  // Copies can change while the dialog is open: show the new counts, and close
+  // once the card has left the binder.
+  useEffect(() => {
+    if (!data?.cards) return
+    setSelectedCard(current => {
+      if (!current?.binder_card_id) return current
+      const fresh = data.cards.find(card => card.binder_card_id === current.binder_card_id)
+      return fresh ? { ...current, ...fresh } : null
+    })
+  }, [data])
 
   const wishlistMutation = useMutation({
     mutationFn: ({ binderCardId, quantity = null }) => addBinderEntryToWishlist(parseInt(binderId), binderCardId, quantity),
@@ -267,7 +287,7 @@ export default function BinderDetail() {
   })
 
   const convertCollectionMutation = useMutation({
-    mutationFn: () => convertCollectionBinderToWishlist(parseInt(binderId)),
+    mutationFn: () => withRelease(token => convertCollectionBinderToWishlist(parseInt(binderId), token)),
     onSuccess: () => {
       toast.success(t('binderTypes.convertCollectionSuccess'))
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
@@ -283,7 +303,7 @@ export default function BinderDetail() {
     onError: (e) => {
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
       queryClient.invalidateQueries({ queryKey: ['binders'] })
-      toast.error(e.response?.data?.detail || t('binderTypes.convertCollectionFailed'))
+      reportFailure(e, t('binderTypes.convertCollectionFailed'))
     },
   })
 
@@ -342,7 +362,7 @@ export default function BinderDetail() {
   })
 
   const switchPrintMutation = useMutation({
-    mutationFn: ({ binderCardId, cardId, collectionItemId }) => switchBinderEntryCard(parseInt(binderId), binderCardId, cardId, collectionItemId),
+    mutationFn: ({ binderCardId, cardId, collectionItemId }) => withRelease(token => switchBinderEntryCard(parseInt(binderId), binderCardId, cardId, collectionItemId, token)),
     onSuccess: () => {
       toast.success(t('binderTypes.printSwitched') + ' ✓')
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
@@ -350,7 +370,7 @@ export default function BinderDetail() {
       queryClient.invalidateQueries({ queryKey: ['binders'] })
       setSelectedCard(null)
     },
-    onError: (e) => toast.error(e.response?.data?.detail || t('binderTypes.printSwitchFailed')),
+    onError: e => reportFailure(e, t('binderTypes.printSwitchFailed')),
   })
 
   const { data: printOptimizationData, isLoading: printOptimizationLoading, isError: printOptimizationError, error: printOptimizationErrorData } = useQuery({
@@ -366,7 +386,7 @@ export default function BinderDetail() {
   }, [showPrintOptimizer, printOptimizationData])
 
   const applyPrintOptimizationMutation = useMutation({
-    mutationFn: (selectedIds) => applyBinderPrintOptimization(parseInt(binderId), selectedIds, { price_field: pricePrimaryField }),
+    mutationFn: (selectedIds) => withRelease(token => applyBinderPrintOptimization(parseInt(binderId), selectedIds, { price_field: pricePrimaryField, release_placed: token })),
     onSuccess: (result) => {
       toast.success(`${t('binderTypes.optimizePrintsApplied')} ✓ (${result.applied} ${t('binderTypes.updated')}, ${result.skipped} ${t('binderTypes.skipped')}, ${formatPrice(result.total_savings || 0)})`)
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
@@ -375,7 +395,7 @@ export default function BinderDetail() {
       queryClient.invalidateQueries({ queryKey: ['binder-print-optimization', binderId] })
       setShowPrintOptimizer(false)
     },
-    onError: (e) => toast.error(e.response?.data?.detail || t('binderTypes.optimizePrintsFailed')),
+    onError: e => reportFailure(e, t('binderTypes.optimizePrintsFailed')),
   })
 
   useEffect(() => {
@@ -408,8 +428,17 @@ export default function BinderDetail() {
   // entry would be refused as soon as one copy is placed, so it is not offered.
   // An older unlinked entry can never be placed and still needs it.
   const removesByLocation = isCollection && Boolean(layoutSnapshot?.layout) && Boolean(selectedCard?.collection_item_id)
+  // The copy the dialog was opened from, while it is still in that slot.
+  const tappedPlacement = layoutSnapshot?.placements?.find(p => p.id === selectedCard?.placement_id)
+  const selectedEntry = layoutSnapshot?.entries?.find(e => e.binder_card_id === selectedCard?.binder_card_id)
   // Pages need the height: the totals shrink to one line above them.
   const pagesView = isCollection && binderView === 'pages'
+
+  const movable = pagesView && selectedEntry && !selectedEntry.unresolved && (tappedPlacement || selectedEntry.unplaced_quantity > 0)
+  const moveSelected = () => {
+    setMoveRequest({ binder_card_id: selectedCard.binder_card_id, placement_id: tappedPlacement?.id })
+    setSelectedCard(null)
+  }
 
   const cards = data?.cards || []
   const unavailableCollectionItemIds = new Set(data?.unavailable_collection_item_ids || [])
@@ -445,7 +474,7 @@ export default function BinderDetail() {
 
   const bulkRemoval = useBulkRemoval({
     items: visibleCards, kind: 'binder', scopeKey: `binder:${binderId}`, t,
-    remove: ids => bulkRemoveBinderEntries(binderId, ids),
+    remove: (ids, token) => bulkRemoveBinderEntries(binderId, ids, token),
     blocked: removeMutation.isPending || updateEntryMutation.isPending || importMutation.isPending || applyPrintOptimizationMutation.isPending,
   })
 
@@ -520,10 +549,7 @@ export default function BinderDetail() {
           <div className="flex shrink-0 items-center gap-2 sm:shrink sm:flex-wrap">
           {!pagesView && <div className="hidden sm:block"><BulkRemovalToggle selection={bulkRemoval} empty={visibleCards.length === 0} /></div>}
           <button
-            onClick={() => {
-              if (showSearch) clearPickerSelection()
-              setShowSearch(!showSearch)
-            }}
+            onClick={() => setShowSearch(!showSearch)}
             className="btn-primary min-h-11 flex-shrink-0 px-3 sm:min-h-0 sm:px-4"
             title={t('binders.addCards')}
           >
@@ -632,7 +658,10 @@ export default function BinderDetail() {
         binder={binder}
         membershipSnapshot={data}
         onViewChange={setBinderView}
-        onOpen={entry => setSelectedCard(cards.find(card => card.binder_card_id === entry.binder_card_id) || { ...entry, id: entry.card_id })}
+        onOpen={(entry, placement) => setSelectedCard({ ...(cards.find(card => card.binder_card_id === entry.binder_card_id) || { ...entry, id: entry.card_id }), placement_id: placement?.id })}
+        fillItems={fillItems}
+        moveRequest={moveRequest}
+        onMoveRequestDone={() => setMoveRequest(null)}
         onEdit={entry => editItem(entry.collection_item_id)}
       />}
 
@@ -943,7 +972,7 @@ export default function BinderDetail() {
         >
           {selectedCardTab === 'binder' && (
             <div className="space-y-4">
-              {isCollection && <CardLocations cardId={selectedCard.card_id || selectedCard.id} collectionItemId={selectedCard.collection_item_id} onNavigate={() => setSelectedCard(null)} />}
+              {isCollection && <CardLocations cardId={selectedCard.card_id || selectedCard.id} collectionItemId={selectedCard.collection_item_id} currentPlacementId={tappedPlacement?.id} version={selectedCard.required_quantity} onNavigate={() => setSelectedCard(null)} />}
                 <div className="space-y-3 text-sm">
                   {isWishlist && <div className="space-y-2">
                     {cards.filter(entry => entry.id === selectedCard.id).map(entry => (
@@ -960,10 +989,6 @@ export default function BinderDetail() {
                       </div>
                     ))}
                   </div>}
-                  {!isWishlist && <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-lg bg-bg-card p-2"><p className="text-xs text-text-muted">{t('binderTypes.owned')}</p><p className="font-bold text-green">{isCollection ? (selectedCard.collection_quantity || 0) : (selectedCard.owned_quantity || 0)}</p></div>
-                    <div className="rounded-lg bg-bg-card p-2"><p className="text-xs text-text-muted">{t('binderTypes.missing')}</p><p className="font-bold text-brand-red">{selectedCard.missing_quantity || 0}</p></div>
-                  </div>}
                   {(isWishlist || (isCollection && selectedCard.collection_item_id)) ? (
                     <div>
                       <p className="text-xs text-text-muted mb-1">{isCollection ? t('binderTypes.amountInBinder') : `${selectedCard.variant || t('binderTypes.anyFinish')} · ${t('binderTypes.requiredInBinder')}`}</p>
@@ -972,7 +997,7 @@ export default function BinderDetail() {
                         <span className="text-lg font-bold text-text-primary min-w-8 text-center">{selectedCard.required_quantity || 1}</span>
                         <button className="btn-ghost px-2" onClick={() => changeRequiredQuantity(selectedCard, 1)} disabled={updateEntryMutation.isPending || (selectedCard.required_quantity || 1) >= (isCollection ? (selectedCard.max_assignable_quantity || 1) : 99)}><Plus size={14} /></button>
                       </div>
-                      {isCollection && <p className="mt-1 text-xs text-text-muted">{selectedCard.available_quantity || 0} {t('products.available')}</p>}
+                      {isCollection && <p className="mt-1 text-xs text-text-muted">{binderMessage(t, 'collectionCopies', { owned: selectedCard.collection_quantity || 0, free: selectedCard.available_quantity || 0 })}</p>}
                     </div>
                   ) : null}
                   <p className="text-xs text-text-muted">
@@ -986,6 +1011,11 @@ export default function BinderDetail() {
                   <PrintingDetailBadges details={selectedCard.printing_details} />
                 </div>
 
+              {movable && (
+                <button type="button" className="btn-secondary w-full justify-center" onClick={moveSelected}>
+                  <Move size={16} aria-hidden /> {t(tappedPlacement ? 'binderLayout.moveTo' : 'binderLayout.placeInSlot')}
+                </button>
+              )}
               {selectedOwnedItem && (
                 <button type="button" className="btn-ghost w-full justify-center" onClick={() => editItem(selectedOwnedItem.id)}>
                   <Pencil size={16} /> {t('binderTypes.editCard')}

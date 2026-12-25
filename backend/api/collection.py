@@ -1239,8 +1239,9 @@ def bulk_remove_collection_items(
 def release_collection_assignments(
     request: ReleaseAssignmentsRequest,
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
-    return release_confirmed_assignments(db, current_user, request)
+    return release_confirmed_assignments(db, current_user, request, release_placed=release_placed)
 
 
 @router.delete("/{item_id}")

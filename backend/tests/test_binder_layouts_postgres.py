@@ -10,11 +10,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from api.binder_layouts import move_binder_copy, update_binder_layout, undo_binder_layout
-from api.binders import update_binder_entry
+from api.binder_layouts import fill_binder_slot, move_binder_copy, remove_binder_copy, update_binder_layout, undo_binder_layout
+from api.binders import delete_binder, remove_binder_entry, update_binder_entry
 from database import Base
 from models import Binder, BinderCard, BinderPlacement, Card, CollectionItem, User
-from schemas import BinderCardUpdate, BinderLayoutUpdate, BinderLayoutUndo, BinderPlacementMove
+from schemas import BinderCardUpdate, BinderCopyRemoval, BinderLayoutUpdate, BinderLayoutUndo, BinderPlacementMove, BinderSlotFill
 from services.binder_layout_schema import migrate_binder_layout_schema
 from services.binder_layouts import layout_state
 
@@ -81,6 +81,38 @@ class BinderLayoutPostgresTests(unittest.TestCase):
     def raw_placement(self, *, binder_id=None, entry_id=None, page=1, slot=1):
         self.db.add(BinderPlacement(id=str(uuid.uuid4()), binder_id=binder_id or self.binder_id,
                                    binder_card_id=entry_id or self.entry_id, page=page, slot=slot))
+
+    def test_fill_remove_and_undo_pass_the_real_constraints(self):
+        user = self.db.get(User, self.user_id)
+        undo = lambda: undo_binder_layout(self.binder_id, BinderLayoutUndo(expected_revision=self.state()["revision"]),
+                                          current_user=user, db=self.db)
+        extra = CollectionItem(user_id=self.user_id, card_id="example-1_en", quantity=1, variant="Holo")
+        self.db.add(extra)
+        self.db.commit()
+        fill = lambda: fill_binder_slot(self.binder_id, BinderSlotFill(
+            collection_item_id=extra.id, page=1, slot=5, expected_revision=self.state()["revision"]), current_user=user, db=self.db)
+        fill()
+        self.assertEqual(undo()["placed_count"], 0)
+        placed = fill()["placements"][0]
+        removed = remove_binder_copy(self.binder_id, BinderCopyRemoval(
+            binder_card_id=placed["binder_card_id"], placement_id=placed["id"], remove_owned_copy=False,
+            expected_revision=self.state()["revision"]), current_user=user, db=self.db)
+        self.assertTrue(removed["can_undo"])
+        self.assertEqual(undo()["placements"], [placed])
+
+    def test_confirmed_release_passes_the_real_constraints(self):
+        user = self.db.get(User, self.user_id)
+        self.move()
+        self.move(entry_id=self.second_entry_id, slot=2)
+        for action in (lambda t: update_binder_entry(self.binder_id, self.second_entry_id, BinderCardUpdate(required_quantity=1), current_user=user, db=self.db, release_placed=t),
+                       lambda t: remove_binder_entry(self.binder_id, self.entry_id, current_user=user, db=self.db, release_placed=t),
+                       lambda t: delete_binder(self.binder_id, current_user=user, db=self.db, release_placed=t)):
+            try:
+                action(None)
+            except HTTPException as error:
+                self.db.rollback()
+                action(error.detail["release_token"])
+        self.assertEqual(self.db.query(BinderPlacement).count(), 0)
 
     def assert_invalid(self, operation):
         with self.assertRaises(IntegrityError):

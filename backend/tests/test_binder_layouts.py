@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from api.binder_layouts import get_binder_layout, move_binder_copy, remove_binder_copy, update_binder_layout, undo_binder_layout
+from api.binder_layouts import fill_binder_slot, get_binder_layout, move_binder_copy, remove_binder_copy, update_binder_layout, undo_binder_layout
 from api.binders import (
     convert_collection_binder_to_wishlist, delete_binder, remove_binder_entry,
     remove_card_from_binder, switch_binder_entry_card, update_binder_entry,
@@ -19,7 +19,7 @@ from api.collection import remove_from_collection, update_collection_item
 from api.public import get_public_binder_layout, get_public_card_locations
 from database import Base
 from models import Binder, BinderCard, BinderPlacement, Card, CollectionCardPhoto, CollectionItem, ProductCard, ProductPurchase, User, Setting
-from schemas import BinderCardUpdate, BinderCardSwitch, BinderCopyRemoval, BinderLayoutPreview, BinderLayoutUpdate, BinderLayoutUndo, BinderPlacementMove, CollectionItemUpdate
+from schemas import BinderCardUpdate, BinderCardSwitch, BinderCopyRemoval, BinderLayoutPreview, BinderLayoutUpdate, BinderLayoutUndo, BinderPlacementMove, BinderSlotFill, CollectionItemUpdate
 from services.binder_layout_schema import migrate_binder_layout_schema
 from services.binder_layouts import card_locations, layout_state, preview_layout, require_unplaced
 from services.card_list_removal import remove_card_list_entries
@@ -155,8 +155,10 @@ class BinderLayoutTests(unittest.TestCase):
         self.assertEqual((row["quantity"], row["unplaced_quantity"], row["owned_quantity"]), (2, 2, 3))
         self.assertEqual(self.db.get(BinderCard, self.entry.id).required_quantity, 2)
         self.assertEqual(self.db.get(CollectionItem, self.item.id).quantity, 3)
-        self.assertFalse(state["can_undo"])
+        self.assertTrue(state["can_undo"])
         self.assert_conflict(lambda: self.undo(revision=move_revision))
+        self.assertEqual(self.undo()["placements"], [p])
+        self.assertEqual(self.db.get(BinderCard, self.entry.id).required_quantity, 3)
 
     def test_removing_the_only_copy_deletes_the_entry_and_pocket(self):
         self.second.required_quantity = 1
@@ -371,6 +373,168 @@ class BinderLayoutTests(unittest.TestCase):
             self.assert_conflict(operation)
             self.assertEqual(self.state()["placed_count"], 2)
 
+    def refusal(self, operation):
+        with self.assertRaises(HTTPException) as caught:
+            operation(None)
+        self.assertEqual(caught.exception.status_code, 409)
+        self.db.rollback()
+        return caught.exception.detail
+
+    def fill(self, item=None, page=1, slot=1, revision=None, user=None):
+        return fill_binder_slot(self.binder.id, BinderSlotFill(
+            collection_item_id=(item or self.item).id, page=page, slot=slot,
+            expected_revision=revision or self.state()["revision"],
+        ), current_user=user or self.user, db=self.db)
+
+    def test_confirmed_reduction_gives_up_only_the_last_slots(self):
+        self.configure()
+        self.move(slot=7)
+        self.move(page=2, slot=3)
+        self.move(slot=2)
+        def reduce(token):
+            return update_binder_entry(self.binder.id, self.entry.id, BinderCardUpdate(required_quantity=2),
+                                       current_user=self.user, db=self.db, release_placed=token)
+        detail = self.refusal(reduce)
+        self.assertEqual([(l["page"], l["slot"]) for l in detail["locations"]], [(2, 3)])
+        reduce(detail["release_token"])
+        state = self.state()
+        self.assertEqual([(p["page"], p["slot"]) for p in state["placements"]], [(1, 2), (1, 7)])
+        self.assertEqual(state["entries"][0]["quantity"], 2)
+
+    def test_confirmation_is_only_good_for_the_slots_it_named(self):
+        self.configure()
+        placed = self.move()["placements"][0]
+        def drop(token):
+            return remove_binder_entry(self.binder.id, self.entry.id, current_user=self.user, db=self.db, release_placed=token)
+        token = self.refusal(drop)["release_token"]
+        self.move(source=placed["id"], slot=5)
+        self.assert_conflict(lambda: drop(token))
+        self.assertEqual(self.state()["placed_count"], 1)
+        drop(self.refusal(drop)["release_token"])
+        self.assertEqual(self.state()["placed_count"], 0)
+        self.assertIsNone(self.db.get(BinderCard, self.entry.id))
+
+    def test_every_confirmable_action_completes_with_its_token(self):
+        from schemas import ReleaseAssignmentsRequest
+        from services.collection_removal_conflicts import release_confirmed_assignments
+        args = dict(current_user=self.user, db=self.db)
+        def release(token):
+            return release_confirmed_assignments(self.db, self.user, ReleaseAssignmentsRequest(
+                item_ids=[self.item.id], assignments=[{"assignment_id": self.entry.id, "list_id": self.binder.id,
+                                                       "item_id": self.item.id, "quantity": 3}]), release_placed=token)
+        def switch(token):
+            with patch("api.binders._ensure_card_gameplay_data", side_effect=lambda db, card: card):
+                return switch_binder_entry_card(self.binder.id, self.entry.id,
+                    BinderCardSwitch(collection_item_id=self.second_item.id), **args, release_placed=token)
+        actions = {
+            "card": lambda t: remove_card_from_binder(self.binder.id, self.a.id, **args, release_placed=t),
+            "bulk": lambda t: remove_card_list_entries(self.db, self.user.id, self.binder.id, [self.entry.id], deck=False, release_placed=t),
+            "release": release, "switch": switch,
+            "convert": lambda t: convert_collection_binder_to_wishlist(self.binder.id, **args, release_placed=t),
+            "delete": lambda t: delete_binder(self.binder.id, **args, release_placed=t),
+        }
+        for name in actions:
+            with self.subTest(name):
+                self.tearDown(); self.setUp()
+                args.update(current_user=self.user, db=self.db)
+                self.second_item.quantity = 9
+                self.db.commit()
+                self.configure()
+                self.move()
+                self.move(entry=self.second, slot=2)
+                detail = self.refusal(actions[name])
+                self.assertEqual(detail["code"], "placed_copies")
+                self.assertEqual(detail["count"], 2 if name in ("convert", "delete") else 1)
+                actions[name](detail["release_token"])
+                left = self.db.query(BinderPlacement).all()
+                self.assertEqual([p.slot for p in left], [] if name in ("convert", "delete") else [2])
+
+    def test_optimizer_frees_only_the_slots_of_entries_it_switches(self):
+        from api.binders import apply_binder_print_optimization
+        third = CollectionItem(user_id=self.user.id, card_id=self.b.id, quantity=3, variant="Normal", condition="NM")
+        self.db.add(third)
+        self.db.commit()
+        self.configure()
+        self.move()
+        self.move(entry=self.second, slot=2)
+        # The second recommendation has no suitable target, so it is skipped.
+        preview = {"recommendations": [
+            {"binder_card_id": self.entry.id, "suggested": {"collection_item_id": third.id}, "total_savings": 1},
+            {"binder_card_id": self.second.id, "suggested": {"collection_item_id": None}, "total_savings": 1},
+        ]}
+        with patch("api.binders._build_print_optimization_preview", return_value=preview):
+            def apply(token):
+                return apply_binder_print_optimization(self.binder.id, current_user=self.user, db=self.db, release_placed=token)
+            apply(self.refusal(apply)["release_token"])
+        self.assertEqual([(p["binder_card_id"], p["slot"]) for p in self.state()["placements"]], [(self.second.id, 2)])
+
+    def test_filling_a_slot_adds_and_places_one_copy_and_undoes_both(self):
+        extra = CollectionItem(user_id=self.user.id, card_id=self.b.id, quantity=2, variant="Normal", condition="NM")
+        self.db.add(extra)
+        self.db.commit()
+        self.configure()
+        first = self.fill(extra, page=2, slot=4)
+        placed = first["placements"][0]
+        self.assertEqual((placed["page"], placed["slot"], self.db.get(BinderCard, placed["binder_card_id"]).collection_item_id), (2, 4, extra.id))
+        second = self.fill(extra, slot=1)
+        self.assertEqual(self.db.get(BinderCard, placed["binder_card_id"]).required_quantity, 2)
+        self.assertEqual(second["placed_count"], 2)
+        self.assertEqual(self.undo()["placements"], [placed])
+        self.assertEqual(self.db.get(BinderCard, placed["binder_card_id"]).required_quantity, 1)
+        # Undoing the first fill of a card takes its entry out again.
+        filled = self.db.get(BinderCard, placed["binder_card_id"])
+        self.move(entry=filled, source=placed["id"], page=None, slot=None)
+        self.remove(entry=filled)
+        self.fill(extra, slot=3)
+        self.assertEqual(self.undo()["placed_count"], 0)
+        self.assertEqual(self.db.query(BinderCard).filter_by(collection_item_id=extra.id).count(), 0)
+
+    def test_filling_a_slot_refuses_used_foreign_occupied_and_stale(self):
+        extra = CollectionItem(user_id=self.user.id, card_id=self.b.id, quantity=5, variant="Normal", condition="NM")
+        foreign = CollectionItem(user_id=self.other.id, card_id=self.b.id, quantity=5, variant="Normal")
+        self.db.add_all([extra, foreign])
+        self.db.commit()
+        self.assert_conflict(lambda: self.fill(extra))  # no pages yet
+        stale = self.configure()["revision"]
+        self.assert_conflict(lambda: self.fill(self.item))  # all three copies already here
+        self.assert_conflict(lambda: self.fill(foreign), 404)
+        self.assert_conflict(lambda: self.fill(extra, page=3), 422)
+        self.assert_conflict(lambda: self.fill(extra, user=self.other), 404)
+        self.fill(extra)
+        self.assert_conflict(lambda: self.fill(extra))
+        self.assert_conflict(lambda: self.fill(extra, slot=2, revision=stale))
+        self.assertEqual(self.state()["placed_count"], 1)
+
+    def test_undoing_removal_restores_a_deleted_entry_with_its_identity(self):
+        self.second.required_quantity = 1
+        self.db.commit()
+        self.configure()
+        placed = self.move(entry=self.second)["placements"][0]
+        entry_id, added_at = self.second.id, self.second.added_at
+        self.remove(entry=self.second, placement=placed["id"])
+        self.assertEqual(self.undo()["placements"], [placed])
+        self.db.expire_all()
+        restored = self.db.get(BinderCard, entry_id)
+        self.assertEqual((restored.collection_item_id, restored.required_quantity, restored.added_at),
+                         (self.second_item.id, 1, added_at))
+
+    def test_undoing_removal_refuses_when_the_copy_was_used_elsewhere(self):
+        self.configure()
+        placed = self.move()["placements"][0]
+        self.remove(placement=placed["id"])
+        elsewhere = Binder(name="Elsewhere", user_id=self.user.id, binder_type="collection")
+        self.db.add(elsewhere)
+        self.db.flush()
+        self.db.add(BinderCard(binder_id=elsewhere.id, card_id=self.a.id, collection_item_id=self.item.id, required_quantity=1))
+        self.db.commit()
+        self.assert_conflict(self.undo)
+        self.assertEqual((self.state()["placed_count"], self.db.get(BinderCard, self.entry.id).required_quantity), (0, 2))
+
+    def test_deleting_the_owned_copy_cannot_be_undone(self):
+        self.configure()
+        placed = self.move()["placements"][0]
+        self.assertFalse(self.remove(placement=placed["id"], owned=True)["can_undo"])
+
     def test_printing_switch_and_merge_require_explicit_return_to_tray(self):
         self.configure()
         self.move()
@@ -574,7 +738,15 @@ class BinderLayoutTests(unittest.TestCase):
         })
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(removed.json()["entries"][0]["quantity"], 2)
-        self.assertFalse(removed.json()["can_undo"])
+        self.assertTrue(removed.json()["can_undo"])
+        # The refusal names the slots and its token repeats the same request.
+        entry_url = f"/api/binders/{self.binder.id}/entries/{self.entry.id}"
+        refused = client.delete(entry_url)
+        self.assertEqual(refused.status_code, 409)
+        detail = refused.json()["detail"]
+        self.assertEqual((detail["code"], detail["count"]), ("placed_copies", 1))
+        self.assertEqual(detail["locations"], [{"binder_name": "Example Binder", "page": 2, "slot": 4}])
+        self.assertEqual(client.delete(entry_url, params={"release_placed": detail["release_token"]}).status_code, 200)
 
     def test_explicit_account_erasure_cleans_only_that_owners_locations(self):
         from api.auth import delete_user

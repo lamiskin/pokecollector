@@ -61,13 +61,12 @@ describe('CardListPicker unavailable cards', () => {
     expect(markup).not.toContain('cardListPicker.showUnavailable')
   })
 
-  it('keeps physical collection copies visible when they have no free quantity', () => {
+  it('hides physical collection copies with no free quantity behind the toggle', () => {
     const markup = renderPicker({ selectionMode: 'collection-item', maxQuantityById: { 1: 1, 2: 0 } })
 
     expect(markup).toContain('Pikachu')
-    expect(markup).toContain('Ultra Ball')
-    expect(markup).toContain('binderTypes.alreadyUsed')
-    expect(markup).not.toContain('cardListPicker.showUnavailable')
+    expect(markup).not.toContain('Ultra Ball')
+    expect(markup).toContain('cardListPicker.showUnavailable')
   })
 
   it('hides deck cards with no free copies', () => {
