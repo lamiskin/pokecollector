@@ -13,6 +13,7 @@ import ProductSourceList from '../components/ProductSourceList'
 import { useSettings } from '../contexts/SettingsContext'
 import { useAuth } from '../contexts/AuthContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
+import { useGotCard } from '../contexts/GotCardContext'
 import WindowedCardGrid from '../components/WindowedCardGrid'
 import CollectionSpeciesView from '../components/CollectionSpeciesView'
 import { cardDexIds } from '../utils/species'
@@ -531,6 +532,7 @@ export function CollectionEditModal({ item, onClose }) {
     },
   })
 
+  const gotCard = useGotCard()
   const cloneMutation = useMutation({
     mutationFn: () => addToCollection({
       card_id: item.card_id,
@@ -541,11 +543,12 @@ export function CollectionEditModal({ item, onClose }) {
       lang: newVersionLang,
       purchase_price: parseMoneyInputValue(newVersionPrice, exchangeRate),
     }),
-    onSuccess: () => {
+    onSuccess: response => {
       toast.success(t('collection.versionAdded'))
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
       onClose()
+      gotCard(response?.data, { name: item.card?.name, quantity: Math.max(1, parseInt(newVersionQuantity, 10) || 1) })
     },
     onError: () => toast.error(t('card.addFailed')),
   })

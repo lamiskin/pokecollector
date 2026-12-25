@@ -1,12 +1,13 @@
 import { bulkRemoveBinderEntries } from '../api/client'
 import BinderIcon from '../components/card-lists/BinderIcon'
+import { isCancelled, usePlacedRelease } from '../hooks/usePlacedRelease'
 import { useBulkRemoval } from '../hooks/useBulkRemoval'
 import BulkRemovalToolbar, { BulkRemovalToggle, BulkRemovalActions } from '../components/BulkRemovalToolbar'
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Plus, Minus, Trash2, Package, Star, Download, Upload, X, Heart, HelpCircle, Pencil } from 'lucide-react'
-import { getBinderCards, removeCardFromBinder, removeBinderEntry, addCardToBinder, addCollectionItemToBinder, getCollection, updateBinderEntry, getBinderEntryEquivalentPrints, getBinderPrintOptimization, applyBinderPrintOptimization, switchBinderEntryCard, addBinderEntryToWishlist, addBinderCardsToWishlist, convertWishlistBinderToCollection, convertCollectionBinderToWishlist, importBinderCsv, exportBinderCsv, getApiErrorMessage } from '../api/client'
+import { ArrowLeft, Plus, Minus, Trash2, Package, Star, Download, Upload, X, Heart, HelpCircle, Pencil, MoreHorizontal, CheckSquare, Move } from 'lucide-react'
+import { getBinderCards, getBinderLayout, removeCardFromBinder, removeBinderEntry, addCardToBinder, addCollectionItemToBinder, getCollection, updateBinderEntry, getBinderEntryEquivalentPrints, getBinderPrintOptimization, applyBinderPrintOptimization, switchBinderEntryCard, addBinderEntryToWishlist, addBinderCardsToWishlist, convertWishlistBinderToCollection, convertCollectionBinderToWishlist, importBinderCsv, exportBinderCsv, getApiErrorMessage } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
@@ -29,6 +30,7 @@ import { groupPlannedEntries } from '../components/card-lists/groupPlannedEntrie
 import { FinishBadge } from '../components/CardStateIndicators'
 import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
 import PrintingDetailBadges from '../components/PrintingDetailBadges'
+import { binderMessage } from '../utils/binderLayout'
 import BinderLayoutPanel from '../components/binders/BinderLayoutPanel'
 import CardLocations from '../components/binders/CardLocations'
 import { CollectionEditModal } from './Collection'
@@ -70,6 +72,9 @@ export default function BinderDetail() {
   const { t, formatPrice, pricePrimaryField, settings } = useSettings()
   const label = (key, values) => Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, value), t(key))
   const queryClient = useQueryClient()
+  // Actions that need cards out of their slots ask once, then finish.
+  const withRelease = usePlacedRelease()
+  const reportFailure = (error, fallback, options) => { if (!isCancelled(error)) toast.error(getApiErrorMessage(error, fallback), options) }
   const [showSearch, setShowSearch] = useState(false)
   const [binderView, setBinderView] = useState('cards')
   const [binderFilterQuery, setBinderFilterQuery] = useState('')
@@ -82,7 +87,10 @@ export default function BinderDetail() {
   const { binderFilterSet, binderFilterStatus } = binderFilters
   const [badgeLegendOpen, setBadgeLegendOpen] = useState(false)
   const [selectedCard, setSelectedCard] = useState(null)
+  const [moveRequest, setMoveRequest] = useState(null)
   const [editingItemId, setEditingItemId] = useState(null)
+  const [showActions, setShowActions] = useState(false)
+  const actionsButtonRef = useRef(null)
   const [selectedImageSource, setSelectedImageSource] = useState('catalogue')
   const [selectedCardTab, setSelectedCardTab] = useState('binder')
   const selectedCardPhotoItem = selectedCard
@@ -130,6 +138,10 @@ export default function BinderDetail() {
     queryFn: () => getCollection({}).then(r => r.data),
     enabled: Boolean(binder),
   })
+  // Collection rows with a copy that is not in any binder or deck yet.
+  const fillItems = useMemo(() => (collectionData || [])
+    .map(item => ({ item, free: data?.available_collection_item_quantities?.[item.id] || 0 }))
+    .filter(({ free }) => free > 0), [collectionData, data])
 
   const pickerSelectionMutation = useMutation({
     mutationFn: async ({ items }) => {
@@ -162,20 +174,20 @@ export default function BinderDetail() {
   })
 
   const removeMutation = useMutation({
-    mutationFn: ({ cardId, binderCardId }) => binderCardId
-      ? removeBinderEntry(parseInt(binderId), binderCardId)
-      : removeCardFromBinder(parseInt(binderId), cardId),
+    mutationFn: ({ cardId, binderCardId }) => withRelease(token => binderCardId
+      ? removeBinderEntry(parseInt(binderId), binderCardId, token)
+      : removeCardFromBinder(parseInt(binderId), cardId, token)),
     onSuccess: () => {
       toast.success(t('common.remove') + ' ✓')
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
       invalidateTcgdexFilterLanguages(queryClient)
       queryClient.invalidateQueries({ queryKey: ['binders'] })
     },
-    onError: e => toast.error(getApiErrorMessage(e, t('binderLayout.failed')), { duration: 10000 }),
+    onError: e => reportFailure(e, t('binderLayout.failed'), { duration: 10000 }),
   })
 
   const updateEntryMutation = useMutation({
-    mutationFn: ({ binderCardId, requiredQuantity }) => updateBinderEntry(parseInt(binderId), binderCardId, { required_quantity: requiredQuantity }),
+    mutationFn: ({ binderCardId, requiredQuantity }) => withRelease(token => updateBinderEntry(parseInt(binderId), binderCardId, { required_quantity: requiredQuantity }, token)),
     onSuccess: (_data, variables) => {
       setSelectedCard(prev => {
         if (!prev || prev.binder_card_id !== variables.binderCardId) return prev
@@ -195,7 +207,7 @@ export default function BinderDetail() {
       invalidateTcgdexFilterLanguages(queryClient)
       queryClient.invalidateQueries({ queryKey: ['binders'] })
     },
-    onError: (e) => toast.error(e.response?.data?.detail || 'Update failed'),
+    onError: e => reportFailure(e, 'Update failed'),
   })
 
   useEffect(() => {
@@ -207,7 +219,18 @@ export default function BinderDetail() {
     document.addEventListener('keydown', handleKeyDown)
     selectedCardCloseRef.current?.focus()
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [selectedCard])
+  }, [selectedCard?.binder_card_id, Boolean(selectedCard)])
+
+  // Copies can change while the dialog is open: show the new counts, and close
+  // once the card has left the binder.
+  useEffect(() => {
+    if (!data?.cards) return
+    setSelectedCard(current => {
+      if (!current?.binder_card_id) return current
+      const fresh = data.cards.find(card => card.binder_card_id === current.binder_card_id)
+      return fresh ? { ...current, ...fresh } : null
+    })
+  }, [data])
 
   const wishlistMutation = useMutation({
     mutationFn: ({ binderCardId, quantity = null }) => addBinderEntryToWishlist(parseInt(binderId), binderCardId, quantity),
@@ -264,7 +287,7 @@ export default function BinderDetail() {
   })
 
   const convertCollectionMutation = useMutation({
-    mutationFn: () => convertCollectionBinderToWishlist(parseInt(binderId)),
+    mutationFn: () => withRelease(token => convertCollectionBinderToWishlist(parseInt(binderId), token)),
     onSuccess: () => {
       toast.success(t('binderTypes.convertCollectionSuccess'))
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
@@ -280,7 +303,7 @@ export default function BinderDetail() {
     onError: (e) => {
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
       queryClient.invalidateQueries({ queryKey: ['binders'] })
-      toast.error(e.response?.data?.detail || t('binderTypes.convertCollectionFailed'))
+      reportFailure(e, t('binderTypes.convertCollectionFailed'))
     },
   })
 
@@ -339,7 +362,7 @@ export default function BinderDetail() {
   })
 
   const switchPrintMutation = useMutation({
-    mutationFn: ({ binderCardId, cardId, collectionItemId }) => switchBinderEntryCard(parseInt(binderId), binderCardId, cardId, collectionItemId),
+    mutationFn: ({ binderCardId, cardId, collectionItemId }) => withRelease(token => switchBinderEntryCard(parseInt(binderId), binderCardId, cardId, collectionItemId, token)),
     onSuccess: () => {
       toast.success(t('binderTypes.printSwitched') + ' ✓')
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
@@ -347,7 +370,7 @@ export default function BinderDetail() {
       queryClient.invalidateQueries({ queryKey: ['binders'] })
       setSelectedCard(null)
     },
-    onError: (e) => toast.error(e.response?.data?.detail || t('binderTypes.printSwitchFailed')),
+    onError: e => reportFailure(e, t('binderTypes.printSwitchFailed')),
   })
 
   const { data: printOptimizationData, isLoading: printOptimizationLoading, isError: printOptimizationError, error: printOptimizationErrorData } = useQuery({
@@ -363,7 +386,7 @@ export default function BinderDetail() {
   }, [showPrintOptimizer, printOptimizationData])
 
   const applyPrintOptimizationMutation = useMutation({
-    mutationFn: (selectedIds) => applyBinderPrintOptimization(parseInt(binderId), selectedIds, { price_field: pricePrimaryField }),
+    mutationFn: (selectedIds) => withRelease(token => applyBinderPrintOptimization(parseInt(binderId), selectedIds, { price_field: pricePrimaryField, release_placed: token })),
     onSuccess: (result) => {
       toast.success(`${t('binderTypes.optimizePrintsApplied')} ✓ (${result.applied} ${t('binderTypes.updated')}, ${result.skipped} ${t('binderTypes.skipped')}, ${formatPrice(result.total_savings || 0)})`)
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
@@ -372,7 +395,7 @@ export default function BinderDetail() {
       queryClient.invalidateQueries({ queryKey: ['binder-print-optimization', binderId] })
       setShowPrintOptimizer(false)
     },
-    onError: (e) => toast.error(e.response?.data?.detail || t('binderTypes.optimizePrintsFailed')),
+    onError: e => reportFailure(e, t('binderTypes.optimizePrintsFailed')),
   })
 
   useEffect(() => {
@@ -397,6 +420,24 @@ export default function BinderDetail() {
   const closeEditor = () => {
     setEditingItemId(null)
     for (const key of ['binder-cards', 'binder-layout', 'binder-entry-equivalents', 'binders']) queryClient.invalidateQueries({ queryKey: [key] })
+  }
+
+  // Observes the snapshot BinderLayoutPanel already loads; it never fetches.
+  const { data: layoutSnapshot } = useQuery({ queryKey: ['binder-layout', String(binderId)], queryFn: () => getBinderLayout(binderId), enabled: false })
+  // With pages, each location row removes one named copy. Removing the whole
+  // entry would be refused as soon as one copy is placed, so it is not offered.
+  // An older unlinked entry can never be placed and still needs it.
+  const removesByLocation = isCollection && Boolean(layoutSnapshot?.layout) && Boolean(selectedCard?.collection_item_id)
+  // The copy the dialog was opened from, while it is still in that slot.
+  const tappedPlacement = layoutSnapshot?.placements?.find(p => p.id === selectedCard?.placement_id)
+  const selectedEntry = layoutSnapshot?.entries?.find(e => e.binder_card_id === selectedCard?.binder_card_id)
+  // Pages need the height: the totals shrink to one line above them.
+  const pagesView = isCollection && binderView === 'pages'
+
+  const movable = pagesView && selectedEntry && !selectedEntry.unresolved && (tappedPlacement || selectedEntry.unplaced_quantity > 0)
+  const moveSelected = () => {
+    setMoveRequest({ binder_card_id: selectedCard.binder_card_id, placement_id: tappedPlacement?.id })
+    setSelectedCard(null)
   }
 
   const cards = data?.cards || []
@@ -433,7 +474,7 @@ export default function BinderDetail() {
 
   const bulkRemoval = useBulkRemoval({
     items: visibleCards, kind: 'binder', scopeKey: `binder:${binderId}`, t,
-    remove: ids => bulkRemoveBinderEntries(binderId, ids),
+    remove: (ids, token) => bulkRemoveBinderEntries(binderId, ids, token),
     blocked: removeMutation.isPending || updateEntryMutation.isPending || importMutation.isPending || applyPrintOptimizationMutation.isPending,
   })
 
@@ -467,16 +508,26 @@ export default function BinderDetail() {
     setSelectedPrintOptimizationIds(allPrintOptimizationsSelected ? [] : printOptimizationRecommendations.map(item => item.binder_card_id))
   }
 
+  // Buttons beside the title on wider screens, a menu on phones.
+  const headerActions = [
+    isCollection && { key: 'convert', icon: Star, label: t('binderTypes.convertCollection'), short: t('binderTypes.convertCollection'), disabled: convertCollectionMutation.isPending, run: () => setConversionTarget('wishlist') },
+    { key: 'optimize', icon: Star, label: t('binderTypes.optimizePrints'), short: t('binderTypes.optimizeShort'), disabled: cards.length === 0, run: () => setShowPrintOptimizer(true) },
+    isWishlist && { key: 'missing', icon: Heart, label: t('binderTypes.addMissingToWishlist'), short: t('binderTypes.addMissingShort'), disabled: bulkWishlistMutation.isPending || cards.length === 0, run: () => bulkWishlistMutation.mutate() },
+    { key: 'import', icon: Upload, label: t('binderTypes.importCsv'), short: 'CSV', disabled: importMutation.isPending, run: () => setShowCsvImportModal(true) },
+    { key: 'export', icon: Download, label: t('binderTypes.exportCsv'), short: 'CSV', disabled: exportMutation.isPending || cards.length === 0, run: () => exportMutation.mutate() },
+  ].filter(Boolean)
+
   return (
     <div className={`space-y-4 ${bulkRemoval.active ? 'pb-48 lg:pb-6' : 'pb-6'}`}>
-      <button onClick={() => navigate('/binders')} className="btn-ghost text-sm py-1.5">
+      {!pagesView && <button onClick={() => navigate('/binders')} className="btn-ghost hidden py-1.5 text-sm sm:inline-flex">
         <ArrowLeft size={14} /> {t('nav.binders')}
-      </button>
+      </button>}
 
-      <header className={`flex items-start justify-between gap-3 flex-wrap ${bulkRemoval.active ? 'lg:sticky lg:top-3 lg:z-30' : ''}`}>
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: binder?.color }} />
+      <header className={`flex items-start justify-between gap-3 sm:flex-wrap ${bulkRemoval.active ? 'lg:sticky lg:top-3 lg:z-30' : ''}`}>
+        <div className="min-w-0 flex-1 sm:flex-initial">
+          <div className="flex items-center gap-2 sm:flex-wrap">
+            <button type="button" onClick={() => navigate('/binders')} className={`btn-ghost min-h-11 min-w-11 shrink-0 px-2 py-1.5 sm:min-h-0 sm:min-w-0 ${pagesView ? '' : 'sm:hidden'}`} aria-label={t('nav.binders')} title={t('nav.binders')}><ArrowLeft size={16} aria-hidden /></button>
+            <div className="hidden h-3 w-3 flex-shrink-0 rounded-full sm:block" style={{ backgroundColor: binder?.color }} />
             {binder?.icon_pokemon_id ? (
               <BinderIcon binder={binder} size={32} />
             ) : isWishlist ? (
@@ -484,84 +535,58 @@ export default function BinderDetail() {
             ) : (
               <Package size={20} className="flex-shrink-0" style={{ color: binder?.color }} />
             )}
-            <h1 className="text-xl font-bold text-text-primary truncate">{binder?.name}</h1>
-            <span className={`text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${
+            <h1 className="min-w-0 break-words text-xl font-bold leading-tight text-text-primary sm:truncate">{binder?.name}</h1>
+            <span className={`hidden text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 sm:inline ${
               isWishlist ? 'bg-yellow/20 text-yellow' : 'bg-blue/20 text-blue'
             }`}>
               {isWishlist ? `⭐ ${t('binderTypes.planned')}` : `📦 ${t('binderTypes.collection')}`}
             </span>
           </div>
           {binder?.description && <p className="text-sm text-text-secondary mt-1">{binder.description}</p>}
-          <p className="text-xs text-text-muted mt-1">{formatBinderCountSummary(totalCount, uniqueCount, t)}</p>
+          <p className="text-xs text-text-muted mt-1">{formatBinderCountSummary(totalCount, uniqueCount, t)}{pagesView && ` · ${binderMessage(t, 'binderValueLine', { value: hasMissingPriceData ? t('binderTypes.noPriceData') : formatPrice(displayedValue) })}`}</p>
         </div>
         <BulkRemovalActions selection={bulkRemoval} empty={visibleCards.length === 0}>
-          <div className="flex items-center gap-2 flex-wrap">
-          {(binderView !== 'pages' || !isCollection) && <BulkRemovalToggle selection={bulkRemoval} empty={visibleCards.length === 0} />}
+          <div className="flex shrink-0 items-center gap-2 sm:shrink sm:flex-wrap">
+          {!pagesView && <div className="hidden sm:block"><BulkRemovalToggle selection={bulkRemoval} empty={visibleCards.length === 0} /></div>}
           <button
-            onClick={() => {
-              if (showSearch) clearPickerSelection()
-              setShowSearch(!showSearch)
-            }}
-            className="btn-primary flex-shrink-0"
+            onClick={() => setShowSearch(!showSearch)}
+            className="btn-primary min-h-11 flex-shrink-0 px-3 sm:min-h-0 sm:px-4"
+            title={t('binders.addCards')}
           >
-            <Plus size={16} /> {t('binders.addCards')}
+            <Plus size={16} aria-hidden /> <span className="sr-only sm:not-sr-only">{t('binders.addCards')}</span>
           </button>
-          {isCollection && (
-            <button
-              type="button"
-              onClick={() => setConversionTarget('wishlist')}
-              className="btn-ghost flex-shrink-0 px-2"
-              disabled={convertCollectionMutation.isPending}
-              title={t('binderTypes.convertCollection')}
-              aria-label={t('binderTypes.convertCollection')}
-            >
-              <Star size={16} className="flex-shrink-0" /> {t('binderTypes.convertCollection')}
+          {headerActions.map(({ key, icon: Icon, label: actionLabel, short, disabled, run }) => (
+            <button key={key} type="button" onClick={run} className="btn-ghost hidden flex-shrink-0 px-2 sm:inline-flex" disabled={disabled} title={actionLabel} aria-label={actionLabel}>
+              <Icon size={16} className="flex-shrink-0" aria-hidden /> {short}
             </button>
-          )}
-          <button
-            onClick={() => setShowPrintOptimizer(true)}
-            className="btn-ghost flex-shrink-0 px-2"
-            disabled={cards.length === 0}
-            title={t('binderTypes.optimizePrints')}
-            aria-label={t('binderTypes.optimizePrints')}
-          >
-            <Star size={16} /> {t('binderTypes.optimizeShort')}
-          </button>
-          {isWishlist && (
-            <button
-              onClick={() => bulkWishlistMutation.mutate()}
-              className="btn-ghost flex-shrink-0 px-2"
-              disabled={bulkWishlistMutation.isPending || cards.length === 0}
-              title={t('binderTypes.addMissingToWishlist')}
-              aria-label={t('binderTypes.addMissingToWishlist')}
-            >
-              <Heart size={16} /> {t('binderTypes.addMissingShort')}
-            </button>
-          )}
-          <button
-            onClick={() => setShowCsvImportModal(true)}
-            className="btn-ghost flex-shrink-0 px-2"
-            disabled={importMutation.isPending}
-            title={t('binderTypes.importCsv')}
-            aria-label={t('binderTypes.importCsv')}
-          >
-            <Upload size={16} /> CSV
-          </button>
-          <button
-            onClick={() => exportMutation.mutate()}
-            className="btn-ghost flex-shrink-0 px-2"
-            disabled={exportMutation.isPending || cards.length === 0}
-            title={t('binderTypes.exportCsv')}
-            aria-label={t('binderTypes.exportCsv')}
-          >
-            <Download size={16} /> CSV
+          ))}
+          <button ref={actionsButtonRef} type="button" className="btn-ghost min-h-11 min-w-11 px-0 sm:hidden" aria-haspopup="dialog" aria-label={t('binderTypes.moreActions')} title={t('binderTypes.moreActions')} onClick={() => setShowActions(true)}>
+            <MoreHorizontal size={18} aria-hidden />
           </button>
           <input ref={fileInputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={handleImportFile} />
         </div>
         </BulkRemovalActions>
       </header>
 
-      <div className={isWishlist ? "grid grid-cols-2 md:grid-cols-5 gap-2" : "grid grid-cols-2 md:grid-cols-4 gap-2"}>
+      <Modal isOpen={showActions} onClose={() => setShowActions(false)} title={t('binderTypes.moreActions')} size="sm">
+        <div className="flex flex-col gap-2 p-4">
+          {[
+            ...(pagesView ? [] : [{ key: 'select', icon: CheckSquare, label: bulkRemoval.label('select'), disabled: visibleCards.length === 0 || bulkRemoval.locked, run: bulkRemoval.enter }]),
+            ...headerActions,
+          ].map(({ key, icon: Icon, label: actionLabel, disabled, run }) => (
+            <button key={key} type="button" className="btn-ghost min-h-11 w-full justify-start" disabled={disabled} onClick={() => {
+              // A dialog opened from here returns focus to the menu button.
+              actionsButtonRef.current?.focus()
+              setShowActions(false)
+              run()
+            }}>
+              <Icon size={16} aria-hidden /> {actionLabel}
+            </button>
+          ))}
+        </div>
+      </Modal>
+
+      {!pagesView && <div className={isWishlist ? "grid grid-cols-2 md:grid-cols-5 gap-2" : "grid grid-cols-2 md:grid-cols-4 gap-2"}>
         <div className="card p-3"><p className="text-xs text-text-muted">{t('binderTypes.required')}</p><p className="text-lg font-bold text-text-primary">{totalCount}</p></div>
         <div className="card p-3"><p className="text-xs text-text-muted">{t('binderTypes.owned')}</p><p className="text-lg font-bold text-green">{ownedCount}</p></div>
         <div className="card p-3"><p className="text-xs text-text-muted">{t('binderTypes.missing')}</p><p className="text-lg font-bold text-brand-red">{missingCount}</p></div>
@@ -579,7 +604,7 @@ export default function BinderDetail() {
             {hasMissingPriceData ? t('binderTypes.noPriceData') : formatPrice(displayedValue)}
           </p>
         </div>
-      </div>
+      </div>}
 
       {isWishlist && cards.length > 0 && (
         <div className="card space-y-3">
@@ -633,7 +658,11 @@ export default function BinderDetail() {
         binder={binder}
         membershipSnapshot={data}
         onViewChange={setBinderView}
-        onOpen={entry => setSelectedCard(cards.find(card => card.binder_card_id === entry.binder_card_id) || { ...entry, id: entry.card_id })}
+        onOpen={(entry, placement) => setSelectedCard({ ...(cards.find(card => card.binder_card_id === entry.binder_card_id) || { ...entry, id: entry.card_id }), placement_id: placement?.id })}
+        fillItems={fillItems}
+        moveRequest={moveRequest}
+        onMoveRequestDone={() => setMoveRequest(null)}
+        onEdit={entry => editItem(entry.collection_item_id)}
       />}
 
       {(binderView !== 'pages' || !isCollection) && <>
@@ -943,7 +972,7 @@ export default function BinderDetail() {
         >
           {selectedCardTab === 'binder' && (
             <div className="space-y-4">
-              {isCollection && <CardLocations cardId={selectedCard.card_id || selectedCard.id} collectionItemId={selectedCard.collection_item_id} onNavigate={() => setSelectedCard(null)} />}
+              {isCollection && <CardLocations cardId={selectedCard.card_id || selectedCard.id} collectionItemId={selectedCard.collection_item_id} currentPlacementId={tappedPlacement?.id} version={selectedCard.required_quantity} onNavigate={() => setSelectedCard(null)} />}
                 <div className="space-y-3 text-sm">
                   {isWishlist && <div className="space-y-2">
                     {cards.filter(entry => entry.id === selectedCard.id).map(entry => (
@@ -960,10 +989,6 @@ export default function BinderDetail() {
                       </div>
                     ))}
                   </div>}
-                  {!isWishlist && <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-lg bg-bg-card p-2"><p className="text-xs text-text-muted">{t('binderTypes.owned')}</p><p className="font-bold text-green">{isCollection ? (selectedCard.collection_quantity || 0) : (selectedCard.owned_quantity || 0)}</p></div>
-                    <div className="rounded-lg bg-bg-card p-2"><p className="text-xs text-text-muted">{t('binderTypes.missing')}</p><p className="font-bold text-brand-red">{selectedCard.missing_quantity || 0}</p></div>
-                  </div>}
                   {(isWishlist || (isCollection && selectedCard.collection_item_id)) ? (
                     <div>
                       <p className="text-xs text-text-muted mb-1">{isCollection ? t('binderTypes.amountInBinder') : `${selectedCard.variant || t('binderTypes.anyFinish')} · ${t('binderTypes.requiredInBinder')}`}</p>
@@ -972,7 +997,7 @@ export default function BinderDetail() {
                         <span className="text-lg font-bold text-text-primary min-w-8 text-center">{selectedCard.required_quantity || 1}</span>
                         <button className="btn-ghost px-2" onClick={() => changeRequiredQuantity(selectedCard, 1)} disabled={updateEntryMutation.isPending || (selectedCard.required_quantity || 1) >= (isCollection ? (selectedCard.max_assignable_quantity || 1) : 99)}><Plus size={14} /></button>
                       </div>
-                      {isCollection && <p className="mt-1 text-xs text-text-muted">{selectedCard.available_quantity || 0} {t('products.available')}</p>}
+                      {isCollection && <p className="mt-1 text-xs text-text-muted">{binderMessage(t, 'collectionCopies', { owned: selectedCard.collection_quantity || 0, free: selectedCard.available_quantity || 0 })}</p>}
                     </div>
                   ) : null}
                   <p className="text-xs text-text-muted">
@@ -986,13 +1011,18 @@ export default function BinderDetail() {
                   <PrintingDetailBadges details={selectedCard.printing_details} />
                 </div>
 
+              {movable && (
+                <button type="button" className="btn-secondary w-full justify-center" onClick={moveSelected}>
+                  <Move size={16} aria-hidden /> {t(tappedPlacement ? 'binderLayout.moveTo' : 'binderLayout.placeInSlot')}
+                </button>
+              )}
               {selectedOwnedItem && (
                 <button type="button" className="btn-ghost w-full justify-center" onClick={() => editItem(selectedOwnedItem.id)}>
                   <Pencil size={16} /> {t('binderTypes.editCard')}
                 </button>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className={`grid grid-cols-1 gap-2 ${removesByLocation ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
                 <button className="btn-ghost justify-center" onClick={() => {
                   if (isWishlist) {
                     wishlistMutation.mutate({ binderCardId: selectedCard.binder_card_id })
@@ -1002,9 +1032,9 @@ export default function BinderDetail() {
                 }}>
                   <Heart size={16} /> {isWishlist ? t('binderTypes.addMissingToWishlist') : t('binderTypes.addToWishlist')}
                 </button>
-                <button className="btn-ghost justify-center text-brand-red" onClick={() => { removeMutation.mutate({ cardId: selectedCard.id, binderCardId: selectedCard.binder_card_id }); setSelectedCard(null) }}>
+                {!removesByLocation && <button className="btn-ghost justify-center text-brand-red" onClick={() => { removeMutation.mutate({ cardId: selectedCard.id, binderCardId: selectedCard.binder_card_id }); setSelectedCard(null) }}>
                   <Trash2 size={16} /> {t('common.remove')}
-                </button>
+                </button>}
                 <button className="btn-primary justify-center" onClick={() => setSelectedCard(null)}>{t('binderTypes.done')}</button>
               </div>
             </div>

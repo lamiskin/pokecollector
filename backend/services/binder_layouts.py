@@ -11,12 +11,15 @@ import uuid
 from collections import Counter
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import joinedload
 
-from models import Binder, BinderCard, BinderPlacement, CollectionCardPhoto, CollectionItem, User
+from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionCardPhoto, CollectionItem, User, WishlistItem
 from services.binder_allocations import (
     collection_binder_allocation_counts, lock_user_card_allocations, stored_binder_quantity,
 )
+from services.binder_wishes import binder_wishes, wish_matches, wish_payload, wish_values
+from services.display_language import get_tcgdex_display_language
 from services.product_sources import product_sources_by_collection_item
 
 
@@ -57,11 +60,12 @@ def _placement_dict(p, entries):
             "card_id": entries[p.binder_card_id].card_id, "page": p.page, "slot": p.slot}
 
 
-def _snapshot(binder, entries, placements):
+def _snapshot(db, binder, entries, placements):
     by_id = {entry.id: entry for entry in entries}
     return {
         "layout": layout_metadata(binder),
         "placements": [_placement_dict(p, by_id) for p in placements],
+        "wishes": [wish_values(wish) for wish in binder_wishes(db, binder.id)],
         "memberships": [{"id": e.id, "card_id": e.card_id, "collection_item_id": e.collection_item_id,
                          "quantity": stored_binder_quantity(e.required_quantity),
                          "owned_quantity": e.collection_item.quantity if e.collection_item else None,
@@ -132,12 +136,28 @@ def layout_state(db, binder, *, public=False):
                        condition=item.condition if resolved else None,
                        has_scan_photo=entry.card_id in scan_photos)
         payload["entries"].append(row)
+    payload["wishes"] = _wish_rows(db, binder, public)
     payload["placed_count"] = len(placements)
     payload["unplaced_count"] = sum(e["unplaced_quantity"] for e in payload["entries"])
     if not public:
-        revision = _revision(binder, _snapshot(binder, entries, placements))
+        revision = _revision(binder, _snapshot(db, binder, entries, placements))
         payload.update(revision=revision, can_undo=bool(binder.layout_undo and binder.layout_undo.get("expected") == revision))
     return payload
+
+
+def _wish_rows(db, binder, public):
+    if public and not binder.show_wishes:
+        return []
+    wishes = binder_wishes(db, binder.id)
+    if public:
+        # Manual cards stay private, as they do on the public wishlist.
+        return [{key: value for key, value in wish_payload(wish, public=True).items() if key != "id"}
+                for wish in wishes if not (wish.card and wish.card.is_custom)]
+    if not wishes:
+        return []
+    language = get_tcgdex_display_language(db, binder.user_id)
+    matches = wish_matches(db, binder.user_id, wishes)
+    return [{**wish_payload(wish, language=language), "matches": matches[wish.id]} for wish in wishes]
 
 
 def _check_revision(binder, snapshot, expected):
@@ -148,12 +168,18 @@ def _check_revision(binder, snapshot, expected):
 def _start_write(db, user_id, binder_id, expected):
     binder = owned_binder(db, user_id, binder_id, write=True)
     entries, placements = _entries(db, binder), _placements(db, binder)
-    before = _snapshot(binder, entries, placements)
+    before = _snapshot(db, binder, entries, placements)
     _check_revision(binder, before, expected)
     return binder, entries, placements, before
 
 
-def _finish(db, binder, before):
+def _finish(db, binder, before, *, membership=None, wishlist_item_id=None):
+    """Save one write and its undo token.
+
+    `membership` names the one binder copy the write added or removed, so undo
+    can reverse that as well as replaying the placements. `wishlist_item_id` is
+    the wishlist row a new wish created.
+    """
     binder.layout_revision = (binder.layout_revision or 0) + 1
     binder.updated_at = datetime.datetime.utcnow()
     db.flush()
@@ -161,7 +187,9 @@ def _finish(db, binder, before):
     # writes. Read the final trigger-updated value before issuing an undo token.
     db.refresh(binder)
     payload = layout_state(db, binder)
-    binder.layout_undo = {"before": before, "expected": payload["revision"]}
+    binder.layout_undo = {"before": before, "expected": payload["revision"],
+                          **({"membership": membership} if membership else {}),
+                          **({"wishlist_item_id": wishlist_item_id} if wishlist_item_id else {})}
     payload["can_undo"] = True
     db.commit()
     return payload
@@ -180,13 +208,20 @@ def _affected(binder, placements, layout):
     return [p for p in placements if not layout or geometry_changed or p.page > layout["page_count"]]
 
 
+def _affected_wishes(db, binder, layout):
+    geometry_changed = layout and (layout["rows"] != binder.layout_rows or layout["columns"] != binder.layout_columns)
+    return [wish for wish in binder_wishes(db, binder.id)
+            if not layout or geometry_changed or wish.page > layout["page_count"]]
+
+
 def preview_layout(db, binder, request):
     entries, placements = _entries(db, binder), _placements(db, binder)
     by_id = {e.id: e for e in entries}
     layout = _new_layout(request)
     affected = [{**_placement_dict(p, by_id), "name": by_id[p.binder_card_id].card.name}
                 for p in _affected(binder, placements, layout)]
-    return {"revision": _revision(binder, _snapshot(binder, entries, placements)), "layout": layout, "affected": affected}
+    return {"revision": _revision(binder, _snapshot(db, binder, entries, placements)), "layout": layout, "affected": affected,
+            "affected_wishes": [wish_payload(wish) for wish in _affected_wishes(db, binder, layout)]}
 
 
 def configure_layout(db, user_id, binder_id, request):
@@ -195,8 +230,11 @@ def configure_layout(db, user_id, binder_id, request):
     affected = _affected(binder, placements, layout)
     if sorted(request.confirmed_unplace_ids) != sorted(p.id for p in affected):
         raise HTTPException(409, "Review the layout preview and confirm the exact copies returning to Not placed.")
-    for p in affected:
-        db.delete(p)
+    wishes = _affected_wishes(db, binder, layout)
+    if sorted(request.confirmed_wish_ids) != sorted(wish.id for wish in wishes):
+        raise HTTPException(409, "Review the layout preview and confirm the wanted cards that will be cleared.")
+    for row in (*affected, *wishes):
+        db.delete(row)
     binder.layout_pages = layout["page_count"] if layout else None
     binder.layout_rows = layout["rows"] if layout else None
     binder.layout_columns = layout["columns"] if layout else None
@@ -248,6 +286,7 @@ def move_copy(db, user_id, binder_id, request):
     for p in (source, occupant):
         if p is not None:
             db.delete(p)
+    _drop_wish(db, binder, request)
     db.flush()
     db.add(BinderPlacement(id=source_id, binder_id=binder.id, binder_card_id=entry.id,
                            page=request.page, slot=request.slot))
@@ -257,15 +296,92 @@ def move_copy(db, user_id, binder_id, request):
     return _finish(db, binder, before)
 
 
+def fill_slot(db, user_id, binder_id, request):
+    """Add one free owned copy to the binder and place it in an empty slot, atomically."""
+    binder, entries, placements, before = _start_write(db, user_id, binder_id, request.expected_revision)
+    if binder.layout_pages is None:
+        raise HTTPException(409, "Enable a physical layout before placing copies")
+    if not (request.page <= binder.layout_pages and request.slot <= binder.layout_rows * binder.layout_columns):
+        raise HTTPException(422, "Destination is outside this binder's layout")
+    if any(p.page == request.page and p.slot == request.slot for p in placements):
+        raise HTTPException(409, "This slot is no longer empty. Nothing was changed.")
+    item = db.query(CollectionItem).filter(
+        CollectionItem.id == request.collection_item_id, CollectionItem.user_id == user_id,
+    ).with_for_update(of=CollectionItem).first()
+    if not item:
+        raise HTTPException(404, "Collection item not found")
+    if not _has_free_copy(db, user_id, item):
+        raise HTTPException(409, "Every copy of this card is already in a binder or deck. Nothing was changed.")
+    entry = next((e for e in entries if e.collection_item_id == item.id), None)
+    if entry:
+        quantity = stored_binder_quantity(entry.required_quantity)
+        if quantity >= 99:
+            raise HTTPException(422, "Required quantity must be between 1 and 99")
+        entry.required_quantity = quantity + 1
+    else:
+        entry = BinderCard(binder_id=binder.id, card_id=item.card_id, collection_item_id=item.id,
+                           required_quantity=1, added_at=datetime.datetime.utcnow())
+        db.add(entry)
+    _drop_wish(db, binder, request)
+    db.flush()
+    db.add(BinderPlacement(id=str(uuid.uuid4()), binder_id=binder.id, binder_card_id=entry.id,
+                           page=request.page, slot=request.slot))
+    return _finish(db, binder, before, membership={"change": "added", "binder_card_id": entry.id})
+
+
+def _drop_wish(db, binder, request):
+    """A slot stops waiting once a card goes in; undo brings the wish back."""
+    wish = next((w for w in binder_wishes(db, binder.id) if (w.page, w.slot) == (request.page, request.slot)), None)
+    if wish:
+        db.delete(wish)
+    return wish
+
+
+def set_wish(db, user_id, binder_id, request):
+    """Save or replace what one empty slot is waiting for."""
+    binder, _entries_, placements, before = _start_write(db, user_id, binder_id, request.expected_revision)
+    if binder.layout_pages is None:
+        raise HTTPException(409, "Enable a physical layout before adding wanted cards")
+    if not (request.page <= binder.layout_pages and request.slot <= binder.layout_rows * binder.layout_columns):
+        raise HTTPException(422, "Destination is outside this binder's layout")
+    if any(p.page == request.page and p.slot == request.slot for p in placements):
+        raise HTTPException(409, "This slot is no longer empty. Nothing was changed.")
+    _drop_wish(db, binder, request)
+    db.flush()
+    db.add(BinderWish(id=str(uuid.uuid4()), binder_id=binder.id, page=request.page, slot=request.slot,
+                      card_id=request.card_id, dex_id=request.dex_id,
+                      variant=request.variant, condition=request.condition))
+    listed = None
+    if request.card_id and not db.query(WishlistItem.id).filter(
+            WishlistItem.user_id == user_id, WishlistItem.card_id == request.card_id).first():
+        # A wanted card is also an ordinary wishlist card, so price alerts work.
+        listed = WishlistItem(user_id=user_id, card_id=request.card_id, quantity=1,
+                              created_at=datetime.datetime.utcnow())
+        db.add(listed)
+    db.flush()
+    return _finish(db, binder, before, wishlist_item_id=listed.id if listed else None)
+
+
+def clear_wish(db, user_id, binder_id, request):
+    binder, _entries_, _placements_, before = _start_write(db, user_id, binder_id, request.expected_revision)
+    if not _drop_wish(db, binder, request):
+        raise HTTPException(404, "This slot has no wanted card")
+    return _finish(db, binder, before)
+
+
+def _has_free_copy(db, user_id, item):
+    used = collection_binder_allocation_counts(db, user_id, [item.id]).get(item.id, 0)
+    return used < int(item.quantity or 0)
+
+
 def remove_copy(db, user_id, binder_id, request):
     """Remove one explicitly chosen copy from the binder, optionally with its owned copy.
 
-    A removal deletes membership, which layout undo cannot restore (replaying the
-    snapshot would reference a deleted binder_card_id), so the pending undo token
-    is cleared instead of being replaced.
+    Leaving the binder can be undone. Deleting the owned copy cannot, so that
+    clears the pending undo token instead of replacing it.
     """
     if request.expected_revision is not None:
-        binder, entries, placements, _before = _start_write(db, user_id, binder_id, request.expected_revision)
+        binder, entries, placements, before = _start_write(db, user_id, binder_id, request.expected_revision)
     else:
         # Safe without a layout revision: the request names an exact entry and,
         # optionally, an exact placement, so a moved copy still 409s, a deleted one
@@ -273,6 +389,7 @@ def remove_copy(db, user_id, binder_id, request):
         # overwrite another move. The binder workspace keeps sending the revision.
         binder = owned_binder(db, user_id, binder_id, write=True)
         entries, placements = _entries(db, binder), _placements(db, binder)
+        before = _snapshot(db, binder, entries, placements)
     if binder.layout_pages is None:
         raise HTTPException(409, "Enable a physical layout before removing copies")
     entry = next((e for e in entries if e.id == request.binder_card_id), None)
@@ -303,6 +420,9 @@ def remove_copy(db, user_id, binder_id, request):
             user = db.get(User, user_id)
             if product_sources_by_collection_item(db, user, [item.id]).get(item.id):
                 raise HTTPException(409, "This collection copy is linked to a product. Sell or unlink it in the collection first. Nothing was changed.")
+    membership = {"change": "removed", "binder_card_id": entry.id, "card_id": entry.card_id,
+                  "collection_item_id": entry.collection_item_id, "required_variant": entry.required_variant,
+                  "added_at": entry.added_at.isoformat() if entry.added_at else None}
     if source is not None:
         db.delete(source)
         db.flush()
@@ -311,22 +431,23 @@ def remove_copy(db, user_id, binder_id, request):
         db.flush()
     else:
         entry.required_quantity = quantity - 1
-    if request.remove_owned_copy:
-        if next_owned:
-            item.quantity = next_owned
-        else:
-            card_id = item.card_id
-            db.delete(item)
-            db.flush()
-            # The photo is shared by every collection row for this owner and card;
-            # drop it only when this was the final reference (see api.collection).
-            remaining = db.query(CollectionItem.id).filter(
-                CollectionItem.user_id == user_id, CollectionItem.card_id == card_id,
-            ).first()
-            if not remaining:
-                db.query(CollectionCardPhoto).filter(
-                    CollectionCardPhoto.user_id == user_id, CollectionCardPhoto.card_id == card_id,
-                ).delete(synchronize_session=False)
+    if not request.remove_owned_copy:
+        return _finish(db, binder, before, membership=membership)
+    if next_owned:
+        item.quantity = next_owned
+    else:
+        card_id = item.card_id
+        db.delete(item)
+        db.flush()
+        # The photo is shared by every collection row for this owner and card;
+        # drop it only when this was the final reference (see api.collection).
+        remaining = db.query(CollectionItem.id).filter(
+            CollectionItem.user_id == user_id, CollectionItem.card_id == card_id,
+        ).first()
+        if not remaining:
+            db.query(CollectionCardPhoto).filter(
+                CollectionCardPhoto.user_id == user_id, CollectionCardPhoto.card_id == card_id,
+            ).delete(synchronize_session=False)
     binder.layout_undo = None
     binder.layout_revision = (binder.layout_revision or 0) + 1
     binder.updated_at = datetime.datetime.utcnow()
@@ -344,28 +465,168 @@ def undo_layout(db, user_id, binder_id, expected_revision):
         raise HTTPException(409, "Undo is no longer available because the binder changed. Nothing was overwritten.")
     before = undo["before"]
     layout = before["layout"]
-    for p in placements:
-        db.delete(p)
+    for row in (*placements, *binder_wishes(db, binder.id)):
+        db.delete(row)
     db.flush()
+    if undo.get("wishlist_item_id"):
+        # Take back the wishlist card the wish added, unless it was edited since.
+        db.query(WishlistItem).filter(
+            WishlistItem.id == undo["wishlist_item_id"], WishlistItem.user_id == user_id, WishlistItem.quantity == 1,
+            WishlistItem.price_alert_above.is_(None), WishlistItem.price_alert_below.is_(None),
+        ).delete(synchronize_session=False)
+    if undo.get("membership"):
+        _reverse_membership(db, user_id, binder, entries, undo["membership"])
     binder.layout_pages = layout["page_count"] if layout else None
     binder.layout_rows = layout["rows"] if layout else None
     binder.layout_columns = layout["columns"] if layout else None
     binder.layout_first_page_single = layout.get("first_page_single", False) if layout else False
     for p in before["placements"]:
         db.add(BinderPlacement(id=p["id"], binder_id=binder.id, binder_card_id=p["binder_card_id"], page=p["page"], slot=p["slot"]))
+    for wish in before.get("wishes", []):
+        # A manual card can be deleted between the write and its undo.
+        if wish["card_id"] is None or db.get(Card, wish["card_id"]):
+            db.add(BinderWish(binder_id=binder.id, **wish))
     binder.layout_revision = (binder.layout_revision or 0) + 1
     binder.layout_undo = None
     db.commit()
     return layout_state(db, binder)
 
 
-def require_unplaced(db, entry_ids, *, retained_quantity=0):
-    """Guard legacy membership edits: owner must choose copies to unplace first.
+def _reverse_membership(db, user_id, binder, entries, change):
+    """Take back the one copy a write added to, or removed from, this binder."""
+    entry = next((e for e in entries if e.id == change["binder_card_id"]), None)
+    quantity = stored_binder_quantity(entry.required_quantity) if entry else 0
+    if change["change"] == "added":
+        if quantity > 1:
+            entry.required_quantity = quantity - 1
+        elif entry:
+            db.delete(entry)
+        db.flush()
+        return
+    if change["collection_item_id"] is not None:
+        # The revision covers this binder only: the freed copy may since have
+        # been sold, corrected or put in another binder or deck.
+        item = db.query(CollectionItem).filter(
+            CollectionItem.id == change["collection_item_id"], CollectionItem.user_id == user_id,
+            CollectionItem.card_id == change["card_id"],
+        ).with_for_update(of=CollectionItem).first()
+        if not item or not _has_free_copy(db, user_id, item):
+            raise HTTPException(409, "The removed copy is no longer free, so it cannot be put back. Nothing was changed.")
+    if entry:
+        entry.required_quantity = quantity + 1
+    else:
+        # The original id keeps the saved placements and card links valid.
+        added_at = change["added_at"]
+        db.add(BinderCard(id=change["binder_card_id"], binder_id=binder.id, card_id=change["card_id"],
+                          collection_item_id=change["collection_item_id"], required_quantity=1,
+                          required_variant=change["required_variant"],
+                          added_at=datetime.datetime.fromisoformat(added_at) if added_at else None))
+    db.flush()
 
-    No endpoint arbitrarily chooses physical copies on a quantity reduction,
-    deletion, merge, printing switch or conversion. The workspace provides the
-    explicit return-to-tray operation, after which the existing action can retry.
+
+def release_placements(db, entry_ids, *, retained_quantity=0):
+    """Free the slots of these entries, keeping the first `retained_quantity`."""
+    rows = _entry_placements(db, entry_ids)[retained_quantity:]
+    for row in rows:
+        db.delete(row)
+    if rows:
+        db.flush()
+
+
+def _entry_placements(db, entry_ids):
+    return db.query(BinderPlacement).filter(BinderPlacement.binder_card_id.in_(list(entry_ids))).order_by(
+        BinderPlacement.binder_id, BinderPlacement.page, BinderPlacement.slot,
+    ).all()
+
+
+def confirm_unplaced(db, entry_ids, *, token=None, retained_quantity=0, release=True):
+    """Free the slots an action needs, once the owner confirmed those exact slots.
+
+    Without a matching token the refusal lists the slots and carries the token
+    to repeat the request with. It is a digest of the exact copies, so a binder
+    that changed in between asks again. A quantity reduction gives up the last
+    slots. Pass `release=False` to only check, then call `release_placements`.
     """
+    rows = _entry_placements(db, entry_ids)[retained_quantity:] if entry_ids else []
+    if not rows:
+        return
+    expected = hashlib.sha256("|".join(sorted(f"{p.id}:{p.page}:{p.slot}" for p in rows)).encode()).hexdigest()
+    if token != expected:
+        names = dict(db.query(Binder.id, Binder.name).filter(Binder.id.in_({p.binder_id for p in rows})).all())
+        raise HTTPException(409, {
+            "code": "placed_copies",
+            "message": "Some of these cards are in binder slots. Confirm taking them out first. Nothing was changed.",
+            "release_token": expected, "count": len(rows),
+            "locations": [{"binder_name": names[p.binder_id], "page": p.page, "slot": p.slot} for p in rows[:5]],
+        })
+    if release:
+        release_placements(db, entry_ids, retained_quantity=retained_quantity)
+
+
+def release_traded_copies(db, user_id, leaving, *, token=None):
+    """Take copies out of binders so they can be traded, once the owner agreed.
+
+    `leaving` maps collection item ids to the copies going out. Free copies go
+    first, then unplaced binder copies, then the last slots. Like
+    `confirm_unplaced`, a refusal lists the copies and carries the token to
+    repeat the request with. Copies held by Real Decks are never taken: nothing
+    is released then, and the caller's own allocation check refuses the trade.
+    The caller holds the user allocation lock and commits.
+    """
+    if not leaving:
+        return
+    db.flush()
+    items = db.query(CollectionItem).options(joinedload(CollectionItem.card)).filter(
+        CollectionItem.id.in_(list(leaving)), CollectionItem.user_id == user_id,
+    ).order_by(CollectionItem.id).with_for_update(of=CollectionItem).all()
+    allocated = collection_binder_allocation_counts(db, user_id, list(leaving))
+    chosen = []
+    for item in items:
+        remaining = int(item.quantity or 0) - leaving[item.id]
+        needed = allocated.get(item.id, 0) - remaining
+        if remaining < 0 or needed <= 0:
+            continue
+        waiting, placed = [], []
+        for entry, binder_name in db.query(BinderCard, Binder.name).join(Binder, Binder.id == BinderCard.binder_id).filter(
+            Binder.user_id == user_id, BinderCard.collection_item_id == item.id,
+            or_(Binder.binder_type == "collection", Binder.binder_type.is_(None)),
+        ).order_by(Binder.name, BinderCard.id).all():
+            rows = _entry_placements(db, [entry.id])
+            placed.extend((item, entry, binder_name, row) for row in rows)
+            waiting.extend([(item, entry, binder_name, None)] * max(stored_binder_quantity(entry.required_quantity) - len(rows), 0))
+        copies = waiting + placed[::-1]
+        if len(copies) < needed:
+            return
+        chosen.extend(copies[:needed])
+    if not chosen:
+        return
+    expected = hashlib.sha256("|".join(sorted(
+        f"{entry.id}:{row.id}:{row.page}:{row.slot}" if row else f"{entry.id}:tray" for _item, entry, _name, row in chosen
+    )).encode()).hexdigest()
+    if token != expected:
+        raise HTTPException(409, {
+            "code": "trade_binder_copies",
+            "message": "Some of these cards are in your binders. Confirm taking them out first. Nothing was changed.",
+            "release_token": expected, "count": len(chosen),
+            "locations": [{"name": item.card.name if item.card else item.card_id, "binder_name": name,
+                           "page": row.page if row else None, "slot": row.slot if row else None}
+                          for item, _entry, name, row in chosen[:5]],
+        })
+    for _item, _entry, _name, row in chosen:
+        if row:
+            db.delete(row)
+    db.flush()
+    for entry, count in Counter(entry for _item, entry, _name, _row in chosen).items():
+        quantity = stored_binder_quantity(entry.required_quantity)
+        if count >= quantity:
+            db.delete(entry)
+        else:
+            entry.required_quantity = quantity - count
+    db.flush()
+
+
+def require_unplaced(db, entry_ids, *, retained_quantity=0):
+    """Refuse outright while copies are placed, for actions with no confirmation step."""
     if not entry_ids:
         return
     rows = db.query(BinderPlacement).filter(BinderPlacement.binder_card_id.in_(list(entry_ids))).order_by(
@@ -373,7 +634,8 @@ def require_unplaced(db, entry_ids, *, retained_quantity=0):
     ).all()
     if len(rows) <= retained_quantity:
         return
-    locations = "; ".join(f"binder {p.binder_id}, page {p.page}, slot {p.slot}" for p in rows)
+    names = dict(db.query(Binder.id, Binder.name).filter(Binder.id.in_({p.binder_id for p in rows})).all())
+    locations = "; ".join(f"{names[p.binder_id]}, page {p.page}, slot {p.slot}" for p in rows)
     raise HTTPException(409, f"Placed copies would be affected: {locations}. Return the chosen copies to Not placed in the binder workspace first, then retry. Nothing was changed.")
 
 

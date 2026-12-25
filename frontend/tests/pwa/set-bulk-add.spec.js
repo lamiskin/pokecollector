@@ -178,18 +178,24 @@ for (const width of [1100, 390]) test(`clicking Select uses the binder selection
     cards: [{ ...card, binder_card_id: 101, collection_item_id: 1, quantity: 1, required_quantity: 1, owned_quantity: 1, missing_quantity: 0 }],
     available_collection_item_quantities: {},
   } }))
-  const enterSelection = async (path, actions, cancelLabel) => {
+  const enterSelection = async (path, actions, cancelLabel, { menu = false } = {}) => {
     await page.goto(path)
     const select = page.getByRole('button', { name: 'Select cards', exact: true })
-    await expect(select).toBeEnabled()
-    expect(await select.evaluate(el => Boolean(el.closest('header')?.querySelector('h1')))).toBe(true)
-    await select.evaluate(el => {
-      window.__normalAddAction = el.closest('header').querySelectorAll('button')[1]
+    // On phones the binder keeps Select cards in its More actions menu.
+    const entry = menu ? page.getByRole('button', { name: 'More actions', exact: true }) : select
+    await expect(entry).toBeEnabled()
+    expect(await entry.evaluate(el => Boolean(el.closest('header')?.querySelector('h1')))).toBe(true)
+    await entry.evaluate((el, menu) => {
+      const buttons = [...el.closest('header').querySelectorAll('button')]
+      window.__normalAddAction = menu
+        ? buttons.find(button => button.textContent.trim() === 'Add cards')
+        : buttons[buttons.indexOf(el) + 1]
       window.__selectionTransitions = []
       document.addEventListener('transitionrun', event => {
         if (event.target === window.__normalAddAction) window.__selectionTransitions.push(event.propertyName)
       })
-    })
+    }, menu)
+    if (menu) await entry.click()
     await select.click()
     await expect(actions).toBeVisible()
     expect(await actions.getByRole('button').first().evaluate(el => el === window.__normalAddAction)).toBe(true)
@@ -212,11 +218,11 @@ for (const width of [1100, 390]) test(`clicking Select uses the binder selection
     await expect(tile).toHaveAttribute('aria-pressed', 'true')
     await actions.getByRole('button', { name: cancelLabel, exact: true }).click()
     await expect(actions).toHaveCount(0)
-    await expect(select).toBeVisible()
+    await expect(entry).toBeVisible()
     await expect(page.locator('[data-window-item] button[aria-pressed]')).toHaveCount(0)
     return presentation
   }
-  const binder = await enterSelection('/binders/11', page.getByRole('region', { name: 'Selection actions' }), 'Cancel selection')
+  const binder = await enterSelection('/binders/11', page.getByRole('region', { name: 'Selection actions' }), 'Cancel selection', { menu: width < 640 })
   const set = await enterSelection('/sets/window_en', page.getByRole('toolbar'), 'Cancel selection')
   expect(set).toEqual(binder)
   expect(set.animation).toBe('none')

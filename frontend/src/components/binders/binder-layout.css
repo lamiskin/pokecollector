@@ -21,6 +21,17 @@
   .binder-pocket::after { content: ''; position: absolute; inset: 0; z-index: 5; border-radius: .5rem; background: linear-gradient(158deg, rgba(255,255,255,.06), rgba(255,255,255,0) 38%); pointer-events: none; }
   .binder-pocket-empty { border-style: dashed; border-color: color-mix(in srgb, var(--color-text-muted) 55%, transparent); background: linear-gradient(160deg, var(--color-elevated), var(--color-surface) 70%); }
   .binder-empty { display: block; position: absolute; inset: 0; border-radius: .4rem; background: radial-gradient(circle at 50% 42%, var(--color-border-subtle), transparent 62%); }
+  .binder-empty-add { position: absolute; inset: 0; margin: auto; color: var(--color-text-muted); }
+  /* Wanted: the picture is clearly not a card in the sleeve. */
+  .binder-pocket-wanted { border-color: color-mix(in srgb, var(--color-brand-red) 60%, transparent); }
+  .binder-wish-art { opacity: .4; filter: grayscale(.45); }
+  .binder-wish-species { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .15rem; width: 100%; aspect-ratio: 63 / 88; overflow: hidden; border-radius: .4rem; background: radial-gradient(circle at 50% 42%, var(--color-border), transparent 68%); }
+  .binder-wish-species img { width: 78%; image-rendering: pixelated; }
+  .binder-wish-name { max-width: 100%; padding-inline: .25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .6875rem; font-weight: 600; color: var(--color-text-primary); }
+  .binder-pocket-wanted .binder-wish-species img { opacity: .5; }
+  .binder-pocket-wanted .binder-wish-art:has(.binder-wish-species) { opacity: 1; }
+  .binder-wish-badge { position: absolute; top: .3rem; right: .3rem; z-index: 11; display: inline-flex; align-items: center; gap: .2rem; border-radius: 999px; padding: .2rem .3rem; background: var(--color-surface); color: var(--color-brand-red); font-size: .625rem; font-weight: 700; line-height: 1; }
+  .binder-wish-badge-owned { background: var(--color-green); color: #06210f; }
   .binder-pocket-action { position: absolute; inset: 0; width: 100%; border-radius: .55rem; z-index: 21; cursor: pointer; }
   .binder-pocket-action:focus-visible { outline: 3px solid var(--color-blue); outline-offset: 3px; }
   .binder-pocket-selected { outline: 3px solid var(--color-blue); outline-offset: 2px; }
@@ -87,6 +98,14 @@
   .binder-overview-page:hover { border-color: var(--color-text-muted); }
   .binder-overview-page:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
   .binder-overview-page-active { border-color: color-mix(in srgb, var(--color-brand-red) 55%, var(--color-border)); background: var(--color-card); box-shadow: inset 0 2px 0 var(--color-brand-red); }
+
+  /* ── Layout preview miniatures ───────────────────────────────────────── */
+  .binder-mini-page { min-width: 0; border: 1px solid var(--color-border); border-radius: .5rem; background: var(--color-card); padding: .4rem; }
+  .binder-mini-slot { position: relative; isolation: isolate; aspect-ratio: 63 / 91; overflow: hidden; border-radius: .2rem; }
+  .binder-mini-slot[data-mini-slot="empty"] { border: 1px dashed color-mix(in srgb, var(--color-text-muted) 55%, transparent); }
+  .binder-mini-slot[data-mini-slot="wanted"] { display: grid; place-items: center; border: 1px dashed var(--color-brand-red); color: var(--color-brand-red); }
+  .binder-mini-heart { width: 45%; height: auto; }
+  .binder-mini-slot-leaving { outline: 2px solid var(--color-yellow); }
 
   /* ── Selection bar ────────────────────────────────────────────────────── */
   /* The app shell sets overflow-x on an ancestor, so sticky cannot track the

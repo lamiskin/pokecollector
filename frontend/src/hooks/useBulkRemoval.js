@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { isCancelled, usePlacedRelease } from './usePlacedRelease'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { getApiErrorMessage, releaseCollectionAssignments, unlinkProductCard, bulkUnlinkProductCards } from '../api/client'
 import { invalidateCardState, invalidateCollectionPhotoState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
@@ -11,6 +12,7 @@ const signature = (items, kind) => items.map(item => `${removalEntryId(item)}:${
 /** Selection and confirmation shared by three separate, explicitly scoped views. */
 export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = false }) {
   const confirm = useConfirmDialog()
+  const withRelease = usePlacedRelease()
   const queryClient = useQueryClient()
   const [selection, setSelection] = useState({ scopeKey, active: false, ids: new Set() })
   const [busy, setBusy] = useState(false)
@@ -72,7 +74,7 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
       if (!approved || !mounted.current || latest.current.scopeKey !== scopeKey) return
       const current = latest.current.items.filter(item => selectedIds.has(removalEntryId(item)))
       if (latest.current.blocked || signature(current, kind) !== snapshot) { setError(label('changed')); return }
-      await remove(ids)
+      await withRelease(token => remove(ids, token))
       if (kind === 'collection') invalidateCollectionPhotoState(queryClient)
       else invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
@@ -80,7 +82,7 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
       queryClient.invalidateQueries({ predicate: query => affected.has(query.queryKey[0]) })
       if (mounted.current) setSelection(previous => previous.scopeKey === scopeKey ? { scopeKey, active: false, ids: new Set() } : previous)
     } catch (reason) {
-      if (mounted.current && latest.current.scopeKey === scopeKey) {
+      if (!isCancelled(reason) && mounted.current && latest.current.scopeKey === scopeKey) {
         const detail = reason.response?.data?.detail
         if (kind === 'collection' && Array.isArray(detail?.conflicts)) setConflict({ ...detail, itemIds: ids, released: false })
         else setError(getApiErrorMessage(reason, label('failed')))
@@ -97,12 +99,13 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
     if (!assignments.length) return
     pending.current = true; setBusy(true); setError('')
     try {
-      await releaseCollectionAssignments(captured.resolutions?.find(resolution => resolution.path === '/api/collection/release-assignments')?.body || { item_ids: captured.itemIds, assignments })
+      const body = captured.resolutions?.find(resolution => resolution.path === '/api/collection/release-assignments')?.body || { item_ids: captured.itemIds, assignments }
+      await withRelease(token => releaseCollectionAssignments(body, token))
       invalidateCardState(queryClient)
       queryClient.invalidateQueries({ predicate: query => ['binders', 'binder-cards', 'decks', 'deck', 'deck-allocation', 'deck-picker-collection', 'binder-entry-equivalents', 'binder-print-optimization'].includes(query.queryKey[0]) })
       if (mounted.current && latest.current.scopeKey === scopeKey) setConflict(previous => previous === captured ? { ...captured, released: true } : previous)
     } catch (reason) {
-      if (mounted.current && latest.current.scopeKey === scopeKey) {
+      if (!isCancelled(reason) && mounted.current && latest.current.scopeKey === scopeKey) {
         const detail = reason.response?.data?.detail
         if (Array.isArray(detail?.conflicts)) setConflict({ ...detail, itemIds: captured.itemIds, released: false })
         setError(getApiErrorMessage(reason, label('failed')))

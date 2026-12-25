@@ -1,5 +1,6 @@
 import datetime
 import logging
+from collections import Counter
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,6 +19,7 @@ from services.binder_allocations import (
     collection_binder_allocation_counts,
     collection_item_allocated_quantity,
 )
+from services.binder_layouts import release_traded_copies
 from services.collection_csv import normalize_collection_variant
 from services.printing_details import normalize_printing_details
 from services.printing_detail_tags import (
@@ -680,6 +682,7 @@ def create_trade(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     price_field: str = Query(default="price_trend"),
+    release_binder_copies: str | None = None,
 ):
     price_field = normalize_price_field(price_field)
     outgoing_cash = _cash_amount(trade.outgoing_cash)
@@ -730,10 +733,14 @@ def create_trade(
                 snapshot_version=1,
             ))
 
+        leaving = Counter()
         for outgoing in trade.outgoing:
             if not positive_quantity(outgoing.quantity, TRADE_QUANTITY_MAX):
                 raise HTTPException(status_code=422, detail="quantity must be between 1 and 999")
+            leaving[outgoing.collection_item_id] += outgoing.quantity
+        release_traded_copies(db, current_user.id, leaving, token=release_binder_copies)
 
+        for outgoing in trade.outgoing:
             collection_item = db.query(CollectionItem).options(
                 joinedload(CollectionItem.card),
             ).filter(
@@ -879,6 +886,7 @@ def update_trade(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     price_field: str = Query(default="price_trend"),
+    release_binder_copies: str | None = None,
 ):
     """Atomically reconcile an edited trade with inventory and product history."""
     price_field = normalize_price_field(price_field)
@@ -1093,6 +1101,9 @@ def update_trade(
             trade_item.notes = requested.notes
             _update_linked_ledger_snapshots(db, db_trade, trade_item)
 
+        release_traded_copies(db, current_user.id, {
+            item.collection_item_id: item.quantity for item in update.outgoing if item.collection_item_id is not None
+        }, token=release_binder_copies)
         for requested in sorted(
             (item for item in update.outgoing if item.collection_item_id is not None),
             key=lambda item: item.collection_item_id,

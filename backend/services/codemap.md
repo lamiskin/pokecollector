@@ -37,6 +37,9 @@ pattern. Every data-touching function accepts a `db: Session` and manages its ow
 commit/rollback; long-running jobs open their own session via
 `database.SessionLocal`. Shared helpers stay pure where possible.
 
+**Binder wishes.** `binder_wishes.py` stores what an empty slot is waiting for
+(card or species, finish, minimum condition) and matches it to free owned copies.
+
 **Physical binder locations.** `binder_layouts.py` overlays occupied pockets on
 reserved membership quantities; unplaced copies are computed, never duplicated
 inventory. Writes acquire `binder_allocations.lock_user_card_allocations` before

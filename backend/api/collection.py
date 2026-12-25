@@ -786,6 +786,7 @@ def bulk_add_to_collection(
     failed = 0
     errors: List[str] = []
     warmed_card_ids: set[str] = set()
+    rows: List[dict] = []
 
     for item in request.items:
         try:
@@ -793,6 +794,8 @@ def bulk_add_to_collection(
             card_id = _row.card_id
             db.commit()
             warmed_card_ids.add(card_id)
+            rows.append({"id": _row.id, "card_id": card_id, "name": _row.card.name if _row.card else None,
+                         "quantity": item.quantity})
             if status == "added":
                 added += 1
             else:
@@ -807,7 +810,7 @@ def bulk_add_to_collection(
             errors.append(f"{item.card_id}: {str(exc)}")
 
     _schedule_card_artwork_warm(background, db, warmed_card_ids)
-    return BulkCollectionAddResponse(added=added, updated=updated, failed=failed, errors=errors)
+    return BulkCollectionAddResponse(added=added, updated=updated, failed=failed, errors=errors, items=rows)
 
 
 @router.post("/import-csv", response_model=BulkCollectionAddResponse)
@@ -1239,8 +1242,9 @@ def bulk_remove_collection_items(
 def release_collection_assignments(
     request: ReleaseAssignmentsRequest,
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
-    return release_confirmed_assignments(db, current_user, request)
+    return release_confirmed_assignments(db, current_user, request, release_placed=release_placed)
 
 
 @router.delete("/{item_id}")

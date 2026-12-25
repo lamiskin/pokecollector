@@ -1,5 +1,6 @@
 import WindowedCardGrid from '../WindowedCardGrid'
 import { useEffect, useId, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronUp, Eye, EyeOff, RotateCcw } from 'lucide-react'
 import { searchCards } from '../../api/client'
@@ -146,10 +147,8 @@ export default function CardListPicker({
     const normalized = pickerItem(item, selectionMode, maxQuantityById)
     const alreadyAdded = !exactCopyMode && existingIds.has(String(normalized.card.id))
     const unavailable = unavailableIds.has(String(normalized.id)) || binderPickerQuantityMaximum(normalized) < 1
-    // Physical copies stay listed even without a free quantity: the disabled tile
-    // is how the user sees that a copy is filed elsewhere. Only aggregated card
-    // entries are hidden when they cannot be added.
-    return { item, normalized, alreadyAdded, unavailable, blocked: alreadyAdded || (!exactCopyMode && unavailable) }
+    // Hidden until asked for: "Show unavailable" lists the copies filed elsewhere.
+    return { item, normalized, alreadyAdded, unavailable, blocked: alreadyAdded || unavailable }
   }), [exactCopyMode, existingIds, filteredOwnedItems, maxQuantityById, selectionMode, unavailableIds])
   const blockedOwnedCount = ownedEntries.filter(entry => entry.blocked).length
 
@@ -206,13 +205,17 @@ export default function CardListPicker({
     }).filter(item => binderPickerQuantityMaximum(item) > 0)
     if (!items.length) return
     setQuantities(Object.fromEntries(items.map(item => [item.id, clampBinderPickerQuantity(quantities[item.id] ?? '1', item)])))
-    setQuantityItems(items)
+    // With one free copy of each there is no quantity to choose.
+    if (!chooseFinish && items.every(item => binderPickerQuantityMaximum(item) === 1)) submitItems(items.map(item => ({ ...item, quantity: 1 })))
+    else setQuantityItems(items)
   }
-  const submitQuantities = async () => {
+  const submitQuantities = () => {
     const items = binderPickerItemsWithQuantities(quantityItems, quantities).map(item => (
       chooseFinish ? { ...item, variant: plannedVariants[item.id] || getDefaultVariant(item.card) } : item
     ))
-    if (!binderPickerQuantitiesAreValid(items)) return
+    if (binderPickerQuantitiesAreValid(items)) return submitItems(items)
+  }
+  const submitItems = async items => {
     setSubmitting(true)
     try {
       const result = await onSubmit(items)
@@ -253,7 +256,7 @@ export default function CardListPicker({
         actionLabel={label?.('cardListPicker.selectCardAction', { name: card.name })}
         onClick={() => toggleSelection(item)}
         overlay={exactCopyMode ? (
-          <div className="absolute bottom-2 left-2 right-2 z-20 truncate rounded-full bg-black/80 px-2 py-1 text-center text-[9px] text-white">
+          <div className="absolute bottom-1 left-1 right-1 z-20 line-clamp-2 rounded-lg bg-black/80 px-1.5 py-1 text-center text-[9px] leading-tight text-white sm:bottom-2 sm:left-2 sm:right-2">
             {[item.variant || 'Normal', item.condition, ...printingDetailNames(item.printing_details)].filter(Boolean).join(' · ')}
           </div>
         ) : undefined}
@@ -263,7 +266,7 @@ export default function CardListPicker({
 
   return (
     <>
-      <section className="card border-brand-red/20 space-y-3">
+      <section className={`card border-brand-red/20 space-y-3 ${selectedIds.size ? 'pb-24 sm:pb-4' : ''}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold text-text-primary">{title}</h2>
           <div className="flex items-center gap-2">
@@ -305,7 +308,7 @@ export default function CardListPicker({
           )}
 
           <div className="max-h-[38rem] overflow-y-auto pr-1">
-            <WindowedCardGrid className="grid grid-cols-3 items-start gap-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8" data-testid="card-list-picker-grid" items={source === 'owned' ? displayedOwnedEntries : displayedCatalogEntries} getKey={entry => entry.normalized ? String(entry.normalized.id) : String(entry.card?.id ?? entry.id)} renderItem={(entry, index) => {
+            <WindowedCardGrid measureRows={exactCopyMode} className="grid grid-cols-3 items-start gap-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8" data-testid="card-list-picker-grid" items={source === 'owned' ? displayedOwnedEntries : displayedCatalogEntries} getKey={entry => entry.normalized ? String(entry.normalized.id) : String(entry.card?.id ?? entry.id)} renderItem={(entry, index) => {
                 if (source === 'owned') return renderOwnedCard(entry, index)
                 const { card, blocked } = entry
                 const selected = selectedIds.has(String(card.id))
@@ -320,10 +323,12 @@ export default function CardListPicker({
             {hasMore && <div className="flex justify-center py-4"><button type="button" className="btn-secondary" onClick={() => setVisibleCount(current => current + PAGE_SIZE)}>{t('common.more')}</button></div>}
           </div>
 
-          <div className="sticky bottom-2 z-30 flex items-center gap-3 rounded-xl border border-white/15 bg-bg-surface/95 p-3 shadow-2xl backdrop-blur sm:hidden">
+          {/* Portalled: the card's backdrop-filter would anchor a fixed bar to the
+              card, and the app shell's overflow makes sticky inert. */}
+          {selectedIds.size > 0 && createPortal(<div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-3 right-3 z-40 flex items-center gap-3 rounded-xl border border-border bg-bg-surface/95 p-3 shadow-xl backdrop-blur sm:hidden">
             <span className="min-w-0 flex-1 text-sm font-semibold text-text-primary">{selectedIds.size} {t('cardSearch.selected')}</span>
-            <button type="button" className="btn-primary-sm justify-center" disabled={selectedIds.size === 0 || isSubmitting || submitting} onClick={prepareQuantities}>{t('common.add')} {selectedIds.size > 0 ? `(${selectedIds.size})` : ''}</button>
-          </div>
+            <button type="button" className="btn-primary-sm justify-center" disabled={selectedIds.size === 0 || isSubmitting || submitting} onClick={prepareQuantities}>{t('common.add')} ({selectedIds.size})</button>
+          </div>, document.body)}
         </div>
       </section>
 

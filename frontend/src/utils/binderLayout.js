@@ -43,3 +43,55 @@ export function resolveBinderTarget(snapshot, params) {
   if (fallback.length === 1) return { kind: 'slot', placement: fallback[0], moved: true }
   return { kind: fallback.length ? 'choices' : 'missing', entry, placements: fallback }
 }
+
+// Everything in a page that is not a pocket: borders, padding, heading and meter.
+const PAGE_CHROME = { width: 34, height: 70 }
+const POCKET_GAP = 8
+const MIN_POCKET_WIDTH = 80
+
+// The widest page whose full height still fits, so a taller window shows larger
+// cards and a short one never shrinks them past recognition.
+export function fittedPageWidth(height, { rows, columns }) {
+  const pocketHeight = (height - PAGE_CHROME.height - (rows - 1) * POCKET_GAP) / rows
+  const pocketWidth = Math.max(MIN_POCKET_WIDTH, pocketHeight * 63 / 91)
+  return Math.floor(columns * pocketWidth + (columns - 1) * POCKET_GAP + PAGE_CHROME.width)
+}
+
+// "Any Charizard" for a species, the card's own name otherwise.
+export const wishTitle = (t, wish) => wish.dex_id ? binderMessage(t, 'wishAny', { name: wish.name }) : wish.name
+
+// The finish and lowest condition a wish accepts, in words.
+export const wishDetails = (t, wish) => [
+  wish.number && `#${wish.number}`,
+  wish.variant || t('binderLayout.wishAnyFinish'),
+  !wish.condition ? t('binderLayout.wishAnyCondition') : wish.condition === 'Mint' ? 'Mint' : binderMessage(t, 'wishOrBetter', { condition: wish.condition }),
+].filter(Boolean).join(' · ')
+
+// The first empty pocket at or after a page, wrapping to the start; null when
+// full. Pass placements plus wishes to leave the wanted slots alone.
+export function nextEmptySlot(layout, placements, fromPage = 1) {
+  const count = layout.rows * layout.columns
+  const taken = new Set(placements.map(p => `${p.page}:${p.slot}`))
+  for (let offset = 0; offset < layout.page_count; offset++) {
+    const page = (fromPage - 1 + offset) % layout.page_count + 1
+    for (let slot = 1; slot <= count; slot++) if (!taken.has(`${page}:${slot}`)) return { page, slot }
+  }
+  return null
+}
+
+// The copy to place after one from the tray: the same card while copies are
+// left, then the next one in tray order, wrapping. Unlinked entries can't move.
+export function nextTrayEntry(entries, currentId, matches = () => true) {
+  const at = Math.max(0, entries.findIndex(e => e.binder_card_id === currentId))
+  return [...entries.slice(at), ...entries.slice(0, at)].find(e => e.unplaced_quantity > 0 && !e.unresolved && matches(e)) || null
+}
+
+// The layout snapshot has no set or number; the card list beside it does.
+export function withPrintDetails(snapshot, cards, key) {
+  if (!snapshot || !cards?.length) return snapshot
+  const byId = new Map(cards.map(card => [key === 'card_id' ? card.id : card[key], card]))
+  return { ...snapshot, entries: (snapshot.entries || []).map(entry => {
+    const card = byId.get(entry[key])
+    return card ? { ...entry, set_name: card.set_name, number: card.number } : entry
+  }) }
+}

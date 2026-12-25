@@ -3,7 +3,8 @@ import BinderIcon from '../components/card-lists/BinderIcon'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { Plus, Trash2, Edit2, BookOpen, Star, Package, PackageCheck, Check, X, Library, Heart, Globe, Lock, Copy, Layers3, Inbox } from 'lucide-react'
-import { getBinders, createBinder, updateBinder, updateDeck, deleteBinder, getWishlist, getProfile, getCollectionUnfiledSummary } from '../api/client'
+import { getBinders, createBinder, updateBinder, updateDeck, deleteBinder, getWishlist, getProfile, getCollectionUnfiledSummary, getApiErrorMessage } from '../api/client'
+import { isCancelled, usePlacedRelease } from '../hooks/usePlacedRelease'
 import { useSettings } from '../contexts/SettingsContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import TabNav from '../components/TabNav'
@@ -177,6 +178,7 @@ export default function Binders() {
   const navigate = useNavigate()
   const { t } = useSettings()
   const confirmDialog = useConfirmDialog()
+  const withRelease = usePlacedRelease()
   const queryClient = useQueryClient()
   const [creating, setCreating] = useState(false)
   const [editingId, setEditingId] = useState(null)
@@ -239,13 +241,14 @@ export default function Binders() {
   })
 
   const deleteMutation = useMutation({
-    mutationFn: deleteBinder,
+    mutationFn: id => withRelease(token => deleteBinder(id, token)),
     onSuccess: () => {
       toast.success(t('binders.deleted'))
       queryClient.invalidateQueries({ queryKey: ['binders'] })
       queryClient.invalidateQueries({ queryKey: ['decks'] })
       invalidateTcgdexFilterLanguages(queryClient)
     },
+    onError: error => { if (!isCancelled(error)) toast.error(getApiErrorMessage(error, t('binders.updateFailed'))) },
   })
 
   const publicToggleMutation = useMutation({
@@ -257,6 +260,15 @@ export default function Binders() {
       queryClient.invalidateQueries({ queryKey: ['binders'] })
     },
     onError: (error) => toast.error(error.response?.data?.detail || t('binders.updateFailed')),
+  })
+
+  const showWishesMutation = useMutation({
+    mutationFn: ({ id, show_wishes }) => updateBinder(id, { show_wishes }),
+    onSuccess: () => {
+      toast.success(t('binders.publicUpdated'))
+      queryClient.invalidateQueries({ queryKey: ['binders'] })
+    },
+    onError: (error) => toast.error(getApiErrorMessage(error, t('binders.updateFailed'))),
   })
 
   const copyPublicBinderLink = async (binderId, isDeck = false) => {
@@ -404,6 +416,18 @@ export default function Binders() {
                             <p className="text-[10px] text-text-muted leading-snug">
                               {t('binders.enablePublicProfileHint')}
                             </p>
+                          )}
+                          {!isDeck && binder.is_public && profileIsPublic && (
+                            <label className="mt-1 flex cursor-pointer items-center justify-between gap-2 text-[11px] text-text-muted">
+                              {t('binderLayout.wishPublic')}
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 accent-brand-red"
+                                checked={binder.show_wishes !== false}
+                                disabled={showWishesMutation.isPending}
+                                onChange={event => showWishesMutation.mutate({ id: binder.id, show_wishes: event.target.checked })}
+                              />
+                            </label>
                           )}
                           {binder.is_public && profileIsPublic && publicHandle && (
                             <button

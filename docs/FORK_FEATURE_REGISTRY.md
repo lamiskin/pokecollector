@@ -130,7 +130,9 @@ Rules:
 - **Intentional behavior:** Grid changes and page reduction need a server
   preview and explicit confirmation of affected placements; a geometry change
   returns placed copies to the tray instead of renumbering. Membership, print,
-  binder-type and bulk operations refuse to discard placed copies. Public
+  binder-type and bulk operations never discard placed copies silently: the
+  server names the slots and frees them only when the request is repeated with
+  the token for exactly those copies. Public
   layouts omit collection IDs, conditions, purchase data and private photos.
   HTML5 drag is mouse-only, so the same grip also drives a pointer drag.
 - **Card dialog and tray (`personal/binder-card-actions`):** the binder card
@@ -139,9 +141,37 @@ Rules:
   (physical binders only, not Real Decks). Not placed thumbnails open a
   full-screen zoom, also while arranging, and a browser-remembered "Large
   images" option makes each tray card fill the column.
+- **Desktop fit and layout preview (`personal/binder-ux-review`):** pages fit
+  the window height by default, with a browser-remembered Fit page / Fit width
+  switch, and Layout settings draws the pages before and after a change. In a
+  binder with pages, the card dialog removes linked copies by location only.
+  Placing from the tray moves on to the next card, with a "next empty slot"
+  action; the tray shows set and number, cards can be edited from the tray and
+  Arrange, and the page overview draws each page's cards.
+  On phones the binder's occasional actions sit in one menu.
+- **Direct actions (`personal/binder-direct-actions`):** an empty slot can be
+  filled from Not placed or straight from the collection, which adds the copy
+  to the binder in the same write. The card dialog marks and moves the copy it
+  was opened from. The add picker hides copies with no free quantity until
+  asked and skips the quantity step when every selected card has one free copy.
+- **Wanted cards (`personal/binder-wishes`):** an empty slot can wait for a
+  card, or any card of a Pokémon, optionally with a finish and lowest accepted
+  condition (`binder_wishes`, `services/binder_wishes.py`). A wish is not a
+  placement and is never counted as owned; placing any card in its slot clears
+  it. Card wishes join the wishlist, Pokémon wishes do not. Layout changes
+  confirm the wishes they clear. Public binders show wishes unless
+  `binders.show_wishes` is off, never which owned copies match.
+  The Wishlist page adds catalogue cards with the same search. Adding a wanted
+  card to the collection (Got it, or any card dialog) asks once whether to put
+  that copy in the slot that wants it and to clear the wish
+  (`GotCardContext.jsx`). Scans, trades and bulk adds ask in one summary; scans
+  wait until the review is left. Filling a wanted slot, clearing its wish or
+  removing the wishlist entry offers to clear the other one too. A trade that
+  needs copies held by binders names them and takes them out after one
+  confirmation (`release_traded_copies`), never from Real Decks.
 - **Upstream overlap:** Builds on upstream binders and membership.
 - **Evidence:** coverage inventory `test_binder_layouts.py`,
-  `test_binder_layouts_postgres.py` (13 cases), `BinderWorkspace.test.jsx`,
+  `test_binder_layouts_postgres.py`, `BinderWorkspace.test.jsx`,
   `binderLayout.test.js`, `binder-layout.spec.js` (desktop and mobile).
   Recorded: release notes `fork-v1.57.9-5` and `fork-v1.58.4-1`, plus the
   real-stack exercise recorded in the project notes. Not re-run here.
@@ -159,7 +189,9 @@ Rules:
   the removal controls in `CardLocations.jsx`.
 - **Intentional behavior:** Removal is atomic. Workspace requests supply an
   expected revision; explicit per-copy controls may omit it. The confirmation
-  identifies the affected binder and the page/slot that becomes free.
+  identifies the affected binder and the page/slot that becomes free. Removing
+  a copy from a binder can be undone while that copy is still free; deleting
+  the owned copy cannot.
 - **Upstream overlap:** None.
 - **Evidence:** coverage inventory `BinderRemoveDialog.test.jsx`,
   `BinderWorkspace.test.jsx`, `CardLocations.test.jsx`. Recorded: release notes
@@ -425,7 +457,7 @@ OIDC are upstream-owned. The registry records only the integration exceptions
 that remain:
 
 - **Account deletion cleans up binder locations.** `backend/api/auth.py`
-  `delete_user` purges `BinderPlacement` rows under
+  `delete_user` purges `BinderPlacement` and `BinderWish` rows under
   `lock_user_card_allocations`, because erasing an account must not leave the
   fork's binder pockets pointing at a deleted collection. This is active binder
   integrity (entry 2), not authentication work. Status: `fork-only`.

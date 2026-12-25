@@ -60,7 +60,7 @@ function sitting() {
   ]
 }
 
-async function installSitting(page, { debug = false } = {}) {
+async function installSitting(page, { debug = false, wishes = [] } = {}) {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'scan-review-groups-token')
     localStorage.setItem('user', JSON.stringify(user))
@@ -120,6 +120,8 @@ async function installSitting(page, { debug = false } = {}) {
     }
     const catalogue = path.match(/^\/api\/cards\/([^/]+_en)$/)
     if (catalogue) return route.fulfill({ json: { id: catalogue[1], lang: 'en', variants_normal: true } })
+    if (path === '/api/wishlist/binder-wishes') return route.fulfill({ json: wishes })
+    if (path === '/api/wishlist/') return route.fulfill({ json: [] })
     if (path === '/api/sync/status') return route.fulfill({ json: { is_running: false, is_price_sync_running: false } })
     // The search page behind the review lists sets; it needs a list.
     if (path === '/api/sets/') return route.fulfill({ json: [] })
@@ -249,4 +251,21 @@ test('in select mode, a press on a box can slide over other scans to select them
   // An ordinary tap still toggles one box.
   await box(6).click()
   await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
+})
+
+test('wanted cards are offered once, on leaving the review', async ({ page }) => {
+  test.setTimeout(90_000)
+  const wish = (id, slot, item) => ({ id, page: 1, slot, binder_id: 4, binder_name: 'Sitting binder', card_id: null, dex_id: 6, name: 'Example', matches: [{ binder_card_id: null, collection_item_id: item }] })
+  await installSitting(page, { wishes: [wish('w1', 2, 900 + 1530), wish('w2', 3, 900 + 1533)] })
+  await page.goto('/scans/377')
+  const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await auto.getByRole('button', { name: 'Add all 3' }).click({ timeout: 20_000 })
+  await expect(auto).toHaveCount(0)
+  // Other scans are still open, so nothing interrupts the review yet.
+  const ask = page.getByRole('dialog', { name: 'You got cards you wanted' })
+  await expect(ask).toHaveCount(0)
+  await page.evaluate(() => { history.pushState({}, '', '/scans'); dispatchEvent(new PopStateEvent('popstate')) })
+  await expect(ask).toContainText('2 of your new cards are wanted.')
+  await expect(ask.getByRole('checkbox', { name: /Pawmot.*Page 1 · Slot 2/ })).toBeChecked()
+  await expect(ask.getByRole('checkbox', { name: /Cranidos.*Page 1 · Slot 3/ })).toBeChecked()
 })

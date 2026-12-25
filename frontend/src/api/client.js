@@ -33,9 +33,16 @@ export const getBinderLayout = id => api.get(`/binders/${id}/layout`, { headers:
 export const previewBinderLayout = (id, data) => api.post(`/binders/${id}/layout/preview`, data).then(r => r.data)
 export const saveBinderLayout = (id, data) => api.put(`/binders/${id}/layout`, data).then(r => r.data)
 export const moveBinderPlacement = (id, data) => api.post(`/binders/${id}/placements`, data).then(r => r.data)
+// Adds one free collection copy to the binder and puts it in an empty slot.
+export const fillBinderSlot = (id, data) => api.post(`/binders/${id}/placements/fill`, data).then(r => r.data)
+// `releasePlaced` is the token from a `placed_copies` refusal (see usePlacedRelease).
+const placedParams = releasePlaced => ({ params: { release_placed: releasePlaced } })
 // Removes one binder copy; with remove_owned_copy it also deletes one owned
 // collection copy in the same revisioned operation.
 export const removeBinderCopy = (id, data) => api.post(`/binders/${id}/copies/remove`, data).then(r => r.data)
+// What an empty slot is waiting for: a card, or any card of a Pokémon.
+export const setBinderWish = (id, data) => api.post(`/binders/${id}/wishes`, data).then(r => r.data)
+export const clearBinderWish = (id, data) => api.post(`/binders/${id}/wishes/clear`, data).then(r => r.data)
 export const undoBinderLayout = (id, expected_revision) => api.post(`/binders/${id}/layout/undo`, { expected_revision }).then(r => r.data)
 export const getCardLocations = (cardId, collectionItemId) => api.get(`/cards/${encodeURIComponent(cardId)}/locations`, {
   params: collectionItemId ? { collection_item_id: collectionItemId } : {},
@@ -360,8 +367,8 @@ export const importCollectionCsv = async (file) => {
 export const updateCollectionItem = (id, data) => api.put(`/collection/${id}`, data)
 export const removeFromCollection = (id) => api.delete(`/collection/${id}`)
 export const bulkRemoveCollectionItems = itemIds => api.post('/collection/bulk-delete', { item_ids: itemIds })
-export const releaseCollectionAssignments = payload => api.post('/collection/release-assignments', payload)
-export const bulkRemoveBinderEntries = (binderId, itemIds) => api.post(`/binders/${binderId}/entries/bulk-delete`, { item_ids: itemIds })
+export const releaseCollectionAssignments = (payload, releasePlaced) => api.post('/collection/release-assignments', payload, placedParams(releasePlaced))
+export const bulkRemoveBinderEntries = (binderId, itemIds, releasePlaced) => api.post(`/binders/${binderId}/entries/bulk-delete`, { item_ids: itemIds }, placedParams(releasePlaced))
 export const bulkRemoveDeckEntries = (deckId, itemIds) => api.post(`/decks/${deckId}/entries/bulk-delete`, { item_ids: itemIds })
 export const getPrintingDetailOptions = (params) => api.get('/collection/printing-detail-options', { params }).then(r => r.data)
 export const getPrintingDetailTags = () => api.get('/collection/printing-detail-tags').then(r => r.data)
@@ -391,6 +398,7 @@ export const markSetsSeen = (setIds) => api.post('/sets/mark-seen', Array.isArra
 
 // Wishlist
 export const getWishlist = () => api.get('/wishlist/')
+export const getBinderWishes = () => api.get('/wishlist/binder-wishes').then(r => r.data)
 export const addToWishlist = (data) => api.post('/wishlist/', data)
 export const updateWishlistItem = (id, data) => api.put(`/wishlist/${id}`, data)
 export const removeFromWishlist = (id) => api.delete(`/wishlist/${id}`)
@@ -407,23 +415,23 @@ export const getPokedexSpecies = (dexId, params = {}) => api.get(`/pokedex/${dex
 export const getBinders = () => api.get('/binders/')
 export const createBinder = (data) => api.post('/binders/', data)
 export const updateBinder = (id, data) => api.put(`/binders/${id}`, data)
-export const deleteBinder = (id) => api.delete(`/binders/${id}`)
+export const deleteBinder = (id, releasePlaced) => api.delete(`/binders/${id}`, placedParams(releasePlaced))
 export const getBinderCards = (id, params = {}) => api.get(`/binders/${id}/cards`, { params })
 export const addCardToBinder = (binderId, cardId, requiredQuantity = 1, variant) => api.post(`/binders/${binderId}/cards`, null, { params: { card_id: cardId, required_quantity: requiredQuantity, ...(variant ? { variant } : {}) } })
 export const addCollectionItemToBinder = (binderId, collectionItemId, quantity = 1) => api.post(`/binders/${binderId}/collection-items`, null, { params: { collection_item_id: collectionItemId, quantity } })
 export const addOwnedSetToBinder = (binderId, setId) => api.post(`/binders/${binderId}/add-owned-set?set_id=${encodeURIComponent(setId)}`).then(r => r.data)
 export const addOwnedSetToAutoBinder = (setId) => api.post(`/binders/add-owned-set?set_id=${encodeURIComponent(setId)}`).then(r => r.data)
-export const updateBinderEntry = (binderId, binderCardId, data) => api.put(`/binders/${binderId}/entries/${binderCardId}`, data)
+export const updateBinderEntry = (binderId, binderCardId, data, releasePlaced) => api.put(`/binders/${binderId}/entries/${binderCardId}`, data, placedParams(releasePlaced))
 export const getBinderEntryEquivalentPrints = (binderId, binderCardId, params = {}) => api.get(`/binders/${binderId}/entries/${binderCardId}/equivalent-prints`, { params }).then(r => r.data)
 export const getBinderPrintOptimization = (binderId, params = {}) => api.get(`/binders/${binderId}/optimize-prints`, { params }).then(r => r.data)
 export const applyBinderPrintOptimization = (binderId, selectedBinderCardIds = null, params = {}) => api.post(`/binders/${binderId}/optimize-prints`, selectedBinderCardIds ? { selected_binder_card_ids: selectedBinderCardIds } : {}, { params }).then(r => r.data)
-export const switchBinderEntryCard = (binderId, binderCardId, cardId, collectionItemId = null) => api.put(`/binders/${binderId}/entries/${binderCardId}/card`, { card_id: cardId, collection_item_id: collectionItemId }).then(r => r.data)
+export const switchBinderEntryCard = (binderId, binderCardId, cardId, collectionItemId = null, releasePlaced) => api.put(`/binders/${binderId}/entries/${binderCardId}/card`, { card_id: cardId, collection_item_id: collectionItemId }, placedParams(releasePlaced)).then(r => r.data)
 export const addBinderEntryToWishlist = (binderId, binderCardId, quantity = null) => api.post(`/binders/${binderId}/entries/${binderCardId}/wishlist`, null, { params: quantity ? { quantity } : {} }).then(r => r.data)
 export const addBinderCardsToWishlist = (binderId) => api.post(`/binders/${binderId}/wishlist`).then(r => r.data)
 export const convertWishlistBinderToCollection = (binderId) => api.post(`/binders/${binderId}/convert-to-collection`).then(r => r.data)
-export const convertCollectionBinderToWishlist = (binderId) => api.post(`/binders/${binderId}/convert-to-wishlist`).then(r => r.data)
-export const removeCardFromBinder = (binderId, cardId) => api.delete(`/binders/${binderId}/cards/${cardId}`)
-export const removeBinderEntry = (binderId, binderCardId) => api.delete(`/binders/${binderId}/entries/${binderCardId}`)
+export const convertCollectionBinderToWishlist = (binderId, releasePlaced) => api.post(`/binders/${binderId}/convert-to-wishlist`, null, placedParams(releasePlaced)).then(r => r.data)
+export const removeCardFromBinder = (binderId, cardId, releasePlaced) => api.delete(`/binders/${binderId}/cards/${cardId}`, placedParams(releasePlaced))
+export const removeBinderEntry = (binderId, binderCardId, releasePlaced) => api.delete(`/binders/${binderId}/entries/${binderCardId}`, placedParams(releasePlaced))
 export const importBinderCsv = async (binderId, file) => {
   const formData = new FormData()
   await appendUpload(formData, 'file', file)

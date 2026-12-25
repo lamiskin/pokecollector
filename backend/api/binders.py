@@ -35,7 +35,8 @@ from services.wishlist_missing import plan_missing_wishlist_additions
 from services.tcgdex_languages import SUPPORTED_TCGDEX_LANGUAGES, is_supported_tcgdex_language, normalize_tcgdex_language
 from services.public_profile_feature import public_profiles_enabled
 from services.public_profile import public_deck_accepts_card
-from services.binder_layouts import require_unplaced
+from services.binder_wishes import clear_wishes
+from services.binder_layouts import confirm_unplaced, release_placements
 from api.binder_layouts import router as layout_router
 import datetime
 import csv
@@ -133,6 +134,7 @@ def _binder_response(binder: Binder, card_count: int = 0, unique_card_count: int
         card_count=card_count,
         unique_card_count=unique_card_count,
         is_public=binder.is_public or False,
+        show_wishes=binder.show_wishes is not False,
     )
 
 
@@ -690,6 +692,7 @@ def update_binder(
         # Empty optional layouts carry no allocations and can safely be disabled
         # when the ordinary type-change workflow turns this into a planning list.
         binder.layout_pages = binder.layout_rows = binder.layout_columns = None
+        clear_wishes(db, binder.id)
         binder.layout_first_page_single = False
         binder.layout_undo = None
 
@@ -722,6 +725,8 @@ def update_binder(
         binder.icon_pokemon_id = update.icon_pokemon_id
     if "is_public" in update.model_fields_set:
         binder.is_public = update.is_public
+    if update.show_wishes is not None:
+        binder.show_wishes = update.show_wishes
     if requested_type in DECK_TYPES:
         binder.target_size = binder.target_size or 60
         binder.format = binder.format or "Casual"
@@ -861,6 +866,7 @@ def convert_collection_binder_to_wishlist(
     binder_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
     """Release exact allocations and turn a binder into a planned binder."""
     lock_user_card_allocations(db, current_user.id)
@@ -876,7 +882,7 @@ def convert_collection_binder_to_wishlist(
     entries = db.query(BinderCard).filter(
         BinderCard.binder_id == binder.id,
     ).order_by(BinderCard.id.asc()).with_for_update(of=BinderCard).all()
-    require_unplaced(db, [entry.id for entry in entries])
+    confirm_unplaced(db, [entry.id for entry in entries], token=release_placed)
 
     entries_by_card: dict[str, list[BinderCard]] = {}
     for entry in entries:
@@ -908,6 +914,7 @@ def convert_collection_binder_to_wishlist(
 
     binder.binder_type = "wishlist"
     binder.layout_pages = binder.layout_rows = binder.layout_columns = None
+    clear_wishes(db, binder.id)
     binder.layout_first_page_single = False
     binder.layout_undo = None
     binder.is_public = False
@@ -927,6 +934,7 @@ def delete_binder(
     binder_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
     """Delete a binder."""
     lock_user_card_allocations(db, current_user.id)
@@ -937,7 +945,7 @@ def delete_binder(
     if not binder:
         raise HTTPException(status_code=404, detail="Binder not found")
 
-    require_unplaced(db, [entry.id for entry in binder.binder_cards])
+    confirm_unplaced(db, [entry.id for entry in binder.binder_cards], token=release_placed)
     db.delete(binder)
     db.commit()
     return {"message": "Binder deleted"}
@@ -1202,6 +1210,7 @@ def apply_binder_print_optimization(
     price_field: str = Query(default="price_trend", description="Price field to use for value calculation"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
     """Apply cheapest playable-equivalent print replacements after preview."""
     lock_user_card_allocations(db, current_user.id)
@@ -1223,8 +1232,10 @@ def apply_binder_print_optimization(
     if update and update.selected_binder_card_ids is not None:
         selected_ids = set(update.selected_binder_card_ids)
     if binder_type == "collection":
-        require_unplaced(db, [r["binder_card_id"] for r in preview["recommendations"]
-                              if selected_ids is None or r["binder_card_id"] in selected_ids])
+        # Slots are freed below, only for the entries that really switch.
+        confirm_unplaced(db, [r["binder_card_id"] for r in preview["recommendations"]
+                              if selected_ids is None or r["binder_card_id"] in selected_ids],
+                         token=release_placed, release=False)
     applied = 0
     skipped = 0
     applied_total_savings = 0.0
@@ -1273,6 +1284,7 @@ def apply_binder_print_optimization(
                     skipped += 1
                     continue
                 existing.required_quantity = combined_quantity
+                release_placements(db, [bc.id])
                 db.delete(bc)
                 applied += 1
                 applied_total_savings += recommendation["total_savings"]
@@ -1282,6 +1294,7 @@ def apply_binder_print_optimization(
             if usage_count + assigned_quantity > int(target_item.quantity or 0):
                 skipped += 1
                 continue
+            release_placements(db, [bc.id])
             bc.card_id = target_item.card_id
             bc.collection_item_id = target_item.id
             bc.required_quantity = assigned_quantity
@@ -1620,6 +1633,7 @@ def update_binder_entry(
     update: BinderCardUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
     """Update one exact binder entry."""
     lock_user_card_allocations(db, current_user.id)
@@ -1640,7 +1654,7 @@ def update_binder_entry(
     if not bc:
         raise HTTPException(status_code=404, detail="Binder entry not found")
     next_quantity = _safe_required_quantity(update.required_quantity)
-    require_unplaced(db, [bc.id], retained_quantity=next_quantity)
+    confirm_unplaced(db, [bc.id], token=release_placed, retained_quantity=next_quantity)
     if binder_type == "collection":
         if not bc.collection_item_id:
             raise HTTPException(status_code=409, detail="This legacy binder entry is not linked to an exact collection item")
@@ -1797,6 +1811,7 @@ def switch_binder_entry_card(
     update: BinderCardSwitch,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
     """Manually switch a card-list entry to a playable-equivalent print."""
     lock_user_card_allocations(db, current_user.id)
@@ -1857,7 +1872,7 @@ def switch_binder_entry_card(
             raise HTTPException(status_code=409, detail="Binder entry changed while switching prints; please try again")
         if target_item.id == bc.collection_item_id:
             return {"message": "Binder entry already uses this print", "binder_card_id": bc.id, "merged": False}
-        require_unplaced(db, [bc.id])
+        confirm_unplaced(db, [bc.id], token=release_placed)
 
         source_item_id = bc.collection_item_id
         locked_items = db.query(CollectionItem).filter(
@@ -2640,6 +2655,7 @@ def remove_binder_entry(
     binder_card_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
     """Remove one exact binder entry."""
     lock_user_card_allocations(db, current_user.id)
@@ -2657,7 +2673,7 @@ def remove_binder_entry(
     bc = _deck_plan_query(entry_query, binder.binder_type or "collection").first()
     if not bc:
         raise HTTPException(status_code=404, detail="Binder entry not found")
-    require_unplaced(db, [bc.id])
+    confirm_unplaced(db, [bc.id], token=release_placed)
 
     if (binder.binder_type or "collection") == "physical_deck":
         remaining_required = sum(
@@ -2682,6 +2698,7 @@ def remove_card_from_binder(
     card_id: str,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
     """Remove a card from a binder."""
     lock_user_card_allocations(db, current_user.id)
@@ -2705,7 +2722,7 @@ def remove_card_from_binder(
 
     if not plan_rows:
         raise HTTPException(status_code=404, detail="Card not in binder")
-    require_unplaced(db, [bc.id for bc in plan_rows])
+    confirm_unplaced(db, [bc.id for bc in plan_rows], token=release_placed)
 
     if binder_type == "physical_deck":
         _trim_deck_allocations(db, binder.id, card_id, 0)
@@ -2719,5 +2736,7 @@ def remove_card_from_binder(
 def bulk_remove_binder_entries(
     binder_id: int, request: BulkRemoveRequest,
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+    release_placed: str | None = None,
 ):
-    return remove_card_list_entries(db, current_user.id, binder_id, request.item_ids, deck=False)
+    return remove_card_list_entries(db, current_user.id, binder_id, request.item_ids, deck=False,
+                                    release_placed=release_placed)

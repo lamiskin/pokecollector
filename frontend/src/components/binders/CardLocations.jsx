@@ -3,12 +3,13 @@ import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2, MapPin, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { getApiErrorMessage, getCardLocations, removeBinderCopy } from '../../api/client'
+import { getApiErrorMessage, getCardLocations, removeBinderCopy, undoBinderLayout } from '../../api/client'
 import { getPublicCardLocations } from '../../api/publicClient'
 import { useConfirmDialog } from '../../contexts/ConfirmDialogContext'
 import { useSettings } from '../../contexts/SettingsContext'
 import { binderLocationHref, binderMessage } from '../../utils/binderLayout'
 
+const REMOVED_TOAST = 'binder-copy-removed'
 const locationKey = location => `${location.binder_id}-${location.placement_id || `tray-${location.binder_card_id}`}`
 
 // The confirmation names the binder and, for a placed copy, the slot that frees
@@ -27,14 +28,14 @@ export function locationRemovalPrompt(t, location) {
   }
 }
 
-export function CardLocationRow({ location, t, handle, pending = false, disabled = false, onRemove, onNavigate }) {
+export function CardLocationRow({ location, t, handle, current = false, pending = false, disabled = false, onRemove, onNavigate }) {
   const removeLabel = binderMessage(t, 'removeLocation', { binder: location.binder_name })
   return <li className="flex items-center gap-1">
     {/* The link keeps the whole row except the remove target, so a phone tap
         still opens the binder without landing on the destructive button. */}
-    <Link className="group flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 rounded-lg p-2 text-sm text-text-primary hover:bg-bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red" to={binderLocationHref(location, handle)} onClick={onNavigate}>
+    <Link className="group flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 rounded-lg p-2 text-sm text-text-primary hover:bg-bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red" aria-current={current || undefined} to={binderLocationHref(location, handle)} onClick={onNavigate}>
       <span className="min-w-0 truncate group-hover:underline underline-offset-4">{location.binder_name}</span>
-      <span className="shrink-0 rounded-full bg-bg-elevated px-2 py-0.5 text-xs tabular-nums text-text-secondary group-hover:bg-bg-surface">{location.page ? binderMessage(t, 'location', location) : binderMessage(t, 'unplacedCopies', { count: location.quantity })}</span>
+      <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs tabular-nums ${current ? 'bg-blue/20 text-text-primary' : 'bg-bg-elevated text-text-secondary group-hover:bg-bg-surface'}`}>{current && `${t('binderLayout.thisCopy')} · `}{location.page ? binderMessage(t, 'location', location) : binderMessage(t, 'unplacedCopies', { count: location.quantity })}</span>
     </Link>
     {!handle && onRemove && <button
       type="button"
@@ -50,8 +51,9 @@ export function CardLocationRow({ location, t, handle, pending = false, disabled
 }
 
 // `compact` is the links-only form for lists of prints: no heading, no removal,
-// and nothing at all until there is somewhere to jump to.
-export default function CardLocations({ cardId, collectionItemId, handle, compact = false, onNavigate }) {
+// and nothing at all until there is somewhere to jump to. `currentPlacementId`
+// marks the copy the dialog was opened from; a new `version` refetches the list.
+export default function CardLocations({ cardId, collectionItemId, handle, compact = false, currentPlacementId, version, onNavigate }) {
   const { t } = useSettings()
   const confirm = useConfirmDialog()
   const client = useQueryClient()
@@ -65,7 +67,21 @@ export default function CardLocations({ cardId, collectionItemId, handle, compac
     request.then(data => { if (!cancelled) setState({ locations: data.locations || [] }) })
       .catch(() => { if (!cancelled) setState({ error: true, locations: [] }) })
     return () => { cancelled = true }
-  }, [cardId, collectionItemId, handle, retry])
+  }, [cardId, collectionItemId, handle, retry, version])
+
+  const refresh = () => {
+    for (const queryKey of [['card-locations'], ['binder-cards'], ['binders'], ['binder-layout'], ['collection']]) client.invalidateQueries({ queryKey })
+    setRetry(n => n + 1)
+  }
+  const undoRemoval = async (binderId, revision) => {
+    try {
+      await undoBinderLayout(binderId, revision)
+      toast.success(t('binderLayout.undone'), { id: REMOVED_TOAST })
+      refresh()
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, t('binderLayout.failed')), { id: REMOVED_TOAST })
+    }
+  }
 
   const removeOne = async location => {
     if (!(await confirm(locationRemovalPrompt(t, location)))) return
@@ -73,14 +89,15 @@ export default function CardLocations({ cardId, collectionItemId, handle, compac
     try {
       // One explicit copy-level removal: no revision, and the owned collection
       // copy stays. This panel only refetches its own list afterwards.
-      await removeBinderCopy(location.binder_id, {
+      const result = await removeBinderCopy(location.binder_id, {
         binder_card_id: location.binder_card_id,
         placement_id: location.placement_id || null,
         remove_owned_copy: false,
       })
-      toast.success(t('binderLayout.removedFromBinder'))
-      for (const queryKey of [['card-locations'], ['binder-cards'], ['binders'], ['binder-layout'], ['collection']]) client.invalidateQueries({ queryKey })
-      setRetry(n => n + 1)
+      toast.success(result?.can_undo
+        ? <span className="flex items-center gap-3">{t('binderLayout.removedFromBinder')}<button type="button" className="min-h-11 shrink-0 font-semibold underline underline-offset-4" onClick={() => undoRemoval(location.binder_id, result.revision)}>{t('binderLayout.undo')}</button></span>
+        : t('binderLayout.removedFromBinder'), { id: REMOVED_TOAST, duration: result?.can_undo ? 6000 : 4000 })
+      refresh()
     } catch (error) {
       // Keep the row until the server confirms, so a refused removal never
       // hides a location that still exists.
@@ -105,6 +122,7 @@ export default function CardLocations({ cardId, collectionItemId, handle, compac
         location={location}
         t={t}
         handle={handle}
+        current={Boolean(currentPlacementId) && location.placement_id === currentPlacementId}
         pending={pendingKey === locationKey(location)}
         disabled={Boolean(pendingKey)}
         onRemove={removeOne}

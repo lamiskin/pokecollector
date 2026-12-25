@@ -28,6 +28,8 @@ BACKUP_GROUPS = {
         "wishlist",
         "binders",
         "binder_cards",
+        "binder_placements",
+        "binder_wishes",
         "printing_detail_tags",
         "collection_printing_detail_tags",
     ],
