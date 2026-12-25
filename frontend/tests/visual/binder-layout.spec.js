@@ -1338,3 +1338,125 @@ test('a slot filled meanwhile is refused and the wish is kept', async ({ page })
   expect(calls).toHaveLength(1)
   expect(calls.writes).toEqual([])
 })
+
+const wishFor = (id, slot, extra = {}) => ({ id, page: 1, slot, card_id: 'spare-1_en', dex_id: null, variant: null, condition: null, name: 'Spare', matches: [], ...extra })
+
+/** Overrides the wishlist with one card and records its removal. */
+async function listOnWishlist(page, card_id, name, quantity = 1) {
+  const removed = []
+  await page.route(url => url.pathname.startsWith('/api/wishlist/') && !url.pathname.endsWith('binder-wishes'), route => {
+    if (route.request().method() === 'DELETE') { removed.push(new URL(route.request().url()).pathname); return route.fulfill({ json: {} }) }
+    return route.fulfill({ json: removed.length ? [] : [{ id: 91, card_id, quantity, card: { id: card_id, name, lang: 'en' } }] })
+  })
+  return removed
+}
+
+test('removing a card from the wishlist can also free the slot waiting for it', async ({ page }, testInfo) => {
+  const calls = await installWishlist(page, [timepieceWish])
+  await expect(page.getByRole('region', { name: 'Wanted in binders (1)' })).toBeVisible()
+  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  const ask = page.getByRole('dialog', { name: 'Remove' })
+  await expect(ask.getByRole('checkbox', { name: /Also stop wanting it in Sample physical binder \(Page 1 · Slot 4\)/ })).toBeChecked()
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('flow-remove.png') })
+  await ask.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect.poll(() => [...calls]).toEqual([['remove', '/api/wishlist/91']])
+  expect(calls.writes).toEqual([{ page: 1, slot: 4, expected_revision: 'r1' }])
+  await expect(page.getByRole('region', { name: /Wanted in binders/ })).toHaveCount(0)
+})
+
+for (const both of [true, false]) test(`Stop wanting ${both ? 'clears' : 'can keep'} the wishlist entry`, async ({ page }, testInfo) => {
+  const { writes } = await install(page, { wishes: [wishFor('wish-s', 4)] })
+  const removed = await listOnWishlist(page, 'spare-1_en', 'Spare')
+  await page.goto('/binders/11?view=pages&page=1')
+  await page.getByRole('button', { name: /Page 1 · Slot 4 · Wanted/ }).click()
+  await page.getByRole('button', { name: 'Stop wanting', exact: true }).click()
+  const ask = page.getByRole('dialog', { name: 'Stop wanting this card?' })
+  await expect(ask).toBeVisible()
+  await page.waitForTimeout(400)
+  if (both) await page.screenshot({ path: testInfo.outputPath('flow-stop.png') })
+  if (!both) await ask.getByRole('checkbox').uncheck()
+  await ask.getByRole('button', { name: 'Stop wanting', exact: true }).click()
+  await expect(page.getByText(both ? 'No longer wanted, and off your wishlist.' : 'This slot no longer wants a card.')).toBeVisible()
+  expect(writes).toHaveLength(1)
+  expect(removed).toEqual(both ? ['/api/wishlist/91'] : [])
+})
+
+test('filling a wanted slot offers to clear the wishlist entry', async ({ page }, testInfo) => {
+  const fixture = await install(page, { wishes: [wishFor('wish-s', 4)] })
+  const entry = fixture.state().entries.find(e => e.unplaced_quantity > 0)
+  const removed = await listOnWishlist(page, entry.card_id, entry.name)
+  await page.goto('/binders/11?view=pages&page=1')
+  await page.getByRole('button', { name: /Page 1 · Slot 4 · Wanted/ }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /Cards you own/ }).click()
+  await dialog.getByRole('button', { name: new RegExp(entry.name) }).first().click()
+  const clear = page.getByRole('button', { name: 'Take it off my wishlist', exact: true })
+  await expect(clear).toBeVisible()
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('flow-filled.png') })
+  await clear.click()
+  await expect(page.getByText('Removed from wishlist')).toBeVisible()
+  expect(removed).toEqual(['/api/wishlist/91'])
+})
+
+/** The trades page with one owned card, which is in a binder slot. */
+async function installTrades(page, wishes, received) {
+  const fixture = await install(page, { wishes })
+  const saves = []
+  await page.route(url => url.pathname === '/api/trades/', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] })
+    const token = new URL(route.request().url()).searchParams.get('release_binder_copies')
+    saves.push(token)
+    if (token !== 'tok') return route.fulfill({ status: 409, json: { detail: { code: 'trade_binder_copies', message: 'In binders', release_token: 'tok', count: 1, locations: [{ name: 'Sample Pikachu', binder_name: 'Sample physical binder', page: 1, slot: 1 }] } } })
+    return route.fulfill({ json: { id: 5, items: received } })
+  })
+  await page.goto('/trades')
+  await page.getByRole('button', { name: 'Add', exact: true }).first().click()
+  return { ...fixture, saves }
+}
+const saveTrade = async page => { await page.locator('#trade-finalize').getByRole('button', { name: /Save/ }).click() }
+
+test('a trade names the binder slot and asks before taking the card out', async ({ page }, testInfo) => {
+  const { saves } = await installTrades(page, [], [])
+  await saveTrade(page)
+  const ask = page.getByRole('dialog', { name: 'Take cards out of your binders?' })
+  await expect(ask).toContainText('Sample Pikachu: Sample physical binder (Page 1 · Slot 1)')
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('flow-trade.png') })
+  await ask.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(ask).toHaveCount(0)
+  // Declining keeps the draft and saves nothing.
+  expect(saves).toEqual([null])
+  await saveTrade(page)
+  await ask.getByRole('button', { name: 'Take out and save trade', exact: true }).click()
+  await expect.poll(() => saves).toEqual([null, null, 'tok'])
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('several received cards give one summary of the slots that want them', async ({ page }, testInfo) => {
+  const match = (...ids) => ({ matches: ids.map(collection_item_id => ({ binder_card_id: null, collection_item_id })) })
+  const wishes = [
+    wishFor('wish-any', 3, { card_id: null, dex_id: 6, name: 'Charizard', ...match(31, 32) }),
+    wishFor('wish-exact', 4, { card_id: 'got-1_en', name: 'Charizard VMAX', ...match(31) }),
+    wishFor('wish-more', 5, { card_id: null, dex_id: 6, name: 'Charizard', ...match(31, 32) }),
+  ]
+  const received = [31, 32].map((id, index) => ({ id: 100 + id, direction: 'incoming', created_collection_item_id: id, card_id: `got-${index + 1}_en`, card_name: index ? 'Dark Charizard' : 'Charizard VMAX', quantity: 1 }))
+  const { saves, writes } = await installTrades(page, wishes, received)
+  const removed = await listOnWishlist(page, 'got-1_en', 'Charizard VMAX')
+  await saveTrade(page)
+  await page.getByRole('dialog').getByRole('button', { name: 'Take out and save trade', exact: true }).click()
+  await expect.poll(() => saves).toHaveLength(2)
+  const ask = page.getByRole('dialog', { name: 'You got cards you wanted' })
+  await expect(ask).toContainText('2 of your new cards are wanted.')
+  await expect(ask.getByRole('checkbox', { name: /Charizard VMAX.*Slot 4/ })).toBeChecked()
+  await expect(ask.getByRole('checkbox', { name: /Dark Charizard.*Slot 3.*Any Charizard/ })).toBeChecked()
+  // Two copies cannot fill three slots.
+  await expect(ask.getByRole('checkbox', { name: /Slot 5.*no copy left/ })).toBeDisabled()
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('flow-many.png') })
+  await ask.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(ask).toHaveCount(0)
+  expect(writes.map(w => [w.collection_item_id, w.slot, w.expected_revision])).toEqual([[31, 4, 'r1'], [32, 3, 'r2']])
+  expect(removed).toEqual(['/api/wishlist/91'])
+})

@@ -11,6 +11,7 @@ import uuid
 from collections import Counter
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import joinedload
 
 from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionCardPhoto, CollectionItem, User, WishlistItem
@@ -560,6 +561,68 @@ def confirm_unplaced(db, entry_ids, *, token=None, retained_quantity=0, release=
         })
     if release:
         release_placements(db, entry_ids, retained_quantity=retained_quantity)
+
+
+def release_traded_copies(db, user_id, leaving, *, token=None):
+    """Take copies out of binders so they can be traded, once the owner agreed.
+
+    `leaving` maps collection item ids to the copies going out. Free copies go
+    first, then unplaced binder copies, then the last slots. Like
+    `confirm_unplaced`, a refusal lists the copies and carries the token to
+    repeat the request with. Copies held by Real Decks are never taken: nothing
+    is released then, and the caller's own allocation check refuses the trade.
+    The caller holds the user allocation lock and commits.
+    """
+    if not leaving:
+        return
+    db.flush()
+    items = db.query(CollectionItem).options(joinedload(CollectionItem.card)).filter(
+        CollectionItem.id.in_(list(leaving)), CollectionItem.user_id == user_id,
+    ).order_by(CollectionItem.id).with_for_update(of=CollectionItem).all()
+    allocated = collection_binder_allocation_counts(db, user_id, list(leaving))
+    chosen = []
+    for item in items:
+        remaining = int(item.quantity or 0) - leaving[item.id]
+        needed = allocated.get(item.id, 0) - remaining
+        if remaining < 0 or needed <= 0:
+            continue
+        waiting, placed = [], []
+        for entry, binder_name in db.query(BinderCard, Binder.name).join(Binder, Binder.id == BinderCard.binder_id).filter(
+            Binder.user_id == user_id, BinderCard.collection_item_id == item.id,
+            or_(Binder.binder_type == "collection", Binder.binder_type.is_(None)),
+        ).order_by(Binder.name, BinderCard.id).all():
+            rows = _entry_placements(db, [entry.id])
+            placed.extend((item, entry, binder_name, row) for row in rows)
+            waiting.extend([(item, entry, binder_name, None)] * max(stored_binder_quantity(entry.required_quantity) - len(rows), 0))
+        copies = waiting + placed[::-1]
+        if len(copies) < needed:
+            return
+        chosen.extend(copies[:needed])
+    if not chosen:
+        return
+    expected = hashlib.sha256("|".join(sorted(
+        f"{entry.id}:{row.id}:{row.page}:{row.slot}" if row else f"{entry.id}:tray" for _item, entry, _name, row in chosen
+    )).encode()).hexdigest()
+    if token != expected:
+        raise HTTPException(409, {
+            "code": "trade_binder_copies",
+            "message": "Some of these cards are in your binders. Confirm taking them out first. Nothing was changed.",
+            "release_token": expected, "count": len(chosen),
+            "locations": [{"name": item.card.name if item.card else item.card_id, "binder_name": name,
+                           "page": row.page if row else None, "slot": row.slot if row else None}
+                          for item, _entry, name, row in chosen[:5]],
+        })
+    for _item, _entry, _name, row in chosen:
+        if row:
+            db.delete(row)
+    db.flush()
+    for entry, count in Counter(entry for _item, entry, _name, _row in chosen).items():
+        quantity = stored_binder_quantity(entry.required_quantity)
+        if count >= quantity:
+            db.delete(entry)
+        else:
+            entry.required_quantity = quantity - count
+    db.flush()
 
 
 def require_unplaced(db, entry_ids, *, retained_quantity=0):

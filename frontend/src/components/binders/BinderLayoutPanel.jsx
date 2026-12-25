@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { Settings2 } from 'lucide-react'
-import { clearBinderWish, fillBinderSlot, getApiErrorMessage, getBinderLayout, moveBinderPlacement, previewBinderLayout, removeBinderCopy, saveBinderLayout, setBinderWish, undoBinderLayout } from '../../api/client'
+import toast from 'react-hot-toast'
+import { clearBinderWish, fillBinderSlot, getApiErrorMessage, getBinderLayout, getBinderWishes, getWishlist, moveBinderPlacement, previewBinderLayout, removeBinderCopy, removeFromWishlist, saveBinderLayout, setBinderWish, undoBinderLayout } from '../../api/client'
 import { useSettings } from '../../contexts/SettingsContext'
+import { useConfirmDialog } from '../../contexts/ConfirmDialogContext'
+import { invalidateCardState } from '../../utils/queryInvalidation'
 import BinderWorkspace from './BinderWorkspace'
 import BinderLayoutSettings from './BinderLayoutSettings'
 import { binderMessage, resolveBinderTarget, withPrintDetails } from '../../utils/binderLayout'
@@ -55,6 +58,43 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
       }
     },
   })
+  const confirm = useConfirmDialog()
+  const hasWishes = data?.wishes?.length > 0
+  const { data: wishlist } = useQuery({ queryKey: ['wishlist'], queryFn: () => getWishlist().then(r => r.data), enabled: hasWishes })
+  const { data: allWishes } = useQuery({ queryKey: ['binder-wishes'], queryFn: getBinderWishes, staleTime: 0, enabled: hasWishes })
+  // The card's wishlist entry, unless another slot in any binder still wants it.
+  const listedOnlyFor = (cardId, at) => {
+    const elsewhere = (Array.isArray(allWishes) ? allWishes : []).some(wish => wish.card_id === cardId
+      && !(wish.binder_id === binder.id && wish.page === at.page && wish.slot === at.slot))
+    return elsewhere ? null : (Array.isArray(wishlist) ? wishlist : []).find(row => row.card_id === cardId) || null
+  }
+  const takeOffWishlist = async row => {
+    try {
+      await removeFromWishlist(row.id)
+      invalidateCardState(client)
+      return true
+    } catch (e) { toast.error(getApiErrorMessage(e, t('binderLayout.wishlistRemoveFailed'))); return false }
+  }
+  // After a wanted slot is filled. More copies wanted than one keeps the entry.
+  const wishlistOffer = (cardId, at) => {
+    const row = listedOnlyFor(cardId, at)
+    return row && (row.quantity || 1) <= 1 ? () => takeOffWishlist(row) : null
+  }
+  const clearWish = async body => {
+    const wish = data.wishes.find(w => w.page === body.page && w.slot === body.slot)
+    const row = wish?.card_id && listedOnlyFor(wish.card_id, wish)
+    const answer = row ? await confirm({
+      title: t('binderLayout.wishClearTitle'),
+      message: binderMessage(t, 'wishClearBody', { name: wish.name }),
+      confirmLabel: t('binderLayout.wishClear'),
+      optionLabel: t('binderLayout.wishClearBoth'),
+      optionChecked: (row.quantity || 1) <= 1,
+      destructive: false,
+    }) : true
+    if (!answer) return null
+    await mutation.mutateAsync({ operation: 'clearWish', body })
+    return { offWishlist: Boolean(answer.option) && await takeOffWishlist(row) }
+  }
   const changeView = value => { const next = new URLSearchParams(params); next.set('view', value); setParams(next, { preventScrollReset: true }) }
   return <section className="space-y-4" aria-label={t('binderLayout.workspace')}>
     <div className="flex items-center justify-between gap-2 sm:flex-wrap">
@@ -68,7 +108,7 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
     {isLoading && <p role="status" className="text-sm text-text-secondary">{t('common.loading')}</p>}
     {error && <p role="alert" className="text-sm text-brand-red">{t('binderLayout.loadFailed')} <button className="btn-ghost" onClick={() => refetch()}>{t('binderLayout.retry')}</button></p>}
     {data && !data.layout && target && <div role="status" className="rounded-xl border border-yellow/30 bg-yellow/5 p-3 text-sm space-y-2"><p>{t(target.kind === 'missing' ? 'binderLayout.targetMissing' : 'binderLayout.layoutDisabled')}</p>{target.entry && <button className="btn-secondary" onClick={() => onOpen(target.entry)}>{t('binderLayout.openAssociatedCard')}</button>}</div>}
-    {view === 'pages' && data?.layout && <BinderWorkspace key={binder.id} snapshot={detailed} binderId={binder.id} onOpen={onOpen} onEdit={onEdit} onMove={body => mutation.mutateAsync({ operation: 'move', body })} onUndo={() => mutation.mutateAsync({ operation: 'undo' })} onRemove={body => mutation.mutateAsync({ operation: 'remove', body })} onFill={body => mutation.mutateAsync({ operation: 'fill', body })} onWish={body => mutation.mutateAsync({ operation: 'wish', body })} onClearWish={body => mutation.mutateAsync({ operation: 'clearWish', body })} fillItems={fillItems} moveRequest={moveRequest} onMoveRequestDone={onMoveRequestDone} t={t} accent={binder.color} />}
+    {view === 'pages' && data?.layout && <BinderWorkspace key={binder.id} snapshot={detailed} binderId={binder.id} onOpen={onOpen} onEdit={onEdit} onMove={body => mutation.mutateAsync({ operation: 'move', body })} onUndo={() => mutation.mutateAsync({ operation: 'undo' })} onRemove={body => mutation.mutateAsync({ operation: 'remove', body })} onFill={body => mutation.mutateAsync({ operation: 'fill', body })} onWish={body => mutation.mutateAsync({ operation: 'wish', body })} onClearWish={clearWish} wishlistOffer={wishlistOffer} fillItems={fillItems} moveRequest={moveRequest} onMoveRequestDone={onMoveRequestDone} t={t} accent={binder.color} />}
     {settingsOpen && data && <BinderLayoutSettings snapshot={data} t={t} onClose={() => setSettingsOpen(false)} onPreview={async body => { try { return await previewBinderLayout(binder.id, body) } catch (e) { throw new Error(getApiErrorMessage(e, t('binderLayout.failed'))) } }} onSave={async body => { await mutation.mutateAsync({ operation: 'layout', body }); setSettingsOpen(false) }} />}
   </section>
 }

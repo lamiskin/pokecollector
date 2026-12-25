@@ -700,6 +700,17 @@ class BinderLayoutTests(unittest.TestCase):
         self.assertEqual(self.fill(added)["wishes"], [])
         self.assertEqual(get_binder_wishes(current_user=self.user, db=self.db), [])
 
+    def test_bulk_add_names_the_rows_its_copies_went_into(self):
+        from api.collection import bulk_add_to_collection
+        from schemas import BulkCollectionAddRequest
+        result = bulk_add_to_collection(BulkCollectionAddRequest(items=[
+            {"card_id": self.b.id, "variant": "Reverse Holo", "quantity": 2, "lang": "en"},
+        ]), current_user=self.user, db=self.db)
+        self.assertEqual(result.failed, 0, result.errors)
+        row = result.items[0]
+        self.assertEqual((row.card_id, row.name, row.quantity), (self.b.id, self.b.name, 2))
+        self.assertEqual(self.db.get(CollectionItem, row.id).variant, "Reverse Holo")
+
     def test_printing_switch_and_merge_require_explicit_return_to_tray(self):
         self.configure()
         self.move()

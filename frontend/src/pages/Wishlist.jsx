@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Trash2, Edit2, Check, X, Heart, Filter, SortAsc, ChevronUp, ChevronDown, Library, BookOpen, Minus, Plus } from 'lucide-react'
-import { addToWishlist, getBinderWishes, getWishlist, removeFromWishlist, updateWishlistItem } from '../api/client'
+import { addToWishlist, getBinderWishes, getWishlist, removeFromWishlist, updateWishlistItem, clearBinderWish, getApiErrorMessage, getBinderLayout } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { CardDialog, CardIdentity, CardPriceDetails, CardRow, getCardSetNumber } from '../components/card-system'
@@ -9,7 +9,7 @@ import TabNav from '../components/TabNav'
 import toast from 'react-hot-toast'
 import { resolveCardImageUrl } from '../utils/imageUrl'
 import { getEffectiveCardPrice } from '../utils/prices'
-import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
+import { invalidateBinderState, invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { tcgdexLanguageLabel } from '../utils/tcgdexLanguages'
 import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
 import { CardModal } from '../components/CardItem'
@@ -226,13 +226,38 @@ export default function Wishlist() {
   ]
 
   const removeMutation = useMutation({
-    mutationFn: (id) => removeFromWishlist(id),
-    onSuccess: () => {
-      toast.success(t('wishlist.removed'))
+    mutationFn: async ({ id, slots }) => {
+      const layouts = new Map()
+      for (const slot of slots) {
+        const layout = layouts.get(slot.binder_id) || await getBinderLayout(slot.binder_id)
+        // Already filled or changed: there is no wish left to clear.
+        if (!layout.wishes?.some(wish => wish.id === slot.id)) continue
+        layouts.set(slot.binder_id, await clearBinderWish(slot.binder_id, { page: slot.page, slot: slot.slot, expected_revision: layout.revision }))
+      }
+      return removeFromWishlist(id)
+    },
+    onSuccess: () => toast.success(t('wishlist.removed')),
+    onError: error => toast.error(getApiErrorMessage(error, t('wishlist.removeFailed'))),
+    onSettled: (_data, _error, { slots }) => {
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
+      if (slots.length) invalidateBinderState(queryClient)
     },
   })
+  // Asks once, and names the binder slots that would otherwise keep waiting.
+  const removeWish = async item => {
+    const slots = (Array.isArray(binderWishes) ? binderWishes : []).filter(wish => wish.card_id === item.card_id)
+    const answer = await confirmDialog({
+      title: t('common.remove'),
+      message: `${item.card?.name} ${t('wishlist.removeConfirm')}`,
+      confirmLabel: t('common.remove'),
+      destructive: true,
+      ...(slots.length ? { optionLabel: `${t('wishlist.removeSlots')} ${slots.map(wish => `${wish.binder_name} (${binderMessage(t, 'location', wish)})`).join(', ')}` } : {}),
+    })
+    if (!answer) return false
+    removeMutation.mutate({ id: item.id, slots: answer.option ? slots : [] })
+    return true
+  }
 
   const addWishMutation = useMutation({
     mutationFn: card => addToWishlist({ card_id: card.card_id, quantity: 1 }),
@@ -496,15 +521,7 @@ export default function Wishlist() {
                                 className="btn-ghost whitespace-nowrap px-2 py-1.5 text-xs text-green" title={t('wishlist.addToCollection')}>
                                 <Check size={14} aria-hidden /> {t('wishlist.gotIt')}
                               </button>
-                              <button onClick={async () => {
-                                const confirmed = await confirmDialog({
-                                  title: t('common.remove'),
-                                  message: `${card?.name} ${t('wishlist.removeConfirm')}`,
-                                  confirmLabel: t('common.remove'),
-                                  destructive: true,
-                                })
-                                if (confirmed) removeMutation.mutate(item.id)
-                              }} className="text-text-muted hover:text-brand-red transition-colors p-1">
+                              <button type="button" aria-label={t('common.remove')} onClick={() => removeWish(item)} className="text-text-muted hover:text-brand-red transition-colors p-1">
                                 <Trash2 size={14} />
                               </button>
                             </div>
@@ -562,13 +579,7 @@ export default function Wishlist() {
                           </button>
                           <button type="button" aria-label={t('common.remove')} onClick={async (e) => {
                             e.stopPropagation()
-                            const confirmed = await confirmDialog({
-                              title: t('common.remove'),
-                              message: `${card?.name} ${t('wishlist.removeConfirm')}`,
-                              confirmLabel: t('common.remove'),
-                              destructive: true,
-                            })
-                            if (confirmed) removeMutation.mutate(item.id)
+                            await removeWish(item)
                           }} className="grid h-9 w-9 place-items-center text-text-muted hover:text-brand-red transition-colors">
                             <Trash2 size={16} />
                           </button>
@@ -592,16 +603,7 @@ export default function Wishlist() {
             setGotItem(item)
           }}
           onRemove={async (item) => {
-            const confirmed = await confirmDialog({
-              title: t('common.remove'),
-              message: `${item.card?.name} ${t('wishlist.removeConfirm')}`,
-              confirmLabel: t('common.remove'),
-              destructive: true,
-            })
-            if (confirmed) {
-              removeMutation.mutate(item.id)
-              setSelectedItem(null)
-            }
+            if (await removeWish(item)) setSelectedItem(null)
           }}
         />
       )}

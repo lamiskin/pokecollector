@@ -641,7 +641,7 @@ export function CardModal({ card, onClose, wishlistItem = null, initialVariant =
       invalidateTcgdexFilterLanguages(queryClient)
       queryClient.invalidateQueries({ queryKey: ['binder-wishes'] })
       onClose()
-      gotCard(response?.data, { name: card.name, wishlistItem })
+      gotCard(response?.data, { name: card.name, quantity, wishlistItem })
     },
     onError: () => toast.error(t('card.addFailed')),
   })

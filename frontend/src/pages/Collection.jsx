@@ -548,7 +548,7 @@ export function CollectionEditModal({ item, onClose }) {
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
       onClose()
-      gotCard(response?.data, { name: item.card?.name })
+      gotCard(response?.data, { name: item.card?.name, quantity: Math.max(1, parseInt(newVersionQuantity, 10) || 1) })
     },
     onError: () => toast.error(t('card.addFailed')),
   })

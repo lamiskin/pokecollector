@@ -232,11 +232,20 @@ class BulkCollectionAddRequest(BaseModel):
     items: List[CollectionItemCreate]
 
 
+class BulkCollectionAddedItem(BaseModel):
+    id: int
+    card_id: str
+    name: Optional[str] = None
+    quantity: int
+
+
 class BulkCollectionAddResponse(BaseModel):
     added: int
     updated: int
     failed: int
     errors: List[str] = []
+    # The rows the copies went into, so the client can offer them to wanted slots.
+    items: List[BulkCollectionAddedItem] = []
 
 
 class CollectionProductSourceResponse(BaseModel):

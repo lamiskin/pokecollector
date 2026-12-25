@@ -150,7 +150,7 @@ function TrayZoom({ entry, readOnly, onClose }) {
   return <ImageZoomOverlay src={(own && photo) || resolveCardImageUrl(card, 'large')} alt={entry.name} onClose={onClose} />
 }
 
-export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, onFill, onWish, onClearWish, fillItems = [], moveRequest, onMoveRequestDone, t, accent }) {
+export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, onFill, onWish, onClearWish, wishlistOffer, fillItems = [], moveRequest, onMoveRequestDone, t, accent }) {
   const [params, setParams] = useSearchParams()
   const [page, setPage] = useState(() => Number(params.get('page')) || 1)
   const [arranging, setArranging] = useState(false)
@@ -386,12 +386,16 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       : source?.binder_card_id ? { tray: source.binder_card_id } : null)
     savedTimer.current = setTimeout(() => setSavedPocket(null), 1400)
   }
-  const report = (text, { undoable = false, undoLabel = t('binderLayout.undo') } = {}) => {
+  const report = (text, { undoable = false, undoLabel = t('binderLayout.undo'), offWishlist = null } = {}) => {
     setMessage('')
+    const action = 'min-h-11 shrink-0 font-semibold underline underline-offset-4'
     toast.success(undoable
-      ? <span className="flex items-center gap-3">{text}<button type="button" className="min-h-11 shrink-0 font-semibold underline underline-offset-4" onClick={() => handlers.current.undo()}>{undoLabel}</button></span>
-      : text, { id: TOAST_ID, duration: undoable ? 6000 : 4000 })
+      ? <span className="flex flex-wrap items-center gap-x-3">{text}<button type="button" className={action} onClick={() => handlers.current.undo()}>{undoLabel}</button>
+        {offWishlist && <button type="button" className={action} onClick={async event => { event.currentTarget.disabled = true; if (await offWishlist()) report(t('wishlist.removed')) }}>{t('gotCard.clearWish')}</button>}</span>
+      : text, { id: TOAST_ID, duration: offWishlist ? 10000 : undoable ? 6000 : 4000 })
   }
+  // A card that lands in a slot waiting for one may still be on the wishlist.
+  const wishlistAction = (cardId, at) => (wishes.some(w => w.page === at.page && w.slot === at.slot) && wishlistOffer?.(cardId, at)) || null
   const reportError = text => {
     setMessage('')
     toast.error(text, { id: TOAST_ID, duration: 10000, ariaProps: { role: 'alert', 'aria-live': 'assertive' } })
@@ -415,7 +419,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       setConfirmation(null); setChooser(false); setFilling(null)
       if (destination.page) navigatePage(destination.page)
       else setTrayOpen(true)
-      report(t('binderLayout.saved'), { undoable: true, undoLabel: t('binderLayout.undoMove') })
+      report(t('binderLayout.saved'), { undoable: true, undoLabel: t('binderLayout.undoMove'), offWishlist: wishlistAction(source.entry?.card_id, destination) })
       flashSaved(destination, source)
       if (following && fromBar) refocusBar.current = true
       else focusSlot(destination, source)
@@ -523,7 +527,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     try {
       await onFill({ collection_item_id: item.id, page: filling.page, slot: filling.slot, expected_revision: snapshot.revision })
       setFilling(null)
-      report(t('binderLayout.filled'), { undoable: true })
+      report(t('binderLayout.filled'), { undoable: true, offWishlist: wishlistAction(item.card_id, filling) })
       flashSaved(filling)
       focusSlot(filling)
     } catch (e) { reportError(e.message) }
@@ -533,9 +537,14 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     if (busy || !filling) return
     setBusy(true); setError(''); setMessage(t('binderLayout.saving'))
     try {
-      await request({ page: filling.page, slot: filling.slot, expected_revision: snapshot.revision })
+      const result = await request({ page: filling.page, slot: filling.slot, expected_revision: snapshot.revision })
+      // Null means the owner backed out of the question; the dialog stays.
+      if (result === null) { setMessage(''); return }
       setFilling(null)
-      report(text, { undoable: true })
+      // Undo brings the slot's wish back but not the wishlist entry, so it is
+      // not offered when the owner just cleared both.
+      if (result?.offWishlist) report(t('binderLayout.wishClearedBoth'))
+      else report(text, { undoable: true })
       flashSaved(filling)
       focusSlot(filling)
     } catch (e) { reportError(e.message) }

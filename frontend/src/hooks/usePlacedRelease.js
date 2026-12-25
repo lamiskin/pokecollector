@@ -17,6 +17,20 @@ export function placedReleasePrompt(t, detail) {
   }
 }
 
+export function tradeReleasePrompt(t, detail) {
+  const locations = (detail.locations || []).map(l => `${l.name}: ${l.binder_name} (${l.page ? binderMessage(t, 'location', l) : t('binderLayout.notPlaced')})`)
+  const more = detail.count - locations.length
+  if (more > 0) locations.push(binderMessage(t, 'placedMore', { count: more }))
+  return {
+    title: t('trades.binderTitle'),
+    message: t(detail.count === 1 ? 'trades.binderBodyOne' : 'trades.binderBody').replace('{count}', () => detail.count).replace('{locations}', () => locations.join(', ')),
+    confirmLabel: t('trades.binderConfirm'),
+    destructive: false,
+  }
+}
+
+const PROMPTS = { placed_copies: placedReleasePrompt, trade_binder_copies: tradeReleasePrompt }
+
 /**
  * Runs a request that may need cards taken out of binder slots. The server
  * refuses first and names the slots; once the owner agrees, the same request is
@@ -33,8 +47,9 @@ export function usePlacedRelease() {
         return await request(token)
       } catch (error) {
         const detail = error.response?.data?.detail
-        if (detail?.code !== 'placed_copies') throw error
-        if (!(await confirm(placedReleasePrompt(t, detail)))) throw Object.assign(new Error('cancelled'), { cancelled: true })
+        const prompt = Object.hasOwn(PROMPTS, detail?.code) && PROMPTS[detail.code]
+        if (!prompt) throw error
+        if (!(await confirm(prompt(t, detail)))) throw Object.assign(new Error('cancelled'), { cancelled: true })
         token = detail.release_token
       }
     }

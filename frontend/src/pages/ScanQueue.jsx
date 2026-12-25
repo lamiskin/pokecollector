@@ -25,6 +25,7 @@ import CardImage from '../components/CardImage'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import Modal from '../components/ui/Modal'
 import { useSettings } from '../contexts/SettingsContext'
+import { useGotCards } from '../contexts/GotCardContext'
 import {
   SCAN_JOBS_QUERY_KEY,
   hasActiveScanJobs,
@@ -245,6 +246,19 @@ function JobDetail({ jobId, onObscuredChange }) {
   // Payload the add form submitted, so the resolved row can record what it
   // was filed with (the form's values are the collector's explicit choice).
   const addPayloadRef = useRef(null)
+  // Wanted cards are offered once, when the review is left, so filing a stack
+  // is never interrupted. A ref, because adding a card must not re-render.
+  const gotRef = useRef([])
+  const gotCardsRef = useRef(null)
+  gotCardsRef.current = useGotCards()
+  useEffect(() => () => {
+    const got = gotRef.current
+    gotRef.current = []
+    if (got.length) gotCardsRef.current(got)
+  }, [jobId])
+  const noteAdded = (item, match, quantity) => {
+    if (item?.id) gotRef.current.push({ id: item.id, card_id: item.card_id, name: match.name, quantity })
+  }
   // The study switches are Dev-only; on an ordinary build nothing below is
   // shown, but the in-memory log still records what the review surface sends.
   const studyEnabled = isReviewStudyEnabled()
@@ -738,6 +752,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       lang: resolution.values.lang === undefined ? lang : resolution.values.lang,
       ...destinationPayload(itemDestinations, item.id),
     })
+    noteAdded(result.collection_item, card, 1)
     recordItemProvenance(item.id, resolution)
     await attachScanFallbackPhoto({
       created: result.collection_item,
@@ -1469,6 +1484,7 @@ function JobDetail({ jobId, onObscuredChange }) {
                 ...destinationPayload(itemDestinations, addSelection.item.id),
               },
             )
+            noteAdded(result.collection_item, addSelection.match, merged.quantity)
             allocationRef.current = result.binder_allocation || null
             return result.collection_item
           }}

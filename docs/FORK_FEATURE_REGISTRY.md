@@ -164,7 +164,11 @@ Rules:
   The Wishlist page adds catalogue cards with the same search. Adding a wanted
   card to the collection (Got it, or any card dialog) asks once whether to put
   that copy in the slot that wants it and to clear the wish
-  (`GotCardContext.jsx`); scans do not ask.
+  (`GotCardContext.jsx`). Scans, trades and bulk adds ask in one summary; scans
+  wait until the review is left. Filling a wanted slot, clearing its wish or
+  removing the wishlist entry offers to clear the other one too. A trade that
+  needs copies held by binders names them and takes them out after one
+  confirmation (`release_traded_copies`), never from Real Decks.
 - **Upstream overlap:** Builds on upstream binders and membership.
 - **Evidence:** coverage inventory `test_binder_layouts.py`,
   `test_binder_layouts_postgres.py`, `BinderWorkspace.test.jsx`,
