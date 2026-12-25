@@ -387,9 +387,8 @@ test('arrange mode names its gestures and gives the grips a touch-sized target',
   await install(page)
   await page.goto('/binders/11')
   await page.getByRole('button', { name: 'Arrange', exact: true }).click()
-  await expect(page.getByText('Select a card, then a slot')).toBeVisible()
-  await expect(page.getByText('Drag a card onto a slot')).toBeVisible()
-  await expect(page.getByText('Hold a page arrow to turn')).toBeVisible()
+  // Phones drop the visible hints for space; the full instructions remain below.
+  for (const hint of ['Select a card, then a slot', 'Drag a card onto a slot', 'Hold a page arrow to turn']) await expect(page.getByText(hint)).toBeVisible({ visible: !isMobile })
   await expect(page.getByText('Select one card, then select a destination slot. Or use Move to…')).toHaveCount(1, { timeout: 1000 })
   await page.locator('[data-page="1"][data-slot="2"]').scrollIntoViewIfNeeded()
   const grip = page.getByRole('button', { name: 'Drag one copy of Sample Pikachu', exact: true }).first()
@@ -725,7 +724,7 @@ test('tray images enlarge on click and can fill the column', async ({ page, isMo
   if (isMobile) await page.getByRole('button', { name: 'Not placed', exact: false }).click()
   const thumbnail = page.locator('[data-tray-zoom="71"]')
   const small = (await thumbnail.boundingBox()).width
-  await page.getByLabel('Large images').check()
+  await page.getByRole('button', { name: 'Large images', exact: true }).click()
   await expect.poll(async () => (await thumbnail.boundingBox()).width).toBeGreaterThan(small * 3)
   await page.screenshot({ path: testInfo.outputPath('tray-large.png') })
   await thumbnail.click()
@@ -735,7 +734,7 @@ test('tray images enlarge on click and can fill the column', async ({ page, isMo
   await dialog.getByRole('button', { name: 'Close' }).click()
   await page.reload()
   if (isMobile) await page.getByRole('button', { name: 'Not placed', exact: false }).click()
-  await expect(page.getByLabel('Large images')).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Large images', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('tray images still enlarge while arranging and can be dragged', async ({ page, isMobile }) => {
@@ -754,4 +753,227 @@ test('tray images still enlarge while arranging and can be dragged', async ({ pa
   await thumbnail.dragTo(page.locator('[data-page="1"][data-slot="1"]'))
   await expect.poll(() => fixture.writes.length).toBe(1)
   expect(fixture.writes[0]).toMatchObject({ binder_card_id: 71, page: 1, slot: 1 })
+})
+
+test('Fit page keeps the whole spread on screen and Fit width is remembered', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Phones always use the full width.')
+  for (const columns of [3, 4]) {
+    await page.unroute('**/api/**')
+    await install(page, { columns })
+    for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }, { width: 2560, height: 1440 }]) {
+      await page.setViewportSize(viewport)
+      await page.goto('/binders/11')
+      await expect(page.locator('section.binder-page')).toHaveCount(2)
+      const bottom = async selector => { const box = await page.locator(selector).last().boundingBox(); return box.y + box.height }
+      await expect.poll(() => bottom('section.binder-page')).toBeLessThanOrEqual(viewport.height)
+      await expect.poll(() => bottom('.binder-tray')).toBeLessThanOrEqual(viewport.height)
+    }
+  }
+  const fitted = (await page.locator('section.binder-page').first().boundingBox()).width
+  await page.getByRole('button', { name: 'Fit width', exact: true }).click()
+  await expect.poll(async () => (await page.locator('section.binder-page').first().boundingBox()).width).toBeGreaterThan(fitted)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Fit width', exact: true })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('the layout preview draws the pages before and after saving', async ({ page }) => {
+  const fixture = await install(page)
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Layout settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Layout settings' })
+  await settings.getByLabel('Slots per page').selectOption('4')
+  await settings.getByRole('button', { name: 'Preview changes' }).click()
+  const now = settings.getByRole('group', { name: 'Now', exact: true })
+  const after = settings.getByRole('group', { name: 'After saving', exact: true })
+  await expect(now.locator('[data-mini-slot]')).toHaveCount(18)
+  await expect(now.locator('.binder-mini-slot-leaving')).toHaveCount(3)
+  await expect(now).toBeInViewport()
+  await expect(after.locator('[data-mini-slot]')).toHaveCount(24)
+  await expect(after.locator('[data-mini-slot="card"]')).toHaveCount(0)
+  await expect(after).toContainText('Not placed: 4')
+  // Removing page 2 says so beside page 1, which keeps its two cards.
+  await settings.getByLabel('Slots per page').selectOption('3')
+  await settings.getByLabel('Number of pages').fill('1')
+  await settings.getByRole('button', { name: 'Preview changes' }).click()
+  await expect(after).toContainText('Page 2 is removed')
+  await expect(after.locator('[data-mini-slot="card"]')).toHaveCount(2)
+  expect(fixture.writes).toHaveLength(0)
+})
+
+test('the full warning needs every slot filled, not one page of them', async ({ page, isMobile }) => {
+  const fixture = await install(page)
+  const { placements } = fixture.state()
+  for (let slot = 1; slot <= 9; slot++) if (!placements.some(p => p.page === 1 && p.slot === slot)) placements.push({ id: `fill-${slot}`, binder_card_id: 72, card_id: 'sample-2_en', page: 1, slot })
+  fixture.state().placed_count = placements.length
+  await page.goto('/binders/11')
+  if (isMobile) await page.getByRole('button', { name: /^Not placed/ }).click()
+  await expect(page.getByLabel('Filter Not placed')).toBeVisible()
+  await expect(page.getByText(/All slots are occupied/)).toHaveCount(0)
+  for (let slot = 1; slot <= 9; slot++) if (!placements.some(p => p.page === 2 && p.slot === slot)) placements.push({ id: `more-${slot}`, binder_card_id: 72, card_id: 'sample-2_en', page: 2, slot })
+  fixture.state().placed_count = placements.length
+  await page.reload()
+  if (isMobile) await page.getByRole('button', { name: /^Not placed/ }).click()
+  await expect(page.getByText(/All slots are occupied/)).toBeVisible()
+})
+
+test('the saved message can undo the move', async ({ page }) => {
+  const fixture = await install(page)
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+  await page.locator('[data-page="1"][data-slot="2"]').click()
+  await page.locator('[data-page="1"][data-slot="1"]').click()
+  await page.getByRole('button', { name: 'Undo move', exact: true }).click()
+  await expect(page.getByText('Last location change undone.')).toBeVisible()
+  await expect(page.locator('[data-page="1"][data-slot="2"]')).toHaveAttribute('data-placement', initial().placements[0].id)
+  expect(fixture.writes).toHaveLength(2)
+})
+
+test('the card dialog removes copies by location only when the binder has pages', async ({ page }) => {
+  await install(page)
+  await page.goto('/binders/11')
+  await page.locator('[data-page="1"][data-slot="2"]').click()
+  const dialog = page.getByRole('dialog', { name: 'Sample Pikachu', exact: true })
+  await expect(dialog.getByRole('button', { name: /^Remove one copy from/ }).first()).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0)
+  await page.unroute('**/api/**')
+  await install(page, { withoutLayout: true })
+  await page.goto('/binders/11?view=pages&card=sample-1_en&member=71&tray=1')
+  await page.getByRole('button', { name: 'Open associated card' }).click()
+  await expect(dialog.getByRole('button', { name: 'Remove', exact: true })).toBeVisible()
+})
+
+test('a public location link closes the dialog and shows the slot', async ({ page }) => {
+  await install(page)
+  await page.goto('/u/example/binder/11')
+  await page.locator('[data-page="1"][data-slot="2"]').click()
+  await page.getByRole('dialog').getByRole('link', { name: /Page 2 · Slot 7/ }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('[data-page="2"][data-slot="7"]')).toBeFocused()
+})
+
+test('placing from the tray keeps going until it is empty', async ({ page, isMobile }) => {
+  const fixture = await install(page)
+  // Two more copies wait in the tray: one Pikachu, one Eevee.
+  fixture.state().entries.forEach(e => { e.quantity += 1; e.unplaced_quantity += 1 })
+  fixture.state().unplaced_count = 3
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+  if (isMobile) await page.getByRole('button', { name: /^Not placed/ }).click()
+  await page.locator('[data-tray-member="71"]').click()
+  const bar = page.getByRole('region', { name: 'Selected card actions' })
+  const next = bar.getByRole('button', { name: 'Place in next empty slot', exact: true })
+  await next.click()
+  await expect(page.locator('[data-page="1"][data-slot="1"]')).toHaveAttribute('aria-label', /Sample Pikachu/)
+  await expect(next).toBeFocused()
+  await expect(bar).toContainText('Sample Pikachu')
+  // Tapping a pocket carries on in the same way.
+  await page.locator('[data-page="1"][data-slot="3"]').click()
+  await expect(bar).toContainText('Sample Eevee')
+  await next.click()
+  await expect(page.locator('[data-page="1"][data-slot="4"]')).toHaveAttribute('aria-label', /Sample Eevee/)
+  await expect(bar).toHaveCount(0)
+  expect(fixture.writes.map(w => [w.binder_card_id, w.page, w.slot])).toEqual([[71, 1, 1], [71, 1, 3], [72, 1, 4]])
+  // Each write must carry the revision returned by the one before it.
+  expect(new Set(fixture.writes.map(w => w.expected_revision)).size).toBe(3)
+})
+
+test('the tray names the printing, filters by set and opens the editor', async ({ page, isMobile }) => {
+  await install(page)
+  await page.goto('/binders/11')
+  if (isMobile) await page.getByRole('button', { name: /^Not placed/ }).click()
+  const row = page.locator('[data-tray-row="71"]')
+  await expect(row).toContainText('Sample set · #001')
+  await page.getByLabel('Filter Not placed').fill('nothing like this')
+  await expect(row).toHaveCount(0)
+  await page.getByLabel('Filter Not placed').fill('sample set')
+  await row.getByRole('button', { name: 'Edit card: Sample Pikachu' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Sample Pikachu')
+})
+
+test('the selection bar opens the editor for a placed card', async ({ page }) => {
+  await install(page)
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+  await page.locator('[data-page="1"][data-slot="5"]').click()
+  await page.getByRole('region', { name: 'Selected card actions' }).getByRole('button', { name: 'Edit card', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Sample Eevee')
+})
+
+test('empty slots are findable from a full page', async ({ page }) => {
+  const fixture = await install(page)
+  const { placements } = fixture.state()
+  for (let slot = 1; slot <= 9; slot++) if (!placements.some(p => p.page === 1 && p.slot === slot)) placements.push({ id: `fill-${slot}`, binder_card_id: 72, card_id: 'sample-2_en', page: 1, slot })
+  await page.setViewportSize({ width: 600, height: 1000 })
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+  await page.locator('[data-page="1"][data-slot="2"]').click()
+  await page.getByRole('button', { name: 'Move to…', exact: true }).click()
+  const chooser = page.getByRole('dialog', { name: 'Move to…' })
+  await expect(chooser.getByLabel('Go to page')).toHaveValue('2')
+  await expect(chooser.getByRole('option', { name: 'Page 1 · 0 free' })).toHaveCount(1)
+  await chooser.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('button', { name: 'Next empty slot', exact: true }).click()
+  await expect(page.locator('[data-page="2"][data-slot="1"]')).toBeFocused()
+})
+
+test('the page overview draws the cards on each page', async ({ page }) => {
+  await install(page)
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Page overview' }).click()
+  const first = page.getByRole('dialog', { name: 'Page overview' }).getByRole('button', { name: /Page 1/ })
+  await expect(first.locator('[data-mini-slot]')).toHaveCount(9)
+  await expect(first.locator('[data-mini-slot="card"]')).toHaveCount(2)
+})
+
+test('a finger can hold a page arrow to turn, then drop on another card', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Touch pointer path.')
+  const fixture = await install(page)
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+  const grip = page.getByRole('button', { name: 'Drag one copy of Sample Eevee', exact: true })
+  const centre = async locator => { const b = await locator.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
+  const start = await centre(grip)
+  const pointer = { pointerId: 42, pointerType: 'touch', isPrimary: true }
+  const fire = (type, at) => page.evaluate(({ type, pointer, at }) => window.dispatchEvent(new PointerEvent(type, { ...pointer, bubbles: true, cancelable: true, clientX: at.x, clientY: at.y })), { type, pointer, at })
+  await grip.dispatchEvent('pointerdown', { ...pointer, buttons: 1, clientX: start.x, clientY: start.y })
+  await fire('pointermove', { x: start.x, y: start.y - 20 })
+  await expect(page.locator('.binder-drag-ghost')).toBeVisible()
+  await fire('pointermove', await centre(page.getByRole('button', { name: 'Next page', exact: true })))
+  await expect(page.locator('[data-page="2"][data-slot="7"]')).toBeAttached()
+  expect(fixture.writes).toHaveLength(0)
+  const occupied = page.getByRole('button', { name: 'Drag one copy of Sample Pikachu', exact: true })
+  await occupied.evaluate(e => e.scrollIntoView({ block: 'center' }))
+  const drop = await centre(occupied)
+  await fire('pointermove', drop)
+  await fire('pointerup', drop)
+  await expect(page.getByRole('dialog', { name: 'Swap these two cards?' })).toBeVisible()
+})
+
+test('phones reach the cards quickly and keep occasional actions in a menu', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Wider screens show every action as a button.')
+  await install(page)
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/binders/11')
+    const top = async () => (await page.locator('section.binder-page').first().boundingBox()).y
+    await expect.poll(top).toBeLessThan(380)
+    await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Next empty slot', exact: true })).toBeVisible()
+    await expect(page.getByLabel('Find a card in these pages')).toBeHidden()
+    await expect.poll(top).toBeLessThan(380)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
+  await expect(page.getByRole('button', { name: 'Import CSV' })).toHaveCount(0)
+  const more = page.getByRole('button', { name: 'More actions', exact: true })
+  await more.click()
+  const menu = page.getByRole('dialog', { name: 'More actions' })
+  for (const name of ['Convert to planned binder', 'Optimize prints', 'Import CSV', 'Export CSV']) await expect(menu.getByRole('button', { name, exact: true })).toBeVisible()
+  await menu.getByRole('button', { name: 'Convert to planned binder', exact: true }).click()
+  await expect(menu).toHaveCount(0)
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(more).toBeFocused()
+  await page.getByRole('button', { name: 'Cards', exact: true }).click()
+  await more.click()
+  await expect(menu.getByRole('button').first()).toBeVisible()
+  await expect(menu.getByRole('button')).toHaveCount(6)
 })

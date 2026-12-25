@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { binderLocationHref, binderMessage, resolveBinderTarget, visibleBinderPages } from './binderLayout'
+import { binderLocationHref, binderMessage, fittedPageWidth, nextEmptySlot, nextTrayEntry, withPrintDetails, resolveBinderTarget, visibleBinderPages } from './binderLayout'
 
 const snapshot = {
   entries: [{ binder_card_id: 7, card_id: 'sample-1_en', unplaced_quantity: 1 }],
@@ -62,6 +62,31 @@ describe('physical binder navigation', () => {
   })
   it('can recover by card identity when an old membership has been merged', () => {
     expect(resolveBinderTarget(snapshot, new URLSearchParams({ card: 'sample-1_en', member: 'old-member', placement: 'removed' }))).toMatchObject({ kind: 'tray', moved: true })
+  })
+  it('sizes a page by height, with a floor that keeps cards recognisable', () => {
+    expect(fittedPageWidth(1000, { rows: 3, columns: 3 })).toBeGreaterThan(fittedPageWidth(700, { rows: 3, columns: 3 }))
+    expect(fittedPageWidth(700, { rows: 3, columns: 4 })).toBeGreaterThan(fittedPageWidth(700, { rows: 3, columns: 3 }))
+    expect(fittedPageWidth(50, { rows: 3, columns: 3 })).toBe(3 * 80 + 2 * 8 + 34)
+  })
+  it('finds the next empty pocket, wrapping past the last page, and null when full', () => {
+    const layout = { page_count: 2, rows: 1, columns: 2 }
+    const at = (page, slot) => ({ page, slot })
+    expect(nextEmptySlot(layout, [at(1, 1)], 1)).toEqual({ page: 1, slot: 2 })
+    expect(nextEmptySlot(layout, [at(2, 1), at(2, 2)], 2)).toEqual({ page: 1, slot: 1 })
+    expect(nextEmptySlot(layout, [at(1, 1), at(1, 2), at(2, 1), at(2, 2)], 1)).toBeNull()
+  })
+  it('stays on a card while copies remain, then moves on and skips unlinked entries', () => {
+    const tray = (id, unplaced_quantity, unresolved = false) => ({ binder_card_id: id, unplaced_quantity, unresolved })
+    expect(nextTrayEntry([tray(1, 1), tray(2, 1)], 1).binder_card_id).toBe(1)
+    expect(nextTrayEntry([tray(1, 0), tray(2, 1, true), tray(3, 1)], 1).binder_card_id).toBe(3)
+    expect(nextTrayEntry([tray(1, 1), tray(2, 0)], 2).binder_card_id).toBe(1)
+    expect(nextTrayEntry([tray(1, 0)], 1)).toBeNull()
+  })
+  it('adds set and number from the card list without touching other fields', () => {
+    const snapshot = { revision: 'r1', entries: [{ binder_card_id: 7, card_id: 'a_en', name: 'A' }, { binder_card_id: 8, card_id: 'b_en', name: 'B' }] }
+    const result = withPrintDetails(snapshot, [{ id: 'a_en', set_name: 'Set', number: '4', price_market: 9 }], 'card_id')
+    expect(result.entries).toEqual([{ binder_card_id: 7, card_id: 'a_en', name: 'A', set_name: 'Set', number: '4' }, snapshot.entries[1]])
+    expect(result.revision).toBe('r1')
   })
   it('interpolates repeated placeholders without altering translated text', () => {
     expect(binderMessage(() => '{count} / {count}', 'test', { count: 3 })).toBe('3 / 3')

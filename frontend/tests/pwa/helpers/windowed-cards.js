@@ -33,6 +33,10 @@ export async function collectionFixture(page, { holo = false, holoProfile = 'swh
       ...extraResponses(items),
       '/api/dashboard/': { recent_additions: [], top_cards: [] }, '/api/sync/status': {},
     }
+    // A binder without pages still answers with a layout object, never a list.
+    if (!responses[path] && /^\/api\/binders\/\d+\/layout$/.test(path)) {
+      return route.fulfill({ json: { binder_id: Number(path.split('/')[3]), revision: 'fixture', layout: null, placements: [], entries: [], wishes: [], unplaced_count: 0 } })
+    }
     return route.fulfill({ json: responses[path] ?? [] })
   })
   const errors = []

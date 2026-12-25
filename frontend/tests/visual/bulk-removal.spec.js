@@ -84,6 +84,8 @@ for (const kind of ['collection-grid', 'collection-list', 'physical-binder', 'pl
 
   test(`${kind} selects and removes only inside its own view after confirmation`, async ({ page }) => {
     const control = await fixture(page, kind)
+    // Phones keep a binder's occasional actions in a menu.
+    if (kind.includes('binder') && page.viewportSize().width < 640) await page.getByRole('button', { name: 'More actions', exact: true }).click()
     await page.getByRole('button', { name: 'Select cards', exact: true }).click()
     const actions = page.getByRole('region', { name: 'Selection actions' })
     expect(await actions.evaluate(element => Boolean(element.closest('header')))).toBe(true)

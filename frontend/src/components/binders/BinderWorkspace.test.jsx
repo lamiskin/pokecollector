@@ -76,7 +76,7 @@ const barT = key => ({
   'binderLayout.remove': 'Remove…',
   'common.cancel': 'Cancel',
 }[key] || key)
-const barProps = { t: barT, busy: false, sideTray: false, frame: { left: 0, right: 0 }, onMove() {}, onReturn() {}, onRemove() {}, onCancel() {} }
+const barProps = { t: barT, busy: false, frame: { left: 0, right: 0 }, onMove() {}, onReturn() {}, onRemove() {}, onCancel() {} }
 const placementSelection = { placement_id: 'copy-b', binder_card_id: 7, entry: props.entries[0] }
 const traySelection = { binder_card_id: 7, entry: props.entries[0] }
 describe('selection bar', () => {
