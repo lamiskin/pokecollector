@@ -814,6 +814,62 @@ test('Fit page keeps the whole spread on screen and Fit width is remembered', as
   await expect(page.getByRole('button', { name: 'Fit width', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
 
+test('fitted pages leave nothing to scroll and keep their size while arranging', async ({ page, isMobile }, testInfo) => {
+  test.skip(isMobile, 'Phones always use the full width.')
+  await install(page)
+  for (const viewport of [{ width: 1366, height: 768 }, { width: 1950, height: 980 }, { width: 2560, height: 1440 }]) {
+    await page.setViewportSize(viewport)
+    await page.goto('/binders/11')
+    await expect(page.locator('section.binder-page')).toHaveCount(2)
+    const first = page.locator('section.binder-page').first()
+    const overflow = () => page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+    await expect(first).toBeVisible()
+    await expect.poll(overflow).toBeLessThanOrEqual(0)
+    // The page slides in for 180ms, so compare settled boxes.
+    await page.waitForTimeout(400)
+    const before = await first.boundingBox()
+    await page.screenshot({ path: testInfo.outputPath(`fit-${viewport.width}.png`) })
+    await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+    await page.waitForTimeout(300)
+    expect(await first.boundingBox()).toEqual(before)
+    await page.locator('[data-page="1"][data-slot="2"]').click()
+    const bar = page.getByRole('region', { name: 'Selected card actions' })
+    await expect(bar).toBeInViewport()
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: testInfo.outputPath(`arrange-${viewport.width}.png`) })
+    expect(await first.boundingBox()).toEqual(before)
+    expect(await overflow()).toBeLessThanOrEqual(0)
+    // The bar never covers a slot, including the bottom row.
+    const box = await bar.boundingBox()
+    expect(box.y + box.height).toBeLessThanOrEqual(before.y)
+    // A copy from Not placed has the longest set of actions.
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await page.locator('[data-tray-member="71"]').click()
+    await expect(bar.getByRole('button', { name: 'Place in next empty slot' })).toBeVisible()
+    await page.waitForTimeout(300)
+    expect(await first.boundingBox()).toEqual(before)
+  }
+})
+
+test('Fit width keeps Not placed readable, and the controls sit beside Layout settings', async ({ page, isMobile }, testInfo) => {
+  test.skip(isMobile, 'Phones keep these controls beside the search.')
+  await install(page)
+  await page.setViewportSize({ width: 1950, height: 980 })
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Fit width', exact: true }).click()
+  await expect.poll(async () => (await page.locator('.binder-tray').boundingBox()).width).toBeGreaterThan(400)
+  await expect(page.locator('section.binder-page')).toHaveCount(2)
+  // Let the button colours finish changing.
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('fit-width.png') })
+  const middle = async name => { const box = await page.getByRole('button', { name, exact: true }).boundingBox(); return box.y + box.height / 2 }
+  const row = await middle('Layout settings')
+  for (const name of ['Fit page', 'Fit width', 'Arrange', 'Undo']) expect(Math.abs(await middle(name) - row)).toBeLessThan(2)
+  // Below the wide layout they return to the toolbar.
+  await page.setViewportSize({ width: 900, height: 980 })
+  await expect.poll(async () => await middle('Arrange') - await middle('Layout settings')).toBeGreaterThan(20)
+})
+
 test('the layout preview draws the pages before and after saving', async ({ page }) => {
   const fixture = await install(page)
   await page.goto('/binders/11')

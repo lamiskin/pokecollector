@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { ArrowLeft, ArrowRight, Check, ChevronDown, GripVertical, Heart, LayoutGrid, MousePointerClick, Move, Pencil, Plus, SearchX, Trash2, Undo2, X } from 'lucide-react'
@@ -29,17 +30,17 @@ function gridKeyMove(event, slot, columns, count, container) {
 // rather than in a drop target: dropping onto Not placed already means "keep
 // this copy in the binder, just unplaced". Removal is therefore always an
 // explicit, named action, and the dialog behind it names the copy again.
-export function BinderSelectionBar({ t, selected, readOnly = false, busy, trayInset = 0, frame, onMove, onPlaceNext, onReturn, onEdit, onRemove, onCancel }) {
+export function BinderSelectionBar({ t, selected, readOnly = false, busy, trayInset = 0, frame, inline = false, onMove, onPlaceNext, onReturn, onEdit, onRemove, onCancel }) {
   if (!selected || readOnly) return null
-  return <div className="binder-selection flex flex-wrap items-center gap-2 rounded-xl border border-border bg-bg-elevated p-3 shadow-xl sm:gap-3" role="region" aria-label={t('binderLayout.selection')} style={{ '--binder-bar-left': `${frame.left + 12}px`, '--binder-bar-right': `${frame.right + 12 + trayInset}px` }}>
-    <div className="binder-selection-art hidden sm:block" aria-hidden="true"><Artwork entry={selected.entry} /></div>
-    <p className="min-w-32 flex-1 text-sm font-semibold">{binderMessage(t, 'selected', { name: selected.entry.name })}</p>
+  return <div className={inline ? 'flex min-w-0 flex-[4] items-center whitespace-nowrap gap-2 rounded-xl border border-border bg-bg-elevated p-1 pl-3' : 'binder-selection flex flex-wrap items-center gap-2 rounded-xl border border-border bg-bg-elevated p-3 shadow-xl sm:gap-3'} role="region" aria-label={t('binderLayout.selection')} style={inline ? undefined : { '--binder-bar-left': `${frame.left + 12}px`, '--binder-bar-right': `${frame.right + 12 + trayInset}px` }}>
+    {!inline && <div className="binder-selection-art hidden sm:block" aria-hidden="true"><Artwork entry={selected.entry} /></div>}
+    <p className={inline ? 'min-w-24 flex-1 truncate text-sm font-semibold' : 'min-w-32 flex-1 text-sm font-semibold'} title={inline ? selected.entry.name : undefined}>{binderMessage(t, 'selected', { name: selected.entry.name })}</p>
     <button className="btn-ghost min-h-11 min-w-11 justify-center px-0" title={t('common.cancel')} disabled={busy} onClick={onCancel}><X size={16} aria-hidden /><span className="sr-only">{t('common.cancel')}</span></button>
     {/* No order utilities anywhere in the bar: the phone layout wraps this
         group onto its own rows and the desktop layout keeps it inline, so the
         DOM sequence (Move → Return → Remove) is the rendered sequence at every
         width and Tab never jumps against the eye. */}
-    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+    <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto">
       <button data-move-selection className="btn-primary min-h-11 w-full sm:w-auto" disabled={busy} onClick={onMove}>{t('binderLayout.moveTo')}</button>
       {selected.placement_id && <button className="btn-secondary min-h-11 w-full sm:w-auto" disabled={busy} onClick={onReturn}>{t('binderLayout.returnToTray')}</button>}
       {!selected.placement_id && onPlaceNext && <button data-place-next className="btn-secondary min-h-11 w-full sm:w-auto" disabled={busy} onClick={onPlaceNext}>{t('binderLayout.placeNextEmpty')}</button>}
@@ -138,6 +139,9 @@ const TRAY_LARGE_KEY = 'pokecollector.binderTray.largeImages'
 const FIT_KEY = 'pokecollector.binder.fit'
 const TOAST_ID = 'binder-layout'
 const TRAY_GAP = 16
+// From here the view and arrange controls share the row above, and the
+// selection fits beside the page navigation.
+const WIDE = 1100
 
 // The thumbnail's own source is the small scan, so the viewer resolves the
 // large one itself, keeping the owner's photo where the thumbnail prefers it.
@@ -150,7 +154,7 @@ function TrayZoom({ entry, readOnly, onClose }) {
   return <ImageZoomOverlay src={(own && photo) || resolveCardImageUrl(card, 'large')} alt={entry.name} onClose={onClose} />
 }
 
-export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, onFill, onWish, onClearWish, wishlistOffer, fillItems = [], moveRequest, onMoveRequestDone, t, accent }) {
+export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, onFill, onWish, onClearWish, wishlistOffer, fillItems = [], moveRequest, onMoveRequestDone, controlsSlot, t, accent }) {
   const [params, setParams] = useSearchParams()
   const [page, setPage] = useState(() => Number(params.get('page')) || 1)
   const [arranging, setArranging] = useState(false)
@@ -175,6 +179,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
   const [width, setWidth] = useState(0)
   const [frame, setFrame] = useState({ left: 0, right: 0 })
   const [room, setRoom] = useState(0)
+  const [below, setBelow] = useState(0)
   const [fit, setFit] = useState(() => globalThis.localStorage?.getItem(FIT_KEY) === 'width' ? 'width' : 'page')
   const [dwell, setDwell] = useState(null)
   const [pointerTarget, setPointerTarget] = useState(null)
@@ -209,16 +214,25 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
   // screen; spare width goes to the tray. Phones always use the full width.
   const canFit = width >= 700
   const fitting = canFit && fit === 'page' && room > 0
-  // The selection bar is fixed over the bottom edge, so arranging reserves it.
-  const fitHeight = Math.max(0, room - (arranging ? 92 : 16))
+  const wide = width >= WIDE
+  // A fixed selection bar covers the bottom edge, so arranging reserves it. On
+  // a wide workspace the bar sits in the toolbar and the pages keep their size.
+  const fitHeight = Math.max(0, room - (arranging && !wide ? 92 : 16))
   const pageWidth = fitting ? fittedPageWidth(fitHeight, layout) : 0
+  // False in a window so short that pages stop shrinking and scroll instead.
+  const onScreen = fitting && pageWidth > fittedPageWidth(0, layout)
+  const inlineBar = wide && onScreen
   // Fitted pages can be narrower than these readable minimums, so they pair up
   // and make room for the side tray sooner.
   const pairWidth = Math.min(layout.columns === 4 ? 1000 : 800, fitting ? pageWidth * 2 + 12 : Infinity)
   const sideTray = width >= Math.min(layout.columns === 4 ? 1320 : 1120, pairWidth + 280 + TRAY_GAP)
   const spread = width - (sideTray ? 280 + TRAY_GAP : 0) >= pairWidth
-  const spreadWidth = spread ? pageWidth * 2 + 12 : pageWidth
-  const trayWidth = fitting && sideTray ? Math.max(280, Math.min(420, width - TRAY_GAP - spreadWidth)) : 280
+  const spreadOf = pageSize => spread ? pageSize * 2 + 12 : pageSize
+  const spreadWidth = spreadOf(pageWidth)
+  // Fit page gives the tray all the spare width. Fit width gives it at most half,
+  // so its pages always end up larger than fitted ones.
+  const spare = width - TRAY_GAP - 280 - spreadOf(fitting ? pageWidth : fittedPageWidth(Math.max(0, room - 16), layout))
+  const trayWidth = !sideTray ? 280 : Math.round(280 + Math.max(0, Math.min(140, fitting ? spare : Math.min(spare / 2, width * .22 - 280))))
   // The fitted tray ends with the pages and scrolls its own list.
   const fitTray = fitting && sideTray
   const pages = visibleBinderPages(requestedPage, layout.page_count, spread, layout.first_page_single)
@@ -256,6 +270,9 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       // Height left under the controls with the page scrolled to the top.
       const top = spreadRef.current?.getBoundingClientRect().top
       if (top != null) setRoom(Math.round(window.innerHeight - top - window.scrollY))
+      let padding = 0
+      for (let node = root.current.parentElement; node; node = node.parentElement) padding += parseFloat(getComputedStyle(node).paddingBottom) || 0
+      setBelow(padding)
     }
     const observer = new ResizeObserver(measure)
     observer.observe(root.current)
@@ -588,7 +605,29 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
   const spreadSingle = spread && pages.length === 1
   const targetText = target?.kind === 'missing' ? t('binderLayout.targetMissing') : target?.kind === 'choices' ? t('binderLayout.targetChoices') : target?.moved ? t('binderLayout.targetMoved') : ''
 
-  return <div ref={root} className={`binder-workspace space-y-3 ${selected ? 'binder-has-selection' : ''}`} style={{ '--binder-accent': accent || 'var(--color-brand-red)', '--binder-direction': direction }} aria-busy={busy} onDragOver={event => updateGhostAt(event.clientX, event.clientY)}>
+  // Beside the pages these cost no height; a row above would shrink them.
+  const toolsInTray = wide && sideTray
+  const arrangeTools = <>
+      <button type="button" className="btn-ghost min-h-11 px-3 py-1 text-sm" disabled={busy || !emptySlot} onClick={showEmpty}><SearchX size={16} aria-hidden />{t('binderLayout.findEmpty')}</button>
+      <ul className="binder-hints" aria-hidden="true">
+        <li className="binder-hint"><MousePointerClick size={14} />{t('binderLayout.arrangeHintSelect')}</li>
+        <li className="binder-hint"><GripVertical size={14} />{t('binderLayout.arrangeHintDrag')}</li>
+        <li className="binder-hint"><ArrowRight size={14} />{t('binderLayout.arrangeHintTurn')}</li>
+      </ul>
+  </>
+  const controls = <>
+      {canFit && <div className="inline-flex gap-1 rounded-xl border border-border bg-bg-card p-1" role="group" aria-label={t('binderLayout.fit')}>
+        {['page', 'width'].map(value => <button key={value} type="button" className={`btn-ghost min-h-9 px-3 py-1 text-sm ${fit === value ? 'border-brand-red bg-brand-red/15 text-brand-red' : ''}`} aria-pressed={fit === value} onClick={() => { setFit(value); globalThis.localStorage?.setItem(FIT_KEY, value) }}>{t(value === 'page' ? 'binderLayout.fitPage' : 'binderLayout.fitWidth')}</button>)}
+      </div>}
+      {!readOnly && <>
+        {arranging && <button type="button" className="btn-ghost min-h-11 min-w-0 flex-1 px-2 sm:hidden" disabled={busy || !emptySlot} onClick={showEmpty}><SearchX size={16} className="shrink-0" aria-hidden />{t('binderLayout.findEmpty')}</button>}
+        <button ref={arrangeRef} className={`${arranging ? 'btn-primary' : 'btn-secondary'} min-h-11 px-3 sm:px-4`} aria-pressed={arranging} disabled={busy} onClick={() => { setArranging(!arranging); setSelected(null); setConfirmation(null); setError('') }}>{arranging ? <Check size={16} aria-hidden /> : <Move size={16} aria-hidden />}{arranging ? <><span className="sm:hidden" aria-hidden>{t('binderTypes.done')}</span><span className="sr-only sm:not-sr-only">{t('binderLayout.done')}</span></> : t('binderLayout.arrange')}</button>
+        <button className={`btn-ghost min-h-11 px-3 sm:px-4 ${arranging || snapshot.can_undo ? '' : 'hidden sm:inline-flex'}`} title={t('binderLayout.undo')} disabled={!snapshot.can_undo || busy} onClick={undo}><Undo2 size={16} aria-hidden /><span className="sr-only sm:not-sr-only">{t('binderLayout.undo')}</span></button>
+      </>}
+  </>
+  const selectionBar = selected && arranging && !dragging && <BinderSelectionBar inline={inlineBar} t={t} selected={selected} readOnly={readOnly} busy={busy} trayInset={sideTray ? trayWidth + TRAY_GAP : 0} frame={frame} onMove={openChooser} onPlaceNext={emptySlot ? () => commit(emptySlot, selected, false, { keepGoing: true, fromBar: true }) : undefined} onReturn={() => returnToTray(selected)} onEdit={canEdit(selected.entry) ? () => { setSelected(null); onEdit(selected.entry) } : undefined} onRemove={onRemove ? openRemove : undefined} onCancel={() => { setSelected(null); endDrag() }} />
+
+  return <div ref={root} className={`binder-workspace space-y-3 ${selected && !inlineBar ? 'binder-has-selection' : ''}`} style={{ '--binder-accent': accent || 'var(--color-brand-red)', '--binder-direction': direction, marginBottom: onScreen ? `${Math.min(0, 16 - below)}px` : undefined }} aria-busy={busy} onDragOver={event => updateGhostAt(event.clientX, event.clientY)}>
     {readOnly && <p className="text-sm text-text-secondary">{binderMessage(t, 'summary', { placed: snapshot.placed_count, unplaced: snapshot.unplaced_count, total: layout.page_count * pageSlotCount })}{wishes.length > 0 && ` · ${binderMessage(t, 'wantedCount', { count: wishes.length })}`}</p>}
     {targetText && <p data-target-notice tabIndex={-1} role="status" className="rounded-xl border border-yellow/30 bg-yellow/5 p-3 text-sm">{targetText}</p>}
     {target?.kind === 'choices' && <ul className="flex flex-wrap gap-2">{target.placements.map(p => <li key={p.id}><Link className="btn-secondary text-xs" to={binderLocationHref({ ...p, placement_id: p.id, binder_id: binderId }, handle)}>{binderMessage(t, 'location', p)}</Link></li>)}</ul>}
@@ -600,29 +639,19 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
         <button className="btn-ghost order-4 min-h-11 px-3 sm:order-3 sm:px-4" title={t('binderLayout.overview')} onClick={() => setOverview(true)}><LayoutGrid size={16} aria-hidden /><span className="sr-only sm:not-sr-only">{t('binderLayout.overview')}</span></button>
         <button type="button" data-turn="next" data-turn-to={Math.min(layout.page_count, pages.at(-1) + 1)} className={`btn-secondary order-3 min-h-11 px-3 sm:order-4 sm:px-4 ${dwell === 'next' ? 'binder-dwell' : ''}`} disabled={pages.at(-1) >= layout.page_count || busy} onClick={() => navigatePage(pages.at(-1) + 1)} onDragOver={e => dwellOver(e, 'next', Math.min(layout.page_count, pages.at(-1) + 1))} onDragLeave={stopDwell} onDrop={e => { e.preventDefault(); stopDwell() }}><span className="sr-only sm:not-sr-only lg:sr-only 2xl:not-sr-only">{t('binderLayout.next')}</span><ArrowRight size={16} aria-hidden /></button>
       </nav>
-      <input type="search" className={`input min-h-11 min-w-28 flex-1 sm:min-w-40 ${arranging && !filter ? 'hidden sm:block' : ''}`} aria-label={t('binderLayout.find')} placeholder={t('binderLayout.find')} value={filter} onChange={e => setFilter(e.target.value)} />
+      {/* The selection takes the search's place unless both have room. */}
+      {(!(inlineBar && selectionBar) || width >= 1650) && <input type="search" className={`input min-h-11 min-w-28 flex-1 sm:min-w-40 ${arranging && !filter ? 'hidden sm:block' : ''}`} aria-label={t('binderLayout.find')} placeholder={t('binderLayout.find')} value={filter} onChange={e => setFilter(e.target.value)} />}
       {filter && <><span className="py-3 text-xs text-text-secondary">{binderMessage(t, 'matches', { count: matchingPlacements.length })}</span><button className="btn-secondary min-h-11" disabled={!matchingPlacements.length} onClick={() => { const next = matchingPlacements.find(p => p.page > currentPage) || matchingPlacements[0]; navigatePage(next.page); requestAnimationFrame(() => root.current?.querySelector(`[data-placement="${next.id}"]`)?.focus()) }}>{t('binderLayout.nextMatch')}</button></>}
-      {canFit && <div className="inline-flex gap-1 rounded-xl border border-border bg-bg-card p-1" role="group" aria-label={t('binderLayout.fit')}>
-        {['page', 'width'].map(value => <button key={value} type="button" className={`btn-ghost min-h-9 px-3 py-1 text-sm ${fit === value ? 'border-brand-red bg-brand-red/15 text-brand-red' : ''}`} aria-pressed={fit === value} onClick={() => { setFit(value); globalThis.localStorage?.setItem(FIT_KEY, value) }}>{t(value === 'page' ? 'binderLayout.fitPage' : 'binderLayout.fitWidth')}</button>)}
-      </div>}
-      {!readOnly && <>
-        {arranging && <button type="button" className="btn-ghost min-h-11 min-w-0 flex-1 px-2 sm:hidden" disabled={busy || !emptySlot} onClick={showEmpty}><SearchX size={16} className="shrink-0" aria-hidden />{t('binderLayout.findEmpty')}</button>}
-        <button ref={arrangeRef} className={`${arranging ? 'btn-primary' : 'btn-secondary'} min-h-11 px-3 sm:px-4`} aria-pressed={arranging} disabled={busy} onClick={() => { setArranging(!arranging); setSelected(null); setConfirmation(null); setError('') }}>{arranging ? <Check size={16} aria-hidden /> : <Move size={16} aria-hidden />}{arranging ? <><span className="sm:hidden" aria-hidden>{t('binderTypes.done')}</span><span className="sr-only sm:not-sr-only">{t('binderLayout.done')}</span></> : t('binderLayout.arrange')}</button>
-        <button className={`btn-ghost min-h-11 px-3 sm:px-4 ${arranging || snapshot.can_undo ? '' : 'hidden sm:inline-flex'}`} title={t('binderLayout.undo')} disabled={!snapshot.can_undo || busy} onClick={undo}><Undo2 size={16} aria-hidden /><span className="sr-only sm:not-sr-only">{t('binderLayout.undo')}</span></button>
-      </>}
+      {inlineBar && selectionBar}
+      {controlsSlot && wide ? createPortal(controls, controlsSlot) : controls}
     </div>
     {arranging && <>
       {/* The full instructions stay available to screen readers; the visible
           version is three scannable hints instead of one dense paragraph. */}
       <p className="sr-only">{t('binderLayout.arrangeHelp')}</p>
-      <div className="hidden flex-wrap items-center gap-2 sm:flex">
-      <button type="button" className="btn-ghost min-h-11 px-3 py-1 text-sm" disabled={busy || !emptySlot} onClick={showEmpty}><SearchX size={16} aria-hidden />{t('binderLayout.findEmpty')}</button>
-      <ul className="binder-hints" aria-hidden="true">
-        <li className="binder-hint"><MousePointerClick size={14} />{t('binderLayout.arrangeHintSelect')}</li>
-        <li className="binder-hint"><GripVertical size={14} />{t('binderLayout.arrangeHintDrag')}</li>
-        <li className="binder-hint"><ArrowRight size={14} />{t('binderLayout.arrangeHintTurn')}</li>
-      </ul>
-      </div>
+      {!toolsInTray && <div className="hidden flex-wrap items-center gap-2 sm:flex">
+        {arrangeTools}
+      </div>}
     </>}
     {!readOnly && !arranging && snapshot.placed_count === 0 && snapshot.unplaced_count > 0 && <p className="binder-empty-state">{t('binderLayout.emptyBinder')}</p>}
     <div className="grid items-start gap-4" style={{ gridTemplateColumns: sideTray ? `minmax(0,1fr) ${trayWidth}px` : 'minmax(0,1fr)' }}>
@@ -642,7 +671,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
         {sideTray ? <h3 className="flex min-h-11 items-center justify-between gap-2 text-sm font-semibold">{t('binderLayout.notPlaced')}<span className="binder-tray-count">{snapshot.unplaced_count}</span></h3> : <button type="button" className="binder-tray-toggle flex min-h-11 w-full items-center justify-between gap-2 text-sm font-semibold" aria-expanded={trayOpen} aria-controls="binder-tray" onClick={() => setTrayOpen(!trayOpen)}><span className="flex items-center gap-2"><ChevronDown size={16} className={trayOpen ? 'binder-tray-chevron-open' : ''} aria-hidden />{t('binderLayout.notPlaced')}</span><span className="binder-tray-count">{snapshot.unplaced_count}</span></button>}
         {trayTargeted && <p className="binder-tray-drop-hint">{t('binderLayout.dropToTray')}</p>}
         {(sideTray || trayOpen) && <div id="binder-tray" className={`space-y-3 ${fitTray ? 'flex min-h-0 flex-col' : ''}`}>
-          <p className="text-xs text-text-secondary">{readOnly ? t('binderLayout.trayHelpPublic') : t('binderLayout.trayHelp')}</p>
+          {arranging && toolsInTray ? <div className="flex shrink-0 flex-wrap items-center gap-2">{arrangeTools}</div> : <p className="text-xs text-text-secondary">{readOnly ? t('binderLayout.trayHelpPublic') : t('binderLayout.trayHelp')}</p>}
           {!readOnly && snapshot.placed_count >= layout.page_count * pageSlotCount && snapshot.unplaced_count > 0 && <p className="text-xs text-yellow">{t('binderLayout.full')}</p>}
           <label className="block text-xs text-text-secondary">{t('binderLayout.filterTray')}<input className="input mt-1 w-full" value={trayFilter} onChange={e => setTrayFilter(e.target.value)} /></label>
           <div className="grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-border bg-bg-card p-1" role="group" aria-label={t('binderLayout.imageSize')}>
@@ -673,7 +702,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     </div>
     {zoom && <TrayZoom entry={zoom} readOnly={readOnly} onClose={() => setZoom(null)} />}
     {dragGhost && dragSource.current?.entry && <div className="binder-drag-ghost" aria-hidden="true" style={{ left: `${dragGhost.x}px`, top: `${dragGhost.y}px`, '--binder-ghost-tilt': `${dragGhost.tilt}deg` }}><Artwork entry={dragSource.current.entry} readOnly={readOnly} /></div>}
-    {selected && arranging && !dragging && <BinderSelectionBar t={t} selected={selected} readOnly={readOnly} busy={busy} trayInset={sideTray ? trayWidth + TRAY_GAP : 0} frame={frame} onMove={openChooser} onPlaceNext={emptySlot ? () => commit(emptySlot, selected, false, { keepGoing: true, fromBar: true }) : undefined} onReturn={() => returnToTray(selected)} onEdit={canEdit(selected.entry) ? () => { setSelected(null); onEdit(selected.entry) } : undefined} onRemove={onRemove ? openRemove : undefined} onCancel={() => { setSelected(null); endDrag() }} />}
+    {!inlineBar && selectionBar}
     <div className="sr-only" role="status" aria-live="polite">{busy ? t('binderLayout.saving') : message}</div>
     <Modal isOpen={overview} onClose={() => setOverview(false)} title={t('binderLayout.overview')} size="xl">
       <div className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4 lg:grid-cols-6">{pageOptions.map(number => {

@@ -31,8 +31,12 @@ gateway" between the user and the binder CSV import endpoint.
   arranging) are buttons, so browsing and the public page never expose empty
   controls. *Fit page* (default from 700px) sizes pages from the window height
   left under the controls, so the whole spread is on screen, and gives spare
-  width to the tray; *Fit width* fills the column. The choice is remembered per
-  browser. Container width determines readable two-page spreads versus
+  width to the tray; *Fit width* fills the column and gives the tray at most half
+  of that spare width. Fitted pages cancel the shell's bottom padding, so there is
+  nothing left to scroll. The choice is remembered per browser. From 1100px
+  (`WIDE`) the fit, Arrange and Undo controls are portalled into the panel's top
+  row beside *Layout settings* (`controlsSlot`); narrower and public views keep
+  them in the toolbar. Container width determines readable two-page spreads versus
   one-page viewing; `layout.first_page_single` makes page 1 stand alone and
   pairs 2|3, 4|5 afterwards (see `utils/binderLayout.js`). A single visible page
   (the cover, or a lone final page) is sized to one page and centred in the
@@ -69,8 +73,11 @@ gateway" between the user and the binder CSV import endpoint.
   stops the filter input from ever receiving the drag payload. Grips keep a 44px
   hit area while showing a smaller chip, and the destination pocket flashes
   after a successful save. Native buttons support keyboard moves and arrow-key
-  slot focus; the chooser's grid supports arrow keys too. The selection bar is
-  fixed at every width (the app shell's overflow makes `sticky` inert): bounded
+  slot focus; the chooser's grid supports arrow keys too. Entering Arrange
+  or selecting a card never resizes fitted pages on a wide workspace: the hints
+  and *Next empty slot* replace the tray's help text, and the selection bar sits
+  in the toolbar in place of the search (beside it from 1650px). Otherwise the
+  selection bar is fixed (the app shell's overflow makes `sticky` inert): bounded
   and centred over the pages column, its measured insets keep it clear of the
   shell padding and the side tray, it is hidden while a copy is held, and the
   workspace reserves scrollable space beneath it so no pocket is trapped behind
