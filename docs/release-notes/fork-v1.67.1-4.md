@@ -3,19 +3,23 @@
 
 ### Features
 
-**Let several cards fill one wanted slot.** An empty binder slot can now wait
-for any of several cards. Pick a card, then add every printing with the same
-name in one tap, or choose the cards yourself.
+**Choose what fills a wanted slot.** Pick a card for an empty binder slot, then
+choose what else would do:
+
+- only this card
+- any card with the same name
+- any normal card of that Pokémon, leaving out ex, GX, V and other special kinds
+- any card of that Pokémon
+- cards you choose yourself
+
+More options adds any card of that Pokémon from the same set, or only its
+special cards. The next slot starts on the preset you used last.
+
+![Presets for what would fill a wanted slot](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-4/docs/release-notes/assets/fork-v1.67.1-4/mobile-presets.png)
 
 ![Choosing which cards will do on a phone](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-4/docs/release-notes/assets/fork-v1.67.1-4/mobile-choose-cards.png)
 
-![A wanted slot that four cards would fill, one of them owned](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-4/docs/release-notes/assets/fork-v1.67.1-4/desktop-group-slot.png)
-
-**Leave out ex, GX and V cards.** A slot waiting for any card of a Pokémon can
-be limited to normal cards. Full-art versions of normal cards still fit, and
-future sets are covered.
-
-![The Normal cards only option](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-4/docs/release-notes/assets/fork-v1.67.1-4/mobile-normal-only.png)
+![A wanted slot that several cards would fill](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-4/docs/release-notes/assets/fork-v1.67.1-4/desktop-group-slot.png)
 
 ### Fixes and changes
 
@@ -30,9 +34,11 @@ future sets are covered.
 ### Limitations and notes
 
 - Startup adds two columns for wanted cards. Back up before upgrading.
-- A slot with several cards shows once under Wanted in binders. Its cards are
-  not added to your wishlist, so they get no price alerts.
-- A slot can wait for up to 60 cards. Public binders that show wanted cards also
-  show visitors the full choice.
-- Prime, SP, Radiant and Star cards count as normal cards.
+- Only "Only this card" adds the card to your wishlist. Other presets show once
+  under Wanted in binders and get no price alerts.
+- Presets also cover printings added to the catalogue later. A list you choose
+  yourself is fixed and holds up to 60 cards.
+- Public binders that show wanted cards also show visitors the preset or the
+  chosen cards.
+- Full-art versions, Prime, SP, Radiant and Star cards count as normal cards.
 - The new labels are English only.
