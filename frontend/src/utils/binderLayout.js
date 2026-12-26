@@ -62,10 +62,17 @@ export const acceptedCards = wish => wish.dex_id ? [] : [wish, ...(wish.alternat
 
 export const wishNamesCard = (wish, cardId) => acceptedCards(wish).some(card => card.card_id === cardId)
 
+// More than the one card shown would do.
+export const isOpenWish = wish => Boolean(wish.dex_id || wish.rule || wish.alternates?.length)
+
+const SPECIES_TITLES = { normal: 'wishAnyNormal', special: 'wishAnySpecial' }
+
 // "Any Charizard" or "Any normal Charizard" for a species, the card's own name
-// otherwise. A choice of cards says how many would do.
+// otherwise. A choice of cards says how many would do, a rule what it covers.
 export const wishTitle = (t, wish) => {
-  if (wish.dex_id) return binderMessage(t, wish.normal_only ? 'wishAnyNormal' : 'wishAny', { name: wish.name })
+  if (wish.dex_id) return binderMessage(t, SPECIES_TITLES[wish.rule] || 'wishAny', { name: wish.name })
+  if (wish.rule === 'name') return binderMessage(t, 'wishAnyNamed', { name: wish.name })
+  if (wish.rule === 'set') return binderMessage(t, 'wishAnyInSet', { name: wish.species_name || wish.name, set: wish.set_name || '' })
   const cards = acceptedCards(wish)
   if (cards.length === 1) return wish.name
   return cards.every(card => card.name === wish.name)
@@ -75,7 +82,7 @@ export const wishTitle = (t, wish) => {
 
 // The finish and lowest condition a wish accepts, in words.
 export const wishDetails = (t, wish) => [
-  !wish.alternates?.length && wish.number && `#${wish.number}`,
+  !isOpenWish(wish) && wish.number && `#${wish.number}`,
   wish.variant || t('binderLayout.wishAnyFinish'),
   !wish.condition ? t('binderLayout.wishAnyCondition') : wish.condition === 'Mint' ? 'Mint' : binderMessage(t, 'wishOrBetter', { condition: wish.condition }),
 ].filter(Boolean).join(' · ')

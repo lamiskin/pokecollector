@@ -14,11 +14,11 @@ from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import joinedload
 
-from models import Binder, BinderCard, BinderPlacement, BinderWish, CollectionCardPhoto, CollectionItem, User, WishlistItem
+from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionCardPhoto, CollectionItem, User, WishlistItem
 from services.binder_allocations import (
     collection_binder_allocation_counts, lock_user_card_allocations, stored_binder_quantity,
 )
-from services.binder_wishes import binder_wishes, restore_wish, wish_matches, wish_payloads, wish_values
+from services.binder_wishes import binder_wishes, can_want_set, restore_wish, wish_matches, wish_payloads, wish_values
 from services.display_language import get_tcgdex_display_language
 from services.product_sources import product_sources_by_collection_item
 
@@ -345,15 +345,17 @@ def set_wish(db, user_id, binder_id, request):
         raise HTTPException(422, "Destination is outside this binder's layout")
     if any(p.page == request.page and p.slot == request.slot for p in placements):
         raise HTTPException(409, "This slot is no longer empty. Nothing was changed.")
+    if request.rule == "set" and not can_want_set(db.get(Card, request.card_id)):
+        raise HTTPException(422, "This card has no Pokémon or set to match")
     _drop_wish(db, binder, request)
     db.flush()
     db.add(BinderWish(id=str(uuid.uuid4()), binder_id=binder.id, page=request.page, slot=request.slot,
                       card_id=request.card_id, dex_id=request.dex_id,
-                      alternate_card_ids=request.alternate_card_ids or None, normal_only=request.normal_only,
+                      alternate_card_ids=request.alternate_card_ids or None, rule=request.rule,
                       variant=request.variant, condition=request.condition))
     listed = None
     # A choice of cards is one thing to look for, so none of them is listed.
-    if request.card_id and not request.alternate_card_ids and not db.query(WishlistItem.id).filter(
+    if request.card_id and not request.alternate_card_ids and not request.rule and not db.query(WishlistItem.id).filter(
             WishlistItem.user_id == user_id, WishlistItem.card_id == request.card_id).first():
         # A wanted card is also an ordinary wishlist card, so price alerts work.
         listed = WishlistItem(user_id=user_id, card_id=request.card_id, quantity=1,

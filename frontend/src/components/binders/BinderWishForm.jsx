@@ -5,9 +5,9 @@ import { getSpeciesDirectory, searchCards } from '../../api/client'
 import { useSettings } from '../../contexts/SettingsContext'
 import BinderWishArt from './BinderWishArt'
 import BinderWishChoices from './BinderWishChoices'
-import { acceptedCards, binderMessage, wishTitle } from '../../utils/binderLayout'
+import { acceptedCards, binderMessage, wishDetails, wishTitle } from '../../utils/binderLayout'
 import { CARD_VARIANTS, getSelectableVariants } from '../../utils/cardVariants'
-import { speciesName } from '../../utils/species'
+import { cardDexIds, speciesName } from '../../utils/species'
 import { normalizeSearchText, textIncludes } from '../../utils/textSearch'
 
 const PAGE = 24
@@ -16,10 +16,18 @@ const MAX_CARDS = 60
 const fromCatalogue = card => ({ ...card, card_id: card.id, set_name: card.set_ref?.name || card.set_name })
 // The lowest condition is left out: accepting it is the same as "any".
 const CONDITIONS = ['Mint', 'NM', 'LP', 'MP']
+// Presets that want a Pokémon rather than a card, and the rule each one saves.
+const SPECIES_RULES = { any: null, normal: 'normal', special: 'special' }
+// Used less, so they stay folded away until asked for.
+const EXTRA_PRESETS = ['set', 'special']
+const LAST_PRESET_KEY = 'pokecollector.binderWish.lastPreset'
+const lastPreset = () => { try { return localStorage.getItem(LAST_PRESET_KEY) } catch { return null } }
+const rememberPreset = preset => { try { localStorage.setItem(LAST_PRESET_KEY, preset) } catch { /* Only a convenience. */ } }
+const presetOf = wish => wish.rule || (wish.dex_id ? 'any' : wish.alternates?.length ? 'pick' : 'only')
 
 /**
- * Picks what a slot is waiting for, then how picky to be about it. One card is
- * the normal case; more can be added when any of several would do. With
+ * Picks a card or a Pokémon, then a preset for what else would do. The last
+ * preset saved is where the next slot starts, when it fits the card. With
  * `onPickCard` it is the wishlist's search instead: one tap adds a card, and
  * there is no "any Pokémon" option, as only a binder slot can hold that.
  */
@@ -32,9 +40,10 @@ export default function BinderWishForm({ t, wish, busy, wishlisted, onPickCard, 
   const [chosen, setChosen] = useState(() => !wish ? [] : wish.dex_id ? [wish] : acceptedCards(wish))
   const [picking, setPicking] = useState(false)
   const choice = chosen[0] || null
-  const group = chosen.length > 1
   const [variant, setVariant] = useState(wish?.variant || '')
-  const [normalOnly, setNormalOnly] = useState(Boolean(wish?.normal_only))
+  const [wantedPreset, setPreset] = useState(() => wish ? presetOf(wish) : null)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [detailsOpen] = useState(Boolean(wish?.variant || wish?.condition))
   const [condition, setCondition] = useState(wish?.condition || '')
   useEffect(() => {
     const timer = setTimeout(() => { setTerm(search.trim()); setLimit(PAGE) }, 300)
@@ -47,17 +56,7 @@ export default function BinderWishForm({ t, wish, busy, wishlisted, onPickCard, 
     enabled: term.length >= 2,
     placeholderData: (previous, query) => query?.queryKey[1] === term ? previous : undefined,
   })
-  const { data: printings } = useQuery({
-    queryKey: ['binder-wish-printings', choice?.name, choice?.lang],
-    queryFn: () => searchCards({ name: choice.name, name_match: 'exact', lang: choice.lang || 'all', page: 1, page_size: MAX_CARDS + 1, sort_by: 'release_date', sort_order: 'desc' }).then(r => r.data),
-    enabled: Boolean(choice && !choice.dex_id && !onPickCard),
-    staleTime: 5 * 60 * 1000,
-  })
   const isChosen = card => chosen.some(other => other.card_id === card.card_id)
-  const otherPrintings = (printings?.data || []).map(fromCatalogue)
-    // A Pocket card cannot go in a sleeve, so it is never added by the batch.
-    .filter(card => !card.is_digital && !isChosen(card))
-  const tooMany = Number(printings?.total_count) > MAX_CARDS || chosen.length + otherPrintings.length > MAX_CARDS
   const query = normalizeSearchText(useDeferredValue(search))
   const species = useMemo(() => onPickCard || picking || query.length < 2 ? [] : (Array.isArray(directory) ? directory : [])
     .map(entry => ({ dex_id: entry.dex_id, name: speciesName(entry, settings.language), names: [entry.name_en, entry.name_de] }))
@@ -69,53 +68,81 @@ export default function BinderWishForm({ t, wish, busy, wishlisted, onPickCard, 
   const pick = option => {
     if (onPickCard) return onPickCard(option)
     if (picking) return setChosen(isChosen(option) ? chosen.filter(card => card.card_id !== option.card_id) : [...chosen, option])
-    setChosen([option]); setVariant(''); setCondition(''); setNormalOnly(false)
+    setChosen([option]); setVariant(''); setCondition(''); setPreset(lastPreset())
   }
   const startPicking = () => { setSearch(choice.name); setTerm(choice.name); setLimit(PAGE); setPicking(true) }
+  const donePicking = () => { setPreset(chosen.length > 1 ? 'pick' : 'only'); setPicking(false) }
   const startOver = () => { setChosen([]); setSearch(''); setTerm('') }
 
   if (choice && !picking) {
-    const finishes = choice.dex_id || group || choice.card_id === wish?.card_id ? CARD_VARIANTS : getSelectableVariants(choice)
+    const dexId = choice.dex_id || cardDexIds(choice)[0]
+    const known = (Array.isArray(directory) ? directory : []).find(entry => entry.dex_id === dexId)
+    const pokemon = dexId ? { dex_id: dexId, name: choice.dex_id ? choice.name : speciesName(known, settings.language) || choice.species_name || choice.name } : null
+    const presets = choice.dex_id ? ['normal', 'any', 'special'] : ['only', 'name', ...(pokemon ? ['normal', 'any'] : []), 'pick', ...(pokemon ? ['set', 'special'] : [])]
+    // A remembered preset may not suit this card, such as a Trainer.
+    const preset = presets.includes(wantedPreset) ? wantedPreset : choice.dex_id ? 'any' : 'only'
+    const forSpecies = preset in SPECIES_RULES
+    const rule = forSpecies ? SPECIES_RULES[preset] : ['name', 'set'].includes(preset) ? preset : null
+    const others = preset === 'pick' ? chosen.slice(1) : []
+    const target = forSpecies ? { ...pokemon, rule } : { ...choice, rule, species_name: pokemon?.name, alternates: others }
+    const cardDetail = [choice.set_name, choice.number && `#${choice.number}`].filter(Boolean).join(' · ')
+    const labels = {
+      only: [t('binderLayout.wishOnly'), cardDetail],
+      name: [binderMessage(t, 'wishPresetName', { name: choice.name }), t('binderLayout.wishPresetNameHelp')],
+      normal: [binderMessage(t, 'wishAnyNormal', pokemon || {}), t('binderLayout.wishNormalHelp')],
+      any: [binderMessage(t, 'wishAny', pokemon || {}), t('binderLayout.wishPresetAnyHelp')],
+      pick: [t('binderLayout.wishPresetPick'), t('binderLayout.wishPresetPickHelp')],
+      set: [binderMessage(t, 'wishAnyInSet', { name: pokemon?.name, set: choice.set_name || '' }), t('binderLayout.wishPresetSetHelp')],
+      special: [binderMessage(t, 'wishAnySpecial', pokemon || {}), t('binderLayout.wishPresetSpecialHelp')],
+    }
+    const presetRow = value => <label key={value} data-wish-preset={value} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-sm ${preset === value ? 'border-brand-red bg-brand-red/15' : 'border-border hover:bg-bg-elevated'}`}>
+      <input type="radio" name="wish-preset" className="h-4 w-4 shrink-0 accent-brand-red" value={value} checked={preset === value} disabled={busy} onChange={() => { setPreset(value); if (value === 'pick' && chosen.length < 2) startPicking() }} />
+      <span className="min-w-0"><span className="block font-semibold text-text-primary">{labels[value][0]}</span><span className="block text-xs text-text-secondary">{labels[value][1]}</span></span>
+    </label>
+    const extras = presets.filter(value => EXTRA_PRESETS.includes(value))
+    const showExtras = moreOpen || extras.includes(preset)
+    const available = preset === 'only' && choice.card_id !== wish?.card_id ? getSelectableVariants(choice) : CARD_VARIANTS
+    // A finish picked under a wider preset is never dropped without a word.
+    const finishes = variant && !available.includes(variant) ? [...available, variant] : available
     return <form className="space-y-4" onSubmit={event => {
       event.preventDefault()
-      onSave({ card_id: choice.dex_id ? null : choice.card_id, dex_id: choice.dex_id || null, variant: variant || null, condition: condition || null,
-        ...(group ? { alternate_card_ids: chosen.slice(1).map(card => card.card_id) } : {}), ...(choice.dex_id && normalOnly ? { normal_only: true } : {}) })
+      // A hand-picked list belongs to one slot; it is no starting point for others.
+      if (preset !== 'pick') rememberPreset(preset)
+      onSave({ card_id: forSpecies ? null : choice.card_id, dex_id: forSpecies ? pokemon.dex_id : null, variant: variant || null, condition: condition || null,
+        ...(others.length ? { alternate_card_ids: others.map(card => card.card_id) } : {}), ...(rule ? { rule } : {}) })
     }}>
       <div className="flex items-center gap-4">
-        <div className="w-24 shrink-0" aria-hidden="true"><BinderWishArt key={choice.card_id || choice.dex_id} wish={choice} /></div>
+        <div className="w-20 shrink-0" aria-hidden="true"><BinderWishArt key={target.dex_id || target.card_id} wish={target} /></div>
         <div className="min-w-0 space-y-1">
-          <p className="font-semibold text-text-primary">{wishTitle(t, { ...choice, normal_only: normalOnly, alternates: chosen.slice(1) })}</p>
-          <p className="text-sm text-text-secondary">{group ? t('binderLayout.wishAcceptHelp') : choice.dex_id ? t(normalOnly ? 'binderLayout.wishNormalSpeciesHelp' : 'binderLayout.wishSpeciesHelp') : [choice.set_name, choice.number && `#${choice.number}`].filter(Boolean).join(' · ')}</p>
+          <p className="font-semibold text-text-primary" data-wish-title>{wishTitle(t, target)}</p>
+          {!choice.dex_id && preset === 'only' && <p className="text-sm text-text-secondary">{cardDetail}</p>}
           <button type="button" className="btn-ghost min-h-11 px-3 text-sm" disabled={busy} onClick={startOver}>{t('binderLayout.wishChange')}</button>
         </div>
       </div>
-      {choice.dex_id && <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-border p-3 text-sm">
-        <input type="checkbox" className="h-4 w-4 shrink-0 accent-brand-red" checked={normalOnly} disabled={busy} onChange={event => setNormalOnly(event.target.checked)} />
-        <span><span className="block font-semibold">{t('binderLayout.wishNormalOnly')}</span><span className="block text-xs text-text-secondary">{t('binderLayout.wishNormalHelp')}</span></span>
-      </label>}
-      {!choice.dex_id && <div className="space-y-3 rounded-xl border border-border p-3">
-        {group ? <BinderWishChoices t={t} cards={chosen} busy={busy} onRemove={card => setChosen(chosen.filter(other => other !== card))} /> : <div>
-          <p className="text-sm font-semibold">{t('binderLayout.wishAcceptMore')}</p>
-          <p className="text-xs text-text-secondary">{t('binderLayout.wishAcceptHelp')}</p>
-        </div>}
-        <div className="flex flex-wrap gap-2">
-          {otherPrintings.length > 0 && !tooMany && <button type="button" className="btn-secondary min-h-11 px-3 text-sm" disabled={busy} onClick={() => setChosen([...chosen, ...otherPrintings])}>{binderMessage(t, 'wishAddPrintings', { name: choice.name, count: otherPrintings.length })}</button>}
-          <button type="button" className="btn-ghost min-h-11 px-3 text-sm" disabled={busy} onClick={startPicking}><Plus size={16} aria-hidden />{t('binderLayout.wishPickMore')}</button>
-        </div>
-        {otherPrintings.length > 0 && tooMany && <p className="text-xs text-text-secondary">{binderMessage(t, 'wishTooManyPrintings', { name: choice.name })}</p>}
+      <fieldset className="space-y-2">
+        <legend className="mb-2 text-sm font-semibold">{t('binderLayout.wishPresets')}</legend>
+        {presets.filter(value => !EXTRA_PRESETS.includes(value)).map(presetRow)}
+        {showExtras ? extras.map(presetRow) : extras.length > 0 && <button type="button" className="btn-ghost min-h-11 px-3 text-sm" aria-expanded="false" disabled={busy} onClick={() => setMoreOpen(true)}><Plus size={16} aria-hidden />{t('binderLayout.wishMorePresets')}</button>}
+      </fieldset>
+      {others.length > 0 && <div className="space-y-3 rounded-xl border border-border p-3">
+        <BinderWishChoices t={t} cards={chosen} busy={busy} onRemove={card => { const left = chosen.filter(other => other !== card); setChosen(left); if (left.length < 2) setPreset('only') }} />
+        <button type="button" className="btn-ghost min-h-11 px-3 text-sm" disabled={busy} onClick={startPicking}><Plus size={16} aria-hidden />{t('binderLayout.wishPickMore')}</button>
       </div>}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-sm"><span>{t('binderLayout.wishFinish')}</span><select className="select min-h-11 w-full" value={variant} disabled={busy} onChange={event => setVariant(event.target.value)}>
-          <option value="">{t('binderLayout.wishAnyFinish')}</option>
-          {finishes.map(value => <option key={value} value={value}>{value}</option>)}
-        </select></label>
-        <label className="space-y-1 text-sm"><span>{t('binderLayout.wishCondition')}</span><select className="select min-h-11 w-full" value={condition} disabled={busy} onChange={event => setCondition(event.target.value)}>
-          <option value="">{t('binderLayout.wishAnyCondition')}</option>
-          {CONDITIONS.map(value => <option key={value} value={value}>{value === 'Mint' ? value : binderMessage(t, 'wishOrBetter', { condition: value })}</option>)}
-        </select></label>
-      </div>
-      {!choice.dex_id && <p className="text-xs text-text-secondary">{t(group ? 'binderLayout.wishGroupHelp' : 'binderLayout.wishWishlistHelp')}</p>}
-      <div className="flex justify-end gap-2">
+      <details className="rounded-xl border border-border px-3 text-sm" open={detailsOpen}>
+        <summary className="min-h-11 cursor-pointer py-3">{wishDetails(t, { variant, condition })}</summary>
+        <div className="grid gap-3 pb-3 sm:grid-cols-2">
+          <label className="space-y-1 text-sm"><span>{t('binderLayout.wishFinish')}</span><select className="select min-h-11 w-full" value={variant} disabled={busy} onChange={event => setVariant(event.target.value)}>
+            <option value="">{t('binderLayout.wishAnyFinish')}</option>
+            {finishes.map(value => <option key={value} value={value}>{value}</option>)}
+          </select></label>
+          <label className="space-y-1 text-sm"><span>{t('binderLayout.wishCondition')}</span><select className="select min-h-11 w-full" value={condition} disabled={busy} onChange={event => setCondition(event.target.value)}>
+            <option value="">{t('binderLayout.wishAnyCondition')}</option>
+            {CONDITIONS.map(value => <option key={value} value={value}>{value === 'Mint' ? value : binderMessage(t, 'wishOrBetter', { condition: value })}</option>)}
+          </select></label>
+        </div>
+      </details>
+      <p className="text-xs text-text-secondary">{t(preset === 'only' ? 'binderLayout.wishWishlistHelp' : 'binderLayout.wishGroupHelp')}</p>
+      <div className="sticky bottom-0 z-10 flex justify-end gap-2 border-t border-border bg-bg-surface py-3">
         {onCancel && <button type="button" className="btn-ghost min-h-11" disabled={busy} onClick={onCancel}>{t('common.cancel')}</button>}
         <button type="submit" className="btn-primary min-h-11" disabled={busy}><Heart size={16} aria-hidden />{t(wish ? 'common.save' : 'binderLayout.wishSave')}</button>
       </div>
@@ -149,7 +176,7 @@ export default function BinderWishForm({ t, wish, busy, wishlisted, onPickCard, 
     {cards.length > 0 && cards.length < Number(catalogue?.total_count) && !isFetching && <button type="button" className="btn-ghost min-h-11 w-full justify-center" onClick={() => setLimit(limit + PAGE)}>{t('binderLayout.wishMore')}</button>}
     {picking && <div className="sticky bottom-0 z-10 flex items-center justify-between gap-3 border-t border-border bg-bg-surface py-3">
       <p className="text-xs text-text-secondary">{chosen.length >= MAX_CARDS && binderMessage(t, 'wishPickFull', { count: MAX_CARDS })}</p>
-      <button type="button" className="btn-primary min-h-11 shrink-0" onClick={() => setPicking(false)}><Check size={16} aria-hidden />{binderMessage(t, 'wishPickDone', { count: chosen.length })}</button>
+      <button type="button" className="btn-primary min-h-11 shrink-0" onClick={donePicking}><Check size={16} aria-hidden />{binderMessage(t, 'wishPickDone', { count: chosen.length })}</button>
     </div>}
     {onCancel && !picking && <div className="flex justify-end"><button type="button" className="btn-ghost min-h-11" onClick={onCancel}>{t('common.cancel')}</button></div>}
   </div>

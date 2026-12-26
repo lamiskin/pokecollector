@@ -21,8 +21,8 @@ def wish_values(wish):
     # Only when set, so revisions and undo tokens of other wishes stay valid.
     if wish.alternate_card_ids:
         row["alternate_card_ids"] = list(wish.alternate_card_ids)
-    if wish.normal_only:
-        row["normal_only"] = True
+    if wish.rule:
+        row["rule"] = wish.rule
     return row
 
 
@@ -61,17 +61,43 @@ def clear_wishes(db, binder_id):
     db.query(BinderWish).filter(BinderWish.binder_id == binder_id).delete(synchronize_session="fetch")
 
 
+def _same_name(card, other):
+    def key(value):
+        return (value or "").replace("\u2019", "'").strip().casefold()
+    return card.lang == other.lang and key(card.name) == key(other.name)
+
+
+def _main_species(card):
+    return next(iter(normalize_dex_ids(card.dex_ids)), None)
+
+
+def can_want_set(card):
+    """Whether "this Pokémon, from this set" means anything for a card."""
+    return bool(card and not card.is_custom and card.set_id and _main_species(card))
+
+
+def _follows_rule(wish, card):
+    """Whether a card other than the shown one satisfies a card wish's rule."""
+    shown = wish.card
+    if not wish.rule or shown is None or card.is_custom:
+        return False
+    if wish.rule == "name":
+        return _same_name(card, shown)
+    return can_want_set(shown) and (card.set_id, card.lang) == (shown.set_id, shown.lang) \
+        and _main_species(shown) in normalize_dex_ids(card.dex_ids)
+
+
 def wish_accepts(wish, item):
     """Whether an owned collection row satisfies a wish."""
     card = item.card
     if card is None:
         return False
     if wish.card_id is not None:
-        if item.card_id not in accepted_card_ids(wish):
+        if item.card_id not in accepted_card_ids(wish) and not _follows_rule(wish, card):
             return False
     elif card.is_custom or wish.dex_id not in normalize_dex_ids(card.dex_ids):
         return False
-    elif wish.normal_only and not is_normal_card(card):
+    elif wish.rule and is_normal_card(card) != (wish.rule == "normal"):
         return False
     if wish.variant and (item.variant or "Normal") != wish.variant:
         return False
@@ -94,7 +120,8 @@ def _card_payload(card, public):
     else:
         small, large = card.images_small, card.images_large
     return {"name": card.name, "images_small": small, "images_large": large, "tcg_card_id": card.tcg_card_id,
-            "lang": card.lang, "number": card.number, "set_name": card.set_ref.name if card.set_ref else None}
+            "lang": card.lang, "number": card.number, "set_name": card.set_ref.name if card.set_ref else None,
+            "dex_ids": [] if card.is_custom else normalize_dex_ids(card.dex_ids)}
 
 
 def wish_payloads(db, wishes, *, language="en", public=False):
@@ -113,6 +140,8 @@ def wish_payloads(db, wishes, *, language="en", public=False):
             continue
         shown, *others = accepted
         row.update(card_id=shown.id, **_card_payload(shown, public))
+        if wish.rule == "set":
+            row["species_name"] = species_name(_main_species(shown), language)
         if others:
             row["alternates"] = [{"card_id": card.id, **_card_payload(card, public)} for card in others]
         rows.append(row)
@@ -151,6 +180,8 @@ def wish_matches(db, user_id, wishes):
     """
     if not wishes:
         return {}
+    # Held so that reading each rule's card below does not query one by one.
+    shown = _cards(db, [wish.card_id for wish in wishes if wish.rule and wish.card_id])  # noqa: F841
     free = _free_items(db, user_id)
     waiting = {binder_id: _unplaced_entries(db, binder_id) for binder_id in {wish.binder_id for wish in wishes}}
     return {wish.id: [

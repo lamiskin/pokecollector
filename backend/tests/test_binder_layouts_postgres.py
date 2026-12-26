@@ -124,7 +124,7 @@ class BinderLayoutPostgresTests(unittest.TestCase):
         self.db.commit()
         with self.engine.begin() as conn:
             conn.execute(text("ALTER TABLE binder_wishes DROP COLUMN alternate_card_ids"))
-            conn.execute(text("ALTER TABLE binder_wishes DROP COLUMN normal_only"))
+            conn.execute(text("ALTER TABLE binder_wishes DROP COLUMN rule"))
         migrate_binder_layout_schema(self.engine)
         migrate_binder_layout_schema(self.engine)
         self.assertEqual(self.state()["wishes"], before)
