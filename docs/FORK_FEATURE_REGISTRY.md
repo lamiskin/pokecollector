@@ -149,6 +149,10 @@ Rules:
   action; the tray shows set and number, cards can be edited from the tray and
   Arrange, and the page overview draws each page's cards.
   On phones the binder's occasional actions sit in one menu.
+- **Steady page size (`personal/binder-page-layout`):** fitted pages leave
+  nothing to scroll and keep their size while arranging; on wide screens the fit,
+  Arrange and Undo controls sit beside Layout settings, and Fit width keeps a
+  readable Not placed column.
 - **Direct actions (`personal/binder-direct-actions`):** an empty slot can be
   filled from Not placed or straight from the collection, which adds the copy
   to the binder in the same write. The card dialog marks and moves the copy it
