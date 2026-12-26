@@ -4,13 +4,14 @@ import toast from 'react-hot-toast'
 import { fillBinderSlot, getApiErrorMessage, getBinderLayout, getBinderWishes, getWishlist, moveBinderPlacement, removeFromWishlist } from '../api/client'
 import Modal from '../components/ui/Modal'
 import { useSettings } from './SettingsContext'
-import { binderMessage, wishDetails, wishNamesCard, wishTitle } from '../utils/binderLayout'
+import { binderMessage, isOpenWish, wishDetails, wishNamesCard, wishTitle } from '../utils/binderLayout'
 import { invalidateBinderState, invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 
 const GotCardContext = createContext({ gotCard: () => {}, gotCards: () => {} })
 
-const isOpenChoice = wish => Boolean(wish.dex_id || wish.alternates?.length)
-const openness = wish => wish.dex_id ? wish.normal_only ? 999 : 1000 : wish.alternates?.length || 0
+// How much a wish would accept, roughly: the pickiest slots are served first.
+const RULE_OPENNESS = { set: 100, name: 200, special: 300, normal: 400 }
+const openness = wish => RULE_OPENNESS[wish.rule] || (wish.dex_id ? 1000 : wish.alternates?.length || 0)
 const isFor = (wish, itemId) => wish.matches.some(match => match.collection_item_id === itemId)
 
 /** The wanted slots a new copy can fill, those it fits first. */
@@ -106,7 +107,7 @@ function GotCardDialog({ item, name, slots, wishlistItem, onClose }) {
       {slots.length > 0 && <fieldset className="max-h-[45vh] space-y-2 overflow-y-auto">
         <legend className="sr-only">{t('gotCard.choose')}</legend>
         {slots.map(wish => option(wish.id, `${wish.binder_name} · ${binderMessage(t, 'location', wish)}`,
-          wish.fits ? isOpenChoice(wish) && wishTitle(t, wish) : `${t('gotCard.different')} ${wishDetails(t, { ...wish, number: null })}`))}
+          wish.fits ? isOpenWish(wish) && wishTitle(t, wish) : `${t('gotCard.different')} ${wishDetails(t, { ...wish, number: null })}`))}
         {option('', t('gotCard.noSlot'))}
       </fieldset>}
       {wishlistItem && <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
@@ -186,7 +187,7 @@ function GotCardsDialog({ items, slots, wishlistItems, onClose }) {
             // Every fitting copy may already be going to another ticked slot.
             const spare = isTicked || assignCopies([...open, slot], left).has(slot.id)
             const copy = names.get(placed.get(slot.id) ?? given.get(slot.id) ?? items.find(item => isFor(slot, item.id))?.id)
-            return row(slot.id, copy, `${slot.binder_name} · ${binderMessage(t, 'location', slot)}${isOpenChoice(slot) ? ` · ${wishTitle(t, slot)}` : ''}${spare ? '' : ` · ${t('gotCard.noneLeft')}`}`, isTicked, busy || isPlaced || !spare, () => toggle(setTicked, slot.id))
+            return row(slot.id, copy, `${slot.binder_name} · ${binderMessage(t, 'location', slot)}${isOpenWish(slot) ? ` · ${wishTitle(t, slot)}` : ''}${spare ? '' : ` · ${t('gotCard.noneLeft')}`}`, isTicked, busy || isPlaced || !spare, () => toggle(setTicked, slot.id))
           })}
         </fieldset>}
         {wishlistItems.length > 0 && <fieldset className="space-y-2">
@@ -232,8 +233,7 @@ export function GotCardProvider({ children }) {
         if (slots.length || wanted) setOffer({ key, item: items[0], name: items[0].name, slots, wishlistItem: wanted })
         return
       }
-      // The pickiest slots are served first: one card, a choice,
-      // any normal Charizard, any Charizard.
+      // One card first, then a choice of cards, then rules, then any Charizard.
       const slots = wishes.filter(wish => items.some(item => isFor(wish, item.id))).sort((a, b) => openness(a) - openness(b))
       const wishlistItems = wishlist.filter(isListed)
         .map(row => ({ ...row, stillWanted: wishes.some(wish => wishNamesCard(wish, row.card_id) && !slots.includes(wish)) }))

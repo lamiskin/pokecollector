@@ -58,7 +58,7 @@ def migrate_binder_layout_schema(target_engine):
         existing = {col["name"] for col in inspect(conn).get_columns("binder_wishes")}
         for name, definition in {
             "alternate_card_ids": "JSON",
-            "normal_only": "BOOLEAN NOT NULL DEFAULT false",
+            "rule": "VARCHAR(16)",
         }.items():
             if name not in existing:
                 conn.execute(text(f"ALTER TABLE binder_wishes ADD COLUMN {name} {definition}"))

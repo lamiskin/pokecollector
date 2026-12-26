@@ -755,7 +755,6 @@ def clone_custom_card(
 def search_cards(
     q: Optional[str] = None,
     name: Optional[str] = None,
-    name_match: str = "contains",
     number: Optional[str] = None,
     set_id: Optional[str] = None,
     type_filter: Optional[str] = Query(None, alias="type"),
@@ -783,7 +782,6 @@ def search_cards(
     Special patterns supported:
     - "MEP 022" or "sv08 032" → set abbreviation/id + card number search
     - q is the preferred free-text parameter; name remains a compatible alias
-    - name_match="exact" finds only cards with that whole name, ignoring case
     - number uses the same leading-zero and alphanumeric matching as exact lookup
     - lang: supported TCGdex language code or "all" for all languages
     - ownership: "owned" or "missing" filters on this user's collection
@@ -794,12 +792,10 @@ def search_cards(
     ownership_value = normalize_search_term(ownership).lower() if isinstance(ownership, str) else ""
     if ownership_value not in {"", "owned", "missing"}:
         raise HTTPException(status_code=400, detail="ownership must be 'owned' or 'missing'")
-    if name_match not in {"exact", "contains"}:
-        raise HTTPException(status_code=400, detail="name_match must be 'exact' or 'contains'")
 
     try:
         # ── Code + number pattern: "MEP 022", "SSP 136", "sv08 032", "30C 001" ─
-        if search_term and name_match == "contains":
+        if search_term:
             m = _CODE_NUMBER_RE.match(search_term)
             if m:
                 set_code = m.group(1)
@@ -825,9 +821,7 @@ def search_cards(
         # ── Pure DB search ────────────────────────────────────────────────────
         query = db.query(Card).filter(Card.is_custom == False, visible_card_filter(db, current_user.id, search_lang))
 
-        if search_term and name_match == "exact":
-            query = query.filter(func.lower(func.trim(Card.name)) == func.lower(search_term))
-        elif search_term:
+        if search_term:
             query = query.filter(accent_insensitive_contains(db, Card.name, search_term))
 
         if set_id:

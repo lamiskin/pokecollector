@@ -669,23 +669,66 @@ class BinderLayoutTests(unittest.TestCase):
         self.assertEqual(public(), [])
         self.assertEqual(len(self.state()["wishes"]), 3)
 
-    def test_species_wish_can_leave_out_special_cards(self):
+    def test_species_wish_can_be_limited_to_normal_or_special_cards(self):
         plain = self.own("example-6_en", name="Dark Charizard", dex_ids=[6], stage="Stage2")
         special = [self.own("example-7_en", name="Charizard ex", suffix="ex", dex_ids=[6]).id,
                    self.own("example-8_en", name="Charizard VMAX", stage="VMAX", dex_ids=[6]).id,
                    self.own("example-9_en", name="Charizard GX", dex_ids=[6]).id]
+        self.own("example-10_en", name="Pikachu ex", suffix="ex", dex_ids=[25])
         self.configure()
-        state = self.wish(dex_id=6, normal_only=True)
+        state = self.wish(dex_id=6, rule="normal")
         self.assertEqual(self.matched(state), [plain.id])
-        self.assertTrue(state["wishes"][0]["normal_only"])
-        self.assertTrue(get_public_binder_layout("binder-owner", self.binder.id, db=self.db)["wishes"][0]["normal_only"])
+        self.assertEqual(state["wishes"][0]["rule"], "normal")
+        self.assertEqual(get_public_binder_layout("binder-owner", self.binder.id, db=self.db)["wishes"][0]["rule"], "normal")
         self.unwish()
         self.assertEqual(self.undo()["wishes"], state["wishes"])
+        self.assertEqual(self.matched(self.wish(dex_id=6, rule="special")), special)
         everything = self.wish(dex_id=6)
         self.assertEqual(self.matched(everything), [plain.id, *special])
-        self.assertNotIn("normal_only", everything["wishes"][0])
-        with self.assertRaises(ValueError):
-            BinderWishSet(page=1, slot=1, expected_revision="0" * 64, card_id=self.a.id, normal_only=True)
+        self.assertNotIn("rule", everything["wishes"][0])
+
+    def test_a_card_wish_can_accept_every_card_with_its_name(self):
+        same = self.own("example-6_en", name="hop\u2019s snorlax ", dex_ids=[143], set_id="one")
+        self.own("example-7_en", name="Snorlax", dex_ids=[143], set_id="one")
+        self.own("example-8_en", name="Hop's Snorlax ex", dex_ids=[143], set_id="one")
+        self.own("custom-9", name="Hop's Snorlax", is_custom=True, custom_owner_id=self.user.id)
+        self.db.add(Card(id="example-5_en", lang="en", name="Hop's Snorlax", dex_ids=[143], set_id="two"))
+        self.db.add(Card(id="example-5_de", lang="de", name="Hop's Snorlax", dex_ids=[143], set_id="two"))
+        self.db.commit()
+        german = self.own("example-5_de")
+        self.configure()
+        state = self.wish(card_id="example-5_en", rule="name")
+        self.assertEqual(self.matched(state), [same.id])
+        self.assertNotIn(german.id, self.matched(state))
+        # Open-ended, so the shown card is not listed as if it alone were wanted.
+        self.assertEqual(self.db.query(WishlistItem).count(), 0)
+        # A printing that appears after the wish was saved fits too.
+        later = self.own("example-11_en", name="Hop's Snorlax", dex_ids=[143], set_id="three")
+        self.assertEqual(self.matched(self.state()), [same.id, later.id])
+        self.assertEqual(self.matched(self.wish(card_id="example-5_en")), [])
+
+    def test_a_card_wish_can_accept_its_pokemon_from_the_same_set(self):
+        fits = [self.own("example-6_en", name="Snorlax ex", dex_ids=[143], set_id="one").id,
+                self.own("example-7_en", name="Hop's Snorlax", dex_ids=[143], set_id="one").id]
+        self.own("example-8_en", name="Snorlax", dex_ids=[143], set_id="two")
+        self.own("example-9_en", name="Eevee", dex_ids=[133], set_id="one")
+        self.own("example-6_de", user=None, name="Relaxo")
+        self.db.add(Card(id="example-5_en", lang="en", name="Snorlax", dex_ids=[143], set_id="one"))
+        self.db.add(Card(id="example-4_en", lang="en", name="Potion", set_id="one"))
+        self.db.commit()
+        self.configure()
+        state = self.wish(card_id="example-5_en", rule="set")
+        self.assertEqual(self.matched(state), fits)
+        self.assertEqual(state["wishes"][0]["species_name"], "Snorlax")
+        self.assert_conflict(lambda: self.wish(card_id="example-4_en", rule="set"), 422)
+        self.assertEqual(self.state()["wishes"], state["wishes"])
+
+    def test_a_rule_must_fit_its_target(self):
+        for target in ({"card_id": self.a.id, "rule": "normal"}, {"card_id": self.a.id, "rule": "special"},
+                       {"dex_id": 6, "rule": "name"}, {"dex_id": 6, "rule": "set"}, {"dex_id": 6, "rule": "other"},
+                       {"card_id": self.a.id, "alternate_card_ids": [self.b.id], "rule": "name"}):
+            with self.subTest(target), self.assertRaises(ValueError):
+                BinderWishSet(page=1, slot=1, expected_revision="0" * 64, **target)
 
     def test_a_wish_can_accept_a_choice_of_cards(self):
         third = self.own("example-3_en", name="Pikachu")

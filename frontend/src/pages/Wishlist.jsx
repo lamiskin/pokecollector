@@ -17,7 +17,7 @@ import { Link } from 'react-router-dom'
 import BinderWishArt from '../components/binders/BinderWishArt'
 import BinderWishForm from '../components/binders/BinderWishForm'
 import Modal from '../components/ui/Modal'
-import { binderMessage, wishDetails, wishNamesCard, wishTitle } from '../utils/binderLayout'
+import { binderMessage, isOpenWish, wishDetails, wishNamesCard, wishTitle } from '../utils/binderLayout'
 import '../components/binders/binder-layout.css'
 
 const WISHLIST_FILTER_DEFINITIONS = {
@@ -247,7 +247,7 @@ export default function Wishlist() {
   // Asks once, and names the binder slots that would otherwise keep waiting. A
   // slot that would take other cards too is left alone.
   const removeWish = async item => {
-    const slots = (Array.isArray(binderWishes) ? binderWishes : []).filter(wish => wish.card_id === item.card_id && !wish.alternates?.length)
+    const slots = (Array.isArray(binderWishes) ? binderWishes : []).filter(wish => wish.card_id === item.card_id && !isOpenWish(wish))
     const answer = await confirmDialog({
       title: t('common.remove'),
       message: `${item.card?.name} ${t('wishlist.removeConfirm')}`,

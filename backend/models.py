@@ -1,7 +1,7 @@
 from services.printing_treatments import printing_effect_for
 from sqlalchemy import (
     Column, String, Integer, Float, DateTime, Date, Boolean,
-    CheckConstraint, ForeignKey, Text, JSON, UniqueConstraint, LargeBinary, Index, Table, text,
+    CheckConstraint, ForeignKey, Text, JSON, UniqueConstraint, LargeBinary, Index, Table
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -595,7 +595,8 @@ class BinderWish(Base):
 
     A card wish can name other cards that would do just as well. `card_id` is
     then the one shown, so code that knows nothing of groups still works.
-    `normal_only` narrows a species to cards without a special mechanic.
+    `rule` widens a card to its "name" or to its Pokémon in the same "set", or
+    narrows a species to "normal" or "special" cards (ex, GX, V and so on).
     A null finish or condition accepts anything; a condition is a minimum.
     """
     __tablename__ = "binder_wishes"
@@ -607,7 +608,7 @@ class BinderWish(Base):
     card_id = Column(String, ForeignKey("cards.id", ondelete="CASCADE"), nullable=True, index=True)
     dex_id = Column(Integer, nullable=True)
     alternate_card_ids = Column(JSON(none_as_null=True), nullable=True)
-    normal_only = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    rule = Column(String(16), nullable=True)
     variant = Column(String, nullable=True)
     condition = Column(String, nullable=True)
 

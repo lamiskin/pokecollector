@@ -133,17 +133,6 @@ class CardSearchQueryParameterTests(unittest.TestCase):
         app.dependency_overrides[get_current_user] = lambda: self.user
         self.client = TestClient(app)
 
-    def test_exact_name_match_leaves_out_longer_names(self):
-        def names(**params):
-            response = self.client.get("/api/cards/search", params={"lang": "all", **params})
-            return response.status_code, [card["name"] for card in response.json().get("data", [])]
-        self.assertEqual(names(name="ルカリオ", name_match="exact"), (200, ["ルカリオ"]))
-        self.assertEqual(len(names(name="ルカリオ")[1]), 2)
-        # The whole name wins over the set-code reading of the same text.
-        self.assertEqual(names(name="30C 001", name_match="exact"), (200, ["30C 001"]))
-        self.assertEqual(names(name="training gallery", name_match="exact"), (200, ["Training Gallery"]))
-        self.assertEqual(names(name="x", name_match="fuzzy")[0], 400)
-
     def tearDown(self):
         self.client.close()
         self.db.close()
