@@ -57,7 +57,8 @@ def set_binder_wish(binder_id: int, request: BinderWishSet,
         from api.collection import ensure_card_exists
         # May fetch and commit a catalogue card, so it runs before any lock.
         layouts.owned_binder(db, current_user.id, binder_id)
-        ensure_card_exists(db, request.card_id, user_id=current_user.id)
+        for card_id in (request.card_id, *request.alternate_card_ids):
+            ensure_card_exists(db, card_id, user_id=current_user.id)
     return _write(db, lambda: layouts.set_wish(db, current_user.id, binder_id, request))
 
 

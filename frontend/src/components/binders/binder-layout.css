@@ -31,6 +31,7 @@
   .binder-pocket-wanted .binder-wish-species img { opacity: .5; }
   .binder-pocket-wanted .binder-wish-art:has(.binder-wish-species) { opacity: 1; }
   .binder-wish-badge { position: absolute; top: .3rem; right: .3rem; z-index: 11; display: inline-flex; align-items: center; gap: .2rem; border-radius: 999px; padding: .2rem .3rem; background: var(--color-surface); color: var(--color-brand-red); font-size: .625rem; font-weight: 700; line-height: 1; }
+  .binder-wish-count { right: auto; left: .3rem; color: var(--color-text-primary); }
   .binder-wish-badge-owned { background: var(--color-green); color: #06210f; }
   .binder-pocket-action { position: absolute; inset: 0; width: 100%; border-radius: .55rem; z-index: 21; cursor: pointer; }
   .binder-pocket-action:focus-visible { outline: 3px solid var(--color-blue); outline-offset: 3px; }

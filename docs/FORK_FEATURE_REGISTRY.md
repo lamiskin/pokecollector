@@ -165,6 +165,11 @@ Rules:
   it. Card wishes join the wishlist, Pokémon wishes do not. Layout changes
   confirm the wishes they clear. Public binders show wishes unless
   `binders.show_wishes` is off, never which owned copies match.
+  A slot can also accept any of up to 60 named cards (`alternate_card_ids`),
+  shown as one entry and not added to the wishlist card by card. "Normal cards
+  only" (`normal_only`) keeps a Pokémon wish to cards without a special
+  mechanic such as ex, GX or V (`services/card_mechanics.py`), using the
+  catalogue labels and the card name (`personal/binder-wish-groups`).
   The Wishlist page adds catalogue cards with the same search. Adding a wanted
   card to the collection (Got it, or any card dialog) asks once whether to put
   that copy in the slot that wants it and to clear the wish

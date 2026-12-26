@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from typing import Optional, List
 from api.auth import get_current_user
 from database import get_db
-from models import Binder, BinderCard, BinderWish, Card, CardImageOverride, Set, PriceHistory, CustomCardMatch, CollectionCardPhoto, CollectionItem, WishlistItem, User, ImageCache, ProductCard, ProductLedgerEntry, TradeItem
+from models import Binder, BinderCard, Card, CardImageOverride, Set, PriceHistory, CustomCardMatch, CollectionCardPhoto, CollectionItem, WishlistItem, User, ImageCache, ProductCard, ProductLedgerEntry, TradeItem
 from schemas import CardBase, PriceHistoryResponse, CardCustomCreate, CustomCardUpdate, CardCustomImageUpdate, CardManualValueUpdate
 from services.collection_variants import CollectionVariant
 from services import pokemon_api
@@ -22,7 +22,7 @@ from services.card_metadata import (
     card_needs_metadata_enrichment,
     enrich_card_metadata_ids_in_background,
 )
-from services.binder_wishes import reassign_card
+from services.binder_wishes import forget_card, reassign_card
 from services.card_upsert import upsert_card
 from services.card_visibility import (
     get_configured_sync_languages,
@@ -683,7 +683,7 @@ def delete_custom_card(
         db.query(CollectionItem).filter(CollectionItem.card_id == card_id).delete(synchronize_session=False)
         db.query(WishlistItem).filter(WishlistItem.card_id == card_id).delete(synchronize_session=False)
         db.query(BinderCard).filter(BinderCard.card_id == card_id).delete(synchronize_session=False)
-        db.query(BinderWish).filter(BinderWish.card_id == card_id).delete(synchronize_session=False)
+        forget_card(db, card_id)
         db.query(PriceHistory).filter(PriceHistory.card_id == card_id).delete(synchronize_session=False)
         db.query(CustomCardMatch).filter(CustomCardMatch.custom_card_id == card_id).delete(synchronize_session=False)
         db.query(ImageCache).filter(
@@ -755,6 +755,7 @@ def clone_custom_card(
 def search_cards(
     q: Optional[str] = None,
     name: Optional[str] = None,
+    name_match: str = "contains",
     number: Optional[str] = None,
     set_id: Optional[str] = None,
     type_filter: Optional[str] = Query(None, alias="type"),
@@ -782,6 +783,7 @@ def search_cards(
     Special patterns supported:
     - "MEP 022" or "sv08 032" → set abbreviation/id + card number search
     - q is the preferred free-text parameter; name remains a compatible alias
+    - name_match="exact" finds only cards with that whole name, ignoring case
     - number uses the same leading-zero and alphanumeric matching as exact lookup
     - lang: supported TCGdex language code or "all" for all languages
     - ownership: "owned" or "missing" filters on this user's collection
@@ -792,10 +794,12 @@ def search_cards(
     ownership_value = normalize_search_term(ownership).lower() if isinstance(ownership, str) else ""
     if ownership_value not in {"", "owned", "missing"}:
         raise HTTPException(status_code=400, detail="ownership must be 'owned' or 'missing'")
+    if name_match not in {"exact", "contains"}:
+        raise HTTPException(status_code=400, detail="name_match must be 'exact' or 'contains'")
 
     try:
         # ── Code + number pattern: "MEP 022", "SSP 136", "sv08 032", "30C 001" ─
-        if search_term:
+        if search_term and name_match == "contains":
             m = _CODE_NUMBER_RE.match(search_term)
             if m:
                 set_code = m.group(1)
@@ -821,7 +825,9 @@ def search_cards(
         # ── Pure DB search ────────────────────────────────────────────────────
         query = db.query(Card).filter(Card.is_custom == False, visible_card_filter(db, current_user.id, search_lang))
 
-        if search_term:
+        if search_term and name_match == "exact":
+            query = query.filter(func.lower(func.trim(Card.name)) == func.lower(search_term))
+        elif search_term:
             query = query.filter(accent_insensitive_contains(db, Card.name, search_term))
 
         if set_id:

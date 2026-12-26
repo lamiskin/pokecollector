@@ -38,7 +38,9 @@ commit/rollback; long-running jobs open their own session via
 `database.SessionLocal`. Shared helpers stay pure where possible.
 
 **Binder wishes.** `binder_wishes.py` stores what an empty slot is waiting for
-(card or species, finish, minimum condition) and matches it to free owned copies.
+(a card, a choice of up to 60 cards, or a species; finish; minimum condition) and
+matches it to free owned copies. `card_mechanics.is_normal_card` lets a species
+wish leave out ex, GX, V and other special kinds, from labels and the card name.
 
 **Physical binder locations.** `binder_layouts.py` overlays occupied pockets on
 reserved membership quantities; unplaced copies are computed, never duplicated

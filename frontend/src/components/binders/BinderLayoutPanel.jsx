@@ -9,7 +9,7 @@ import { useConfirmDialog } from '../../contexts/ConfirmDialogContext'
 import { invalidateCardState } from '../../utils/queryInvalidation'
 import BinderWorkspace from './BinderWorkspace'
 import BinderLayoutSettings from './BinderLayoutSettings'
-import { binderMessage, resolveBinderTarget, withPrintDetails } from '../../utils/binderLayout'
+import { acceptedCards, binderMessage, resolveBinderTarget, wishNamesCard, withPrintDetails } from '../../utils/binderLayout'
 
 export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewChange, onOpen, onEdit, fillItems, moveRequest, onMoveRequestDone }) {
   const { t } = useSettings()
@@ -65,7 +65,7 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
   const { data: allWishes } = useQuery({ queryKey: ['binder-wishes'], queryFn: getBinderWishes, staleTime: 0, enabled: hasWishes })
   // The card's wishlist entry, unless another slot in any binder still wants it.
   const listedOnlyFor = (cardId, at) => {
-    const elsewhere = (Array.isArray(allWishes) ? allWishes : []).some(wish => wish.card_id === cardId
+    const elsewhere = (Array.isArray(allWishes) ? allWishes : []).some(wish => wishNamesCard(wish, cardId)
       && !(wish.binder_id === binder.id && wish.page === at.page && wish.slot === at.slot))
     return elsewhere ? null : (Array.isArray(wishlist) ? wishlist : []).find(row => row.card_id === cardId) || null
   }
@@ -77,13 +77,15 @@ export default function BinderLayoutPanel({ binder, membershipSnapshot, onViewCh
     } catch (e) { toast.error(getApiErrorMessage(e, t('binderLayout.wishlistRemoveFailed'))); return false }
   }
   // After a wanted slot is filled. More copies wanted than one keeps the entry.
-  const wishlistOffer = (cardId, at) => {
-    const row = listedOnlyFor(cardId, at)
+  const listedFor = wish => acceptedCards(wish).map(card => listedOnlyFor(card.card_id, wish)).find(Boolean) || null
+  const wishlistOffer = (cardId, wish) => {
+    // One of several acceptable cards settles the slot, whichever was listed.
+    const row = listedOnlyFor(cardId, wish) || (wishNamesCard(wish, cardId) ? listedFor(wish) : null)
     return row && (row.quantity || 1) <= 1 ? () => takeOffWishlist(row) : null
   }
   const clearWish = async body => {
     const wish = data.wishes.find(w => w.page === body.page && w.slot === body.slot)
-    const row = wish?.card_id && listedOnlyFor(wish.card_id, wish)
+    const row = wish && listedFor(wish)
     const answer = row ? await confirm({
       title: t('binderLayout.wishClearTitle'),
       message: binderMessage(t, 'wishClearBody', { name: wish.name }),

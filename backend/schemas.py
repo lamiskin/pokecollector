@@ -408,9 +408,13 @@ class BinderWishClear(BaseModel):
 
 
 class BinderWishSet(BinderWishClear):
-    """Want one card, or any card of a species, in an empty slot."""
+    """Want a card, or any card of a species, in an empty slot."""
     card_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
     dex_id: Optional[int] = Field(default=None, ge=1, le=1025)
+    # Other cards that would do instead of `card_id`: 60 choices in all.
+    alternate_card_ids: List[Annotated[str, Field(min_length=1, max_length=255)]] = Field(default_factory=list, max_length=59)
+    # Leave out ex, GX, V and other special kinds of a species.
+    normal_only: bool = False
     variant: Optional[Literal["Normal", "Holo", "Reverse Holo", "First Edition"]] = None
     # The lowest condition that is still acceptable.
     condition: Optional[Literal["Mint", "NM", "LP", "MP", "HP"]] = None
@@ -419,6 +423,11 @@ class BinderWishSet(BinderWishClear):
     def one_target(self):
         if (self.card_id is None) == (self.dex_id is None):
             raise ValueError("Choose either a card or a Pokémon")
+        if self.alternate_card_ids and self.card_id is None:
+            raise ValueError("Only a wanted card can have alternatives")
+        if self.normal_only and self.dex_id is None:
+            raise ValueError("Only a wanted Pokémon can be limited to normal cards")
+        self.alternate_card_ids = [card_id for card_id in dict.fromkeys(self.alternate_card_ids) if card_id != self.card_id]
         return self
 
 

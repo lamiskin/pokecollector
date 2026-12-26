@@ -4,8 +4,9 @@ import Modal from '../ui/Modal'
 import WindowedCardGrid from '../WindowedCardGrid'
 import Artwork from './BinderArtwork'
 import BinderWishArt from './BinderWishArt'
+import BinderWishChoices from './BinderWishChoices'
 import BinderWishForm from './BinderWishForm'
-import { binderMessage, wishDetails, wishTitle } from '../../utils/binderLayout'
+import { acceptedCards, binderMessage, wishDetails, wishTitle } from '../../utils/binderLayout'
 import { normalizeSearchText, textIncludes } from '../../utils/textSearch'
 
 // One owned collection row in the shape the binder artwork expects.
@@ -69,6 +70,7 @@ export default function BinderFillDialog({ t, destination, trayEntries, items, w
             <div className="flex flex-wrap gap-2"><button type="button" className="btn-secondary min-h-11 px-3 text-sm" disabled={busy} onClick={() => setEditingWish(true)}>{t('binderLayout.wishEdit')}</button><button type="button" className="btn-ghost min-h-11 px-3 text-sm" disabled={busy} onClick={onClearWish}>{t('binderLayout.wishClear')}</button></div>
           </div>
         </div>
+        {wish.alternates?.length > 0 && <BinderWishChoices t={t} cards={acceptedCards(wish)} />}
         {shown.length > 0
           ? <><p className="text-sm font-semibold">{t('binderLayout.wishOwned')}</p><div className="grid grid-cols-3 items-start gap-2 sm:grid-cols-4">{shown.map(option)}</div></>
           : <p className="text-sm text-text-secondary">{t('binderLayout.wishNoMatch')}</p>}

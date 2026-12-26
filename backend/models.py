@@ -1,7 +1,7 @@
 from services.printing_treatments import printing_effect_for
 from sqlalchemy import (
     Column, String, Integer, Float, DateTime, Date, Boolean,
-    CheckConstraint, ForeignKey, Text, JSON, UniqueConstraint, LargeBinary, Index, Table
+    CheckConstraint, ForeignKey, Text, JSON, UniqueConstraint, LargeBinary, Index, Table, text,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -591,8 +591,11 @@ class BinderPlacement(Base):
 
 
 class BinderWish(Base):
-    """What an empty pocket is waiting for: one card, or any card of a species.
+    """What an empty pocket is waiting for: a card, or any card of a species.
 
+    A card wish can name other cards that would do just as well. `card_id` is
+    then the one shown, so code that knows nothing of groups still works.
+    `normal_only` narrows a species to cards without a special mechanic.
     A null finish or condition accepts anything; a condition is a minimum.
     """
     __tablename__ = "binder_wishes"
@@ -603,6 +606,8 @@ class BinderWish(Base):
     slot = Column(Integer, nullable=False)
     card_id = Column(String, ForeignKey("cards.id", ondelete="CASCADE"), nullable=True, index=True)
     dex_id = Column(Integer, nullable=True)
+    alternate_card_ids = Column(JSON(none_as_null=True), nullable=True)
+    normal_only = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     variant = Column(String, nullable=True)
     condition = Column(String, nullable=True)
 

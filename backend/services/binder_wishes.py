@@ -1,8 +1,9 @@
 """What empty binder slots are waiting for, and which free copies would fit."""
 from sqlalchemy.orm import joinedload
 
-from models import Binder, BinderPlacement, BinderCard, BinderWish, CollectionItem
+from models import Binder, BinderPlacement, BinderCard, BinderWish, Card, CollectionItem
 from services.binder_allocations import collection_binder_allocation_counts, stored_binder_quantity
+from services.card_mechanics import is_normal_card
 from services.pokedex import normalize_dex_ids, pokedex_by_id
 
 CONDITION_ORDER = ("Mint", "NM", "LP", "MP", "HP")
@@ -16,7 +17,44 @@ def binder_wishes(db, binder_id):
 
 def wish_values(wish):
     """The stored row, as kept in revisions and undo tokens."""
-    return {key: getattr(wish, key) for key in ("id", "page", "slot", "card_id", "dex_id", "variant", "condition")}
+    row = {key: getattr(wish, key) for key in ("id", "page", "slot", "card_id", "dex_id", "variant", "condition")}
+    # Only when set, so revisions and undo tokens of other wishes stay valid.
+    if wish.alternate_card_ids:
+        row["alternate_card_ids"] = list(wish.alternate_card_ids)
+    if wish.normal_only:
+        row["normal_only"] = True
+    return row
+
+
+def accepted_card_ids(wish):
+    """The cards a wish names, the shown one first; empty for a species."""
+    return [wish.card_id, *(wish.alternate_card_ids or [])] if wish.card_id is not None else []
+
+
+def _set_accepted(wish, card_ids):
+    card_ids = list(dict.fromkeys(card_ids))
+    wish.card_id, wish.alternate_card_ids = card_ids[0], card_ids[1:] or None
+
+
+def _cards(db, card_ids):
+    """Load cards with their sets in bulk, by id."""
+    ids, found = list(dict.fromkeys(card_ids)), {}
+    for start in range(0, len(ids), 500):
+        for card in db.query(Card).options(joinedload(Card.set_ref)).filter(Card.id.in_(ids[start:start + 500])):
+            found[card.id] = card
+    return found
+
+
+def restore_wish(db, binder_id, values):
+    """Put a saved wish back, without the manual cards deleted since."""
+    wish = BinderWish(binder_id=binder_id, **values)
+    if wish.card_id is not None:
+        known = _cards(db, accepted_card_ids(wish))
+        left = [card_id for card_id in accepted_card_ids(wish) if card_id in known]
+        if not left:
+            return
+        _set_accepted(wish, left)
+    db.add(wish)
 
 
 def clear_wishes(db, binder_id):
@@ -29,9 +67,11 @@ def wish_accepts(wish, item):
     if card is None:
         return False
     if wish.card_id is not None:
-        if item.card_id != wish.card_id:
+        if item.card_id not in accepted_card_ids(wish):
             return False
     elif card.is_custom or wish.dex_id not in normalize_dex_ids(card.dex_ids):
+        return False
+    elif wish.normal_only and not is_normal_card(card):
         return False
     if wish.variant and (item.variant or "Normal") != wish.variant:
         return False
@@ -47,18 +87,39 @@ def species_name(dex_id, language="en"):
     return entry.get(f"name_{language}") or entry.get("name_en") or f"#{dex_id}"
 
 
-def wish_payload(wish, *, language="en", public=False):
-    card = wish.card
-    row = {**wish_values(wish), "name": card.name if card else species_name(wish.dex_id, language)}
-    if card:
-        if public:
-            from services.public_profile import _public_card_image_url
-            small = large = _public_card_image_url(card.id)
-        else:
-            small, large = card.images_small, card.images_large
-        row.update(images_small=small, images_large=large, tcg_card_id=card.tcg_card_id,
-                   lang=card.lang, number=card.number)
-    return row
+def _card_payload(card, public):
+    if public:
+        from services.public_profile import _public_card_image_url
+        small = large = _public_card_image_url(card.id)
+    else:
+        small, large = card.images_small, card.images_large
+    return {"name": card.name, "images_small": small, "images_large": large, "tcg_card_id": card.tcg_card_id,
+            "lang": card.lang, "number": card.number, "set_name": card.set_ref.name if card.set_ref else None}
+
+
+def wish_payloads(db, wishes, *, language="en", public=False):
+    """Wishes ready to show. Visitors never see the owner's manual cards."""
+    cards = _cards(db, [card_id for wish in wishes for card_id in accepted_card_ids(wish)])
+    rows = []
+    for wish in wishes:
+        row = wish_values(wish)
+        row.pop("alternate_card_ids", None)
+        if wish.card_id is None:
+            rows.append({**row, "name": species_name(wish.dex_id, language)})
+            continue
+        accepted = [cards[card_id] for card_id in accepted_card_ids(wish)
+                    if card_id in cards and not (public and cards[card_id].is_custom)]
+        if not accepted:
+            continue
+        shown, *others = accepted
+        row.update(card_id=shown.id, **_card_payload(shown, public))
+        if others:
+            row["alternates"] = [{"card_id": card.id, **_card_payload(card, public)} for card in others]
+        rows.append(row)
+    if public:
+        for row in rows:
+            del row["id"]
+    return rows
 
 
 def _free_items(db, user_id):
@@ -101,14 +162,33 @@ def wish_matches(db, user_id, wishes):
 
 def user_wishes(db, user_id, *, language="en"):
     """Every wished slot across the owner's binders, for the Wishlist page."""
-    rows = db.query(BinderWish, Binder.name).join(Binder, Binder.id == BinderWish.binder_id).options(
-        joinedload(BinderWish.card),
-    ).filter(Binder.user_id == user_id).order_by(Binder.name, Binder.id, BinderWish.page, BinderWish.slot).all()
-    matches = wish_matches(db, user_id, [wish for wish, _name in rows])
-    return [{**wish_payload(wish, language=language), "binder_id": wish.binder_id, "binder_name": name,
-             "matches": matches[wish.id], "match_count": len(matches[wish.id])} for wish, name in rows]
+    rows = db.query(BinderWish, Binder.name).join(Binder, Binder.id == BinderWish.binder_id).filter(Binder.user_id == user_id).order_by(Binder.name, Binder.id, BinderWish.page, BinderWish.slot).all()
+    wishes = [wish for wish, _name in rows]
+    names = {wish.id: (wish.binder_id, name) for wish, name in rows}
+    matches = wish_matches(db, user_id, wishes)
+    return [{**row, "binder_id": names[row["id"]][0], "binder_name": names[row["id"]][1],
+             "matches": matches[row["id"]], "match_count": len(matches[row["id"]])}
+            for row in wish_payloads(db, wishes, language=language)]
+
+
+def _wishes_naming(db, card_id):
+    """Wishes in any binder that name this card, shown or as an alternative."""
+    return [wish for wish in db.query(BinderWish).filter(
+        (BinderWish.card_id == card_id) | BinderWish.alternate_card_ids.isnot(None),
+    ) if card_id in accepted_card_ids(wish)]
 
 
 def reassign_card(db, old_card_id, new_card_id):
-    db.query(BinderWish).filter(BinderWish.card_id == old_card_id).update(
-        {"card_id": new_card_id}, synchronize_session=False)
+    for wish in _wishes_naming(db, old_card_id):
+        _set_accepted(wish, [new_card_id if card_id == old_card_id else card_id for card_id in accepted_card_ids(wish)])
+
+
+def forget_card(db, card_id):
+    """Before a manual card is deleted: a wish keeps its other cards, if any."""
+    for wish in _wishes_naming(db, card_id):
+        left = [other for other in accepted_card_ids(wish) if other != card_id]
+        if left:
+            _set_accepted(wish, left)
+        else:
+            db.delete(wish)
+    db.flush()

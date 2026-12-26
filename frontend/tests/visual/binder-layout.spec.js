@@ -101,7 +101,7 @@ async function install(page, { unresolved = false, failMove = false, withoutLayo
       const body = request.postDataJSON(); writes.push(body)
       history = structuredClone(state)
       state.wishes = state.wishes.filter(w => w.page !== body.page || w.slot !== body.slot)
-      if (!path.endsWith('/clear')) state.wishes.push({ id: `wish-${serial}`, page: body.page, slot: body.slot, card_id: body.card_id, dex_id: body.dex_id, variant: body.variant, condition: body.condition, name: body.dex_id ? 'Charizard' : 'Sample Pikachu', matches: [] })
+      if (!path.endsWith('/clear')) state.wishes.push({ id: `wish-${serial}`, page: body.page, slot: body.slot, card_id: body.card_id, dex_id: body.dex_id, variant: body.variant, condition: body.condition, name: body.dex_id ? 'Charizard' : 'Sample Pikachu', ...(body.normal_only ? { normal_only: true } : {}), ...(body.alternate_card_ids ? { alternates: body.alternate_card_ids.map(card_id => ({ card_id, name: 'Sample Pikachu', number: card_id.match(/\d+/)[0], set_name: 'Sample set', lang: 'en' })) } : {}), matches: [] })
       refresh(); return json(state)
     }
     if (path === '/api/binders/11/placements/fill') {
@@ -1219,6 +1219,131 @@ test('a wanted card can name its finish and lowest condition', async ({ page }, 
   await dialog.getByRole('button', { name: 'Add as wanted', exact: true }).click()
   await expect.poll(() => fixture.writes.length).toBe(1)
   expect(fixture.writes[0]).toMatchObject({ card_id: 'sample-1_en', dex_id: null, variant: 'Holo', condition: 'NM' })
+})
+
+const choices = ['4', '5', '6'].map(n => ({ card_id: `sample-${n}_en`, name: 'Sample Snorlax', number: n, set_name: 'Sample set', lang: 'en' }))
+const groupWish = { ...cardWish, variant: null, condition: null, set_name: 'Sample set', lang: 'en', alternates: choices }
+
+/** Four Pikachu printings and one card whose name only contains Pikachu. */
+async function manyPrintings(page, total) {
+  const cards = [1, 11, 12, 13].map(n => ({ id: `sample-${n}_en`, name: 'Sample Pikachu', number: String(n), set_ref: { name: 'Sample set' }, lang: 'en' }))
+  const longer = { ...cards[0], id: 'sample-14_en', name: 'Sample Pikachu VMAX', number: '14' }
+  const queries = []
+  await page.route(url => url.pathname === '/api/cards/search', route => {
+    const params = new URL(route.request().url()).searchParams
+    queries.push(Object.fromEntries(params))
+    const data = params.get('name_match') === 'exact' ? cards : [...cards, longer]
+    return route.fulfill({ json: { data, total_count: total || data.length } })
+  })
+  return queries
+}
+
+test('any card of a Pokémon can leave out the special kinds', async ({ page }, testInfo) => {
+  const fixture = await install(page, { wishes: [speciesWish] })
+  await page.goto('/binders/11')
+  const slot = page.locator('[data-page="1"][data-slot="4"]')
+  await slot.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Change', exact: true }).click()
+  const only = dialog.getByRole('checkbox', { name: /Normal cards only/ })
+  await expect(only).not.toBeChecked()
+  await only.check()
+  await expect(dialog.getByText('Any normal Charizard')).toBeVisible()
+  await expect(dialog.getByText('Any normal card of this Pokémon fits, from any set.')).toBeVisible()
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: testInfo.outputPath('group-normal.png') })
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => fixture.writes.length).toBe(1)
+  expect(fixture.writes[0]).toMatchObject({ dex_id: 6, normal_only: true })
+  await expect(slot).toHaveAttribute('aria-label', /Wanted: Any normal Charizard/)
+})
+
+test('a slot can wait for any of several cards', async ({ page }, testInfo) => {
+  const fixture = await install(page)
+  const queries = await manyPrintings(page)
+  await page.goto('/binders/11')
+  await page.locator('[data-page="1"][data-slot="4"]').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Add a wish', exact: true }).click()
+  await dialog.getByRole('searchbox').fill('sample pikachu')
+  await dialog.locator('[data-wish-option]').filter({ hasText: '#11' }).click()
+  await expect(dialog.getByText('Would another version do too?')).toBeVisible()
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: testInfo.outputPath('group-offer.png') })
+  await dialog.getByRole('button', { name: 'Add every Sample Pikachu (3 more)' }).click()
+  await expect(dialog.locator('[data-wish-choice]')).toHaveCount(4)
+  expect(queries.find(q => q.name_match === 'exact')).toMatchObject({ name: 'Sample Pikachu', lang: 'en' })
+  // One can be left out, and any other card added by hand.
+  await dialog.getByRole('button', { name: /Leave out Sample Pikachu · #13/ }).click()
+  await page.screenshot({ path: testInfo.outputPath('group-form.png') })
+  await dialog.getByRole('button', { name: 'Choose cards', exact: true }).click()
+  await expect(dialog.locator('[data-wish-option][aria-pressed="true"]')).toHaveCount(3)
+  await dialog.locator('[data-wish-option]').filter({ hasText: 'VMAX' }).click()
+  await dialog.locator('[data-wish-option]').filter({ hasText: '#12' }).click()
+  await page.screenshot({ path: testInfo.outputPath('group-pick.png') })
+  await dialog.getByRole('button', { name: 'Done (3 chosen)' }).click()
+  await expect(dialog.getByText('Sample Pikachu (or 2 more)')).toBeVisible()
+  await expect(dialog.getByText(/not added to your wishlist one by one/)).toBeVisible()
+  await dialog.getByRole('button', { name: 'Add as wanted', exact: true }).click()
+  await expect.poll(() => fixture.writes.length).toBe(1)
+  expect(fixture.writes[0]).toEqual({ page: 1, slot: 4, card_id: 'sample-11_en', dex_id: null, alternate_card_ids: ['sample-1_en', 'sample-14_en'], variant: null, condition: null, expected_revision: 'r1' })
+  await expect(page.locator('[data-page="1"][data-slot="4"]')).toHaveAttribute('aria-label', /any of 3/)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('a name with too many versions is picked by hand', async ({ page }) => {
+  await install(page)
+  await manyPrintings(page, 180)
+  await page.goto('/binders/11')
+  await page.locator('[data-page="1"][data-slot="4"]').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Add a wish', exact: true }).click()
+  await dialog.getByRole('searchbox').fill('sample pikachu')
+  await dialog.locator('[data-wish-option]').filter({ hasText: '#11' }).click()
+  await expect(dialog.getByText(/too many versions to add at once/)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /Add every/ })).toHaveCount(0)
+})
+
+test('a slot waiting for several cards shows them and can go back to one', async ({ page }, testInfo) => {
+  const fixture = await install(page, { free: 1, wishes: [groupWish] })
+  await page.goto('/binders/11')
+  const slot = page.locator('[data-page="1"][data-slot="1"]')
+  await expect(slot).toHaveAttribute('aria-label', /Wanted: Sample Snorlax \(any of 4\) · Any finish · Any condition · Owned/)
+  await expect(page.locator('.binder-wish-count')).toHaveText('4')
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: testInfo.outputPath('group-page.png') })
+  await slot.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('[data-wish-choice]')).toHaveCount(4)
+  await expect(dialog.locator('[data-fill-option]')).toHaveCount(1)
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('group-match.png') })
+  await dialog.getByRole('button', { name: 'Change', exact: true }).click()
+  for (let left = 3; left > 0; left--) await dialog.getByRole('button', { name: /^Leave out/ }).first().click()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => fixture.writes.length).toBe(1)
+  expect(fixture.writes[0]).toMatchObject({ card_id: 'sample-6_en' })
+  expect(fixture.writes[0]).not.toHaveProperty('alternate_card_ids')
+})
+
+test('the wishlist page shows a choice of cards once', async ({ page }, testInfo) => {
+  await install(page, { wishes: [groupWish] })
+  await page.goto('/wishlist')
+  const section = page.getByRole('region', { name: 'Wanted in binders (1)' })
+  await expect(section.getByRole('listitem')).toHaveCount(1)
+  await expect(section).toContainText('Sample Snorlax (any of 4)')
+  await page.screenshot({ path: testInfo.outputPath('group-list.png') })
+})
+
+test('getting any card of a choice clears the version that was listed', async ({ page }) => {
+  const fixture = await install(page, { free: 1, wishes: [groupWish] })
+  const removed = await listOnWishlist(page, 'sample-5_en', 'Sample Snorlax')
+  await page.goto('/binders/11')
+  await page.locator('[data-page="1"][data-slot="1"]').click()
+  await page.getByRole('dialog').locator('[data-fill-option]').click()
+  await page.getByRole('button', { name: 'Take it off my wishlist', exact: true }).click()
+  await expect.poll(() => removed).toEqual(['/api/wishlist/91'])
+  expect(fixture.writes[0]).toMatchObject({ collection_item_id: 23 })
 })
 
 test('a wanted slot offers the owned copy that fits', async ({ page }, testInfo) => {

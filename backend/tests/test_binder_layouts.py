@@ -669,6 +669,82 @@ class BinderLayoutTests(unittest.TestCase):
         self.assertEqual(public(), [])
         self.assertEqual(len(self.state()["wishes"]), 3)
 
+    def test_species_wish_can_leave_out_special_cards(self):
+        plain = self.own("example-6_en", name="Dark Charizard", dex_ids=[6], stage="Stage2")
+        special = [self.own("example-7_en", name="Charizard ex", suffix="ex", dex_ids=[6]).id,
+                   self.own("example-8_en", name="Charizard VMAX", stage="VMAX", dex_ids=[6]).id,
+                   self.own("example-9_en", name="Charizard GX", dex_ids=[6]).id]
+        self.configure()
+        state = self.wish(dex_id=6, normal_only=True)
+        self.assertEqual(self.matched(state), [plain.id])
+        self.assertTrue(state["wishes"][0]["normal_only"])
+        self.assertTrue(get_public_binder_layout("binder-owner", self.binder.id, db=self.db)["wishes"][0]["normal_only"])
+        self.unwish()
+        self.assertEqual(self.undo()["wishes"], state["wishes"])
+        everything = self.wish(dex_id=6)
+        self.assertEqual(self.matched(everything), [plain.id, *special])
+        self.assertNotIn("normal_only", everything["wishes"][0])
+        with self.assertRaises(ValueError):
+            BinderWishSet(page=1, slot=1, expected_revision="0" * 64, card_id=self.a.id, normal_only=True)
+
+    def test_a_wish_can_accept_a_choice_of_cards(self):
+        third = self.own("example-3_en", name="Pikachu")
+        self.own("example-4_en", name="Pikachu")
+        self.configure()
+        before = self.state()["revision"]
+        wish = self.wish(card_id=self.b.id, alternate_card_ids=["example-3_en", self.b.id, "example-3_en"])["wishes"][0]
+        self.assertEqual((wish["card_id"], [c["card_id"] for c in wish["alternates"]]), (self.b.id, ["example-3_en"]))
+        self.assertEqual(self.matched(self.state()), [self.second_item.id, third.id])
+        # One thing to look for, so no single card joins the wishlist.
+        self.assertEqual(self.db.query(WishlistItem).count(), 0)
+        self.assertNotEqual(before, self.state()["revision"])
+        self.assertEqual(self.fill(third)["wishes"], [])
+        self.assertEqual(self.undo()["wishes"], [wish])
+        # The finish applies to every card in the choice.
+        self.assertEqual(self.matched(self.wish(card_id=self.b.id, alternate_card_ids=["example-3_en"], variant="Normal")), [third.id])
+        self.assertNotIn("alternates", self.wish(card_id=self.b.id)["wishes"][0])
+
+    def test_a_choice_of_cards_is_validated(self):
+        self.own("custom-2", user=self.other, name="Not yours", is_custom=True, custom_owner_id=self.other.id)
+        self.configure()
+        self.assert_conflict(lambda: self.wish(card_id=self.a.id, alternate_card_ids=["custom-2"]), 404)
+        self.assertEqual(self.db.query(BinderWish).count(), 0)
+        for target in ({"dex_id": 6, "alternate_card_ids": [self.a.id]},
+                       {"card_id": self.a.id, "alternate_card_ids": [f"x-{n}" for n in range(60)]}):
+            with self.subTest(target), self.assertRaises(ValueError):
+                BinderWishSet(page=1, slot=1, expected_revision="0" * 64, **target)
+
+    def test_a_choice_keeps_its_other_cards_when_one_goes(self):
+        from services.binder_wishes import forget_card, reassign_card
+        for n in (1, 2):
+            self.db.add(Card(id=f"custom-{n}", name="Manual", lang="en", is_custom=True, custom_owner_id=self.user.id))
+        self.db.commit()
+        self.configure()
+        ids = lambda: [[w["card_id"], *[c["card_id"] for c in w.get("alternates", [])]] for w in self.state()["wishes"]]
+        self.wish(card_id="custom-1", alternate_card_ids=[self.a.id, "custom-2"])
+        # Visitors see the catalogue card only, never the manual ones.
+        public = get_public_binder_layout("binder-owner", self.binder.id, db=self.db)["wishes"]
+        self.assertEqual([w["card_id"] for w in public], [self.a.id])
+        self.assertNotIn("custom-", str(public))
+        reassign_card(self.db, "custom-2", self.b.id); self.db.commit()
+        self.assertEqual(ids(), [["custom-1", self.a.id, self.b.id]])
+        self.unwish()
+        forget_card(self.db, "custom-1"); self.db.delete(self.db.get(Card, "custom-1")); self.db.commit()
+        self.undo()
+        self.assertEqual(ids(), [[self.a.id, self.b.id]])
+        forget_card(self.db, self.a.id); self.db.commit()
+        self.assertEqual(ids(), [[self.b.id]])
+        forget_card(self.db, self.b.id); self.db.commit()
+        self.assertEqual(ids(), [])
+
+    def test_other_wishes_keep_their_stored_shape(self):
+        # An undo token issued before choices existed must still be accepted.
+        from services.binder_wishes import wish_values
+        self.configure()
+        self.wish(card_id=self.a.id)
+        self.assertEqual(set(wish_values(self.db.query(BinderWish).one())),
+                         {"id", "page", "slot", "card_id", "dex_id", "variant", "condition"})
+
     def test_wishes_never_block_deleting_or_converting_a_binder(self):
         for action in (delete_binder, convert_collection_binder_to_wishlist):
             with self.subTest(action.__name__):

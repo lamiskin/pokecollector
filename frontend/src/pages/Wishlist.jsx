@@ -17,7 +17,7 @@ import { Link } from 'react-router-dom'
 import BinderWishArt from '../components/binders/BinderWishArt'
 import BinderWishForm from '../components/binders/BinderWishForm'
 import Modal from '../components/ui/Modal'
-import { binderMessage, wishDetails, wishTitle } from '../utils/binderLayout'
+import { binderMessage, wishDetails, wishNamesCard, wishTitle } from '../utils/binderLayout'
 import '../components/binders/binder-layout.css'
 
 const WISHLIST_FILTER_DEFINITIONS = {
@@ -244,9 +244,10 @@ export default function Wishlist() {
       if (slots.length) invalidateBinderState(queryClient)
     },
   })
-  // Asks once, and names the binder slots that would otherwise keep waiting.
+  // Asks once, and names the binder slots that would otherwise keep waiting. A
+  // slot that would take other cards too is left alone.
   const removeWish = async item => {
-    const slots = (Array.isArray(binderWishes) ? binderWishes : []).filter(wish => wish.card_id === item.card_id)
+    const slots = (Array.isArray(binderWishes) ? binderWishes : []).filter(wish => wish.card_id === item.card_id && !wish.alternates?.length)
     const answer = await confirmDialog({
       title: t('common.remove'),
       message: `${item.card?.name} ${t('wishlist.removeConfirm')}`,
@@ -274,7 +275,7 @@ export default function Wishlist() {
   const wishlisted = useMemo(() => new Set(items.map(item => item.card_id)), [items])
 
   // Start on the finish a binder slot asked for, so the copy fits it.
-  const wantedVariant = card => (Array.isArray(binderWishes) ? binderWishes : []).find(wish => wish.card_id === card?.id && wish.variant)?.variant || null
+  const wantedVariant = card => (Array.isArray(binderWishes) ? binderWishes : []).find(wish => wish.variant && wishNamesCard(wish, card?.id))?.variant || null
 
   const quantityMutation = useMutation({
     mutationFn: ({ item, quantity }) => updateWishlistItem(item.id, { quantity }),
