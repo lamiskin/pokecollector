@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { ArrowLeft, ArrowRight, Check, ChevronDown, GripVertical, Heart, LayoutGrid, MousePointerClick, Move, Pencil, Plus, SearchX, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, GripVertical, Heart, Layers, LayoutGrid, MousePointerClick, Move, Pencil, Plus, SearchX, Trash2, Undo2, X } from 'lucide-react'
 import Modal from '../ui/Modal'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import Artwork from './BinderArtwork'
@@ -87,7 +87,7 @@ export function BinderPage({ number, layout, wishes = [], placements, entries, s
         const grabbable = !readOnly && arranging && Boolean(placement)
         const isDragging = Boolean(grabbable && dragging?.placement_id === placement.id)
         return <li key={slot} className={`binder-pocket relative ${entry ? '' : 'binder-pocket-empty'} ${wish ? 'binder-pocket-wanted' : ''} ${isSelected ? 'binder-pocket-selected' : ''} ${isDragging ? 'binder-pocket-dragging' : ''} ${isHighlight || matches ? 'binder-pocket-highlight' : ''} ${isSaved ? 'binder-pocket-saved' : ''}`}>
-          <div className="pointer-events-none" aria-hidden="true">{entry ? <Artwork entry={entry} readOnly={readOnly} /> : wish ? <><div className="binder-wish-art"><BinderWishArt wish={wish} /></div><span className={`binder-wish-badge ${owned ? 'binder-wish-badge-owned' : ''}`}><Heart size={12} fill="currentColor" />{owned && <span>{t('binderLayout.wishOwnedBadge')}</span>}</span></> : <span className="binder-empty">{canFill && !arranging && <Plus size={20} className="binder-empty-add" />}</span>}</div>
+          <div className="pointer-events-none" aria-hidden="true">{entry ? <Artwork entry={entry} readOnly={readOnly} /> : wish ? <><div className="binder-wish-art"><BinderWishArt wish={wish} /></div><span className={`binder-wish-badge ${owned ? 'binder-wish-badge-owned' : ''}`}><Heart size={12} fill="currentColor" />{owned && <span>{t('binderLayout.wishOwnedBadge')}</span>}</span>{(wish.alternates?.length > 0 || (wish.card_id && wish.rule)) && <span className="binder-wish-badge binder-wish-count"><Layers size={12} />{wish.alternates?.length > 0 && wish.alternates.length + 1}</span>}</> : <span className="binder-empty">{canFill && !arranging && <Plus size={20} className="binder-empty-add" />}</span>}</div>
           {actionable ? <button type="button" data-slot={slot} data-page={number} data-placement={placement?.id} className={`binder-pocket-action ${grabbable ? 'binder-pocket-grab' : ''}`} aria-label={name} aria-pressed={arranging ? Boolean(isSelected) : undefined} disabled={busy} draggable={(grabbable && !busy) || undefined} onClick={() => onActivate({ page: number, slot, placement, entry })} onKeyDown={event => keyMove(event, slot)} onDragStart={grabbable ? event => onDragStart(event, { placement_id: placement.id, binder_card_id: placement.binder_card_id, entry }) : undefined} onDragEnd={grabbable ? onDragEnd : undefined} onDragOver={event => { if (arranging && selected) { event.preventDefault(); onDragTarget?.({ page: number, slot }) } }} onDragLeave={() => onDragTarget?.(null)} onDrop={event => { event.preventDefault(); onDrop(number, slot) }} /> : <span className="sr-only">{name}</span>}
           <span className="binder-slot-number" aria-hidden="true">{slot}</span>
           {arranging && placement && <button type="button" draggable={!busy} className="binder-drag-handle" aria-label={`${t('binderLayout.drag')} ${entry?.name || ''}`} title={t('binderLayout.dragHint')} onDragStart={event => onDragStart(event, { placement_id: placement.id, binder_card_id: placement.binder_card_id, entry })} onDragEnd={onDragEnd} onPointerDown={event => onPointerDragStart(event, { placement_id: placement.id, binder_card_id: placement.binder_card_id, entry })}><GripVertical size={15} aria-hidden /></button>}
@@ -412,7 +412,10 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
       : text, { id: TOAST_ID, duration: offWishlist ? 10000 : undoable ? 6000 : 4000 })
   }
   // A card that lands in a slot waiting for one may still be on the wishlist.
-  const wishlistAction = (cardId, at) => (wishes.some(w => w.page === at.page && w.slot === at.slot) && wishlistOffer?.(cardId, at)) || null
+  const wishlistAction = (cardId, at) => {
+    const wish = wishes.find(w => w.page === at.page && w.slot === at.slot)
+    return (wish && wishlistOffer?.(cardId, wish)) || null
+  }
   const reportError = text => {
     setMessage('')
     toast.error(text, { id: TOAST_ID, duration: 10000, ariaProps: { role: 'alert', 'aria-live': 'assertive' } })

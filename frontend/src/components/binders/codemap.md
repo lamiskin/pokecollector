@@ -18,6 +18,9 @@ gateway" between the user and the binder CSV import endpoint.
   layout snapshot, revision-checked move/layout/undo mutations, Cards/Pages URL
   state, conflict refresh, and layout settings. `BinderDetail` retains ordinary
   gallery, membership editing, allocation, and card-detail behaviour.
+- `BinderWishForm` picks what an empty slot waits for: a card or a species, then a
+  preset (this card, its name, its Pokémon, normal or special cards, its set, or a
+  hand-picked list shown by `BinderWishChoices`). It remembers the last preset.
 - `BinderWorkspace` is shared by private and public pages. It receives snapshots
   and optional mutation callbacks; it does not fetch. Exported `BinderPage`
   renders all 9/12 numbered pockets, including gaps, through card-system artwork;

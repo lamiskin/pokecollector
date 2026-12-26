@@ -408,9 +408,14 @@ class BinderWishClear(BaseModel):
 
 
 class BinderWishSet(BinderWishClear):
-    """Want one card, or any card of a species, in an empty slot."""
+    """Want a card, or any card of a species, in an empty slot."""
     card_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
     dex_id: Optional[int] = Field(default=None, ge=1, le=1025)
+    # Other cards that would do instead of `card_id`: 60 choices in all.
+    alternate_card_ids: List[Annotated[str, Field(min_length=1, max_length=255)]] = Field(default_factory=list, max_length=59)
+    # Card: any card with its name, or any card of its Pokémon in its set.
+    # Species: only cards without, or only with, a mechanic such as ex or V.
+    rule: Optional[Literal["name", "set", "normal", "special"]] = None
     variant: Optional[Literal["Normal", "Holo", "Reverse Holo", "First Edition"]] = None
     # The lowest condition that is still acceptable.
     condition: Optional[Literal["Mint", "NM", "LP", "MP", "HP"]] = None
@@ -419,6 +424,13 @@ class BinderWishSet(BinderWishClear):
     def one_target(self):
         if (self.card_id is None) == (self.dex_id is None):
             raise ValueError("Choose either a card or a Pokémon")
+        if self.alternate_card_ids and self.card_id is None:
+            raise ValueError("Only a wanted card can have alternatives")
+        if self.rule and (self.rule in ("name", "set")) != (self.card_id is not None):
+            raise ValueError("This rule does not fit what is wanted")
+        if self.rule and self.alternate_card_ids:
+            raise ValueError("Choose either a rule or a list of cards")
+        self.alternate_card_ids = [card_id for card_id in dict.fromkeys(self.alternate_card_ids) if card_id != self.card_id]
         return self
 
 

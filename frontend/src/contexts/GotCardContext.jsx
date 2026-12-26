@@ -4,17 +4,20 @@ import toast from 'react-hot-toast'
 import { fillBinderSlot, getApiErrorMessage, getBinderLayout, getBinderWishes, getWishlist, moveBinderPlacement, removeFromWishlist } from '../api/client'
 import Modal from '../components/ui/Modal'
 import { useSettings } from './SettingsContext'
-import { binderMessage, wishDetails, wishTitle } from '../utils/binderLayout'
+import { binderMessage, isOpenWish, wishDetails, wishNamesCard, wishTitle } from '../utils/binderLayout'
 import { invalidateBinderState, invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 
 const GotCardContext = createContext({ gotCard: () => {}, gotCards: () => {} })
 
+// How much a wish would accept, roughly: the pickiest slots are served first.
+const RULE_OPENNESS = { set: 100, name: 200, special: 300, normal: 400 }
+const openness = wish => RULE_OPENNESS[wish.rule] || (wish.dex_id ? 1000 : wish.alternates?.length || 0)
 const isFor = (wish, itemId) => wish.matches.some(match => match.collection_item_id === itemId)
 
 /** The wanted slots a new copy can fill, those it fits first. */
 export function slotsForCopy(wishes, item) {
   const fits = wish => isFor(wish, item.id)
-  return wishes.filter(wish => fits(wish) || wish.card_id === item.card_id)
+  return wishes.filter(wish => fits(wish) || wishNamesCard(wish, item.card_id))
     .map(wish => ({ ...wish, fits: fits(wish) }))
     .sort((a, b) => b.fits - a.fits)
 }
@@ -104,7 +107,7 @@ function GotCardDialog({ item, name, slots, wishlistItem, onClose }) {
       {slots.length > 0 && <fieldset className="max-h-[45vh] space-y-2 overflow-y-auto">
         <legend className="sr-only">{t('gotCard.choose')}</legend>
         {slots.map(wish => option(wish.id, `${wish.binder_name} · ${binderMessage(t, 'location', wish)}`,
-          wish.fits ? wish.dex_id && wishTitle(t, wish) : `${t('gotCard.different')} ${wishDetails(t, { ...wish, number: null })}`))}
+          wish.fits ? isOpenWish(wish) && wishTitle(t, wish) : `${t('gotCard.different')} ${wishDetails(t, { ...wish, number: null })}`))}
         {option('', t('gotCard.noSlot'))}
       </fieldset>}
       {wishlistItem && <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
@@ -131,7 +134,7 @@ function GotCardsDialog({ items, slots, wishlistItems, onClose }) {
   const [cleared, setCleared] = useState(() => new Set(wishlistItems.filter(row => {
     const got = items.filter(item => item.card_id === row.card_id).reduce((sum, item) => sum + item.quantity, 0)
     // Keep the wish while more copies are wanted, here or by another slot.
-    return got >= (row.quantity || 1) && slots.every(slot => slot.card_id !== row.card_id || first.has(slot.id)) && !row.stillWanted
+    return got >= (row.quantity || 1) && slots.every(slot => !wishNamesCard(slot, row.card_id) || first.has(slot.id)) && !row.stillWanted
   }).map(row => row.id)))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -184,7 +187,7 @@ function GotCardsDialog({ items, slots, wishlistItems, onClose }) {
             // Every fitting copy may already be going to another ticked slot.
             const spare = isTicked || assignCopies([...open, slot], left).has(slot.id)
             const copy = names.get(placed.get(slot.id) ?? given.get(slot.id) ?? items.find(item => isFor(slot, item.id))?.id)
-            return row(slot.id, copy, `${slot.binder_name} · ${binderMessage(t, 'location', slot)}${slot.dex_id ? ` · ${wishTitle(t, slot)}` : ''}${spare ? '' : ` · ${t('gotCard.noneLeft')}`}`, isTicked, busy || isPlaced || !spare, () => toggle(setTicked, slot.id))
+            return row(slot.id, copy, `${slot.binder_name} · ${binderMessage(t, 'location', slot)}${isOpenWish(slot) ? ` · ${wishTitle(t, slot)}` : ''}${spare ? '' : ` · ${t('gotCard.noneLeft')}`}`, isTicked, busy || isPlaced || !spare, () => toggle(setTicked, slot.id))
           })}
         </fieldset>}
         {wishlistItems.length > 0 && <fieldset className="space-y-2">
@@ -230,10 +233,10 @@ export function GotCardProvider({ children }) {
         if (slots.length || wanted) setOffer({ key, item: items[0], name: items[0].name, slots, wishlistItem: wanted })
         return
       }
-      // Slots that name a card are served before "any Charizard" ones.
-      const slots = wishes.filter(wish => items.some(item => isFor(wish, item.id))).sort((a, b) => Boolean(a.dex_id) - Boolean(b.dex_id))
+      // One card first, then a choice of cards, then rules, then any Charizard.
+      const slots = wishes.filter(wish => items.some(item => isFor(wish, item.id))).sort((a, b) => openness(a) - openness(b))
       const wishlistItems = wishlist.filter(isListed)
-        .map(row => ({ ...row, stillWanted: wishes.some(wish => wish.card_id === row.card_id && !slots.includes(wish)) }))
+        .map(row => ({ ...row, stillWanted: wishes.some(wish => wishNamesCard(wish, row.card_id) && !slots.includes(wish)) }))
       if (slots.length || wishlistItems.length) setOffer({ key, items, slots, wishlistItems })
     } catch { toast.error(t(items.length === 1 ? 'gotCard.checkFailed' : 'gotCard.checkFailedMany')) }
   }, [t])

@@ -115,6 +115,23 @@ class BinderLayoutPostgresTests(unittest.TestCase):
         delete_binder(self.binder_id, current_user=user, db=self.db)
         self.assertEqual(self.db.query(BinderWish).count(), 0)
 
+    def test_upgrade_adds_card_choices_and_keeps_existing_wishes(self):
+        user = self.db.get(User, self.user_id)
+        def wish(**target):
+            return set_binder_wish(self.binder_id, BinderWishSet(
+                expected_revision=self.state()["revision"], **target), current_user=user, db=self.db)["wishes"]
+        before = wish(page=1, slot=1, card_id="example-1_en")
+        self.db.commit()
+        with self.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE binder_wishes DROP COLUMN alternate_card_ids"))
+            conn.execute(text("ALTER TABLE binder_wishes DROP COLUMN rule"))
+        migrate_binder_layout_schema(self.engine)
+        migrate_binder_layout_schema(self.engine)
+        self.assertEqual(self.state()["wishes"], before)
+        both = wish(page=1, slot=1, card_id="example-1_en", alternate_card_ids=["example-2_en"])
+        self.assertEqual([c["card_id"] for c in both[0]["alternates"]], ["example-2_en"])
+        self.assertEqual(len(both[0]["matches"]), 2)
+
     def test_upgrade_adds_wishes_to_an_existing_binder(self):
         self.db.close()
         with self.engine.begin() as conn:

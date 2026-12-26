@@ -57,12 +57,32 @@ export function fittedPageWidth(height, { rows, columns }) {
   return Math.floor(columns * pocketWidth + (columns - 1) * POCKET_GAP + PAGE_CHROME.width)
 }
 
-// "Any Charizard" for a species, the card's own name otherwise.
-export const wishTitle = (t, wish) => wish.dex_id ? binderMessage(t, 'wishAny', { name: wish.name }) : wish.name
+// Every card a wish names, the shown one first; empty for a species.
+export const acceptedCards = wish => wish.dex_id ? [] : [wish, ...(wish.alternates || [])]
+
+export const wishNamesCard = (wish, cardId) => acceptedCards(wish).some(card => card.card_id === cardId)
+
+// More than the one card shown would do.
+export const isOpenWish = wish => Boolean(wish.dex_id || wish.rule || wish.alternates?.length)
+
+const SPECIES_TITLES = { normal: 'wishAnyNormal', special: 'wishAnySpecial' }
+
+// "Any Charizard" or "Any normal Charizard" for a species, the card's own name
+// otherwise. A choice of cards says how many would do, a rule what it covers.
+export const wishTitle = (t, wish) => {
+  if (wish.dex_id) return binderMessage(t, SPECIES_TITLES[wish.rule] || 'wishAny', { name: wish.name })
+  if (wish.rule === 'name') return binderMessage(t, 'wishAnyNamed', { name: wish.name })
+  if (wish.rule === 'set') return binderMessage(t, 'wishAnyInSet', { name: wish.species_name || wish.name, set: wish.set_name || '' })
+  const cards = acceptedCards(wish)
+  if (cards.length === 1) return wish.name
+  return cards.every(card => card.name === wish.name)
+    ? binderMessage(t, 'wishAnyOf', { name: wish.name, count: cards.length })
+    : binderMessage(t, 'wishOrOthers', { name: wish.name, count: cards.length - 1 })
+}
 
 // The finish and lowest condition a wish accepts, in words.
 export const wishDetails = (t, wish) => [
-  wish.number && `#${wish.number}`,
+  !isOpenWish(wish) && wish.number && `#${wish.number}`,
   wish.variant || t('binderLayout.wishAnyFinish'),
   !wish.condition ? t('binderLayout.wishAnyCondition') : wish.condition === 'Mint' ? 'Mint' : binderMessage(t, 'wishOrBetter', { condition: wish.condition }),
 ].filter(Boolean).join(' · ')

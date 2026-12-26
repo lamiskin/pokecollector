@@ -18,7 +18,7 @@ from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, Collec
 from services.binder_allocations import (
     collection_binder_allocation_counts, lock_user_card_allocations, stored_binder_quantity,
 )
-from services.binder_wishes import binder_wishes, wish_matches, wish_payload, wish_values
+from services.binder_wishes import binder_wishes, can_want_set, restore_wish, wish_matches, wish_payloads, wish_values
 from services.display_language import get_tcgdex_display_language
 from services.product_sources import product_sources_by_collection_item
 
@@ -151,13 +151,12 @@ def _wish_rows(db, binder, public):
     wishes = binder_wishes(db, binder.id)
     if public:
         # Manual cards stay private, as they do on the public wishlist.
-        return [{key: value for key, value in wish_payload(wish, public=True).items() if key != "id"}
-                for wish in wishes if not (wish.card and wish.card.is_custom)]
+        return wish_payloads(db, wishes, public=True)
     if not wishes:
         return []
     language = get_tcgdex_display_language(db, binder.user_id)
     matches = wish_matches(db, binder.user_id, wishes)
-    return [{**wish_payload(wish, language=language), "matches": matches[wish.id]} for wish in wishes]
+    return [{**row, "matches": matches[row["id"]]} for row in wish_payloads(db, wishes, language=language)]
 
 
 def _check_revision(binder, snapshot, expected):
@@ -221,7 +220,7 @@ def preview_layout(db, binder, request):
     affected = [{**_placement_dict(p, by_id), "name": by_id[p.binder_card_id].card.name}
                 for p in _affected(binder, placements, layout)]
     return {"revision": _revision(binder, _snapshot(db, binder, entries, placements)), "layout": layout, "affected": affected,
-            "affected_wishes": [wish_payload(wish) for wish in _affected_wishes(db, binder, layout)]}
+            "affected_wishes": wish_payloads(db, _affected_wishes(db, binder, layout))}
 
 
 def configure_layout(db, user_id, binder_id, request):
@@ -346,13 +345,17 @@ def set_wish(db, user_id, binder_id, request):
         raise HTTPException(422, "Destination is outside this binder's layout")
     if any(p.page == request.page and p.slot == request.slot for p in placements):
         raise HTTPException(409, "This slot is no longer empty. Nothing was changed.")
+    if request.rule == "set" and not can_want_set(db.get(Card, request.card_id)):
+        raise HTTPException(422, "This card has no Pokémon or set to match")
     _drop_wish(db, binder, request)
     db.flush()
     db.add(BinderWish(id=str(uuid.uuid4()), binder_id=binder.id, page=request.page, slot=request.slot,
                       card_id=request.card_id, dex_id=request.dex_id,
+                      alternate_card_ids=request.alternate_card_ids or None, rule=request.rule,
                       variant=request.variant, condition=request.condition))
     listed = None
-    if request.card_id and not db.query(WishlistItem.id).filter(
+    # A choice of cards is one thing to look for, so none of them is listed.
+    if request.card_id and not request.alternate_card_ids and not request.rule and not db.query(WishlistItem.id).filter(
             WishlistItem.user_id == user_id, WishlistItem.card_id == request.card_id).first():
         # A wanted card is also an ordinary wishlist card, so price alerts work.
         listed = WishlistItem(user_id=user_id, card_id=request.card_id, quantity=1,
@@ -484,8 +487,7 @@ def undo_layout(db, user_id, binder_id, expected_revision):
         db.add(BinderPlacement(id=p["id"], binder_id=binder.id, binder_card_id=p["binder_card_id"], page=p["page"], slot=p["slot"]))
     for wish in before.get("wishes", []):
         # A manual card can be deleted between the write and its undo.
-        if wish["card_id"] is None or db.get(Card, wish["card_id"]):
-            db.add(BinderWish(binder_id=binder.id, **wish))
+        restore_wish(db, binder.id, wish)
     binder.layout_revision = (binder.layout_revision or 0) + 1
     binder.layout_undo = None
     db.commit()

@@ -591,8 +591,12 @@ class BinderPlacement(Base):
 
 
 class BinderWish(Base):
-    """What an empty pocket is waiting for: one card, or any card of a species.
+    """What an empty pocket is waiting for: a card, or any card of a species.
 
+    A card wish can name other cards that would do just as well. `card_id` is
+    then the one shown, so code that knows nothing of groups still works.
+    `rule` widens a card to its "name" or to its Pokémon in the same "set", or
+    narrows a species to "normal" or "special" cards (ex, GX, V and so on).
     A null finish or condition accepts anything; a condition is a minimum.
     """
     __tablename__ = "binder_wishes"
@@ -603,6 +607,8 @@ class BinderWish(Base):
     slot = Column(Integer, nullable=False)
     card_id = Column(String, ForeignKey("cards.id", ondelete="CASCADE"), nullable=True, index=True)
     dex_id = Column(Integer, nullable=True)
+    alternate_card_ids = Column(JSON(none_as_null=True), nullable=True)
+    rule = Column(String(16), nullable=True)
     variant = Column(String, nullable=True)
     condition = Column(String, nullable=True)
 
