@@ -1,3 +1,4 @@
+import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -24,6 +25,7 @@ from services.display_language import get_display_language, get_tcgdex_display_l
 from services.tcgdex_languages import DEFAULT_TCGDEX_SYNC_LANGUAGES, has_lang_suffix, is_supported_tcgdex_language, normalize_tcgdex_language
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 from services.set_selection import SetSelectionRequest, add_set_selection
@@ -97,9 +99,10 @@ def get_sets(
     if refresh or db.query(Set).count() == 0:
         try:
             _refresh_sets(db, display_lang)
-        except Exception as e:
+        except Exception:
+            logger.exception("Set refresh failed")
             if db.query(Set).count() == 0:
-                raise HTTPException(status_code=500, detail=str(e))
+                raise HTTPException(status_code=500, detail="The set list could not be loaded. See the server log.") from None
 
     # Build query with optional lang filter. Globally disabled languages are
     # hidden unless this user has a collection/wishlist/binder card pinning that

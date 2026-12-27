@@ -2694,6 +2694,53 @@ class CorpusMatchingRulesTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(candidates[0]["id"], "zz9-9_en")
 
+    async def test_a_read_set_code_finds_the_card_past_other_sets(self):
+        # Card rows hold the TCGdex id, not the set row's language-suffixed one.
+        self.db.add(Set(id="sv03.5_en", tcg_set_id="sv03.5", name="151", abbreviation="MEW", lang="en"))
+        self.db.add_all([
+            Card(id=f"aa{n:03}-18_en", tcg_card_id=f"aa{n:03}-18", set_id=f"aa{n:03}", name="Pidgeot",
+                 number="018", lang="en", is_custom=False)
+            for n in range(60)
+        ])
+        self.db.add(Card(id="sv03.5-018_en", tcg_card_id="sv03.5-018", set_id="sv03.5", name="Pidgeot",
+                         number="018", lang="en", is_custom=False))
+        self.db.commit()
+        candidates, _ = await _search_and_rank_candidates(
+            self.db, {"name": "Pidgot", "number_local": "018", "set_code": "MEW", "language": "en"}
+        )
+        self.assertEqual([card["id"] for card in candidates], ["sv03.5-018_en"])
+
+    def test_visual_answers_name_a_candidate_only_when_clear(self):
+        from api.recognize import _picked_label
+
+        for answer, expected in (
+            ("B", "B"), ("a", "A"), ("**C**", "C"), ("B.", "B"), ("Candidate B", "B"), ("A\n", "A"),
+            ("A - same artwork", "A"), ("The answer is B.", "B"), ("Candidate A is the match", "A"),
+            ("0", None), ("0, none is a match", None), ("None is a match", None),
+            ("Neither A nor B", None), ("There is a difference", None), ("A match was not found", None),
+            ("It could be A or B", None), ("", None), (None, None),
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(_picked_label(answer), expected)
+
+    async def test_a_none_answer_does_not_accept_the_first_candidate(self):
+        candidates = [{"id": "first", "number": None, "image": "1.webp"}, {"id": "second", "number": None, "image": "2.webp"}]
+        provider = Mock()
+        provider.name = "openai"
+        provider.is_gemini = False
+        provider.requires_credential.return_value = False
+        provider.generate_text = AsyncMock(return_value=("0, none is a match", None))
+        with patch("api.recognize._search_and_rank_candidates", new=AsyncMock(return_value=(candidates, 0))), \
+                patch("api.recognize._download_candidate_images",
+                      new=AsyncMock(return_value={"first": _TINY_PNG, "second": _TINY_PNG})), \
+                patch("api.recognize._phash_best_match", return_value=None):
+            result = await match_card_info(
+                object(), {"name": "Pikachu"}, image_b64="cGhvdG8=", mime_type="image/jpeg",
+                allow_visual_verification=True, provider=provider,
+            )
+        provider.generate_text.assert_awaited_once()
+        self.assertFalse(result["_identity_confident"])
+
     def test_read_details_naming_another_candidate_cast_doubt_on_the_number(self):
         # Number misread one off: 032 is the other Pikachu; the read
         # illustrator names 031.
