@@ -90,6 +90,8 @@ services:
       # (LIVE_SCAN_FRAMES_HOST_DIR).
       LIVE_SCAN_ENABLED: ${LIVE_SCAN_ENABLED:-}
       LIVE_SCAN_DIR: /app/data/live-scan
+      # Megabytes of snapshots each account may keep.
+      LIVE_SCAN_FRAME_QUOTA_MB: ${LIVE_SCAN_FRAME_QUOTA_MB:-2048}
     depends_on:
       postgres:
         condition: service_healthy

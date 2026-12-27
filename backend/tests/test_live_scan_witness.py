@@ -57,6 +57,9 @@ class LiveScanWitnessTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.user = types.SimpleNamespace(id=7, username="live-scan-owner", role="trainer")
+        debug = patch("api.live_scan_witness.debug_enabled", return_value=True)
+        self.debug_enabled = debug.start()
+        self.addCleanup(debug.stop)
 
         app = FastAPI()
         app.include_router(router, prefix="/api/live-scan")
@@ -448,6 +451,36 @@ class LiveScanWitnessTests(unittest.TestCase):
             self._witness_path(attempt_id="rej-3f2a-42", frame_key="42").read_bytes(),
             rejected,
         )
+
+    # ── Limits ─────────────────────────────────────────────────────────────
+
+    def _send(self, *captures):
+        return self.client.post("/api/live-scan/witness", json={"captures": list(captures)})
+
+    def test_nothing_is_stored_while_debug_mode_is_off(self):
+        self.debug_enabled.return_value = False
+        with self._enabled_env():
+            self.assertEqual(self._send(_capture()).status_code, 403)
+        self.assertFalse(self._witness_path().exists())
+
+    def test_a_full_account_refuses_new_frames_and_keeps_the_stored_ones(self):
+        with self._enabled_env(), patch("api.live_scan_witness._quota_bytes", return_value=2500):
+            self.assertEqual(self._send(_capture()).status_code, 200)
+            stored = self._witness_path().read_bytes()
+            with patch("api.live_scan_witness._quota_bytes", return_value=len(stored)):
+                refused = self._send(_capture(attempt_id="att-2"))
+                self.assertEqual(refused.status_code, 507, refused.text)
+                self.assertFalse(self._witness_path(attempt_id="att-2").exists())
+                # A repeat needs no room, and other accounts have their own.
+                self.assertEqual(self._send(_capture()).status_code, 200)
+            self.assertEqual(self._witness_path().read_bytes(), stored)
+
+    def test_the_quota_setting_is_in_megabytes_with_a_safe_default(self):
+        from api.live_scan_witness import DEFAULT_QUOTA_MB, _quota_bytes
+
+        for value, megabytes in (("5", 5), ("", DEFAULT_QUOTA_MB), ("lots", DEFAULT_QUOTA_MB), ("-1", 0)):
+            with self.subTest(value=value), patch.dict(os.environ, {"LIVE_SCAN_FRAME_QUOTA_MB": value}):
+                self.assertEqual(_quota_bytes(), megabytes * 1024 * 1024)
 
 
 if __name__ == "__main__":
