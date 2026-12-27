@@ -110,6 +110,18 @@ test.describe('Live scan capture lifecycle', () => {
     expect(server.errors).toEqual([])
   })
 
+  test('a capture sent again keeps its id, so the server can recognise it', async ({ page }) => {
+    const server = await installServer(page, { enqueue: [503, 200] })
+    await startSitting(page)
+    await capture(page)
+    await expect.poll(() => server.posts.length, { timeout: SENT_WITHIN_MS }).toBe(1)
+    await page.getByRole('button', { name: 'Finish & review' }).click()
+    await expect.poll(() => server.posts).toEqual([503, 200])
+    expect(JSON.parse(server.captureIds[0])).toHaveLength(1)
+    expect(server.captureIds[1]).toBe(server.captureIds[0])
+    expect(server.errors).toEqual([])
+  })
+
   test('an expired sign-in (401) keeps unsent captures on the device for after sign-in', async ({ page }) => {
     const server = await installServer(page, { enqueue: [401] })
     await startSitting(page)

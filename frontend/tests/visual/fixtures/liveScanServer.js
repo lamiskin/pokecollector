@@ -5,7 +5,7 @@ const USER = { id: 1, username: 'admin', role: 'admin', is_active: true, must_ch
 
 // The server, scriptable per test: `respond.enqueue` can return a status.
 export async function installServer(page, { enqueue = [] } = {}) {
-  const server = { posts: [], appends: [], withdrawals: [], errors: [], enqueue: [...enqueue] }
+  const server = { posts: [], appends: [], withdrawals: [], captureIds: [], errors: [], enqueue: [...enqueue] }
   page.on('pageerror', error => server.errors.push(String(error)))
   await page.addInitScript(user => {
     localStorage.setItem('token', 'lifecycle')
@@ -25,6 +25,7 @@ export async function installServer(page, { enqueue = [] } = {}) {
     if (path === '/api/live-scan/preview-crop') return route.fulfill({ status: 204, body: '' })
     if (path === '/api/binders/' || path === '/api/sets/') return route.fulfill({ json: [] })
     if (path === '/api/cards/recognize/jobs' && method === 'POST') {
+      server.captureIds.push(request.postData()?.match(/name="capture_ids"\r\n\r\n(.*)\r\n/)?.[1] ?? null)
       const status = server.enqueue.shift() ?? 200
       server.posts.push(status)
       if (status !== 200) return route.fulfill({ status, json: { detail: `Server said ${status}` } })

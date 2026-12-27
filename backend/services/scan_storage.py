@@ -800,6 +800,7 @@ async def _store_uploads(
     now: datetime.datetime,
     stored: list[str] | None = None,
     capture_defaults: list[dict | None] | None = None,
+    capture_ids: list[str] | None = None,
 ) -> list[ScanJobItem]:
     """Sanitize, store and stage one item per upload, from ``start_position``.
 
@@ -850,6 +851,7 @@ async def _store_uploads(
             created_at=now,
             updated_at=now,
             capture_defaults=capture_defaults[index] if capture_defaults is not None else None,
+            capture_id=capture_ids[index] if capture_ids is not None else None,
         )
         db.add(item)
         created.append(item)
@@ -865,6 +867,7 @@ async def append_scan_items(
     rotations: list[int | None] | None = None,
     capture_geometry: list[dict | None] | None = None,
     capture_defaults: list[dict | None] | None = None,
+    capture_ids: list[str] | None = None,
 ) -> list[ScanJobItem]:
     """Add captures to an existing job (a Live scan sitting), each recognised alone.
 
@@ -900,6 +903,7 @@ async def append_scan_items(
             now=now,
             stored=stored,
             capture_defaults=capture_defaults,
+            capture_ids=capture_ids,
         )
         job.status = "pending"
         # A sitting whose every capture was withdrawn read as an empty, failed
@@ -929,6 +933,7 @@ async def create_scan_job(
     binder_id: int | None = None,
     before_commit: Callable[[ScanJob], None] | None = None,
     capture_defaults: list[dict | None] | None = None,
+    capture_ids: list[str] | None = None,
 ) -> ScanJob:
     """Validate and persist a job without retaining any original upload bytes."""
     if not uploads:
@@ -975,6 +980,7 @@ async def create_scan_job(
             capture_geometry=capture_geometry,
             now=now,
             capture_defaults=capture_defaults,
+            capture_ids=capture_ids,
         )
         if before_commit is not None:
             # Lets a caller stage rows (e.g. an idempotency record) in the same

@@ -206,7 +206,7 @@ export const enqueueScanJob = async (
   files = [],
   individualPositions = [],
   binderId = null,
-  { onProgress, rotations, geometries, captureDefaults } = {},
+  { onProgress, rotations, geometries, captureDefaults, captureIds } = {},
 ) => {
   const formData = new FormData()
   const uploads = await prepareImagesForUpload(files, {
@@ -230,6 +230,8 @@ export const enqueueScanJob = async (
   if (Array.isArray(captureDefaults) && captureDefaults.length === uploads.length && captureDefaults.some(Boolean)) {
     formData.append('capture_defaults', JSON.stringify(captureDefaults.map(value => value || null)))
   }
+  // Live scan: lets the server recognise a capture that is sent again.
+  if (captureIds?.length === uploads.length) formData.append('capture_ids', JSON.stringify(captureIds))
   // Optional destination card list. Omitted entirely when unset, so a batch
   // that was not given a destination behaves exactly as before.
   if (binderId !== null && binderId !== undefined && binderId !== '') {
@@ -248,7 +250,7 @@ export const enqueueScanJob = async (
 // A Live scan sitting adds its captures to one job as they are taken. Same
 // fields as enqueueScanJob, each capture recognised alone; the response adds
 // `appended: [{ id, position }]` in upload order.
-export const appendScanJobItems = async (jobId, files = [], { onProgress, rotations, geometries, captureDefaults } = {}) => {
+export const appendScanJobItems = async (jobId, files = [], { onProgress, rotations, geometries, captureDefaults, captureIds } = {}) => {
   const formData = new FormData()
   const uploads = await prepareImagesForUpload(files, {
     onProgress: (done, total) => onProgress?.({ phase: 'prepare', done, total }),
@@ -262,6 +264,8 @@ export const appendScanJobItems = async (jobId, files = [], { onProgress, rotati
   if (Array.isArray(captureDefaults) && captureDefaults.length === uploads.length && captureDefaults.some(Boolean)) {
     formData.append('capture_defaults', JSON.stringify(captureDefaults.map(value => value || null)))
   }
+  // Live scan: lets the server recognise a capture that is sent again.
+  if (captureIds?.length === uploads.length) formData.append('capture_ids', JSON.stringify(captureIds))
   return api.post(`/cards/recognize/jobs/${jobId}/items`, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: SCAN_JOB_UPLOAD_TIMEOUT_MS,

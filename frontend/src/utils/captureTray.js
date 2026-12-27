@@ -110,6 +110,13 @@ export function latestUnsentItem(items) {
   return best
 }
 
+// Names one photo of one tray slot to the server, so a send repeated after a lost
+// response (or after leaving the page mid-send) is recognised instead of stored
+// twice. A retake keeps the slot's id but is staged anew, so it is a new photo.
+export function captureUploadId(item) {
+  return `${item.id}:${item.stagedAt ?? 0}`
+}
+
 // One frozen snapshot is the only source for files, rotations, geometry and
 // item ids in a submission. Callers must not rebuild any of them from visible
 // indices.
@@ -119,6 +126,7 @@ export function buildTraySubmission(items) {
       id: item.id,
       file: item.file,
       sequence: item.sequence,
+      captureId: captureUploadId(item),
       rotationCW: normalizeRotation(item.rotationCW),
       geometry: item.geometry ?? null,
       captureDefaults: item.captureDefaults ?? null,
@@ -133,6 +141,7 @@ export function buildTraySubmission(items) {
     geometries,
     // Live scan: the finish and condition each card was captured with.
     captureDefaults: snapshot.map(item => item.captureDefaults),
+    captureIds: snapshot.map(item => item.captureId),
     hasRotationChoice: rotations.some(value => value !== null),
     hasGeometry: geometries.some(value => value != null),
   }
