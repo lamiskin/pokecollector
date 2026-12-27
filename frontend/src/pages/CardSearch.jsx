@@ -150,6 +150,7 @@ export function buildCardSearchParams(filters, langFilter, page, pageSize) {
     subtype: filters.subtype || undefined,
     rarity: filters.rarity || undefined,
     set_id: filters.set_id || undefined,
+    series: filters.series || undefined,
     artist: filters.artist || undefined,
     ownership: filters.ownership || undefined,
     rule_text: filters.rule_text.trim() || undefined,
