@@ -1106,7 +1106,23 @@ _REFERENCE_IMAGE_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "ima
 # numbers, and answers like "2" cannot be told apart from "the second card" or
 # from a misread number. Letters cannot collide with either.
 _CANDIDATE_LABELS = "ABCDEFGH"
-_CANDIDATE_PICK = re.compile(r"(?:^|\b)([A-H])(?:\b|$)", re.IGNORECASE)
+# The requested form: the letter first, alone or followed by punctuation.
+_LEADING_PICK = re.compile(r"\W*(?:candidate\s+)?([A-H])\s*(?:$|[\n.,:;)*\-\u2013\u2014])", re.IGNORECASE)
+_NO_PICK = re.compile(r"\W*0(?:\W|$)|.*\b(?:none|neither|no match|not match)\b", re.IGNORECASE | re.DOTALL)
+# In a sentence only capitals count, and "A" may just be the article.
+_SENTENCE_PICK = re.compile(r"\b([B-H]|A(?!\s+(?!is\b|matches\b|or\b|and\b)[a-z]))\b(?!['\u2019])")
+
+
+def _picked_label(answer: str | None) -> str | None:
+    """The one candidate letter an answer names; None when it is none or unclear."""
+    text = str(answer or "")
+    leading = _LEADING_PICK.match(text)
+    if leading:
+        return leading.group(1).upper()
+    if _NO_PICK.match(text):
+        return None
+    named = set(_SENTENCE_PICK.findall(text))
+    return named.pop() if len(named) == 1 else None
 
 
 def _candidate_labels(count: int) -> str:
@@ -1748,13 +1764,15 @@ async def _search_and_rank_candidates(
                     read_code = str(card_info.get("set_code") or "").strip().casefold()
                     set_filter = None
                     if read_code:
-                        set_ids = [
-                            row.id for row in db.query(Set).filter(
+                        # Cards store the TCGdex set id ("sv03.5"), not the set
+                        # row's own id ("sv03.5_en").
+                        set_ids = sorted({
+                            set_id
+                            for row in db.query(Set).filter(
                                 func.lower(Set.abbreviation) == read_code
                             ).all()
-                        ]
-                        # Card rows and set rows do not always share an id
-                        # ("sve" vs "sve_en"), so match the TCGdex id prefix too.
+                            for set_id in (row.id, row.tcg_set_id) if set_id
+                        })
                         set_filter = or_(
                             Card.set_id.in_(set_ids) if set_ids else None,
                             func.lower(Card.tcg_card_id).startswith(f"{read_code}-"),
@@ -2223,17 +2241,17 @@ async def match_card_info(
                             max_attempts=2,
                             timeout_seconds=request_timeout_seconds,
                         )
-                    pick_match = _CANDIDATE_PICK.search(response_text)
+                    picked_label = _picked_label(response_text)
                     selected_position = (
-                        _CANDIDATE_LABELS.index(pick_match.group(1).upper()) + 1
-                        if pick_match else None
+                        _CANDIDATE_LABELS.index(picked_label) + 1
+                        if picked_label else None
                     )
                     if trace:
                         trace.record_visual_verification(
                             raw_response=response_text,
                             selected=selected_position,
                         )
-                    if pick_match:
+                    if picked_label:
                         pick = selected_position
                         # A candidate shown as "(image unavailable)" cannot win
                         # a visual comparison the model could not make.
@@ -2417,7 +2435,8 @@ async def _recognize_with_provider(
     except Exception as exc:
         if trace:
             trace.record_error(f"Recognition parsing failed: {type(exc).__name__}")
-        raise HTTPException(status_code=500, detail=f"Erkennung fehlgeschlagen: {exc}")
+        logger.warning("Recognition parsing failed", exc_info=True)
+        raise HTTPException(status_code=500, detail="The scan could not be read. Please try again.") from None
 
     if on_recognized:
         on_recognized(card_info)

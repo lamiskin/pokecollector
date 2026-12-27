@@ -32,6 +32,7 @@ from services.binder_allocations import (
     lock_user_card_allocations,
     stored_binder_quantity,
 )
+from services.planned_finishes import planned_entry_quantities
 from services.idempotency import (
     SCOPE_BINDER_IMPORT,
     begin_idempotent,
@@ -204,6 +205,28 @@ def _available_collection_card_quantities(
         )
         for card_id, quantity in owned_quantities.items()
     }
+
+
+def _planned_available_quantities(db: Session, current_user: User, binder: Binder, entries) -> dict[str, int]:
+    """Copies per card that satisfy these planned entries, respecting their finish."""
+    card_ids = {entry.card_id for entry in entries}
+    owned_items = db.query(CollectionItem).filter(
+        CollectionItem.user_id == current_user.id,
+        CollectionItem.card_id.in_(card_ids),
+    ).order_by(CollectionItem.id).all()
+    unavailable = dict(_collection_binder_usage_counts(db, current_user))
+    if binder.binder_type == "physical_deck":
+        # Copies already in this deck still count towards it.
+        for item_id, quantity in db.query(BinderCard.collection_item_id, BinderCard.required_quantity).filter(
+            BinderCard.binder_id == binder.id,
+            BinderCard.collection_item_id.isnot(None),
+        ):
+            unavailable[item_id] = max(unavailable.get(item_id, 0) - stored_binder_quantity(quantity), 0)
+    matched = planned_entry_quantities(entries, owned_items, unavailable)
+    available: dict[str, int] = {}
+    for entry in entries:
+        available[entry.card_id] = available.get(entry.card_id, 0) + matched[entry.id]["available_quantity"]
+    return available
 
 
 def _user_wishlist_quantities(db: Session, current_user: User, card_ids: list[str] | None = None) -> dict[str, int]:
@@ -1324,6 +1347,7 @@ def apply_binder_print_optimization(
             BinderCard.binder_id == binder_id,
             BinderCard.card_id == target_card_id,
             BinderCard.collection_item_id.is_(None),
+            BinderCard.required_variant == bc.required_variant,
             BinderCard.id != bc.id,
         ).first()
         if existing:
@@ -2041,12 +2065,7 @@ def add_binder_entry_to_wishlist(
     plan = None
     if binder_type in PLANNING_TYPES and bc.collection_item_id is None:
         required_quantity = _safe_required_quantity(bc.required_quantity)
-        owned_quantities = _available_collection_card_quantities(
-            db,
-            current_user,
-            [bc.card_id],
-            include_binder_id=binder.id if binder.binder_type == "physical_deck" else None,
-        )
+        owned_quantities = _planned_available_quantities(db, current_user, binder, [bc])
         wishlist_quantities = _user_wishlist_quantities(db, current_user, [bc.card_id])
         plan = plan_missing_wishlist_additions(
             [(bc.card_id, required_quantity)],
@@ -2157,7 +2176,9 @@ def add_binder_cards_to_wishlist(
     if (binder.binder_type or "collection") not in PLANNING_TYPES:
         raise HTTPException(status_code=400, detail="Missing-card wishlist add is only available for planned binders and decks")
 
-    binder_cards = db.query(BinderCard.card_id, BinderCard.required_quantity).join(
+    binder_cards = db.query(
+        BinderCard.id, BinderCard.card_id, BinderCard.required_quantity, BinderCard.required_variant
+    ).join(
         Card, Card.id == BinderCard.card_id
     ).filter(
         BinderCard.binder_id == binder_id,
@@ -2167,7 +2188,7 @@ def add_binder_cards_to_wishlist(
     entries = []
     card_ids = []
     seen = set()
-    for card_id, required_quantity in binder_cards:
+    for _entry_id, card_id, required_quantity, _variant in binder_cards:
         if not card_id:
             continue
         entries.append((card_id, _safe_required_quantity(required_quantity)))
@@ -2178,12 +2199,7 @@ def add_binder_cards_to_wishlist(
     if not card_ids:
         return {"added": 0, "added_copies": 0, "skipped": 0, "skipped_complete": 0, "skipped_existing": 0, "missing_copies": 0, "wishlist_copies": 0, "checked": 0}
 
-    owned_quantities = _available_collection_card_quantities(
-        db,
-        current_user,
-        card_ids,
-        include_binder_id=binder.id if binder.binder_type == "physical_deck" else None,
-    )
+    owned_quantities = _planned_available_quantities(db, current_user, binder, binder_cards)
     wishlist_quantities = _user_wishlist_quantities(db, current_user, card_ids)
     plan = plan_missing_wishlist_additions(entries, owned_quantities, wishlist_quantities)
 
@@ -2755,8 +2771,13 @@ def remove_card_from_binder(
     if binder_type in DECK_TYPES:
         plan_rows = _deck_plan_query(card_query, binder_type).all()
     else:
-        first_row = card_query.first()
-        plan_rows = [first_row] if first_row else []
+        rows = card_query.order_by(BinderCard.id).all()
+        if len({row.required_variant for row in rows}) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail="This list has several finishes of this card. Remove the entry you mean instead.",
+            )
+        plan_rows = rows[:1]
 
     if not plan_rows:
         raise HTTPException(status_code=404, detail="Card not in binder")

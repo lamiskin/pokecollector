@@ -2019,13 +2019,16 @@ function UsersTab({ t, queryClient }) {
     setFormForceChange(false)
     setShowModal(true)
   }
-  const openEdit = (u) => { setEditingUser(u); setFormUsername(u.username); setFormPassword(''); setFormRole(u.role); setShowModal(true) }
+  const openEdit = (u) => { setEditingUser(u); setFormUsername(u.username); setFormPassword(''); setFormRole(u.role); setFormForceChange(true); setShowModal(true) }
   const handleSubmit = (e) => {
     e.preventDefault()
     if (editingUser) {
       const data = {}
       if (formUsername !== editingUser.username) data.username = formUsername
-      if (formPassword) data.password = formPassword
+      if (formPassword) {
+        data.password = formPassword
+        if (editingUser.id !== currentUser?.id) data.must_change_password = formForceChange
+      }
       if (formRole !== editingUser.role) data.role = formRole
       updateMut.mutate({ id: editingUser.id, data })
     } else {
@@ -2113,7 +2116,7 @@ function UsersTab({ t, queryClient }) {
               <p className="mt-1 text-xs text-text-muted">{t('settings.users.lastAdminRequired')}</p>
             )}
           </div>
-          {!editingUser && (
+          {(!editingUser || (formPassword && editingUser.id !== currentUser?.id)) && (
             <label className="flex items-center gap-2 text-sm text-text-primary">
               <input
                 type="checkbox"

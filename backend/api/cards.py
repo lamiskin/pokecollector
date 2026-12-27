@@ -562,9 +562,10 @@ def create_custom_card(
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except Exception as e:
+    except Exception:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("create_custom_card failed")
+        raise HTTPException(status_code=500, detail="Something went wrong on the server. See the server log.") from None
 
     return _card_to_dict(card, current_user.id)
 
@@ -1007,8 +1008,11 @@ def search_cards(
             "page": page,
             "page_size": page_size,
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("search_cards failed")
+        raise HTTPException(status_code=500, detail="Something went wrong on the server. See the server log.") from None
 
 
 @router.get("/rarities", response_model=List[str])
@@ -1375,8 +1379,9 @@ def artist_checklist(
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("artist_checklist failed")
+        raise HTTPException(status_code=500, detail="Something went wrong on the server. See the server log.") from None
 
 
 @router.get("/artists")
@@ -1546,8 +1551,9 @@ def artists_index(
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("artists_index failed")
+        raise HTTPException(status_code=500, detail="Something went wrong on the server. See the server log.") from None
 
 
 @router.get("/custom/matches")
@@ -1704,9 +1710,10 @@ def migrate_custom_card(
         db.flush()
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to load API card: {e}")
+        logger.exception("migrate_custom_card failed")
+        raise HTTPException(status_code=500, detail="Something went wrong on the server. See the server log.") from None
 
     # A catalogue correction can merge membership rows. Require an explicit
     # return to tray first rather than letting that merge discard physical ids.
@@ -1845,9 +1852,10 @@ def migrate_custom_card(
 
     try:
         db.commit()
-    except Exception as e:
+    except Exception:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Migration failed: {e}")
+        logger.exception("migrate_custom_card failed")
+        raise HTTPException(status_code=500, detail="Something went wrong on the server. See the server log.") from None
 
     return {"status": "migrated", "api_card_id": composite_api_card_id}
 
@@ -1876,9 +1884,10 @@ def dismiss_custom_match(
     match.status = "dismissed"
     try:
         db.commit()
-    except Exception as e:
+    except Exception:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("dismiss_custom_match failed")
+        raise HTTPException(status_code=500, detail="Something went wrong on the server. See the server log.") from None
 
     return {"status": "dismissed"}
 
@@ -2254,5 +2263,6 @@ def get_card(
         return card
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("get_card failed")
+        raise HTTPException(status_code=500, detail="Something went wrong on the server. See the server log.") from None
