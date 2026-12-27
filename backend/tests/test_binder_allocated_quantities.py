@@ -8,6 +8,7 @@ try:
     from sqlalchemy import create_engine
     from sqlalchemy.exc import IntegrityError
     from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
 
     from api.binders import (
         add_collection_item_to_binder,
@@ -41,7 +42,10 @@ except ModuleNotFoundError:
 @unittest.skipUnless(API_TEST_DEPS_AVAILABLE, "FastAPI/SQLAlchemy are not installed")
 class BinderAllocatedQuantityTests(unittest.TestCase):
     def setUp(self):
-        engine = create_engine("sqlite:///:memory:")
+        # CSV imports run in a worker thread.
+        engine = create_engine(
+            "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+        )
         Base.metadata.create_all(engine)
         Session = sessionmaker(bind=engine)
         self.Session = Session
