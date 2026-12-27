@@ -484,7 +484,8 @@ that remain:
   every password change and session tokens carry it (`sv`), so older tokens stop
   working; the session that made the change receives a new one. Covered by
   `test_auth_session_revocation` and `sessionToken.test.js`. Status:
-  `upstream-candidate`. Next: propose upstream; retire when merged.
+  `upstream-candidate`. Next: propose upstream; retire when merged. Fork
+  source: `personal/session-revocation`, #110.
 - **Deployment configuration passes auth through.** `docker-compose.yml`,
   `.env` examples, `scripts/instance.sh`, `backend/Dockerfile` and the
   `FORK_*.md` documents keep the fork's instance layout, install
