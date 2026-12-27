@@ -522,7 +522,7 @@ class AuthModeEnforcementTests(unittest.TestCase):
                 current_user=self.admin,
                 db=self.db,
             )
-            self.assertEqual(result, {"message": "Password changed"})
+            self.assertEqual(result["message"], "Password changed")
             self.db.refresh(self.admin)
             self.assertTrue(verify_password("brand-new-password", self.admin.hashed_password))
 

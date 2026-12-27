@@ -38,8 +38,8 @@ forwarded client-address headers while the backend is directly reachable.
 | POST | `/api/auth/users` | Admin-only user creation |
 | PUT | `/api/auth/users/{user_id}` | Admin-only user update |
 | DELETE | `/api/auth/users/{user_id}` | Admin-only user delete; cascades owned data cleanup |
-| PUT | `/api/auth/me/password` | Change password with current password |
-| PUT | `/api/auth/me/force-password` | Complete required first-login password change |
+| PUT | `/api/auth/me/password` | Change password with current password; signs out other sessions and returns a new `access_token` |
+| PUT | `/api/auth/me/force-password` | Complete required first-login password change; signs out other sessions and returns a new `access_token` |
 | PUT | `/api/auth/me/avatar` | Update current user's avatar |
 | PUT | `/api/auth/me/username` | Update current user's profile name |
 

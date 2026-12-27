@@ -182,7 +182,12 @@ database backup before manual identity repair.
   Existing valid sessions remain usable after the upgrade; no key rotation or
   forced sign-in is required for this library change.
 - Existing application JWTs are not revoked by changing `AUTH_MODE`; they remain
-  valid until expiry or user deactivation.
+  valid until expiry, a password change or user deactivation.
+- Changing a password (by the user, an administrator or
+  `scripts/set_admin_password.py`) signs out the account's existing sessions.
+  Tokens carry the account's `session_version` as `sv`; tokens issued before this
+  column existed count as version 0 and last until the next password change. The
+  session that changed its own password gets a new `access_token` in the response.
 - The JWT secret (`JWT_SECRET_KEY`) also derives the key that encrypts pending
   transaction secrets (nonce and PKCE verifier). Rotating it invalidates every
   in-flight OIDC login or link, which fails closed and must be restarted from the

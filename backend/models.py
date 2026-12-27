@@ -208,6 +208,9 @@ class User(Base):
     public_show_values = Column(Boolean, default=False, nullable=False)
     wishlist_visibility = Column(String, default="private", nullable=False)
     must_change_password = Column(Boolean, default=False)
+    # Raised by every password change; a session token naming an older version
+    # is signed out. Tokens from before this column count as version 0.
+    session_version = Column(Integer, default=0, server_default="0", nullable=False)
     created_at = Column(DateTime, default=func.now())
 
     oidc_identities = relationship(

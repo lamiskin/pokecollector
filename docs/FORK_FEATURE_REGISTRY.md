@@ -493,6 +493,12 @@ that remain:
   `lock_user_card_allocations`, because erasing an account must not leave the
   fork's binder pockets pointing at a deleted collection. This is active binder
   integrity (entry 2), not authentication work. Status: `fork-only`.
+- **A password change ends other sessions.** `users.session_version` rises with
+  every password change and session tokens carry it (`sv`), so older tokens stop
+  working; the session that made the change receives a new one. Covered by
+  `test_auth_session_revocation` and `sessionToken.test.js`. Status:
+  `upstream-candidate`. Next: propose upstream; retire when merged. Fork
+  source: `personal/session-revocation`, #110.
 - **Deployment configuration passes auth through.** `docker-compose.yml`,
   `.env` examples, `scripts/instance.sh`, `backend/Dockerfile` and the
   `FORK_*.md` documents keep the fork's instance layout, install

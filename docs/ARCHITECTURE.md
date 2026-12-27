@@ -227,6 +227,7 @@ Current auth model:
 - `/api/auth/mode` exposes whether the app is in single-user or multi-user mode
 - `must_change_password` is returned by `/api/auth/login` and `/api/auth/me`
 - The frontend blocks protected routes until forced password change is completed
+- A password change raises `User.session_version`, which signs out every other session
 
 ## Scanner Flow
 

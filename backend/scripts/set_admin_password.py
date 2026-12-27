@@ -6,7 +6,7 @@ import sys
 
 from database import SessionLocal
 from models import User
-from services.auth import hash_password
+from services.auth import set_user_password
 
 
 def _read_password(non_interactive: str | None) -> str:
@@ -60,7 +60,7 @@ def main() -> int:
             return 1
 
         password = _read_password(args.password)
-        user.hashed_password = hash_password(password)
+        set_user_password(user, password)
         user.must_change_password = False
         if args.make_admin:
             user.role = "admin"
