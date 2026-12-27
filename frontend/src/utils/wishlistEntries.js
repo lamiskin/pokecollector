@@ -1,4 +1,5 @@
 import { isOpenWish } from './binderLayout'
+import { eurPriceInRange } from './currencyFormatting'
 import { getEffectiveCardPrice } from './prices'
 import { normalizeSearchText, textIncludes } from './textSearch'
 
@@ -23,7 +24,7 @@ export function wishlistEntries(items, slotWishes, openWishes) {
 }
 
 /** Set, rarity, price and alert filters need one exact card, so wider wishes drop out. */
-export function filterWishlist(entries, { where, search, set, rarity, minPrice, maxPrice, hasAlert, priceField, titleOf }) {
+export function filterWishlist(entries, { where, search, set, rarity, minPrice, maxPrice, hasAlert, priceField, titleOf, convertDisplayToEur = Number }) {
   const query = normalizeSearchText(search || '')
   const needsCard = Boolean(set || rarity || minPrice || maxPrice || hasAlert)
   return entries.filter(entry => {
@@ -39,8 +40,7 @@ export function filterWishlist(entries, { where, search, set, rarity, minPrice, 
     const price = getEffectiveCardPrice(card, null, priceField)
     return !(set && card?.set_ref?.id !== set
       || rarity && card?.rarity !== rarity
-      || minPrice && (price == null || price < parseFloat(minPrice))
-      || maxPrice && (price == null || price > parseFloat(maxPrice))
+      || (minPrice || maxPrice) && (price == null || !eurPriceInRange(price, minPrice, maxPrice, convertDisplayToEur))
       || hasAlert && !entry.item.price_alert_above && !entry.item.price_alert_below)
   })
 }

@@ -27,6 +27,10 @@ describe('wishlistEntries', () => {
     expect(filter({ search: 'set one' })).toEqual(['card-1', 'card-2'])
     expect(filter({ rarity: 'Rare' })).toEqual(['card-1', 'card-2'])
     expect(filter({ minPrice: '2' })).toEqual(['card-2'])
+    // Prices are stored in EUR; the range is typed in the shown currency.
+    const convertDisplayToEur = amount => Number(amount) / 10
+    expect(filter({ minPrice: '15', convertDisplayToEur })).toEqual(['card-2'])
+    expect(filter({ maxPrice: '15', convertDisplayToEur })).toEqual(['card-1'])
   })
 
   it('sorts entries without a date or price last in both directions', () => {
