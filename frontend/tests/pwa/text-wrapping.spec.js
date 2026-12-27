@@ -9,10 +9,10 @@ import { collectionFixture } from './helpers/windowed-cards'
 test('tables keep words whole when their columns are tight', async ({ page }) => {
   await page.setViewportSize({ width: 768, height: 900 })
   await collectionFixture(page, {
-    routePath: '/wishlist',
-    readySelector: 'table',
-    extraResponses: items => ({ '/api/wishlist/': items.slice(0, 20) }),
+    extraResponses: items => ({ '/api/collection/': items.slice(0, 20) }),
   })
+  await page.getByRole('button', { name: 'List view', exact: true }).click()
+  await expect(page.locator('thead th').first()).toBeVisible()
 
   const splitWords = await page.evaluate(() => {
     const split = []
