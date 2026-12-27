@@ -106,6 +106,8 @@ class UpdateUserRequest(BaseModel):
     role: str | None = None
     is_active: bool | None = None
     avatar_id: int | None = None
+    # With a new password for someone else; defaults to true.
+    must_change_password: bool | None = None
 
 
 class ChangePasswordRequest(BaseModel):
@@ -1377,6 +1379,9 @@ def update_user(
         user.username = data.username
     if data.password is not None:
         set_user_password(user, data.password)
+        if user.id != current_user.id:
+            # The administrator knows this password, so it is temporary.
+            user.must_change_password = data.must_change_password is not False
     if data.role is not None:
         user.role = data.role
     if data.is_active is not None:
