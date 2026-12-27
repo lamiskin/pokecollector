@@ -814,8 +814,9 @@ def _run_migrations(conn):
         try:
             conn.execute(text(stmt))
             conn.commit()
-        except Exception:
+        except Exception as exc:
             conn.rollback()
+            logger.warning("Startup migration failed: %s: %s", " ".join(stmt.split())[:160], getattr(exc, "orig", exc))
 
 
 def harden_collection_variant_constraints(target_engine=None):
@@ -1700,7 +1701,7 @@ def init_db(*, enable_oidc_schema: bool | None = None):
         with engine.connect() as conn:
             _run_migrations(conn)
     except Exception:
-        pass  # Non-blocking — may not be needed on fresh installs
+        logger.exception("Startup migrations did not finish")
 
     if enable_oidc_schema:
         # Authentication schema is a security boundary: OIDC identity uniqueness
@@ -1723,7 +1724,7 @@ def init_db(*, enable_oidc_schema: bool | None = None):
     try:
         migrate_card_ids()
     except Exception:
-        pass  # Non-blocking
+        logger.exception("Card id migration failed")
 
     # Unlike historical cleanup migrations, this is a data-integrity boundary:
     # ambiguous stored variants must stop startup rather than silently changing
@@ -1734,13 +1735,13 @@ def init_db(*, enable_oidc_schema: bool | None = None):
     try:
         migrate_legacy_collection_binder_entries()
     except Exception:
-        pass  # Non-blocking
+        logger.exception("Binder entry migration failed")
 
     # Isolate every user's references to legacy global manual cards.
     try:
         migrate_custom_card_ownership()
     except Exception:
-        pass  # Non-blocking
+        logger.exception("Custom card ownership migration failed")
 
     # Initialize default settings (INSERT IF NOT EXISTS)
     db = SessionLocal()

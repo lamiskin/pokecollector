@@ -103,6 +103,10 @@ class CardStateSummaryTests(unittest.TestCase):
             (CollectionItemCreate, {"card_id": self.card.id, "quantity": 0}),
             (CollectionItemCreate, {"card_id": self.card.id, "quantity": 1000}),
             (CollectionItemUpdate, {"quantity": -1}),
+            (CollectionItemUpdate, {"quantity": None}),
+            (CollectionItemUpdate, {"condition": None}),
+            (CollectionItemUpdate, {"condition": "shiny"}),
+            (CollectionItemCreate, {"card_id": self.card.id, "condition": "shiny"}),
             (CollectionItemUpdate, {"quantity": 1000}),
         ):
             with self.subTest(model=model.__name__, payload=payload):

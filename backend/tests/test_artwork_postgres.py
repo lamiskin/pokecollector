@@ -18,7 +18,8 @@ class ArtworkPostgresUpgradeTests(unittest.TestCase):
             function = next(n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == '_run_migrations')
             assignment = next(n for n in function.body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'migrations' for t in n.targets))
             statements = [ast.literal_eval(n) for n in assignment.value.elts if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith('ALTER TABLE sets ADD COLUMN IF NOT EXISTS artwork_')]
-            self.assertEqual(len(statements), 2)
+            # Listed twice in the migrations; repeating them is harmless.
+            self.assertEqual(len(set(statements)), 2)
             for _ in range(2):
                 with engine.begin() as conn:
                     for statement in statements:

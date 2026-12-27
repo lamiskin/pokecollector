@@ -115,6 +115,29 @@ def export_csv(
     )
 
 
+# Adobe's standard Asian fonts: PDF viewers supply them, so none is bundled.
+# Traditional Chinese uses STSong too: reportlab pairs MSung-Light with the
+# Simplified character map, which renders blank.
+_PDF_FONTS = {"ja": "HeiseiKakuGo-W5", "ko": "HYGothic-Medium", "zh-cn": "STSong-Light", "zh-tw": "STSong-Light"}
+
+
+def _pdf_font(text: str, lang: str | None) -> str | None:
+    """The Asian font for text with Asian characters or symbols such as ♀, else None."""
+    if not any(char >= "\u2600" for char in text):
+        return None
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    if any("\u3040" <= char <= "\u30ff" for char in text):
+        lang = "ja"
+    elif any("\uac00" <= char <= "\ud7a3" for char in text):
+        lang = "ko"
+    font = _PDF_FONTS.get(lang, "HeiseiKakuGo-W5")
+    if font not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(UnicodeCIDFont(font))
+    return font
+
+
 @router.get("/pdf")
 def export_pdf(
     price_field: str = Query(default="price_trend", description="Price field to use for value calculation"),
@@ -177,12 +200,23 @@ def export_pdf(
             leading=8,
         )
 
+        def cell(value, lang):
+            font = _pdf_font(value, lang)
+            if font is None:
+                return value
+            return Paragraph(escape(value), ParagraphStyle(
+                f"Cell-{font}", parent=styles["Normal"], fontName=font, fontSize=8, leading=10,
+                alignment=1, wordWrap="CJK",
+            ))
+
         total_value = 0
         for item in items:
             card = item.card
             if not card:
                 continue
             set_name = (card.set_ref.name[:20] if card.set_ref else "")
+            printing_details = format_printing_details_csv(item.printing_detail_tags) or "-"
+            details_font = _pdf_font(printing_details, item.lang)
             current_price = _convert_eur(
                 effective_market_price(card, item.variant, price_field), conversion_rate
             )
@@ -191,17 +225,18 @@ def export_pdf(
             total_value += val
 
             data.append([
-                card.name[:30],
-                set_name,
+                cell(card.name[:30], card.lang),
+                cell(set_name, card.lang),
                 card.number or "-",
-                (card.rarity or "-")[:15],
+                cell((card.rarity or "-")[:15], card.lang),
                 str(item.quantity),
                 item.condition,
                 item.variant,
                 item.lang,
                 Paragraph(
-                    escape(format_printing_details_csv(item.printing_detail_tags) or "-"),
-                    detail_style,
+                    escape(printing_details),
+                    detail_style if details_font is None
+                    else ParagraphStyle("DetailsCJK", parent=detail_style, fontName=details_font),
                 ),
                 _format_money(purchase_price, currency) if purchase_price else "-",
                 _format_money(current_price, currency) if current_price else "-",

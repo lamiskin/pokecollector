@@ -905,6 +905,20 @@ async def append_scan_items(
             capture_defaults=capture_defaults,
             capture_ids=capture_ids,
         )
+        # Another device may have added captures while these were stored. Take
+        # the final positions under the job's lock, with no await before commit.
+        with db.no_autoflush:
+            if db.query(ScanJob.id).filter(ScanJob.id == job.id).with_for_update().first() is None:
+                raise ScanUploadError("This scan session has expired.")
+            count, last = (
+                db.query(func.count(ScanJobItem.id), func.max(ScanJobItem.position))
+                .filter(ScanJobItem.job_id == job.id)
+                .one()
+            )
+        if int(count or 0) + len(created) > MAX_ITEMS_PER_SESSION_JOB:
+            raise ScanUploadError("This scan session is full; start a new one.")
+        for offset, item in enumerate(created, start=int(last) + 1 if last is not None else 0):
+            item.position = offset
         job.status = "pending"
         # A sitting whose every capture was withdrawn read as an empty, failed
         # job until this one arrived.

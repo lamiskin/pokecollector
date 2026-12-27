@@ -49,6 +49,23 @@ class ScanSessionTests(unittest.TestCase):
         self.assertFalse(any(item.batch_mode for item in items[1:]), "each appended capture is recognised alone")
         self.assertTrue(all(item.image_path for item in items))
 
+    def test_captures_from_two_devices_at_once_both_join_the_sitting(self):
+        job = self._enqueue()
+        store = scan_storage._store_uploads
+
+        async def store_after_another_device(db, *args, **kwargs):
+            db.add(ScanJobItem(
+                job_id=job["id"], user_id=self.user.id, position=kwargs["start_position"],
+                image_path="other.jpg", content_type="image/jpeg", byte_size=1, status="pending",
+            ))
+            db.commit()
+            return await store(db, *args, **kwargs)
+
+        with patch.object(scan_storage, "_store_uploads", store_after_another_device):
+            response = self._append(job["id"], count=2)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([entry["position"] for entry in response.json()["appended"]], [2, 3])
+
     def _send(self, ids, job_id=None):
         """Send one photo per capture id, as a new job or into ``job_id``."""
         path = "/api/cards/recognize/jobs" + (f"/{job_id}/items" if job_id else "")

@@ -101,5 +101,23 @@ class ExportCurrencyTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 503)
 
 
+    def test_pdf_uses_a_font_that_has_the_cards_characters(self):
+        names = [
+            ("ピカチュウ", "ja", b"HeiseiKakuGo-W5"), ("피카츄", "ko", b"HYGothic-Medium"),
+            ("皮卡丘", "zh-cn", b"STSong-Light"), ("噴火龍", "zh-tw", b"STSong-Light"),
+        ]
+        fonts = {font for _, _, font in names}
+        for name, lang, font in [*names, ("Flabébé", "en", None), ("Dwuogień", "pl", None)]:
+            with self.subTest(name=name, lang=lang):
+                self.card.name, self.card.lang = name, lang
+                with patch("api.export.visible_any_card_filter", return_value=True), \
+                     patch("api.export.effective_market_price", return_value=10.0):
+                    response = export_api.export_pdf(
+                        price_field="price_trend", currency="EUR", db=self.db, current_user=self.user,
+                    )
+                pdf = asyncio.run(_read_stream(response))
+                self.assertEqual({used for used in fonts if used in pdf}, {font} if font else set())
+
+
 if __name__ == "__main__":
     unittest.main()
