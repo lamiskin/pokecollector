@@ -652,7 +652,9 @@ def check_wishlist_alerts(db: Session, updated_card_ids: list):
         card = item.card
         price_field = _user_price_field(db, item.user_id)
         current_price = effective_market_price(card, price_field=price_field)
-        if not card or current_price is None:
+        # The shared valuation reports an unpriced card as 0, not None. That is a
+        # missing price, never a real one, so it must not satisfy a "below" alert.
+        if not card or not current_price or current_price <= 0:
             continue
 
         # Don't spam - max once per 23 hours
