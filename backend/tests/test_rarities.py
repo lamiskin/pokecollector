@@ -1,13 +1,17 @@
 import unittest
 
 try:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
 
     from api.analytics import get_rarity_stats
+    from api.auth import get_current_user
     from api.cards import list_card_rarities, router, search_cards
-    from database import Base
-    from models import Card, CollectionItem, Setting, User, WishlistItem
+    from database import Base, get_db
+    from models import Card, CollectionItem, Set, Setting, User, WishlistItem
     from schemas import CardBase
     from services.public_profile import public_wishlist_facets, public_wishlist_items
     from services.rarities import RARITY_ORDER, _OTHER_NAMES, canonical_rarity, rarity_rank
@@ -121,6 +125,58 @@ class RarityTests(unittest.TestCase):
         self.assertEqual(canonical_rarity("Une Étoile"), "One Star")
         self.assertEqual(CardBase(id="x", name="x", rarity="Häufig").model_dump()["rarity_rank"], rarity_rank("Common"))
         self.assertIsNone(CardBase(id="x", name="x", rarity="None").model_dump()["rarity_rank"])
+
+
+@unittest.skipUnless(API_TEST_DEPS_AVAILABLE, "FastAPI/SQLAlchemy are not installed in this lightweight test environment")
+class CardSearchPagingTests(unittest.TestCase):
+    def setUp(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        self.db = sessionmaker(bind=engine)()
+        self.addCleanup(self.db.close)
+        user = User(username="ash", hashed_password="x", role="trainer", is_active=True)
+        self.db.add_all([user, Setting(key="tcgdex_sync_languages", value="en,de")])
+        for set_id, lang, series in (("a", "en", "Alpha"), ("b", "en", "Beta"), ("a", "de", "Alpha")):
+            self.db.add(Set(id=f"{set_id}_{lang}", tcg_set_id=set_id, name=set_id, series=series, lang=lang))
+        # Inserted backwards, so the order cannot come from the table by luck.
+        self.db.add_all([
+            Card(id=f"{index:02}_en", tcg_card_id=f"{index:02}", name="Same", set_id="ab"[index % 2],
+                 number="1", price_market=None if index < 3 else 5.0, lang="en", is_custom=False)
+            for index in reversed(range(12))
+        ])
+        self.db.commit()
+        app = FastAPI()
+        app.include_router(router, prefix="/cards")
+        app.dependency_overrides[get_db] = lambda: self.db
+        app.dependency_overrides[get_current_user] = lambda: user
+        self.client = TestClient(app)
+
+    def ids(self, **params):
+        response = self.client.get("/cards/search", params={"lang": "en", "page_size": 5, **params})
+        self.assertEqual(response.status_code, 200, response.text)
+        return [card["id"] for card in response.json()["data"]]
+
+    def test_equal_cards_keep_one_order_across_pages(self):
+        everything = [f"{index:02}_en" for index in range(12)]
+        for sort in ("name", "number", ""):
+            for order in ("asc", "desc"):
+                with self.subTest(sort=sort, order=order):
+                    pages = [self.ids(sort_by=sort, sort_order=order, page=page) for page in (1, 2, 3)]
+                    self.assertEqual(sum(pages, []), everything)
+
+    def test_unpriced_cards_come_last_in_both_directions(self):
+        for order in ("asc", "desc"):
+            with self.subTest(order=order):
+                ids = self.ids(sort_by="price_market", sort_order=order, page_size=50)
+                self.assertEqual(ids[-3:], ["00_en", "01_en", "02_en"])
+
+    def test_series_limits_the_results(self):
+        self.assertEqual(self.ids(series="Beta", page_size=50), [f"{index:02}_en" for index in range(1, 12, 2)])
+        self.assertEqual(self.ids(series="Gamma"), [])
+
+    def test_a_page_before_the_first_is_refused(self):
+        for params in ({"page": 0}, {"page_size": 0}):
+            self.assertEqual(self.client.get("/cards/search", params=params).status_code, 422)
 
 
 if __name__ == "__main__":

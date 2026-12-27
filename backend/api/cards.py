@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, func, cast, Integer, String, not_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import JSONB
-from typing import Optional, List
+from typing import Annotated, Optional, List
 from api.auth import get_current_user
 from database import get_db
 from models import Binder, BinderCard, Card, CardImageOverride, Set, PriceHistory, CustomCardMatch, CollectionCardPhoto, CollectionItem, WishlistItem, User, ImageCache, ProductCard, ProductLedgerEntry, TradeItem
@@ -769,10 +769,11 @@ def search_cards(
     pokedex_entry_id: Optional[str] = Query(None, pattern=r"^[1-9]\d{0,3}(?::[a-z]+(?:-[xyz])?)?$"),
     sort_by: Optional[str] = None,
     sort_order: Optional[str] = "asc",
-    page: int = 1,
-    page_size: int = 20,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1)] = 20,
     lang: Optional[str] = Query(None, description="Language filter: supported TCGdex language code or 'all'"),
     ownership: Optional[str] = Query(None, description="Ownership filter: 'owned' or 'missing'"),
+    series: Annotated[Optional[str], Query(description="Series of the card's set")] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     background_tasks: BackgroundTasks = None,
@@ -836,6 +837,11 @@ def search_cards(
                 query = query.filter(False)
             else:
                 query = query.filter(Card.set_id == set_id)
+
+        if series:
+            query = query.filter(db.query(Set.id).filter(
+                Set.tcg_set_id == Card.set_id, Set.lang == Card.lang, Set.series == series,
+            ).exists())
 
         normalized_number = normalize_search_term(number)
         if normalized_number:
@@ -939,10 +945,12 @@ def search_cards(
                 func.lower(Card.name), Card.set_id, Card.lang,
                 func.length(Card.number), Card.number, Card.id,
             )
-        elif sort_order == "desc":
-            query = query.order_by(col.desc())
         else:
-            query = query.order_by(col.asc())
+            # Many cards share a name, number or price: the id keeps their order
+            # the same on every page. Cards without a value always come last.
+            query = query.order_by(
+                col.is_(None), col.desc() if sort_order == "desc" else col.asc(), Card.id,
+            )
 
         if exact_pokedex_entry_id:
             matching_cards = [

@@ -116,7 +116,7 @@ card. Clients can use it without the frontend; response models are also availabl
 in the generated OpenAPI documentation.
 
 `GET /api/cards/search` accepts `q` (with `name` as a compatibility alias),
-`number`, `set_id`, `type`, `category`, `subtype`, `rarity`, `artist`,
+`number`, `set_id`, `series`, `type`, `category`, `subtype`, `rarity`, `artist`,
 `rule_text`, `hp_min`, `hp_max`, `dex_id`, `lang`, `ownership`, `sort_by`,
 `sort_order`, `page`, and `page_size`. `ownership=owned|missing` keeps cards
 whose collection quantity is positive or zero respectively, and the response
