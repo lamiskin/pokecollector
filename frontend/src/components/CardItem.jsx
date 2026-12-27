@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { useState, useEffect, useId, memo } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
@@ -84,7 +85,7 @@ export function CustomCardModal({ onClose, onCreated, sets: setsProp = [], autoA
       }
     },
     onError: (err) => {
-      const detail = err?.response?.data?.detail || t('common.error')
+      const detail = apiErrorDetail(err, t('common.error'))
       toast.error(detail)
     },
   })
@@ -99,7 +100,7 @@ export function CustomCardModal({ onClose, onCreated, sets: setsProp = [], autoA
       onClose()
     },
     onError: (err) => {
-      const detail = err?.response?.data?.detail || t('common.error')
+      const detail = apiErrorDetail(err, t('common.error'))
       toast.error(detail)
     },
   })
@@ -114,7 +115,7 @@ export function CustomCardModal({ onClose, onCreated, sets: setsProp = [], autoA
       onClose()
     },
     onError: (err) => {
-      const detail = err?.response?.data?.detail || t('common.error')
+      const detail = apiErrorDetail(err, t('common.error'))
       toast.error(detail)
     },
   })
@@ -409,8 +410,8 @@ export const CardItem = memo(function CardItem({ card, showActions = true, onAdd
       toast.success(t('cardSearch.templateCopied'))
     },
     onError: (err) => {
-      const detail = err?.response?.data?.detail || t('common.error')
-      toast.error(typeof detail === 'string' ? detail : detail?.message)
+      const detail = apiErrorDetail(err, t('common.error'))
+      toast.error(detail)
     },
   })
 
@@ -708,7 +709,7 @@ export function CardModal({ card, onClose, wishlistItem = null, initialVariant =
       invalidateTcgdexFilterLanguages(queryClient)
     },
     onError: (err) => {
-      const detail = err?.response?.data?.detail || t('common.error')
+      const detail = apiErrorDetail(err, t('common.error'))
       toast.error(detail)
     },
   })

@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import WindowedCardGrid from './WindowedCardGrid'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -267,7 +268,7 @@ export default function UnifiedCardScanner({ isOpen, onClose }) {
       if (error?.code === 'quota' || error?.code === 'too_many_items') toast.error(t('sync.storageFull'))
       else if (error?.code === 'server_old') toast.error(t('sync.serverTooOld'))
       else if (error?.code === 'too_large' || error?.code === 'photo_too_large') toast.error(t('sync.photoTooLarge'))
-      else toast.error(error?.response?.data?.detail || t('scanner.batchSubmitFailed'))
+      else toast.error(apiErrorDetail(error, t('scanner.batchSubmitFailed')))
     } finally {
       submittingRef.current = false
       setSubmitting(false)

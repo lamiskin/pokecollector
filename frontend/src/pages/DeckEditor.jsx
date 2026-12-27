@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { bulkRemoveDeckEntries } from '../api/client'
 import { useBulkRemoval } from '../hooks/useBulkRemoval'
 import BulkRemovalToolbar, { BulkRemovalToggle, BulkRemovalActions } from '../components/BulkRemovalToolbar'
@@ -42,18 +43,18 @@ export default function DeckEditor() {
   const { data: collection = [] } = useQuery({ queryKey: ['deck-picker-collection'], queryFn: () => getCollection({}).then(response => response.data) })
 
   const onSuccess = () => { invalidateDeck(queryClient, deckId); queryClient.invalidateQueries({ queryKey: ['deck-allocation'] }) }
-  const updateMutation = useMutation({ mutationFn: data => updateDeck(deckId, data), onSuccess: () => { onSuccess(); setDetailsOpen(false); toast.success(t('decks.updated')) }, onError: error => toast.error(error.response?.data?.detail || t('decks.updateFailed')) })
+  const updateMutation = useMutation({ mutationFn: data => updateDeck(deckId, data), onSuccess: () => { onSuccess(); setDetailsOpen(false); toast.success(t('decks.updated')) }, onError: error => toast.error(apiErrorDetail(error, t('decks.updateFailed'))) })
   const showDeckMutationError = error => toast.error(
     error.response?.status === 429
       ? t('decks.tooManyRequests')
       : error.response?.status === 409
         ? t('decks.realDeckCopiesUnavailable')
-        : error.response?.data?.detail || error.response?.data?.error || t('common.error'),
+        : apiErrorDetail(error, error.response?.data?.error || t('common.error')),
   )
   const handleDeckMutationError = error => { onSuccess(); showDeckMutationError(error) }
   const removeMutation = useMutation({ mutationFn: entryId => deleteDeckEntry(deckId, entryId), onSuccess, onError: handleDeckMutationError })
-  const deleteMutation = useMutation({ mutationFn: () => deleteDeck(deckId), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['decks'] }); queryClient.invalidateQueries({ queryKey: ['binders'] }); navigate('/binders') }, onError: error => toast.error(error.response?.data?.detail || t('common.error')) })
-  const duplicateMutation = useMutation({ mutationFn: () => duplicateDeck(deckId), onSuccess: response => { queryClient.invalidateQueries({ queryKey: ['decks'] }); queryClient.invalidateQueries({ queryKey: ['binders'] }); toast.success(t('decks.duplicated')); navigate(`/decks/${response.data.id}`) }, onError: error => toast.error(error.response?.data?.detail || t('common.error')) })
+  const deleteMutation = useMutation({ mutationFn: () => deleteDeck(deckId), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['decks'] }); queryClient.invalidateQueries({ queryKey: ['binders'] }); navigate('/binders') }, onError: error => toast.error(apiErrorDetail(error, t('common.error'))) })
+  const duplicateMutation = useMutation({ mutationFn: () => duplicateDeck(deckId), onSuccess: response => { queryClient.invalidateQueries({ queryKey: ['decks'] }); queryClient.invalidateQueries({ queryKey: ['binders'] }); toast.success(t('decks.duplicated')); navigate(`/decks/${response.data.id}`) }, onError: error => toast.error(apiErrorDetail(error, t('common.error'))) })
   const convertMutation = useMutation({
     mutationFn: type => type === 'physical_deck' ? convertDeckToReal(deckId) : convertDeckToPlanned(deckId),
     onSuccess: response => {
@@ -61,7 +62,7 @@ export default function DeckEditor() {
       queryClient.invalidateQueries({ queryKey: ['binders'] })
       toast.success(response.data.binder_type === 'physical_deck' ? t('decks.convertedToReal') : t('decks.convertedToPlanned'))
     },
-    onError: error => toast.error(error.response?.status === 409 ? t('decks.convertToRealUnavailable') : error.response?.data?.detail || t('common.error')),
+    onError: error => toast.error(error.response?.status === 409 ? t('decks.convertToRealUnavailable') : apiErrorDetail(error, t('common.error'))),
   })
   const wishlistMutation = useMutation({
     mutationFn: () => addBinderCardsToWishlist(deckId),
@@ -70,7 +71,7 @@ export default function DeckEditor() {
       const added = result?.added_copies || 0
       toast.success(added ? label('binderTypes.addedMissingCopies', { count: added }) : t('binderTypes.nothingMissingForWishlist'))
     },
-    onError: error => toast.error(error.response?.data?.detail || t('common.error')),
+    onError: error => toast.error(apiErrorDetail(error, t('common.error'))),
   })
   const importMutation = useMutation({
     mutationFn: file => importBinderCsv(deckId, file),
@@ -130,7 +131,7 @@ export default function DeckEditor() {
       setViewerIndex(null)
       toast.success(t('binderTypes.printSwitched'))
     },
-    onError: error => toast.error(error.response?.data?.detail || t('binderTypes.printSwitchFailed')),
+    onError: error => toast.error(apiErrorDetail(error, t('binderTypes.printSwitchFailed'))),
   })
   const bulkRemoval = useBulkRemoval({
     items: entries, kind: 'deck', scopeKey: `deck:${deckId}`, t,

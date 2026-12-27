@@ -1,3 +1,4 @@
+import { formatApiErrorDetail } from '../utils/apiErrorText'
 import axios from 'axios'
 import { prepareImageForUpload, prepareImagesForUpload } from '../utils/photoCompression'
 import { geometryPayload, rotationPayload } from '../utils/captureTray'
@@ -137,28 +138,6 @@ export const unlinkOidcIdentity = (currentPassword) => api.post('/auth/oidc/unli
 }, {
   preserveSessionOnUnauthorized: true,
 }).then(r => r.data)
-
-
-const formatApiErrorDetail = (detail) => {
-  if (!detail) return ''
-  if (typeof detail === 'string') return detail
-  if (Array.isArray(detail)) {
-    return detail.map(formatApiErrorDetail).filter(Boolean).join('; ')
-  }
-  if (typeof detail === 'object') {
-    const message = detail.msg || detail.message || detail.detail
-    const loc = Array.isArray(detail.loc)
-      ? detail.loc.filter(part => part !== 'body').join('.')
-      : ''
-    if (message) return loc ? `${loc}: ${formatApiErrorDetail(message)}` : formatApiErrorDetail(message)
-    try {
-      return JSON.stringify(detail)
-    } catch {
-      return ''
-    }
-  }
-  return String(detail)
-}
 
 export const getApiErrorMessage = (error, fallback = 'Request failed') => {
   const detail = error?.response?.data?.detail ?? error?.response?.data?.message ?? error?.message

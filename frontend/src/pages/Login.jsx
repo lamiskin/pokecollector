@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { useState } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { ShieldAlert, ShieldCheck, User, X } from 'lucide-react'
@@ -84,7 +85,7 @@ export default function Login() {
       loginUser(data.access_token, data.user)
       navigate('/')
     } catch (err) {
-      toast.error(err.response?.data?.detail || t('auth.loginFailed'))
+      toast.error(apiErrorDetail(err, t('auth.loginFailed')))
     } finally {
       setLoading(false)
     }

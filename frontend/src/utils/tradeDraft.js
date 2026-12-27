@@ -1,4 +1,4 @@
-import { formatMoneyInputValue, parseMoneyInputValue } from './moneyInput'
+import { formatMoneyInputValue, parseEditedMoneyInputValue } from './moneyInput'
 
 export function findNewTradeDraftItem(items, matches) {
   return items.find(item => !item.trade_item_id && matches(item))
@@ -29,12 +29,17 @@ export function tradeToDraft(trade, exchangeRate) {
   const cashItem = (direction) => (trade.items || []).find(
     item => item.direction === direction && isCashTradeItem(item)
   )
+  const savedCash = {
+    outgoing: cashItem('outgoing')?.value_total || 0,
+    incoming: cashItem('incoming')?.value_total || 0,
+  }
   return {
+    savedCash,
     partnerName: trade.partner_name || '',
     tradeDate: trade.trade_date,
     notes: trade.notes || '',
-    outgoingCash: formatMoneyInputValue(cashItem('outgoing')?.value_total || 0, exchangeRate),
-    incomingCash: formatMoneyInputValue(cashItem('incoming')?.value_total || 0, exchangeRate),
+    outgoingCash: formatMoneyInputValue(savedCash.outgoing, exchangeRate),
+    incomingCash: formatMoneyInputValue(savedCash.incoming, exchangeRate),
     outgoing: cardItems.filter(item => item.direction === 'outgoing').map(item => ({
       key: `existing-out-${item.id}`,
       trade_item_id: item.id,
@@ -77,13 +82,14 @@ export function buildTradeUpdatePayload({
   incomingCash,
   outgoing,
   incoming,
+  savedCash,
 }, exchangeRate) {
   return {
     partner_name: partnerName || null,
     trade_date: tradeDate,
     notes: notes || null,
-    outgoing_cash: parseMoneyInputValue(outgoingCash, exchangeRate, 0) || 0,
-    incoming_cash: parseMoneyInputValue(incomingCash, exchangeRate, 0) || 0,
+    outgoing_cash: parseEditedMoneyInputValue(outgoingCash, exchangeRate, savedCash?.outgoing, 0) || 0,
+    incoming_cash: parseEditedMoneyInputValue(incomingCash, exchangeRate, savedCash?.incoming, 0) || 0,
     outgoing: outgoing.map(item => ({
       ...(item.trade_item_id
         ? { trade_item_id: item.trade_item_id }

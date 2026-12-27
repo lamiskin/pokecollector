@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { bulkRemoveBinderEntries } from '../api/client'
 import BinderIcon from '../components/card-lists/BinderIcon'
 import { isCancelled, usePlacedRelease } from '../hooks/usePlacedRelease'
@@ -160,8 +161,7 @@ export default function BinderDetail() {
       } else if (succeededIds.length > 0) {
         toast.error(`${succeededIds.length} ✓ · ${failed.length} ${t('card.addFailed')}`)
       } else {
-        const detail = failed[0]?.reason?.response?.data?.detail
-        toast.error(detail || t('card.addFailed'))
+        toast.error(apiErrorDetail(failed[0]?.reason, t('card.addFailed')))
       }
     },
     onSettled: async () => {
@@ -247,7 +247,7 @@ export default function BinderDetail() {
       invalidateTcgdexFilterLanguages(queryClient)
       setQuantityDialog(current => current?.mode === 'wishlist' ? null : current)
     },
-    onError: (e) => toast.error(e.response?.data?.detail || t('card.addFailed')),
+    onError: (e) => toast.error(apiErrorDetail(e, t('card.addFailed'))),
   })
 
   const bulkWishlistMutation = useMutation({
@@ -265,7 +265,7 @@ export default function BinderDetail() {
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
     },
-    onError: (e) => toast.error(e.response?.data?.detail || t('card.addFailed')),
+    onError: (e) => toast.error(apiErrorDetail(e, t('card.addFailed'))),
   })
 
   const convertWishlistMutation = useMutation({
@@ -282,7 +282,7 @@ export default function BinderDetail() {
     },
     onError: (e) => {
       queryClient.invalidateQueries({ queryKey: ['binder-cards', binderId] })
-      toast.error(e.response?.data?.detail || t('binderTypes.convertWishlistFailed'))
+      toast.error(apiErrorDetail(e, t('binderTypes.convertWishlistFailed')))
     },
   })
 
@@ -803,7 +803,7 @@ export default function BinderDetail() {
 
               {printOptimizationError && (
                 <p className="rounded-xl bg-brand-red/10 p-4 text-sm text-brand-red text-center">
-                  {printOptimizationErrorData?.response?.data?.detail || t('binderTypes.optimizePrintsFailed')}
+                  {apiErrorDetail(printOptimizationErrorData, t('binderTypes.optimizePrintsFailed'))}
                 </p>
               )}
 

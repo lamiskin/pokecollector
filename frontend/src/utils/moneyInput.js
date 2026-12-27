@@ -20,6 +20,15 @@ export function parseMoneyInputValue(value, exchangeRate = 1, emptyValue = undef
   return Math.round((amount / rate) * 10000) / 10000
 }
 
+/**
+ * Like parseMoneyInputValue, but an amount still shown as it was loaded keeps
+ * its stored value: the two decimals on screen would otherwise round it.
+ */
+export function parseEditedMoneyInputValue(value, exchangeRate, storedValue, emptyValue = undefined) {
+  if (value && storedValue != null && value === formatMoneyInputValue(storedValue, exchangeRate)) return Number(storedValue)
+  return parseMoneyInputValue(value, exchangeRate, emptyValue)
+}
+
 export function isValidMoneyInputValue(value) {
   if (value == null || value === '') return false
   const amount = Number(value)

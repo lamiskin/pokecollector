@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
@@ -112,7 +113,7 @@ export default function ScannerSettingsCard({ t }) {
         setTestStatus(result.status === 'degraded' ? 'degraded_saved' : 'passed')
       } catch (error) {
         setTestStatus('failed')
-        toast.error(error?.response?.data?.detail || t('settings.scannerTestFailed'))
+        toast.error(apiErrorDetail(error, t('settings.scannerTestFailed')))
         return
       }
       if (shouldSave) {
@@ -123,7 +124,7 @@ export default function ScannerSettingsCard({ t }) {
           setClearApiKey(false)
           toast.success(t('settings.scannerSaved'))
         } catch (error) {
-          toast.error(error?.response?.data?.detail || t('settings.saveFailed'))
+          toast.error(apiErrorDetail(error, t('settings.saveFailed')))
         }
       } else {
         toast.success(t('settings.scannerTestPassed'))
@@ -139,7 +140,7 @@ export default function ScannerSettingsCard({ t }) {
       await persistDraft()
       setTestStatus('not_tested')
     } catch (error) {
-      toast.error(error?.response?.data?.detail || t('settings.saveFailed'))
+      toast.error(apiErrorDetail(error, t('settings.saveFailed')))
     } finally {
       setSaving(false)
     }
