@@ -69,6 +69,11 @@ checksum would verify a frame nobody captured. The payload must also *decode* as
 JPEG — a truncated scan or a mislabelled PNG is refused rather than stored,
 digested and later served as evidence.
 
+Uploads answer 403 while Debug Mode is off, and 507 once the account's directory
+holds `LIVE_SCAN_FRAME_QUOTA_MB` megabytes (2048 by default). Frames are
+evidence, so nothing stored is deleted to make room; move or delete old ones by
+hand.
+
 A refused automatic attempt whose detector result was unusable (`soft`,
 `no-quad`, ...) keeps the detector's own input frame in a separate client ring,
 tagged `kind: "rejected"` with the reason the attempt was refused (`reason`)

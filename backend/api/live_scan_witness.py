@@ -28,7 +28,8 @@ truncated or mislabelled payload would otherwise be stored, hashed and later
 read as evidence. An oversized or malformed entry is refused with its own status
 and message rather than being stored partially. The routes share Live scan's
 enable guard (``LIVE_SCAN_ENABLED``) and login dependency, so a disabled
-instance answers 404 before authentication runs.
+instance answers 404 before authentication runs. Uploads also need Debug Mode
+(403 otherwise) and room in the account's quota (507 otherwise).
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ import datetime
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -46,11 +48,15 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from PIL import Image
+from sqlalchemy.orm import Session
 
 from api.live_scan_common import _read_bounded_body, _require_enabled, current_user_released, _storage_dir
+from database import get_db
 from models import User
 from services.rate_limit import limiter
+from services.scan_corpus import debug_enabled
 
+logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(_require_enabled)])
 
 # 2026-12-03: 1,600 px full frames for the scan corpus (were 640 px, 600 KiB).
@@ -67,6 +73,32 @@ WITNESS_KINDS = ("witness", "rejected")
 # filesystem's 255-byte name limit while accepting UUIDs and frame times.
 _KEY_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 NO_STORE = {"Cache-Control": "no-store"}
+
+
+DEFAULT_QUOTA_MB = 2048
+
+
+def _quota_bytes() -> int:
+    """How much one account may store (``LIVE_SCAN_FRAME_QUOTA_MB``)."""
+    try:
+        megabytes = int(os.getenv("LIVE_SCAN_FRAME_QUOTA_MB") or DEFAULT_QUOTA_MB)
+    except ValueError:
+        megabytes = DEFAULT_QUOTA_MB
+    return max(megabytes, 0) * 1024 * 1024
+
+
+def _stored_bytes(directory: Path) -> int:
+    with os.scandir(directory) as entries:
+        return sum(entry.stat().st_size for entry in entries if entry.is_file())
+
+
+def _require_debug_mode(db: Session = Depends(get_db)) -> None:
+    """Frames are debug data: refuse them unless the admin is collecting it."""
+    enabled = debug_enabled(db)
+    # Hand the connection back before the upload is read (see current_user_released).
+    db.close()
+    if not enabled:
+        raise HTTPException(status_code=403, detail="Debug Mode is off.", headers=NO_STORE)
 
 
 def _witnesses_dir() -> Path:
@@ -262,7 +294,11 @@ def _conflict(name: str, index: int) -> HTTPException:
 
 @limiter.exempt
 @router.post("/witness")
-async def upload_witness(request: Request, user: User = Depends(current_user_released)):
+async def upload_witness(
+    request: Request,
+    user: User = Depends(current_user_released),
+    _debug: None = Depends(_require_debug_mode),
+):
     """Store one small full-frame witness per staged capture.
 
     The body is ``{ "captures": [{ "attemptId", "frameKey", "capturedAt",
@@ -359,6 +395,20 @@ async def upload_witness(request: Request, user: User = Depends(current_user_rel
         if existing is not None and existing != item["sha256"]:
             raise _conflict(name, item["index"])
         seen[name] = item["sha256"]
+
+    # Stored frames are evidence, so a full store refuses new ones instead of
+    # deleting old ones. A repeat of a stored frame needs no room.
+    needed = sum({
+        item["name"]: len(item["data"]) for item in prepared
+        if not (directory / item["name"]).exists()
+    }.values())
+    if needed and _stored_bytes(directory) + needed > _quota_bytes():
+        logger.warning("Live scan frame storage is full for user %s", user.id)
+        raise HTTPException(
+            status_code=507,
+            detail="Live scan frame storage is full for this account.",
+            headers=NO_STORE,
+        )
 
     received_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     files: list[str] = []
