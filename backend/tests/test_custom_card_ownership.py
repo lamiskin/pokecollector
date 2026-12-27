@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 try:
     from fastapi import HTTPException
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, text
     from sqlalchemy.orm import sessionmaker
 
     import database
@@ -132,6 +132,24 @@ class CustomCardOwnershipTests(unittest.TestCase):
                 CollectionItem.card_id == clone["id"],
             ).first()
         )
+
+    def test_deleting_a_card_that_is_in_a_binder(self):
+        source = self._create()
+        item = CollectionItem(card_id=source["id"], user_id=self.owner.id, quantity=1, lang="en")
+        binder = Binder(name="Manual", user_id=self.owner.id)
+        self.db.add_all([item, binder])
+        self.db.flush()
+        self.db.add(BinderCard(binder_id=binder.id, card_id=source["id"], collection_item_id=item.id))
+        self.db.commit()
+        # SQLite only checks references, as PostgreSQL always does, when asked.
+        self.db.execute(text("PRAGMA foreign_keys=ON"))
+        self.assertEqual(self.db.execute(text("PRAGMA foreign_keys")).scalar(), 1)
+
+        delete_custom_card(source["id"], db=self.db, current_user=self.owner)
+
+        for model in (BinderCard, CollectionItem):
+            self.assertEqual(self.db.query(model).count(), 0)
+        self.assertIsNone(self.db.get(Card, source["id"]))
 
     def test_only_owner_can_edit_or_delete(self):
         source = self._create(shared=True)
