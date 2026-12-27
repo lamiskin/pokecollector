@@ -63,8 +63,12 @@ api.interceptors.response.use(
   (error) => {
     // No response at all (network error or timeout): let the reachability monitor check.
     if (!error.response && !axios.isCancel(error)) notifyNetworkFailure()
-    if (error.response?.status === 401 && !error.config?.preserveSessionOnUnauthorized) {
-      const token = localStorage.getItem('token')
+    const token = localStorage.getItem('token')
+    const sent = error.config?.headers?.Authorization
+    // A request sent before a password change replaced the token says nothing
+    // about the current session.
+    const outdated = Boolean(token && sent && sent !== `Bearer ${token}`)
+    if (error.response?.status === 401 && !outdated && !error.config?.preserveSessionOnUnauthorized) {
       localStorage.removeItem('token')
       localStorage.removeItem('user')
       if (token && window.location.pathname !== '/login' && !isPublicSharePath(window.location.pathname)) {
@@ -99,10 +103,16 @@ export const getAuthMode = ({ timeout } = {}) => api.get('/auth/mode', {
 export const setAuthMode = (enabled) => api.put('/auth/mode', { enabled }).then(r => r.data)
 export const getUsers = () => api.get('/auth/users').then(r => r.data)
 export const createUser = (data) => api.post('/auth/users', data).then(r => r.data)
-export const updateUser = (id, data) => api.put(`/auth/users/${id}`, data).then(r => r.data)
+// A password change signs out every session and returns a new token for this one.
+const keepSession = data => {
+  // Single-user mode has no token to replace.
+  if (data?.access_token && localStorage.getItem('token')) localStorage.setItem('token', data.access_token)
+  return data
+}
+export const updateUser = (id, data) => api.put(`/auth/users/${id}`, data).then(r => keepSession(r.data))
 export const deleteUser = (id) => api.delete(`/auth/users/${id}`).then(r => r.data)
-export const changePassword = (data) => api.put('/auth/me/password', data).then(r => r.data)
-export const forceChangePassword = (newPassword) => api.put('/auth/me/force-password', { new_password: newPassword }).then(r => r.data)
+export const changePassword = (data) => api.put('/auth/me/password', data).then(r => keepSession(r.data))
+export const forceChangePassword = (newPassword) => api.put('/auth/me/force-password', { new_password: newPassword }).then(r => keepSession(r.data))
 export const changeAvatar = (avatarId) => api.put('/auth/me/avatar', { avatar_id: avatarId }).then(r => r.data)
 export const changeUsername = (username) => api.put('/auth/me/username', { username }).then(r => r.data)
 

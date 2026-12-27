@@ -927,7 +927,7 @@ class CompletionRouteTests(RouteTestCase):
         with patch.object(
             auth_api, "claim_handoff_transaction", claim_then_expire
         ):
-            with patch.object(auth_api, "create_access_token") as mint:
+            with patch.object(auth_api, "create_user_token") as mint:
                 response = self.complete()
 
         self.assertEqual(response.status_code, 400)
@@ -1034,7 +1034,7 @@ class UsernameFallbackCompletionTests(RouteTestCase):
         row = self.pending()
         deadline, digest = row.expires_at, row.handoff_digest
         cookies = dict(self.client.cookies)
-        with patch.object(auth_api, "create_access_token") as mint:
+        with patch.object(auth_api, "create_user_token") as mint:
             for _ in range(2):
                 response = self.complete()
                 self.assertEqual(response.status_code, 200)
@@ -1184,7 +1184,7 @@ class UsernameFallbackCompletionTests(RouteTestCase):
                     return claimed
 
                 with patch.object(auth_api, "claim_handoff_transaction", changed_claim):
-                    with patch.object(auth_api, "create_access_token") as mint:
+                    with patch.object(auth_api, "create_user_token") as mint:
                         response = self.submit("chosen-name")
                         mint.assert_not_called()
                 self.assertEqual(response.status_code, 400)
@@ -1203,7 +1203,7 @@ class UsernameFallbackCompletionTests(RouteTestCase):
             raise RuntimeError("synthetic-private-failure")
 
         with patch.object(auth_api, "provision_user_for_identity_with_username", fail_after_insert):
-            with patch.object(auth_api, "create_access_token") as mint:
+            with patch.object(auth_api, "create_user_token") as mint:
                 response = self.submit("chosen-name")
                 mint.assert_not_called()
         self.assertEqual(response.status_code, 500)
@@ -1218,7 +1218,7 @@ class UsernameFallbackCompletionTests(RouteTestCase):
         deadline = self.pending().expires_at
         with patch.object(auth_api, "datetime") as clock:
             clock.utcnow.return_value = deadline + timedelta(seconds=1)
-            with patch.object(auth_api, "create_access_token") as mint:
+            with patch.object(auth_api, "create_user_token") as mint:
                 response = self.submit("chosen-name")
                 mint.assert_not_called()
         self.assertEqual(response.status_code, 400)
@@ -1293,7 +1293,7 @@ class UsernameFallbackCompletionTests(RouteTestCase):
 
         with patch.object(auth_api, "claim_handoff_transaction", claim_then_remove_identity):
             with patch.object(auth_api, "provision_user_for_identity") as provision:
-                with patch.object(auth_api, "create_access_token") as mint:
+                with patch.object(auth_api, "create_user_token") as mint:
                     response = self.complete()
                     provision.assert_not_called()
                     mint.assert_not_called()

@@ -117,8 +117,8 @@ transactions and any login handoff for that exact identity, insert the
 **`set_admin_password.py`** — parse `--username` (default `admin`), `--password`
 (optional; otherwise interactive), `--make-admin` → open `SessionLocal` → look up
 `User` by username (if absent, list existing usernames and exit `1`) → read the
-new password (non-empty; interactive path confirms twice) → set
-`hashed_password = hash_password(password)` and clear `must_change_password`;
+new password (non-empty; interactive path confirms twice) →
+`set_user_password` (also signs out existing sessions) and clear `must_change_password`;
 with `--make-admin` also set `role="admin"`, `is_active=True` → `db.commit()` →
 print confirmation, exit `0`.
 

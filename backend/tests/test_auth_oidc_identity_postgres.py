@@ -417,12 +417,14 @@ class OidcIdentityTransitionPostgresTests(unittest.TestCase):
         )
         self.assertEqual(update_response.status_code, 200)
 
-        response = self._post_unlink(token)
-
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(
-            response.json(), {"detail": "Current password is incorrect"}
-        )
+        # The change ended the old session; the new one still needs the new password.
+        for bearer, detail in (
+            (token, "Authentication required"),
+            (update_response.json()["access_token"], "Current password is incorrect"),
+        ):
+            response = self._post_unlink(bearer)
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.json(), {"detail": detail})
         self.assertEqual(self._identity_count(user_id), 1)
         remaining = self._transaction_ids()
         self.assertIn(link_id, remaining)

@@ -156,6 +156,23 @@ def create_access_token(data: dict, expires_delta: timedelta = None) -> str:
     return jwt.encode({"alg": ALGORITHM}, to_encode, OctKey.import_key(SECRET_KEY), algorithms=[ALGORITHM])
 
 
+def create_user_token(user) -> str:
+    """A session token for ``user`` that ends when their password changes."""
+    return create_access_token({
+        "sub": str(user.id), "role": user.role, "sv": user.session_version or 0,
+    })
+
+
+def token_session_is_current(claims: dict, user) -> bool:
+    return claims.get("sv", 0) == (user.session_version or 0)
+
+
+def set_user_password(user, password: str) -> None:
+    """Store a new password and sign out every existing session of the account."""
+    user.hashed_password = hash_password(password)
+    user.session_version = (user.session_version or 0) + 1
+
+
 def decode_token(token: str) -> dict:
     decoded = jwt.decode(token, OctKey.import_key(SECRET_KEY), algorithms=[ALGORITHM])
     # Signature verification alone does not validate expiration or other claims.

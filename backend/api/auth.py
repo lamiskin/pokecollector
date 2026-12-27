@@ -20,12 +20,14 @@ from database import get_db, get_setting, save_setting
 from models import User
 from services.card_image_overrides import clear_cached_override_images
 from services.auth import (
-    create_access_token,
+    create_user_token,
     decode_token,
     has_valid_password_hash,
     hash_password,
     secret_fingerprint,
     verify_password,
+    set_user_password,
+    token_session_is_current,
 )
 from services.auth_admin import (
     LastUsableAdminError,
@@ -221,6 +223,8 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
     if not user:
         raise HTTPException(status_code=401, detail="User not found or inactive")
+    if not token_session_is_current(payload, user):
+        raise HTTPException(status_code=401, detail="Session ended; sign in again")
     return user
 
 
@@ -637,11 +641,12 @@ def _bearer_user_for_completion(db: Session, token: str | None) -> User | None:
         user_id = int(payload.get("sub"))
     except (JoseError, TypeError, ValueError):
         return None
-    return (
+    user = (
         db.query(User)
         .filter(User.id == user_id, User.is_active == True)  # noqa: E712
         .first()
     )
+    return user if user and token_session_is_current(payload, user) else None
 
 
 @router.post("/oidc/complete")
@@ -880,7 +885,7 @@ def _oidc_login_response(user: User) -> JSONResponse:
     return _oidc_json(
         200,
         TokenResponse(
-            access_token=create_access_token({"sub": str(user.id), "role": user.role}),
+            access_token=create_user_token(user),
             user={
                 "id": user.id,
                 "username": user.username,
@@ -1176,7 +1181,7 @@ def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends(), db
     user = db.query(User).filter(User.username == form_data.username, User.is_active == True).first()
     if not user or not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Incorrect username or password")
-    token = create_access_token({"sub": str(user.id), "role": user.role})
+    token = create_user_token(user)
     return TokenResponse(
         access_token=token,
         user={
@@ -1332,7 +1337,7 @@ def update_user(
         _sync_public_handle_for_username(db, user, data.username)
         user.username = data.username
     if data.password is not None:
-        user.hashed_password = hash_password(data.password)
+        set_user_password(user, data.password)
     if data.role is not None:
         user.role = data.role
     if data.is_active is not None:
@@ -1344,7 +1349,11 @@ def update_user(
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="Trainer name or public URL is already taken") from None
-    return {"id": user.id, "username": user.username, "role": user.role, "is_active": user.is_active, "avatar_id": user.avatar_id}
+    result = {"id": user.id, "username": user.username, "role": user.role, "is_active": user.is_active, "avatar_id": user.avatar_id}
+    if data.password is not None and user.id == current_user.id:
+        # Keep the administrator who changed their own password signed in.
+        result["access_token"] = create_user_token(user)
+    return result
 
 
 @router.delete("/users/{user_id}")
@@ -1531,10 +1540,11 @@ def change_password(
         )
     if not verify_password(data.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
-    current_user.hashed_password = hash_password(data.new_password)
+    set_user_password(current_user, data.new_password)
     current_user.must_change_password = False
     db.commit()
-    return {"message": "Password changed"}
+    # Every other session is signed out; this one carries on with a new token.
+    return {"message": "Password changed", "access_token": create_user_token(current_user)}
 
 
 @router.put("/me/force-password")
@@ -1550,10 +1560,11 @@ def force_change_password(
         )
     if not current_user.must_change_password:
         raise HTTPException(status_code=400, detail="Password change is not required")
-    current_user.hashed_password = hash_password(data.new_password)
+    set_user_password(current_user, data.new_password)
     current_user.must_change_password = False
     db.commit()
-    return {"message": "Password changed"}
+    # Every other session is signed out; this one carries on with a new token.
+    return {"message": "Password changed", "access_token": create_user_token(current_user)}
 
 
 @router.put("/me/avatar")
