@@ -6,7 +6,7 @@ import sys
 
 from database import SessionLocal
 from models import User
-from services.auth import set_user_password
+from services.auth import password_problem, set_user_password
 
 
 def _read_password(non_interactive: str | None) -> str:
@@ -60,6 +60,10 @@ def main() -> int:
             return 1
 
         password = _read_password(args.password)
+        problem = password_problem(password)
+        if problem:
+            print(f"{problem}.", file=sys.stderr)
+            return 2
         set_user_password(user, password)
         user.must_change_password = False
         if args.make_admin:

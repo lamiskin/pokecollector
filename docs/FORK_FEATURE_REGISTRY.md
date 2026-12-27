@@ -504,6 +504,15 @@ that remain:
   `test_auth_session_revocation` and `sessionToken.test.js`. Status:
   `upstream-candidate`. Next: propose upstream; retire when merged. Fork
   source: `personal/session-revocation`, #110.
+- **New passwords and roles are checked by the server.** New passwords need 8
+  characters and at most 72 bytes; existing ones keep working. Only `admin` and
+  `trainer` are stored as roles. Until a required password change is done, the
+  server refuses every other route with `password_change_required`, and the
+  offline queue waits instead of failing its items. Covered by
+  `test_auth_password_rules`, `classify.test.js` and `offline-auth.spec.js`.
+  Fork source: `personal/password-rules`, #117, based on
+  `personal/session-revocation`. Status: `upstream-candidate`. Next: propose
+  upstream; retire when merged.
 - **Deployment configuration passes auth through.** `docker-compose.yml`,
   `.env` examples, `scripts/instance.sh`, `backend/Dockerfile` and the
   `FORK_*.md` documents keep the fork's instance layout, install

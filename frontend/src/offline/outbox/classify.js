@@ -156,6 +156,12 @@ export const CLASSIFY_ROWS = [
     result: ctx => blocked('proxy_non_json', 'proxy', ctx, `The server answered with a page instead of data (HTTP ${ctx.status})`),
   },
   {
+    // Retried by the sync that follows the password change.
+    id: 'password_change_required',
+    when: ctx => ctx.status === 403 && ctx.detail.code === 'password_change_required',
+    result: ctx => blocked('password_change_required', 'auth', ctx, 'Choose a new password first'),
+  },
+  {
     id: 'forbidden',
     when: ctx => ctx.status === 403,
     result: ctx => failed('forbidden', ctx, { code: 'forbidden' }),

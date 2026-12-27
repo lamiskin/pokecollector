@@ -14,10 +14,11 @@ const Context = createContext(null)
 export const useAutomaticCollection = () => useContext(Context)
 
 export default function AutomaticCollectionProvider({ children, clearMetadata, onController }) {
-  const { user, status } = useAuth()
+  const { user, status, multiUser } = useAuth()
   const { settings, loaded } = useSettings()
   const queryClient = useQueryClient()
-  const userId = user?.id
+  // Nobody to download for until a required new password is chosen.
+  const userId = multiUser && user?.must_change_password ? undefined : user?.id
   const current = useRef({ userId, status })
   current.current = { userId, status }
   const instance = useRef(null)

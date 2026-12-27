@@ -85,7 +85,7 @@ async function decideLogout({ outbox, ask, setBusy, close }) {
  * and IndexedDB exists: then children render untouched and no logout guard is registered.
  */
 export function OfflineProvider({ children }) {
-  const { user, status, setLogoutGuard } = useAuth()
+  const { user, status, multiUser, setLogoutGuard } = useAuth()
   const queryClient = useQueryClient()
   const { t, settings, loaded: settingsLoaded } = useSettings()
   const collectionEnabled = settings.offline_collection_enabled === 'true'
@@ -106,7 +106,10 @@ export function OfflineProvider({ children }) {
   userIdRef.current = typeof user?.id === 'number' ? user.id : null
 
   const userId = userIdRef.current
+  // The server refuses everything until a required new password is chosen; the
+  // queue starts, with its 'login' sync, once that is done.
   const active = (status === 'ready' || status === 'degraded') && userId !== null
+    && !(multiUser && user.must_change_password)
 
   useEffect(() => {
     if (enabled) applyDebugParams()

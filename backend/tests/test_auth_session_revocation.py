@@ -34,7 +34,6 @@ class SessionRevocationTests(unittest.TestCase):
         self.admin = User(username="admin", hashed_password=hash_password("old"), role="admin", is_active=True)
         self.trainer = User(
             username="misty", hashed_password=hash_password("old"), role="trainer", is_active=True,
-            must_change_password=True,
         )
         self.db.add_all([self.admin, self.trainer])
         self.db.commit()
@@ -59,17 +58,19 @@ class SessionRevocationTests(unittest.TestCase):
     def test_changing_your_password_keeps_only_this_session(self):
         old = create_user_token(self.trainer)
         self.assertEqual(self.status(old), 200)
-        response = self.request("PUT", "/me/password", old, json={"current_password": "old", "new_password": "new"})
+        response = self.request("PUT", "/me/password", old, json={"current_password": "old", "new_password": "new-password"})
         self.assert_only_new_session_survives(response, old)
 
     def test_a_forced_change_keeps_only_this_session(self):
+        self.trainer.must_change_password = True
+        self.db.commit()
         old = create_user_token(self.trainer)
-        response = self.request("PUT", "/me/force-password", old, json={"new_password": "new"})
+        response = self.request("PUT", "/me/force-password", old, json={"new_password": "new-password"})
         self.assert_only_new_session_survives(response, old)
 
     def test_an_admin_reset_signs_that_user_out_and_shares_no_token(self):
         old, admin = create_user_token(self.trainer), create_user_token(self.admin)
-        response = self.request("PUT", f"/users/{self.trainer.id}", admin, json={"password": "new"})
+        response = self.request("PUT", f"/users/{self.trainer.id}", admin, json={"password": "new-password"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertNotIn("access_token", response.json())
         self.assertEqual(self.status(old), 401)
@@ -77,13 +78,13 @@ class SessionRevocationTests(unittest.TestCase):
 
     def test_an_admin_changing_their_own_password_stays_signed_in(self):
         old = create_user_token(self.admin)
-        response = self.request("PUT", f"/users/{self.admin.id}", old, json={"password": "new"})
+        response = self.request("PUT", f"/users/{self.admin.id}", old, json={"password": "new-password"})
         self.assert_only_new_session_survives(response, old)
 
     def test_a_session_from_before_the_upgrade_lasts_until_the_password_changes(self):
         legacy = create_access_token({"sub": str(self.trainer.id), "role": "trainer"})
         self.assertEqual(self.status(legacy), 200)
-        response = self.request("PUT", "/me/password", legacy, json={"current_password": "old", "new_password": "new"})
+        response = self.request("PUT", "/me/password", legacy, json={"current_password": "old", "new_password": "new-password"})
         self.assert_only_new_session_survives(response, legacy)
 
     def test_other_account_edits_do_not_sign_anyone_out(self):

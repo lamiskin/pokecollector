@@ -28,6 +28,7 @@ from services.auth import (
     verify_password,
     set_user_password,
     token_session_is_current,
+    password_problem,
 )
 from services.auth_admin import (
     LastUsableAdminError,
@@ -121,6 +122,17 @@ def validate_avatar_id(avatar_id: int | None):
         raise HTTPException(status_code=400, detail="avatar_id must be 1-151")
 
 
+def validate_new_password(password: str):
+    problem = password_problem(password)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+
+
+def validate_role(role: str):
+    if role not in {"admin", "trainer"}:
+        raise HTTPException(status_code=400, detail="role must be admin or trainer")
+
+
 def field_was_set(model: BaseModel, field_name: str) -> bool:
     if hasattr(model, "model_fields_set"):
         return field_name in model.model_fields_set
@@ -200,7 +212,11 @@ def multi_user_enabled(db: Session) -> bool:
     return _multi_user_enabled(db, auth_policy())
 
 
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+def get_session_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+    """Who is signed in, even while they still have to choose a new password.
+
+    Only for the routes that need exactly that; all others use get_current_user.
+    """
     # Implicit single-user admin access is a local-mode-only behaviour: in
     # mixed/oidc-only modes multi_user_enabled() is always True and this branch
     # cannot return an admin for an unauthenticated request.
@@ -225,6 +241,23 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise HTTPException(status_code=401, detail="User not found or inactive")
     if not token_session_is_current(payload, user):
         raise HTTPException(status_code=401, detail="Session ended; sign in again")
+    return user
+
+
+def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+    user = get_session_user(token=token, db=db)
+    # Single-user mode never asks for the password, and without password
+    # management there would be no way to choose one.
+    if (
+        user.must_change_password
+        and auth_policy().password_management_enabled
+        and multi_user_enabled(db)
+    ):
+        # The offline queue keeps its items on this code instead of failing them.
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "password_change_required", "message": "Choose a new password first"},
+        )
     return user
 
 
@@ -1195,7 +1228,7 @@ def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends(), db
 
 
 @router.get("/me")
-def get_me(current_user: User = Depends(get_current_user)):
+def get_me(current_user: User = Depends(get_session_user)):
     return {
         "id": current_user.id,
         "username": current_user.username,
@@ -1273,6 +1306,8 @@ def create_user(
             detail="Password account creation is disabled for this deployment",
         )
     validate_avatar_id(data.avatar_id)
+    validate_new_password(data.password)
+    validate_role(data.role)
     existing = db.query(User).filter(User.username == data.username).first()
     if existing:
         raise HTTPException(status_code=400, detail="Username already exists")
@@ -1306,6 +1341,10 @@ def update_user(
         )
     if field_was_set(data, "avatar_id"):
         validate_avatar_id(data.avatar_id)
+    if data.password is not None:
+        validate_new_password(data.password)
+    if data.role is not None:
+        validate_role(data.role)
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -1540,6 +1579,7 @@ def change_password(
         )
     if not verify_password(data.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
+    validate_new_password(data.new_password)
     set_user_password(current_user, data.new_password)
     current_user.must_change_password = False
     db.commit()
@@ -1550,7 +1590,7 @@ def change_password(
 @router.put("/me/force-password")
 def force_change_password(
     data: ForceChangePasswordRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_session_user),
     db: Session = Depends(get_db),
 ):
     if not auth_policy().password_management_enabled:
@@ -1560,6 +1600,7 @@ def force_change_password(
         )
     if not current_user.must_change_password:
         raise HTTPException(status_code=400, detail="Password change is not required")
+    validate_new_password(data.new_password)
     set_user_password(current_user, data.new_password)
     current_user.must_change_password = False
     db.commit()

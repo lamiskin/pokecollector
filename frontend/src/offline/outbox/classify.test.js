@@ -73,6 +73,12 @@ describe('classifyResponse — one test per row of design §6.2.7', () => {
     expect(classify('scan.upload', html(status))).toMatchObject({ next: 'blocked', code: 'proxy' })
   })
 
+  it('403 password_change_required → blocked(auth)', () => {
+    expect(classify('collection.add', res(403, { detail: { code: 'password_change_required' } }))).toMatchObject({
+      next: 'blocked', code: 'auth',
+    })
+  })
+
   it('403 JSON → failed(forbidden)', () => {
     expect(classify('scan.upload', res(403, { detail: 'Read-only account' }))).toMatchObject({
       next: 'failed', code: 'forbidden', message: 'Read-only account',
