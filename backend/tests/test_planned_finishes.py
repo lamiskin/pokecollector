@@ -2,7 +2,7 @@ import unittest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from database import Base
-from models import Binder, BinderCard, Card, CollectionItem, Set, User
+from models import Binder, BinderCard, Card, CollectionItem, Set, User, WishlistItem
 from api.binders import add_card_to_binder, get_binder_cards
 
 
@@ -42,6 +42,78 @@ class PlannedFinishTests(unittest.TestCase):
         self.db.commit()
         result = get_binder_cards(self.binder.id, price_field='price_trend', current_user=self.user, db=self.db)
         self.assertEqual((result['owned_count'], result['missing_count']), (1, 1))
+
+    def _plan(self, *entries, binder_type='wishlist'):
+        self.binder.binder_type = binder_type
+        rows = [BinderCard(binder_id=self.binder.id, card_id=self.card.id, required_quantity=quantity,
+                           required_variant=variant) for variant, quantity in entries]
+        self.db.add_all(rows)
+        self.db.commit()
+        return rows
+
+    def _own(self, variant, quantity):
+        item = CollectionItem(card_id=self.card.id, user_id=self.user.id, quantity=quantity, variant=variant, lang='en')
+        self.db.add(item)
+        self.db.commit()
+        return item
+
+    def test_another_finish_does_not_complete_a_wanted_finish(self):
+        from api.binders import add_binder_cards_to_wishlist, add_binder_entry_to_wishlist
+        self._own('Normal', 3)
+        entry, = self._plan(('Reverse Holo', 1))
+        result = add_binder_cards_to_wishlist(self.binder.id, current_user=self.user, db=self.db)
+        self.assertEqual((result['missing_copies'], result['added_copies']), (1, 1))
+        self.db.query(WishlistItem).delete()
+        self.db.commit()
+        add_binder_entry_to_wishlist(self.binder.id, entry.id, quantity=1, current_user=self.user, db=self.db)
+        self.assertEqual([row.quantity for row in self.db.query(WishlistItem)], [1])
+
+    def test_owned_finish_and_any_finish_entries_count_as_complete(self):
+        from api.binders import add_binder_cards_to_wishlist
+        self._own('Normal', 1)
+        self._own('Reverse Holo', 1)
+        self._plan(('Reverse Holo', 1), (None, 1))
+        result = add_binder_cards_to_wishlist(self.binder.id, current_user=self.user, db=self.db)
+        self.assertEqual((result['missing_copies'], result['added_copies']), (0, 0))
+
+    def test_copies_already_in_a_real_deck_still_count_towards_it(self):
+        from api.binders import add_binder_cards_to_wishlist
+        item = self._own('Reverse Holo', 2)
+        self._plan(('Reverse Holo', 2), binder_type='physical_deck')
+        self.db.add(BinderCard(binder_id=self.binder.id, card_id=self.card.id, collection_item_id=item.id,
+                               required_quantity=2, required_variant='Reverse Holo'))
+        self.db.commit()
+        result = add_binder_cards_to_wishlist(self.binder.id, current_user=self.user, db=self.db)
+        self.assertEqual(result['missing_copies'], 0)
+
+    def test_print_optimization_keeps_finishes_apart(self):
+        from unittest.mock import patch
+        from api.binders import apply_binder_print_optimization
+        self.card.playable_fingerprint = 'same'
+        self.card.price_trend = 10
+        cheap = Card(id='sv2-1_en', set_id='sv2', name='Example', number='1', lang='en',
+                     price_trend=1, playable_fingerprint='same')
+        self.db.add(cheap)
+        self._plan(('Reverse Holo', 1))
+        self.db.add(BinderCard(binder_id=self.binder.id, card_id=cheap.id, required_quantity=2, required_variant='Normal'))
+        self.db.commit()
+        with patch('api.binders._cache_same_name_cards_for_equivalents'):
+            apply_binder_print_optimization(self.binder.id, price_field='price_trend', current_user=self.user, db=self.db)
+        self.assertEqual({(row.card_id, row.required_variant, row.required_quantity) for row in self.db.query(BinderCard)},
+                         {('sv2-1_en', 'Normal', 2), ('sv2-1_en', 'Reverse Holo', 1)})
+
+    def test_removing_a_card_does_not_guess_between_finishes(self):
+        from fastapi import HTTPException
+        from api.binders import remove_card_from_binder
+        rows = self._plan(('Normal', 1), ('Reverse Holo', 1))
+        with self.assertRaises(HTTPException) as raised:
+            remove_card_from_binder(self.binder.id, self.card.id, current_user=self.user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertEqual(self.db.query(BinderCard).count(), 2)
+        self.db.delete(rows[0])
+        self.db.commit()
+        remove_card_from_binder(self.binder.id, self.card.id, current_user=self.user, db=self.db)
+        self.assertEqual(self.db.query(BinderCard).count(), 0)
 
     def test_csv_export_preserves_required_finish(self):
         import asyncio
