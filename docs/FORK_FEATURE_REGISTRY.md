@@ -12,13 +12,12 @@ own copies of the list.
 
 ## Reference and evidence conventions
 
-Code reference: the sync merge `662ad038` (branch `sync/upstream-1.67.1`, on
-`fork/main` `38b4b47f`), synchronized with upstream `v1.67.1` (`505bf9de`),
-the newest upstream tag on 2026-12-19. The comparison `v1.67.1..662ad038`
-contains 446 changed files, +82,441/−890, including supporting documentation,
-tests, translations and assets; Live scan (entry 11) is most of the growth.
-Later documentation commits change the totals without changing application
-behaviour.
+Code reference: `fork/main` `09173446` (#118), synchronized with upstream
+`v1.67.1` (`505bf9de`), the newest upstream tag on 2026-12-27; the sync merge is
+`662ad038`. The comparison `v1.67.1..09173446` contains 555 changed files,
++89,790/−1,473, including supporting documentation, tests, translations and
+assets; Live scan (entry 11) is most of the growth. Later commits change the
+totals.
 
 - **Released in** means the first tag pushed to `origin` whose tree contains the
   behaviour, and the tag of its latest change when different. `fork-v1.55.1-1`
@@ -482,7 +481,7 @@ a status; promote one to a full entry if it grows beyond a fix.
 | One rarity order and exact rarity filter | `services/rarities.py`, `api/cards.py` (`/cards/rarities`, `search_cards`), `services/public_profile.py`, `CardBase.rarity_rank` | `upstream-in-review` | Retire when upstream #538 merges | Card Search matches a whole rarity under any of its catalogue names (English, German, some French) and lists the rarities present in the chosen language. Rarity sorts run from common to rare with missing and unknown names last; statistics and the Illustration Rare achievement use the same names. Add newly released rarities to `RARITY_ORDER`. `test_rarities` covers it |
 | Restore does not block itself and accepts large backups | `api/backup.py` (`restore_backup`), `frontend/nginx.conf`, `frontend/src/api/client.js` | `upstream-candidate` | Propose upstream; retire when merged | The request's own open transaction locked `users`, so a restore waited until its two-minute limit. It now ends that transaction and runs `psql` in a worker thread. The proxy takes restore files up to 2 GB (was 100 MB), and the browser waits 30 minutes instead of 30 seconds for backup and restore. `test_backup_postgres` (opt-in), `nginx-config.test.mjs` and `backupTimeout.test.js` cover it. Fork source: `personal/backup-restore`, #108 |
 | Exports cannot be restored | `api/backup.py` (`EXPORT_MARKER`), `frontend/src/pages/Settings.jsx` | `upstream-candidate` | Propose upstream; retire when merged | A download of selected groups is an export: Settings says so, the file is named `export`, and restore refuses it before running `psql`. Exports made before the marker still reach `psql`; a dependency failure then explains the difference. `test_backup` and `backup-settings.spec.js` cover it. Fork source: `personal/backup-restore`, #108 |
-| Downloaded backups are not kept on the server | `api/backup.py` (`_TemporaryFileResponse`) | `upstream-candidate` | Propose upstream; retire when merged | A download holds password hashes and keys. It is written to an owner-only file and deleted once sent, or when the dump or transfer fails; the database error goes to the log only. Automatic pre-upgrade backups are still kept. `test_backup` covers it. Fork source: `personal/backup-file-cleanup`, #118, based on `personal/backup-restore` |
+| Downloaded backups are not kept on the server | `api/backup.py` (`_TemporaryFileResponse`) | `upstream-candidate` | Propose upstream; retire when merged | A download holds password hashes and keys. It is written to an owner-only file and deleted once sent, or when the dump or transfer fails; the database error goes to the log only. Automatic pre-upgrade backups are still kept. `test_backup` covers it. Fork source: `personal/backup-file-cleanup`, #118 |
 | Public shared decks open again | `api/public.py` (`_public_deck_payload`) | `upstream-in-review` | Retire when upstream #534 merges | `v1.67.1` calls `_deck_response` without `db`, so opening a publicly shared deck fails. The fork passes it; `test_public_wishlists_decks` covers it |
 | Card grid keeps a scroll made while it loads | `frontend/src/components/WindowedCardGrid.jsx` | `upstream-in-review` | Retire when upstream #542 merges | A grid in a scrolling container first attaches to the page window, then moves to the container and wrote the old offset over any scroll made in between. It now reads the container's own position when it attaches. `check-windowed-grid.mjs` covers it |
 | Money inputs must be finite and not negative | `schemas.py` (`MoneyInput`), `services/validation_errors.py`, `main.py` | `upstream-candidate` | Propose upstream; retire when merged | Covers collection purchase prices, wishlist alert limits and manual card values. A rejected NaN or Infinity now returns 422 instead of failing with 500. `test_money_inputs` covers it. Amounts stored before the check are cleared at start-up, because one NaN breaks every total; `test_money_repair_postgres` (opt-in) covers that. Fork source: `personal/money-validation`, #109 |
@@ -511,9 +510,8 @@ that remain:
   server refuses every other route with `password_change_required`, and the
   offline queue waits instead of failing its items. Covered by
   `test_auth_password_rules`, `classify.test.js` and `offline-auth.spec.js`.
-  Fork source: `personal/password-rules`, #117, based on
-  `personal/session-revocation`. Status: `upstream-candidate`. Next: propose
-  upstream; retire when merged.
+  Fork source: `personal/password-rules`, #117. Status:
+  `upstream-candidate`. Next: propose upstream; retire when merged.
 - **Deployment configuration passes auth through.** `docker-compose.yml`,
   `.env` examples, `scripts/instance.sh`, `backend/Dockerfile` and the
   `FORK_*.md` documents keep the fork's instance layout, install
