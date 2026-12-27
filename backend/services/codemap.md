@@ -42,6 +42,8 @@ commit/rollback; long-running jobs open their own session via
 condition) and matches it to free owned copies. Rules cover any card with the same
 name, the same Pokémon in one set, and only normal or only special cards, which
 `card_mechanics.is_normal_card` tells apart from labels and the card name.
+The same rules serve `OpenWish` rows, which are wanted outside any binder and match
+any owned copy, free or not.
 
 **Physical binder locations.** `binder_layouts.py` overlays occupied pockets on
 reserved membership quantities; unplaced copies are computed, never duplicated

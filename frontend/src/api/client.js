@@ -399,6 +399,11 @@ export const markSetsSeen = (setIds) => api.post('/sets/mark-seen', Array.isArra
 // Wishlist
 export const getWishlist = () => api.get('/wishlist/')
 export const getBinderWishes = () => api.get('/wishlist/binder-wishes').then(r => r.data)
+// Wishes outside binders that more than one card satisfies.
+export const getOpenWishes = () => api.get('/wishlist/open').then(r => r.data)
+export const addOpenWish = (data) => api.post('/wishlist/open', data)
+export const updateOpenWish = (id, data) => api.put(`/wishlist/open/${id}`, data)
+export const removeOpenWish = (id) => api.delete(`/wishlist/open/${id}`)
 export const addToWishlist = (data) => api.post('/wishlist/', data)
 export const updateWishlistItem = (id, data) => api.put(`/wishlist/${id}`, data)
 export const removeFromWishlist = (id) => api.delete(`/wishlist/${id}`)

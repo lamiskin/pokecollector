@@ -621,6 +621,31 @@ class BinderWish(Base):
     )
 
 
+class OpenWish(Base):
+    """Something wanted outside any binder that more than one card satisfies.
+
+    Same fields as a `BinderWish`, without a pocket. One exact card is not
+    stored here but as a `WishlistItem`, which can have price alerts.
+    """
+    __tablename__ = "wishlist_open_wishes"
+
+    id = Column(String(36), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    card_id = Column(String, ForeignKey("cards.id", ondelete="CASCADE"), nullable=True, index=True)
+    dex_id = Column(Integer, nullable=True)
+    alternate_card_ids = Column(JSON(none_as_null=True), nullable=True)
+    rule = Column(String(16), nullable=True)
+    variant = Column(String, nullable=True)
+    condition = Column(String, nullable=True)
+    created_at = Column(DateTime, default=func.now())
+
+    card = relationship("Card")
+
+    __table_args__ = (
+        CheckConstraint("(card_id IS NULL) <> (dex_id IS NULL)", name="ck_open_wish_target"),
+    )
+
+
 class BinderCard(Base):
     __tablename__ = "binder_cards"
 
