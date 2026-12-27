@@ -421,7 +421,7 @@ Rules:
   `LIVE_SCAN_FRAME_QUOTA_MB` (2048); stored frames are never deleted to make
   room (`personal/live-scan-frame-limits`, #116). An account may send 30 uploads
   a minute, and `LIVE_SCAN_FRAME_RETENTION_DAYS` (0, off) deletes older frames
-  daily (`personal/debug-frame-limits`).
+  daily (`personal/debug-frame-limits`, #127).
   Auto-capture holds back a
   card among the last three captured; a card already in the tray or the scan
   queue is captured and set aside as a duplicate. Review's Set aside group beats
