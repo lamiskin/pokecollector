@@ -426,7 +426,8 @@ Rules:
   2026-12-06 Prod keeps the corpus (with Debug Mode on) but not the
   straightening shadow.
   Each capture carries its own id (`scan_job_items.capture_id`, unique per
-  user), so sending it again after a lost response does not store it twice.
+  user), so sending it again after a lost response does not store it twice
+  (`personal/live-scan-resend`, #111).
 - **Upstream overlap:** Shares the photo-upload matcher (`recognize.py`);
   matcher changes are checked on the upload path separately.
 - **Evidence:** coverage inventory `test_live_scan*.py`, `test_cv_crop.py`,
