@@ -30,6 +30,8 @@ KEY_TTL = datetime.timedelta(days=14)
 SCOPE_COLLECTION_ADD = "collection.add"
 SCOPE_WISHLIST_ADD = "wishlist.add"
 SCOPE_SCAN_ENQUEUE = "scan.enqueue"
+SCOPE_COLLECTION_IMPORT = "collection.import"
+SCOPE_BINDER_IMPORT = "binder.import"
 
 _KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _DIGEST_CHUNK_BYTES = 1024 * 1024

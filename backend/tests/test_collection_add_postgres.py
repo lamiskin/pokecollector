@@ -11,9 +11,10 @@ import uuid
 try:
     from fastapi import UploadFile
 
+    from api.binders import import_binder_csv
     from api.collection import add_to_collection, import_collection_csv
     from database import SessionLocal, init_db
-    from models import Card, CollectionItem, Set, User
+    from models import Binder, BinderCard, Card, CollectionItem, Set, User
     from schemas import CollectionItemCreate
     from services.binder_allocations import lock_user_card_allocations
 
@@ -53,6 +54,8 @@ class CollectionAddPostgresTests(unittest.TestCase):
 
     def tearDown(self):
         with SessionLocal() as db:
+            db.query(BinderCard).filter(BinderCard.card_id == self.card_id).delete()
+            db.query(Binder).filter(Binder.user_id == self.user_id).delete()
             db.query(CollectionItem).filter(CollectionItem.user_id == self.user_id).delete()
             db.query(Card).filter(Card.id == self.card_id).delete()
             db.query(Set).filter(Set.id == f"{self.set_id}_en").delete()
@@ -82,6 +85,22 @@ class CollectionAddPostgresTests(unittest.TestCase):
             "set_code,number,quantity,condition,variant,lang,purchase_price\n"
             f"{self.set_id},1,3,NM,Normal,en,\n"
         ).encode()
+        result = self.import_while_locked(import_collection_csv, payload)
+        self.assertEqual((result.failed, result.errors), (0, []))
+        self.assertEqual(self.quantities(), [4])
+
+    def test_binder_import_waits_for_another_change_without_stalling_the_server(self):
+        self.add_one()
+        with SessionLocal() as db:
+            binder = Binder(name="Import", user_id=self.user_id, binder_type="collection")
+            db.add(binder)
+            db.commit()
+            binder_id = binder.id
+        payload = f"set_code,number,required_quantity,lang\n{self.set_id},1,1,en\n".encode()
+        result = self.import_while_locked(import_binder_csv, payload, binder_id=binder_id)
+        self.assertEqual((result["added"], result["failed"], result["errors"]), (1, 0, []))
+
+    def import_while_locked(self, handler, payload, **kwargs):
         holder = SessionLocal()
         lock_user_card_allocations(holder, self.user_id)
         # Runs outside the event loop, so a blocked loop fails the assertion
@@ -97,9 +116,9 @@ class CollectionAddPostgresTests(unittest.TestCase):
 
         async def scenario():
             with SessionLocal() as db:
-                task = asyncio.create_task(import_collection_csv(
+                task = asyncio.create_task(handler(
                     file=UploadFile(file=io.BytesIO(payload), filename="cards.csv"),
-                    current_user=db.get(User, self.user_id), db=db,
+                    current_user=db.get(User, self.user_id), db=db, **kwargs,
                 ))
                 await asyncio.sleep(1)
                 loop_was_free = not released.is_set()
@@ -116,8 +135,7 @@ class CollectionAddPostgresTests(unittest.TestCase):
             holder.close()
         self.assertTrue(loop_was_free, "the import blocked the event loop while it waited")
         self.assertTrue(waited, "the import did not wait for the other change")
-        self.assertEqual((result.failed, result.errors), (0, []))
-        self.assertEqual(self.quantities(), [4])
+        return result
 
 
 if __name__ == "__main__":
