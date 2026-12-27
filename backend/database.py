@@ -792,6 +792,19 @@ def _run_migrations(conn):
         )""",
         "CREATE INDEX IF NOT EXISTS ix_card_image_overrides_card_id ON card_image_overrides(card_id)",
         "CREATE INDEX IF NOT EXISTS ix_card_image_overrides_user_id ON card_image_overrides(user_id)",
+        # Amounts stored before they were validated: one NaN breaks every total
+        # it is part of. PostgreSQL sorts NaN above Infinity, so >= covers both.
+        *(
+            f"UPDATE {table} SET {column} = NULL WHERE {column} < 0 OR {column} >= 'Infinity'"
+            for table, column in (
+                ("collection", "purchase_price"),
+                ("product_cards", "purchase_price"),
+                ("trade_items", "purchase_price"),
+                ("cards", "manual_value_override"),
+                ("wishlist", "price_alert_above"),
+                ("wishlist", "price_alert_below"),
+            )
+        ),
     ]
     for stmt in migrations:
         try:
