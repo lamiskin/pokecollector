@@ -1,3 +1,5 @@
+import { parseUtcTimestamp } from '../utils/localDate'
+import { parseEditedMoneyInputValue } from '../utils/moneyInput'
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Trash2, Edit2, Check, X, Heart, Filter, ChevronUp, ChevronDown, LayoutGrid, Library, List, BookOpen, Minus, Plus } from 'lucide-react'
@@ -37,7 +39,7 @@ export function shouldSyncWishlistAlertThresholds(initializedKey, nextKey, hasDi
 }
 
 export function WishlistItemEditor({ item, onDone }) {
-  const { t, currency, currencySymbol, exchangeRate, exchangeRateReady, loaded: settingsLoaded, convertEurToDisplay, convertDisplayToEur } = useSettings()
+  const { t, currency, currencySymbol, exchangeRate, exchangeRateReady, loaded: settingsLoaded, convertEurToDisplay } = useSettings()
   const queryClient = useQueryClient()
   const thresholdKey = `${item.id}:${currency}:${exchangeRate}`
   const canInitializeThresholds = settingsLoaded && exchangeRateReady
@@ -70,8 +72,8 @@ export function WishlistItemEditor({ item, onDone }) {
   const updateMutation = useMutation({
     mutationFn: () => updateWishlistItem(item.id, {
       quantity: normalizedQuantity,
-      price_alert_above: above ? convertDisplayToEur(parseFloat(above)) : null,
-      price_alert_below: below ? convertDisplayToEur(parseFloat(below)) : null,
+      price_alert_above: parseEditedMoneyInputValue(above, exchangeRate, item.price_alert_above, null),
+      price_alert_below: parseEditedMoneyInputValue(below, exchangeRate, item.price_alert_below, null),
     }),
     onSuccess: () => {
       toast.success(t('wishlist.updated'))
@@ -221,7 +223,7 @@ function WishlistEntry({ entry, view, title, t, formatPrice, priceField, editing
       ) : editing ? <WishlistItemEditor item={item} onDone={onEditDone} /> : (
         <div className="flex flex-wrap items-center gap-2">
           {alerts}
-          {item.notified_at && <span className="text-xs text-text-muted">{t('wishlist.lastNotified')}: {new Date(item.notified_at).toLocaleDateString()}</span>}
+          {item.notified_at && <span className="text-xs text-text-muted">{t('wishlist.lastNotified')}: {new Date(parseUtcTimestamp(item.notified_at)).toLocaleDateString()}</span>}
           <div className="inline-flex items-center rounded-full border border-border bg-bg-surface">
             <button type="button" aria-label={`${t('common.quantity')} −1`} onClick={() => onQuantity(-1)} disabled={quantity <= 1 || quantityBusy} className="grid h-9 w-8 place-items-center text-text-muted hover:text-text-primary disabled:opacity-30"><Minus size={12} /></button>
             <span className="min-w-6 text-center text-xs font-semibold text-text-primary">×{quantity}</span>
@@ -240,7 +242,7 @@ function WishlistEntry({ entry, view, title, t, formatPrice, priceField, editing
 }
 
 export default function Wishlist() {
-  const { t, formatPrice, pricePrimaryField } = useSettings()
+  const { t, formatPrice, pricePrimaryField, convertDisplayToEur } = useSettings()
   const confirmDialog = useConfirmDialog()
   const [editingId, setEditingId] = useState(null)
   const [selectedItem, setSelectedItem] = useState(null)
@@ -360,9 +362,9 @@ export default function Wishlist() {
   const hasActiveFilters = Boolean(filterSet || filterRarity || filterMinPrice || filterMaxPrice || filterHasAlert)
 
   const shown = useMemo(() => sortWishlist(filterWishlist(entries, {
-    where, search, set: filterSet, rarity: filterRarity, minPrice: filterMinPrice, maxPrice: filterMaxPrice, hasAlert: filterHasAlert, priceField: pricePrimaryField, titleOf,
+    where, search, set: filterSet, rarity: filterRarity, minPrice: filterMinPrice, maxPrice: filterMaxPrice, hasAlert: filterHasAlert, priceField: pricePrimaryField, titleOf, convertDisplayToEur,
   }), { by: sortBy, order: sortOrder, priceField: pricePrimaryField, titleOf }),
-  [entries, where, search, filterSet, filterRarity, filterMinPrice, filterMaxPrice, filterHasAlert, sortBy, sortOrder, pricePrimaryField, titleOf])
+  [entries, where, search, filterSet, filterRarity, filterMinPrice, filterMaxPrice, filterHasAlert, sortBy, sortOrder, pricePrimaryField, titleOf, convertDisplayToEur])
 
   const scopes = [['', 'scopeAll', entries.length], ['binder', 'scopeBinder', inBinders], ['other', 'scopeOther', entries.length - inBinders]]
   const toggleClass = active => `min-h-11 rounded-lg border px-3 text-sm font-medium transition-colors ${active ? 'border-brand-red bg-brand-red/15 text-text-primary' : 'border-border text-text-secondary hover:text-text-primary'}`

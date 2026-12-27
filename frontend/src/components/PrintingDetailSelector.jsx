@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X } from 'lucide-react'
@@ -80,7 +81,7 @@ export default function PrintingDetailSelector({ value = [], onChange, disabled 
       })
       addName(tag.name)
     },
-    onError: (error) => toast.error(error?.response?.data?.detail || t('common.error')),
+    onError: (error) => toast.error(apiErrorDetail(error, t('common.error'))),
   })
 
   const createCurrent = () => {

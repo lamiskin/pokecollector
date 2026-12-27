@@ -17,7 +17,7 @@ import AnalyticsSectionNav from '../components/AnalyticsSectionNav'
 import Modal from '../components/ui/Modal'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
-import { formatMoneyInputValue, isValidMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
+import { formatMoneyInputValue, isValidMoneyInputValue, parseEditedMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
 import { productImageUrl } from '../utils/imageUrl'
 import {
   PRODUCT_CARD_SELECTION_LIMIT,
@@ -210,9 +210,9 @@ function ProductForm({ initial = {}, onSubmit, onCancel, loading }) {
         <button type="button" onClick={() => {
           const payload = {
             ...form,
-            purchase_price: parseMoneyInputValue(form.purchase_price, exchangeRate),
-            current_value: parseMoneyInputValue(form.current_value, exchangeRate, null),
-            sold_price: parseMoneyInputValue(form.sold_price, exchangeRate, null),
+            purchase_price: parseEditedMoneyInputValue(form.purchase_price, exchangeRate, initial.purchase_price),
+            current_value: parseEditedMoneyInputValue(form.current_value, exchangeRate, initial.current_value, null),
+            sold_price: parseEditedMoneyInputValue(form.sold_price, exchangeRate, initial.sold_price, null),
             sold_date: form.sold_date || null,
           }
           if (isCreating) payload.quantity = quantity

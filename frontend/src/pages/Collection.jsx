@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { bulkRemoveCollectionItems } from '../api/client'
 
 import { useBulkRemoval } from '../hooks/useBulkRemoval'
@@ -30,13 +31,14 @@ import { cardImageUrl, hasCatalogueImage, resolveCardImageUrl } from '../utils/i
 import AuthenticatedCardImage from '../components/AuthenticatedCardImage'
 import { cardNumberMatches } from '../utils/cardNumbers'
 import { normalizeSearchText, textIncludes } from '../utils/textSearch'
+import { eurPriceInRange } from '../utils/currencyFormatting'
 import { getEffectiveCardPrice } from '../utils/prices'
 import TcgdexLanguageSelect from '../components/TcgdexLanguageSelect'
 import { normalizeTcgdexLanguage, tcgdexLanguageLabel } from '../utils/tcgdexLanguages'
 import { invalidateCardState, invalidateCollectionPhotoState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { useVisibleTcgdexLanguages } from '../hooks/useVisibleTcgdexLanguages'
 import { getScanCatalogueEvidence } from '../hooks/useScanCatalogue'
-import { formatMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
+import { formatMoneyInputValue, parseEditedMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
 import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
 import CollectionFilterPanel from '../components/CollectionFilterPanel'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
@@ -499,7 +501,7 @@ export function CollectionEditModal({ item, onClose }) {
       variant,
       printing_details: printingDetails,
       lang,
-      purchase_price: parseMoneyInputValue(price, exchangeRate, null),
+      purchase_price: parseEditedMoneyInputValue(price, exchangeRate, item.purchase_price, null),
     }),
     onSuccess: () => {
       setActionError(null)
@@ -563,7 +565,7 @@ export function CollectionEditModal({ item, onClose }) {
       queryClient.invalidateQueries({ queryKey: ['collection'] })
       invalidateTcgdexFilterLanguages(queryClient)
     },
-    onError: (err) => toast.error(err?.response?.data?.detail || t('card.addFailed')),
+    onError: (err) => toast.error(apiErrorDetail(err, t('card.addFailed'))),
   })
 
   const customImageMutation = useMutation({
@@ -579,14 +581,14 @@ export function CollectionEditModal({ item, onClose }) {
       invalidateTcgdexFilterLanguages(queryClient)
     },
     onError: (err) => {
-      const detail = err?.response?.data?.detail || t('common.error')
+      const detail = apiErrorDetail(err, t('common.error'))
       toast.error(detail)
     },
   })
 
   const manualValueMutation = useMutation({
     mutationFn: () => updateCardManualValue(item.card_id, {
-      manual_value_override: parseMoneyInputValue(manualValue, exchangeRate, null),
+      manual_value_override: parseEditedMoneyInputValue(manualValue, exchangeRate, card?.manual_value_override, null),
     }),
     onSuccess: (updatedCard) => {
       setManualValue(formatMoneyInputValue(updatedCard?.manual_value_override, exchangeRate))
@@ -594,7 +596,7 @@ export function CollectionEditModal({ item, onClose }) {
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
     },
-    onError: (err) => toast.error(err?.response?.data?.detail || t('common.error')),
+    onError: (err) => toast.error(apiErrorDetail(err, t('common.error'))),
   })
 
   // Invalidating the photo query is what makes the new picture appear: the blob
@@ -1123,7 +1125,7 @@ export function CollectionEditModal({ item, onClose }) {
 }
 
 export default function Collection() {
-  const { t, settings, formatPrice, pricePrimaryField, currency } = useSettings()
+  const { t, settings, formatPrice, pricePrimaryField, currency, convertDisplayToEur } = useSettings()
   const visibleLanguages = useVisibleTcgdexLanguages()
   const [viewMode, setViewMode] = useState('grid')
   const [editingCollectionItem, setEditingCollectionItem] = useState(null) // for CollectionEditModal
@@ -1362,8 +1364,7 @@ export default function Collection() {
       }
       if (filterLegality === 'standard' && !item.standard_legal) return false
       if (filterLang && item.lang !== filterLang) return false
-      if (filterMinPrice && marketPrice < parseFloat(filterMinPrice)) return false
-      if (filterMaxPrice && marketPrice > parseFloat(filterMaxPrice)) return false
+      if (!eurPriceInRange(marketPrice, filterMinPrice, filterMaxPrice, convertDisplayToEur)) return false
       if (filterDuplicates && item.quantity < 2) return false
       if (!collectionItemMatchesListMembership(item, filterListMembership)) return false
       if (searchText) {
@@ -1406,7 +1407,7 @@ export default function Collection() {
     })
 
     return result
-  }, [items, filterRarity, filterCondition, filterVariant, filterPrintingDetail, filterSet, filterType, filterCategories, filterSubtypes, filterLegality, filterLang, filterMinPrice, filterMaxPrice, filterDuplicates, filterListMembership, searchText, sortBy, sortOrder, pricePrimaryField])
+  }, [items, filterRarity, filterCondition, filterVariant, filterPrintingDetail, filterSet, filterType, filterCategories, filterSubtypes, filterLegality, filterLang, filterMinPrice, filterMaxPrice, filterDuplicates, filterListMembership, searchText, sortBy, sortOrder, pricePrimaryField, convertDisplayToEur])
 
   const bulkRemoval = useBulkRemoval({
     items: filtered, kind: 'collection', scopeKey: 'collection', t,

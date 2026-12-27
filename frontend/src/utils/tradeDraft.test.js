@@ -48,6 +48,13 @@ const trade = {
 }
 
 describe('trade edit drafts', () => {
+  it('saves unchanged cash exactly as it was stored', () => {
+    const stored = { ...trade, items: trade.items.map(item => item.id === 13 ? { ...item, value_total: 3.33 } : item) }
+    const draft = tradeToDraft(stored, 1.6789)
+    expect(buildTradeUpdatePayload(draft, 1.6789).incoming_cash).toBe(3.33)
+    expect(buildTradeUpdatePayload({ ...draft, incomingCash: '' }, 1.6789).incoming_cash).toBe(0)
+  })
+
   it('separates cash and preserves existing trade item identities', () => {
     const draft = tradeToDraft(trade, 1)
 

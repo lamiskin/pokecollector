@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { useState, useRef, useEffect } from 'react'
 import { formatDistanceToNow } from 'date-fns'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -494,7 +495,7 @@ export default function Settings() {
       localStorage.setItem('lastUserAvatar', updatedUser.avatar_id || '')
       toast.success(t('auth.avatarChanged'))
     },
-    onError: (err) => toast.error(err.response?.data?.detail || t('common.error')),
+    onError: (err) => toast.error(apiErrorDetail(err, t('common.error'))),
   })
 
   const profileMutation = useMutation({
@@ -508,7 +509,7 @@ export default function Settings() {
       setProfileDirty(false)
       toast.success(t('settings.saved'))
     },
-    onError: (err) => toast.error(err.response?.data?.detail || t('settings.saveFailed')),
+    onError: (err) => toast.error(apiErrorDetail(err, t('settings.saveFailed'))),
   })
 
   const savePublicProfile = () => {
@@ -731,7 +732,7 @@ export default function Settings() {
       queryClient.invalidateQueries({ queryKey: ['artwork-status'] })
     } catch (err) {
       setSweepPhase('idle')
-      setSweepError(err.response?.data?.detail || t('settings.artworkRecheckFailed'))
+      setSweepError(apiErrorDetail(err, t('settings.artworkRecheckFailed')))
     }
   }
 
@@ -767,7 +768,7 @@ export default function Settings() {
       toast.success(t('settings.restoreSuccess'))
       queryClient.invalidateQueries()
     } catch (err) {
-      toast.error(t('settings.errorPrefix') + (err.response?.data?.detail || err.message))
+      toast.error(t('settings.errorPrefix') + apiErrorDetail(err, err.message))
     } finally {
       setRestoring(false)
     }
@@ -804,7 +805,7 @@ export default function Settings() {
       })
       toast.success(t('settings.clearImageCacheSuccess'))
     } catch (err) {
-      toast.error(err.response?.data?.detail || t('settings.clearImageCacheFailed'))
+      toast.error(apiErrorDetail(err, t('settings.clearImageCacheFailed')))
     } finally {
       setCacheClearing(false)
     }
@@ -814,7 +815,7 @@ export default function Settings() {
     try {
       await exportCSV(exportParams)
     } catch (error) {
-      toast.error(error.response?.data?.detail || t('common.error'))
+      toast.error(apiErrorDetail(error, t('common.error')))
     }
   }
   const scanDiagnosticsEnabled = settings.scan_diagnostics_enabled === 'true'
@@ -834,7 +835,7 @@ export default function Settings() {
       setEditingUsername(false)
       toast.success(t('common.saved'))
     },
-    onError: (error) => toast.error(error.response?.data?.detail || t('common.error')),
+    onError: (error) => toast.error(apiErrorDetail(error, t('common.error'))),
   })
 
   // Linking is only offered when the deployment has OIDC. The identity endpoint
@@ -1993,22 +1994,22 @@ function UsersTab({ t, queryClient }) {
   const createMut = useMutation({
     mutationFn: (data) => createUser(data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['users'] }); toast.success(t('settings.users.userCreated')); setShowModal(false) },
-    onError: (e) => toast.error(e.response?.data?.detail || t('common.error')),
+    onError: (e) => toast.error(apiErrorDetail(e, t('common.error'))),
   })
   const updateMut = useMutation({
     mutationFn: ({ id, data }) => updateUser(id, data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['users'] }); toast.success(t('settings.users.userUpdated')); setShowModal(false); setEditingUser(null) },
-    onError: (e) => toast.error(e.response?.data?.detail || t('common.error')),
+    onError: (e) => toast.error(apiErrorDetail(e, t('common.error'))),
   })
   const deleteMut = useMutation({
     mutationFn: (id) => deleteUser(id),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['users'] }); toast.success(t('settings.users.userDeleted')) },
-    onError: (e) => toast.error(e.response?.data?.detail || t('common.error')),
+    onError: (e) => toast.error(apiErrorDetail(e, t('common.error'))),
   })
   const changePwMut = useMutation({
     mutationFn: (data) => changePassword(data),
     onSuccess: () => { toast.success(t('settings.users.passwordChanged')); setCurrentPw(''); setNewPw('') },
-    onError: (e) => toast.error(e.response?.data?.detail || t('common.error')),
+    onError: (e) => toast.error(apiErrorDetail(e, t('common.error'))),
   })
 
   const openCreate = () => {
@@ -2019,13 +2020,16 @@ function UsersTab({ t, queryClient }) {
     setFormForceChange(false)
     setShowModal(true)
   }
-  const openEdit = (u) => { setEditingUser(u); setFormUsername(u.username); setFormPassword(''); setFormRole(u.role); setShowModal(true) }
+  const openEdit = (u) => { setEditingUser(u); setFormUsername(u.username); setFormPassword(''); setFormRole(u.role); setFormForceChange(true); setShowModal(true) }
   const handleSubmit = (e) => {
     e.preventDefault()
     if (editingUser) {
       const data = {}
       if (formUsername !== editingUser.username) data.username = formUsername
-      if (formPassword) data.password = formPassword
+      if (formPassword) {
+        data.password = formPassword
+        if (editingUser.id !== currentUser?.id) data.must_change_password = formForceChange
+      }
       if (formRole !== editingUser.role) data.role = formRole
       updateMut.mutate({ id: editingUser.id, data })
     } else {
@@ -2113,7 +2117,7 @@ function UsersTab({ t, queryClient }) {
               <p className="mt-1 text-xs text-text-muted">{t('settings.users.lastAdminRequired')}</p>
             )}
           </div>
-          {!editingUser && (
+          {(!editingUser || (formPassword && editingUser.id !== currentUser?.id)) && (
             <label className="flex items-center gap-2 text-sm text-text-primary">
               <input
                 type="checkbox"

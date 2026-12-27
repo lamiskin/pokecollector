@@ -1,3 +1,5 @@
+import { parseUtcTimestamp } from '../utils/localDate'
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -103,7 +105,7 @@ function useRetryClock(enabled) {
 
 function expiryLabel(job, t) {
   if (!job?.expires_at) return ''
-  return `${t('scanner.expiresOn')} ${new Date(job.expires_at).toLocaleDateString()}`
+  return `${t('scanner.expiresOn')} ${new Date(parseUtcTimestamp(job.expires_at)).toLocaleDateString()}`
 }
 
 function destinationIcon(binder) {
@@ -316,13 +318,13 @@ function JobDetail({ jobId, onObscuredChange }) {
       // photo strands the reviewer back at the list.
       else if (fromReview) openNextReview(item.id)
     },
-    onError: error => toast.error(error?.response?.data?.detail || t('scanner.actionFailed')),
+    onError: error => toast.error(apiErrorDetail(error, t('scanner.actionFailed'))),
   })
 
   const retryMutation = useMutation({
     mutationFn: item => retryScanJobItem(jobId, item.id),
     onSuccess: invalidate,
-    onError: error => toast.error(error?.response?.data?.detail || t('scanner.actionFailed')),
+    onError: error => toast.error(apiErrorDetail(error, t('scanner.actionFailed'))),
   })
 
   const deleteMutation = useMutation({
@@ -332,7 +334,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       invalidate()
       navigate('/scans', { replace: true })
     },
-    onError: error => toast.error(error?.response?.data?.detail || t('scanner.actionFailed')),
+    onError: error => toast.error(apiErrorDetail(error, t('scanner.actionFailed'))),
   })
 
   const dismiss = (item, fromReview = false) => {
@@ -356,7 +358,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       }
       toast.success(t('scanner.ownedSkipped').replace('{count}', String(skipped)))
     } catch (error) {
-      toast.error(error?.response?.data?.detail || t('scanner.actionFailed'))
+      toast.error(apiErrorDetail(error, t('scanner.actionFailed')))
     } finally {
       setSkippingOwned(false)
       setConfirmation(null)
@@ -784,7 +786,7 @@ function JobDetail({ jobId, onObscuredChange }) {
     } catch (error) {
       // Stay on this comparison: nothing was added, so advancing would skip a
       // card the reviewer still has to deal with.
-      toast.error(error?.response?.data?.detail || t('scanner.actionFailed'))
+      toast.error(apiErrorDetail(error, t('scanner.actionFailed')))
     } finally {
       setQuickAddItemId(null)
     }
@@ -830,7 +832,7 @@ function JobDetail({ jobId, onObscuredChange }) {
         added += 1
         setAdding({ done: added, count: list.length })
       } catch (error) {
-        failure = error?.response?.data?.detail || t('scanner.actionFailed')
+        failure = apiErrorDetail(error, t('scanner.actionFailed'))
         break
       }
     }

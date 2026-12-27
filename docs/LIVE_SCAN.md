@@ -71,8 +71,10 @@ digested and later served as evidence.
 
 Uploads answer 403 while Debug Mode is off, and 507 once the account's directory
 holds `LIVE_SCAN_FRAME_QUOTA_MB` megabytes (2048 by default). Frames are
-evidence, so nothing stored is deleted to make room; move or delete old ones by
-hand.
+evidence, so nothing stored is deleted to make room. Old frames stay until you
+move or delete them, unless `LIVE_SCAN_FRAME_RETENTION_DAYS` is set: a daily job
+then deletes account frames older than that. An account may send 30 uploads a
+minute; more answer 429.
 
 A refused automatic attempt whose detector result was unusable (`soft`,
 `no-quad`, ...) keeps the detector's own input frame in a separate client ring,

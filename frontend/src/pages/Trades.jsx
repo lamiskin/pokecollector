@@ -272,6 +272,7 @@ export default function Trades() {
   const [incomingCash, setIncomingCash] = useState('')
   const [showCustomModal, setShowCustomModal] = useState(false)
   const [editingTradeId, setEditingTradeId] = useState(null)
+  const [savedCash, setSavedCash] = useState(null)
   const [isFinalizeVisible, setIsFinalizeVisible] = useState(false)
   const finalizeRef = useRef(null)
 
@@ -423,6 +424,7 @@ export default function Trades() {
     setIncoming([])
     setOutgoingCash('')
     setIncomingCash('')
+    setSavedCash(null)
     setEditingTradeId(null)
   }
 
@@ -436,6 +438,7 @@ export default function Trades() {
     setNotes(draft.notes)
     setOutgoingCash(draft.outgoingCash)
     setIncomingCash(draft.incomingCash)
+    setSavedCash(draft.savedCash)
     setOutgoing(draft.outgoing)
     setIncoming(draft.incoming)
     setEditingTradeId(trade.id)
@@ -503,6 +506,7 @@ export default function Trades() {
       incomingCash,
       outgoing,
       incoming,
+      savedCash,
     }, exchangeRate), { price_field: priceField, release_binder_copies: token })),
     onSuccess: trade => {
       offerReceived(trade)
