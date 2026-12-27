@@ -45,6 +45,7 @@ from services.printing_detail_tags import (
 from services.card_values import effective_market_price, normalize_price_field
 from services.idempotency import (
     SCOPE_COLLECTION_ADD,
+    SCOPE_COLLECTION_IMPORT,
     begin_idempotent,
     fingerprint_json,
     replay_response,
@@ -824,6 +825,7 @@ async def import_collection_csv(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     background: BackgroundTasks = None,
+    request: Request = None,
 ):
     """Import collection rows from a strict CSV format.
 
@@ -842,7 +844,8 @@ async def import_collection_csv(
 
     # The rows wait for the user's allocation lock. Waiting on the event loop
     # could block the very request that has to finish to release it.
-    return await run_in_threadpool(_import_collection_csv_rows, db, current_user, raw, background)
+    headers = request.headers if request is not None else None
+    return await run_in_threadpool(_import_collection_csv_rows, db, current_user, raw, background, headers)
 
 
 def _import_collection_csv_rows(
@@ -850,7 +853,15 @@ def _import_collection_csv_rows(
     current_user: User,
     raw: bytes,
     background: BackgroundTasks | None,
+    headers=None,
 ) -> BulkCollectionAddResponse:
+    idem = begin_idempotent(
+        db, current_user, headers,
+        scope=SCOPE_COLLECTION_IMPORT,
+        fingerprint=fingerprint_json(SCOPE_COLLECTION_IMPORT, hashlib.sha256(raw).hexdigest()),
+    )
+    if idem.replay is not None:
+        return replay_response(idem.replay)
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -933,9 +944,12 @@ def _import_collection_csv_rows(
             errors.append(f"{item.card_id}: unexpected import error")
             return BulkCollectionAddResponse(added=0, updated=0, failed=failed, errors=errors)
 
+    result = BulkCollectionAddResponse(added=added, updated=updated, failed=failed, errors=errors)
+    # Same transaction as the rows: a retry finds both or neither.
+    idem.record(db, 200, jsonable_encoder(result))
     db.commit()
     _schedule_card_artwork_warm(background, db, warmed_card_ids)
-    return BulkCollectionAddResponse(added=added, updated=updated, failed=failed, errors=errors)
+    return result
 
 
 def _printing_detail_tag_response(tag: PrintingDetailTag, usage_count: int = 0) -> PrintingDetailTagResponse:
