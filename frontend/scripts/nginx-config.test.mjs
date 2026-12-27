@@ -80,3 +80,10 @@ test('detector assets carry the shared headers and no isolation experiment', () 
   assert.match(detector.body, INCLUDE, 'location /detector/ must include the security headers');
   assert.doesNotMatch(conf, /add_header\s+Cross-Origin-(Opener|Embedder)-Policy/);
 });
+
+test('a full backup with card photos fits through the restore route', () => {
+  const restore = locations().find((loc) => loc.name === '= /api/backup/restore');
+  assert.ok(restore, 'location = /api/backup/restore missing');
+  assert.match(restore.body, /client_max_body_size 2G;/);
+  assert.match(restore.body, /proxy_request_buffering off;/);
+});
