@@ -8,6 +8,9 @@ from services.rarities import rarity_rank
 MoneyInput = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
+CardCondition = Literal["Mint", "NM", "LP", "MP", "HP"]
+
+
 class PricingWarningsRequest(BaseModel):
     card_ids: List[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=500)
 
@@ -222,7 +225,7 @@ class PrintingDetailTagResponse(BaseModel):
 class CollectionItemCreate(BaseModel):
     card_id: str
     quantity: int = Field(default=1, ge=1, le=999)
-    condition: str = "NM"
+    condition: CardCondition = "NM"
     variant: CollectionVariant = CollectionVariant.NORMAL
     printing_details: List[str] = Field(default_factory=list, max_length=10)
     purchase_price: Optional[MoneyInput] = None
@@ -231,11 +234,19 @@ class CollectionItemCreate(BaseModel):
 
 class CollectionItemUpdate(BaseModel):
     quantity: Optional[int] = Field(default=None, ge=1, le=999)
-    condition: Optional[str] = None
+    condition: Optional[CardCondition] = None
     variant: Optional[CollectionVariant] = None
     printing_details: Optional[List[str]] = Field(default=None, max_length=10)
     purchase_price: Optional[MoneyInput] = None
     lang: Optional[str] = None
+
+    @field_validator("quantity", "condition")
+    @classmethod
+    def _not_null(cls, value):
+        # Leaving the field out keeps the stored value; sending null would erase it.
+        if value is None:
+            raise ValueError("must not be null")
+        return value
 
 
 class BulkCollectionAddRequest(BaseModel):
@@ -774,7 +785,7 @@ class ProductPurchaseResponse(BaseModel):
 class TradeOutgoingItemCreate(BaseModel):
     collection_item_id: int
     quantity: int = Field(default=1, ge=1, le=999)
-    value_per_card: Optional[float] = Field(default=None, ge=0)
+    value_per_card: Optional[MoneyInput] = Field(default=None)
     notes: Optional[str] = None
 
 
@@ -785,8 +796,8 @@ class TradeIncomingItemCreate(BaseModel):
     variant: CollectionVariant = CollectionVariant.NORMAL
     printing_details: List[str] = Field(default_factory=list, max_length=10)
     lang: str = "en"
-    value_per_card: Optional[float] = Field(default=None, ge=0)
-    purchase_price: Optional[float] = Field(default=None, ge=0)
+    value_per_card: Optional[MoneyInput] = Field(default=None)
+    purchase_price: Optional[MoneyInput] = Field(default=None)
     notes: Optional[str] = None
 
 
@@ -813,8 +824,8 @@ class TradeUpdate(BaseModel):
     partner_name: Optional[str] = None
     trade_date: date
     notes: Optional[str] = None
-    outgoing_cash: Optional[float] = Field(default=0, ge=0)
-    incoming_cash: Optional[float] = Field(default=0, ge=0)
+    outgoing_cash: Optional[MoneyInput] = Field(default=0)
+    incoming_cash: Optional[MoneyInput] = Field(default=0)
     outgoing: List[TradeOutgoingItemUpdate] = Field(default_factory=list)
     incoming: List[TradeIncomingItemUpdate] = Field(default_factory=list)
 
@@ -823,8 +834,8 @@ class TradeCreate(BaseModel):
     partner_name: Optional[str] = None
     trade_date: date
     notes: Optional[str] = None
-    outgoing_cash: Optional[float] = Field(default=0, ge=0)
-    incoming_cash: Optional[float] = Field(default=0, ge=0)
+    outgoing_cash: Optional[MoneyInput] = Field(default=0)
+    incoming_cash: Optional[MoneyInput] = Field(default=0)
     outgoing: List[TradeOutgoingItemCreate] = Field(default_factory=list)
     incoming: List[TradeIncomingItemCreate] = Field(default_factory=list)
 

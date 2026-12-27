@@ -11,6 +11,7 @@ try:
         CardManualValueUpdate,
         CollectionItemCreate,
         CollectionItemUpdate,
+        TradeIncomingItemCreate,
         WishlistItemCreate,
         WishlistItemUpdate,
     )
@@ -32,6 +33,8 @@ class MoneyInputTests(unittest.TestCase):
             (WishlistItemUpdate, "price_alert_above"),
             (WishlistItemUpdate, "price_alert_below"),
             (CardManualValueUpdate, "manual_value_override"),
+            (TradeIncomingItemCreate, "value_per_card"),
+            (TradeIncomingItemCreate, "purchase_price"),
         ]
         for model, field in cases:
             app = FastAPI()
