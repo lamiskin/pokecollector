@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -151,6 +152,7 @@ def _clear_idempotency_keys() -> None:
 async def restore_backup(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Restore database from a SQL dump file."""
     if current_user.role != "admin":
@@ -182,7 +184,13 @@ async def restore_backup(
 
         env = os.environ.copy()
         env["PGPASSWORD"] = params["password"]
-        result = subprocess.run(
+        # Signing in left this request's own transaction open with a read lock on
+        # ``users``. The dump has to drop that table, so end the transaction first
+        # or psql waits for this request until it times out.
+        db.close()
+        # In a worker thread, so other requests can finish and release theirs.
+        result = await run_in_threadpool(
+            subprocess.run,
             [
                 "psql",
                 "-h", params["host"],
@@ -203,7 +211,7 @@ async def restore_backup(
         if result.returncode != 0:
             raise HTTPException(status_code=500, detail=f"Restore failed: {result.stderr}")
 
-        _clear_idempotency_keys()
+        await run_in_threadpool(_clear_idempotency_keys)
         return {"message": "Database restored successfully"}
 
     except subprocess.TimeoutExpired:

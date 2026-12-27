@@ -803,7 +803,9 @@ and queued-photo files remain filesystem data and are not part of SQL backups.
 
 `POST /api/backup/restore` accepts only a non-empty `.sql` upload, streams it to
 a temporary file, and invokes `psql` with `ON_ERROR_STOP=1`, `--no-psqlrc`, and
-`--single-transaction`. Any SQL error rolls back the whole restore. The
+`--single-transaction`. Any SQL error rolls back the whole restore. The request
+ends its own database transaction first, because its read lock on `users` would
+block the dump, and `psql` runs in a worker thread. The
 temporary file is removed whether the operation succeeds or fails. After a
 successful restore the endpoint also deletes every row in `idempotency_keys`
 (best effort): an older dump would otherwise leave keys whose business rows no
