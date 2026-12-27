@@ -357,5 +357,41 @@ class PushAlertHookTests(PushDatabaseTestCase):
         push_alert.assert_not_called()
 
 
+class UnpricedWishlistAlertTests(PushDatabaseTestCase):
+    """Runs the real valuation: an unpriced card is reported as 0, not None."""
+
+    def setUp(self):
+        super().setUp()
+        self.card = Card(
+            id="sv1-1_en", tcg_card_id="sv1-1", name="Sprigatito", set_id="sv1", number="1", lang="en",
+            variants_normal=True,
+        )
+        self.db.add(self.card)
+        self.db.commit()
+        self.item = WishlistItem(user_id=self.user.id, card_id=self.card.id, price_alert_below=5.0, quantity=1)
+        self.db.add(self.item)
+        self.db.commit()
+
+    def run_alerts(self):
+        with patch.object(sync_service, "_user_price_field", return_value="price_trend"), \
+                patch.object(sync_service.telegram, "send_price_alert") as telegram_alert, \
+                patch.object(sync_service.push, "send_price_alert") as push_alert:
+            sync_service.check_wishlist_alerts(self.db, [self.card.id])
+        return telegram_alert, push_alert
+
+    def test_card_without_a_price_does_not_trigger_a_below_alert(self):
+        telegram_alert, push_alert = self.run_alerts()
+        telegram_alert.assert_not_called()
+        push_alert.assert_not_called()
+        self.assertIsNone(self.db.get(WishlistItem, self.item.id).notified_at)
+
+    def test_priced_card_still_triggers_a_below_alert(self):
+        self.card.price_trend = 4.0
+        self.db.commit()
+        telegram_alert, push_alert = self.run_alerts()
+        telegram_alert.assert_called_once()
+        push_alert.assert_called_once_with(self.db, self.user.id, "Sprigatito", 4.0, 5.0, "below")
+
+
 if __name__ == "__main__":
     unittest.main()
