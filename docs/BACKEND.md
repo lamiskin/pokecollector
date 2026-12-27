@@ -655,6 +655,8 @@ endpoint exposes user settings or collection data.
 - `must_change_password` is returned by auth responses. In multi-user mode `get_current_user`
   answers 403 `password_change_required` until it is cleared; only `/api/auth/me` and
   `/api/auth/me/force-password` accept such a session
+- `PUT /api/auth/users/{id}` with a password sets `must_change_password` on another user's
+  account unless the request sends `must_change_password: false`
 - New passwords need 8 characters and at most 72 UTF-8 bytes (bcrypt's limit)
 
 ### OIDC identity and transaction models
