@@ -88,6 +88,13 @@ class SetAdminPasswordTests(unittest.TestCase):
             user = db.query(User).filter(User.username == "admin").one()
             self.assertTrue(verify_password("old-password", user.hashed_password))
 
+    def test_unusable_passwords_are_rejected(self):
+        for password in ("short", "x" * 73):
+            self.assertEqual(self.run_script("--username", "admin", "--password", password), 2)
+        with self.Session() as db:
+            user = db.query(User).filter(User.username == "admin").one()
+            self.assertTrue(verify_password("old-password", user.hashed_password))
+
 
 if __name__ == "__main__":
     unittest.main()

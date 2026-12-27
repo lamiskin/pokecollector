@@ -173,6 +173,40 @@ test.describe('cached sign-in (degraded mode)', () => {
   })
 })
 
+test('queued items wait for a required password change, then sync', async ({ page, context }) => {
+  const user = { ...misty }
+  await mockApi(context, { multiUser: true, user })
+  await page.addInitScript(() => localStorage.setItem('token', 'test-token'))
+  await page.goto('/')
+  await expect(page.getByText('Hello,')).toBeVisible()
+  await seedItem(page, misty.id)
+
+  const sent = []
+  await context.route('**/api/health', route => route.fulfill({ json: {
+    status: 'ok', service: 'pokemon-tcg-collection', version: '1.51.6', api_level: 1, features: ['idempotency-v1'],
+  } }))
+  await context.route(url => url.pathname.startsWith('/api/wishlist'), route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] })
+    sent.push(user.must_change_password)
+    return route.fulfill({ json: { id: 5 } })
+  })
+  await context.route('**/api/auth/me/force-password', route => {
+    user.must_change_password = false
+    return route.fulfill({ json: { message: 'ok', access_token: 'test-token' } })
+  })
+  user.must_change_password = true
+  await page.reload()
+  const password = page.locator('#force-change-new-password')
+  await expect(password).toBeVisible()
+  await page.waitForTimeout(2000)
+  expect(sent).toEqual([])
+
+  await password.fill('long-enough')
+  await page.locator('#force-change-confirm-password').fill('long-enough')
+  await page.locator('button[type=submit]').click()
+  await expect.poll(() => sent).toEqual([false])
+})
+
 test.describe('logout guard', () => {
   async function signInAsMisty(page, context) {
     await mockApi(context, { multiUser: true, user: misty })

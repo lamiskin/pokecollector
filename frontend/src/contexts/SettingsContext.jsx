@@ -176,7 +176,8 @@ export function SettingsProvider({ children }) {
         setLoaded(true)
       })
     return () => { cancelled = true }
-  }, [authLoading, multiUser, user?.id])
+    // The server refuses these until a required new password has been chosen.
+  }, [authLoading, multiUser, user?.id, user?.must_change_password])
 
   const lang = settings.language || DEFAULT_SETTINGS.language
   useEffect(() => {
@@ -271,7 +272,7 @@ export function SettingsProvider({ children }) {
     })
 
     return () => { cancelled = true }
-  }, [settings.currency, authLoading, multiUser, user?.id])
+  }, [settings.currency, authLoading, multiUser, user?.id, user?.must_change_password])
 
   // Update one or more settings
   // Local deletion must not depend on reaching the server. Persist only this

@@ -728,6 +728,7 @@ A `maybeApplied` item that is still unresolved 12 days after `firstSentAt` becom
 | 2xx, JSON, wrong shape | yes | `failed(shape)`, `maybeApplied=true` |
 | 401 | yes | `blocked(auth)` |
 | 401 / 403 / 404 / 400 | no | `blocked(proxy)` |
+| 403 `password_change_required` | yes | `blocked(auth)` |
 | 403 | yes | `failed(forbidden)` |
 | 404, 400 | yes | `failed` with server `detail` |
 | 409 `idempotency_in_progress` | yes | `retry_wait` (~3 s), no penalty |

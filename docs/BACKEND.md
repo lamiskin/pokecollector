@@ -652,7 +652,10 @@ endpoint exposes user settings or collection data.
 
 - Fields include `role`, `avatar_id`, and `must_change_password`; `hashed_password`
   may be null for accounts provisioned through OIDC-only sign-in
-- `must_change_password` is returned by auth responses and enforced by the frontend after login
+- `must_change_password` is returned by auth responses. In multi-user mode `get_current_user`
+  answers 403 `password_change_required` until it is cleared; only `/api/auth/me` and
+  `/api/auth/me/force-password` accept such a session
+- New passwords need 8 characters and at most 72 UTF-8 bytes (bcrypt's limit)
 
 ### OIDC identity and transaction models
 
