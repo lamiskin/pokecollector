@@ -96,7 +96,9 @@ orchestration.
   mounted for keyboard navigation. The virtualizer stays disabled until the
   first measurement names its scroller, because attaching it to the window
   first would make it write that (body-locked, so 0) offset onto a dialog's
-  scroller — the scan review list snapped to the top on expand.
+  scroller — the scan review list snapped to the top on expand. A scroller
+  that only overflows once rows reserve their height is found after that, so
+  attaching always rereads the scroller's current offset.
 - **Own-photo priority.** `CollectionCardImage` chooses between catalogue artwork
   and the owner's private scan photo (`showsOwnPhoto`, `useCollectionPhotoResource`,
   `useCollectionPhotoUrl`), honoring the `prefer_own_card_photos` setting. The
