@@ -492,7 +492,7 @@ that remain:
   server refuses every other route with `password_change_required`, and the
   offline queue waits instead of failing its items. Covered by
   `test_auth_password_rules`, `classify.test.js` and `offline-auth.spec.js`.
-  Fork source: `personal/password-rules`, based on
+  Fork source: `personal/password-rules`, #117, based on
   `personal/session-revocation`. Status: `upstream-candidate`. Next: propose
   upstream; retire when merged.
 - **Deployment configuration passes auth through.** `docker-compose.yml`,
