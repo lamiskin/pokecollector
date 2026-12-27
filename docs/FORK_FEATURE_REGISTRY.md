@@ -420,7 +420,7 @@ Rules:
   (it also widens the frontend CSP for the detector). Full-frame uploads are
   refused while Debug Mode is off or once an account has stored
   `LIVE_SCAN_FRAME_QUOTA_MB` (2048); stored frames are never deleted to make
-  room (`personal/live-scan-frame-limits`).
+  room (`personal/live-scan-frame-limits`, #116).
   Auto-capture holds back a
   card among the last three captured; a card already in the tray or the scan
   queue is captured and set aside as a duplicate. Review's Set aside group beats
