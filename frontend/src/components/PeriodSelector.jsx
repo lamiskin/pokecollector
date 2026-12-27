@@ -1,5 +1,6 @@
 import clsx from 'clsx'
 import { useSettings } from '../contexts/SettingsContext'
+import { localDateString } from '../utils/localDate'
 
 // Standard 4-period set (cards & collection)
 export const CARD_PERIODS = [
@@ -46,7 +47,7 @@ export function getPeriodCutoff(periodKey) {
     default:
       return null
   }
-  return now.toISOString().split('T')[0]
+  return localDateString(now)
 }
 
 /**

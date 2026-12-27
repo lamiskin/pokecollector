@@ -29,16 +29,9 @@ import { invalidateBinderState, invalidateCardState, invalidateTcgdexFilterLangu
 import { buildTradeUpdatePayload, findNewTradeDraftItem, isCashTradeItem, snapshotTradeCard, tradeToDraft } from '../utils/tradeDraft'
 import PrintingDetailBadges from '../components/PrintingDetailBadges'
 import PrintingDetailSelector from '../components/PrintingDetailSelector'
+import { localDateString } from '../utils/localDate'
 
 const CONDITIONS = ['Mint', 'NM', 'LP', 'MP', 'HP']
-
-const today = () => {
-  const date = new Date()
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
 
 function cardTitle(card) {
   return card?.name || card?.card?.name || card?.card_id || card?.id || '-'
@@ -269,7 +262,7 @@ export default function Trades() {
   const queryClient = useQueryClient()
   const [tab, setTab] = useState('live')
   const [partnerName, setPartnerName] = useState('')
-  const [tradeDate, setTradeDate] = useState(today())
+  const [tradeDate, setTradeDate] = useState(localDateString())
   const [notes, setNotes] = useState('')
   const [collectionFilter, setCollectionFilter] = useState('')
   const [incomingSearch, setIncomingSearch] = useState('')
@@ -424,7 +417,7 @@ export default function Trades() {
 
   const resetDraft = () => {
     setPartnerName('')
-    setTradeDate(today())
+    setTradeDate(localDateString())
     setNotes('')
     setOutgoing([])
     setIncoming([])

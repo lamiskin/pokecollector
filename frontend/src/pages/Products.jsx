@@ -11,6 +11,7 @@ import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { CardRow } from '../components/card-system'
 import CollectionCardImage from '../components/CollectionCardImage'
 import MoneyInput from '../components/MoneyInput'
+import { localDateString } from '../utils/localDate'
 import PeriodSelector, { PRODUCT_PERIODS, getPeriodCutoff } from '../components/PeriodSelector'
 import AnalyticsSectionNav from '../components/AnalyticsSectionNav'
 import Modal from '../components/ui/Modal'
@@ -39,7 +40,7 @@ const PRODUCT_FILTER_DEFINITIONS = {
 
 function ProductForm({ initial = {}, onSubmit, onCancel, loading }) {
   const { t, formatPrice, exchangeRate, exchangeRateReady } = useSettings()
-  const today = new Date().toISOString().split('T')[0]
+  const today = localDateString()
   const isCreating = !initial.id
   const formId = useId()
   const fieldId = (name) => `${formId}-${name}`
@@ -507,7 +508,7 @@ function ProductLedgerPanel({
   onLinkPickerOpenChange,
 }) {
   const { exchangeRate, exchangeRateReady } = useSettings()
-  const today = new Date().toISOString().split('T')[0]
+  const today = localDateString()
   const [internalLinkPickerOpen, setInternalLinkPickerOpen] = useState(false)
   const isLinkPickerOpen = linkPickerOpen ?? internalLinkPickerOpen
   const setLinkPickerOpen = onLinkPickerOpenChange ?? setInternalLinkPickerOpen
