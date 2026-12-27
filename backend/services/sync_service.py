@@ -760,6 +760,14 @@ def check_custom_card_matches(db: Session):
                 api_card, api_card_id = found, candidate
                 break
             if api_card:
+                # The owner already said no to this card. A corrected number can
+                # still lead to a different one, which is worth offering.
+                if db.query(CustomCardMatch.id).filter(
+                    CustomCardMatch.custom_card_id == card.id,
+                    CustomCardMatch.api_card_id == api_card_id,
+                    CustomCardMatch.status == "dismissed",
+                ).first():
+                    continue
                 match = CustomCardMatch(
                     custom_card_id=card.id,
                     api_card_id=api_card_id,

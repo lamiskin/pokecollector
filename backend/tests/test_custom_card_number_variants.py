@@ -219,6 +219,26 @@ class CustomCardMatchCandidateTests(unittest.TestCase):
         self.assertIsNone(self._stored_match(card))
         send_message.assert_not_called()
 
+    def test_a_dismissed_match_is_not_offered_again_but_another_card_is(self):
+        card = self._custom_card("me02", "12")
+        self.db.add(CustomCardMatch(custom_card_id=card.id, api_card_id="me02-12", status="dismissed"))
+        self.db.commit()
+
+        def sync(number):
+            with (
+                patch("services.sync_service.pokemon_api.get_card", side_effect=lambda card_id, lang: {
+                    "id": card_id, "localId": number}),
+                patch("services.sync_service.telegram.send_message", return_value=True) as send,
+            ):
+                check_custom_card_matches(self.db)
+            return send.call_count
+
+        self.assertEqual(sync("12"), 0)
+        self.assertEqual(self._stored_match(card).status, "dismissed")
+        card.number = "13"
+        self.db.commit()
+        self.assertEqual(sync("13"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
