@@ -210,6 +210,28 @@ class PublicWishlistDeckTests(unittest.TestCase):
         result = compare_users(self.owner.id, price_field="price_trend", db=self.db, current_user=self.viewer)
         self.assertEqual(result["trade_suggestions"], [])
 
+    def _suggestions_for(self, *copies):
+        self.owner.is_profile_public = True
+        self.owner.wishlist_visibility = "trade_matches"
+        for condition, quantity in copies:
+            self.db.add(CollectionItem(
+                user_id=self.viewer.id, card_id="sv1-1_en", quantity=quantity,
+                variant="Normal", condition=condition, lang="en",
+            ))
+        self.db.commit()
+        return compare_users(
+            self.owner.id, price_field="price_trend", db=self.db, current_user=self.viewer
+        )["trade_suggestions"]
+
+    def test_spare_copies_in_several_conditions_are_suggested_once(self):
+        self.assertEqual(len(self._suggestions_for(("NM", 3), ("LP", 1))), 1)
+
+    def test_single_copies_in_two_conditions_leave_one_spare(self):
+        self.assertEqual(len(self._suggestions_for(("NM", 1), ("LP", 1))), 1)
+
+    def test_an_only_copy_is_not_suggested(self):
+        self.assertEqual(self._suggestions_for(("NM", 1)), [])
+
 
 if __name__ == "__main__":
     unittest.main()
