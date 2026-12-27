@@ -179,6 +179,13 @@ Rules:
   removing the wishlist entry offers to clear the other one too. A trade that
   needs copies held by binders names them and takes them out after one
   confirmation (`release_traded_copies`), never from Real Decks.
+- **One wishlist (`personal/combined-wishlist`):** the Wishlist page lists
+  wishlist cards, wanted slots and wider wishes together, as pictures or rows.
+  A slot waiting for exactly a listed card joins that card's entry. The same
+  presets work without a binder: such wishes live in `wishlist_open_wishes`
+  (`/api/wishlist/open`), and one exact card stays an ordinary wishlist row,
+  the only kind with a quantity and price alerts. Any owned copy that fits,
+  binder or not, counts as a match for a wish without a slot.
 - **Upstream overlap:** Builds on upstream binders and membership.
 - **Evidence:** coverage inventory `test_binder_layouts.py`,
   `test_binder_layouts_postgres.py`, `BinderWorkspace.test.jsx`,

@@ -23,6 +23,8 @@ export const READ_CACHE_THROTTLE_MS = 5000
 export const READ_CACHE_ALLOW = new Set([
   'collection',
   'wishlist',
+  'binder-wishes',
+  'open-wishes',
   'dashboard',
   'sets',
   'set-checklist',

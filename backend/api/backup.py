@@ -26,6 +26,7 @@ BACKUP_GROUPS = {
     "collection": [
         "collection",
         "wishlist",
+        "wishlist_open_wishes",
         "binders",
         "binder_cards",
         "binder_placements",

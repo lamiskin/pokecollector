@@ -1394,6 +1394,7 @@ def delete_user(
         CustomCardMatch,
         ImageCache,
         OidcIdentity,
+        OpenWish,
         PortfolioSnapshot,
         PriceHistory,
         ProductCard,
@@ -1437,6 +1438,7 @@ def delete_user(
     db.query(CollectionCardPhoto).filter(CollectionCardPhoto.user_id == user_id).delete()
     db.query(CollectionItem).filter(CollectionItem.user_id == user_id).delete()
     db.query(WishlistItem).filter(WishlistItem.user_id == user_id).delete()
+    db.query(OpenWish).filter(OpenWish.user_id == user_id).delete()
     db.query(ProductPurchase).filter(ProductPurchase.user_id == user_id).delete()
     db.query(TradeItem).filter(TradeItem.user_id == user_id).delete(
         synchronize_session=False

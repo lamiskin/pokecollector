@@ -1275,7 +1275,7 @@ test('a slot can wait for any of several cards', async ({ page }, testInfo) => {
   await dialog.getByRole('button', { name: /Leave out Sample Pikachu · #13/ }).click()
   await page.screenshot({ path: testInfo.outputPath('group-form.png') })
   await expect(dialog.locator('[data-wish-title]')).toHaveText('Sample Pikachu (or 2 more)')
-  await expect(dialog.getByText(/No card is added to the wishlist itself/)).toBeVisible()
+  await expect(dialog.getByText(/shows as one entry on your wishlist/)).toBeVisible()
   // Looking at another preset does not lose the list.
   await dialog.getByRole('radio', { name: /^Only this card/ }).check()
   await expect(dialog.locator('[data-wish-choice]')).toHaveCount(0)
@@ -1372,7 +1372,7 @@ test('a slot waiting for several cards shows them and can go back to one', async
 test('the wishlist page shows a choice of cards once', async ({ page }, testInfo) => {
   await install(page, { wishes: [groupWish] })
   await page.goto('/wishlist')
-  const section = page.getByRole('region', { name: 'Wanted in binders (1)' })
+  const section = page.getByRole('list', { name: 'Wishlist' })
   await expect(section.getByRole('listitem')).toHaveCount(1)
   await expect(section).toContainText('Sample Snorlax (any of 4)')
   await page.screenshot({ path: testInfo.outputPath('group-list.png') })
@@ -1452,18 +1452,20 @@ test('visitors see wanted slots without any owned detail', async ({ page }) => {
 test('the wishlist page links to each wanted slot', async ({ page }, testInfo) => {
   await install(page, { free: 1, wishes: [speciesWish, cardWish] })
   await page.goto('/wishlist')
-  const section = page.getByRole('region', { name: 'Wanted in binders (2)' })
+  const section = page.getByRole('list', { name: 'Wishlist' })
   await expect(section.getByRole('link', { name: /Sample Snorlax/ })).toContainText('1 owned that fit')
   await page.screenshot({ path: testInfo.outputPath('wish-list.png') })
   await section.getByRole('link', { name: /Any Charizard/ }).click()
   await expect(page.locator('.binder-pocket-highlight.binder-pocket-wanted')).toHaveCount(1)
 })
 
-async function installWishlist(page, wishes = []) {
+async function installWishlist(page, wishes = [], open = []) {
   const fixture = await install(page, { free: 1, wishes })
+  // After the general mock, which would otherwise answer for these routes.
+  const saved = await openWishes(page, open)
   const calls = []
   let items = [{ id: 91, card_id: 'sample-9_en', quantity: 1, price_alert_above: null, price_alert_below: null, created_at: '2026-09-14T12:00:00', card: { id: 'sample-9_en', name: 'Strange Sample Timepiece', number: '128', lang: 'en', rarity: 'Uncommon', supertype: 'Trainer' } }]
-  await page.route(url => url.pathname.startsWith('/api/wishlist/') && !url.pathname.endsWith('binder-wishes'), route => {
+  await page.route(url => url.pathname.startsWith('/api/wishlist/') && !/(binder-wishes|open)/.test(url.pathname), route => {
     const request = route.request()
     if (request.method() === 'POST') {
       const body = request.postDataJSON(); calls.push(['wish', body.card_id, body.quantity])
@@ -1480,23 +1482,122 @@ async function installWishlist(page, wishes = []) {
   })
   await page.goto('/wishlist')
   calls.writes = fixture.writes
+  calls.saved = saved
   return calls
 }
 
-test('the wishlist page adds a card from the whole catalogue once', async ({ page }, testInfo) => {
+/** Serves wishes that are not tied to a slot, and records what is saved. */
+async function openWishes(page, wishes = []) {
+  const writes = []
+  let rows = structuredClone(wishes)
+  await page.route(url => url.pathname.startsWith('/api/wishlist/open'), route => {
+    const request = route.request()
+    const id = new URL(request.url()).pathname.split('/')[4]
+    if (request.method() === 'GET') return route.fulfill({ json: rows })
+    const body = request.method() === 'DELETE' ? null : request.postDataJSON()
+    writes.push([request.method(), id || null, body])
+    if (request.method() !== 'POST') rows = rows.filter(row => row.id !== id)
+    if (body) rows.push({ ...body, id: id || 'open-new', name: body.dex_id === 6 ? 'Charizard' : 'Pikachu', matches: [], match_count: 0, created_at: '2026-10-01T00:00:00' })
+    return route.fulfill({ json: { id: id || 'open-new' } })
+  })
+  return writes
+}
+const anyCharizard = { id: 'open-1', card_id: null, dex_id: 6, rule: 'normal', variant: null, condition: null, name: 'Charizard', created_at: '2026-09-20T00:00:00', match_count: 1, matches: [{ collection_item_id: 23 }] }
+
+test('the wishlist adds exact cards and wider wishes with the same presets', async ({ page }, testInfo) => {
   const calls = await installWishlist(page)
-  await page.getByRole('button', { name: 'Add a wish', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Add a wish' })
-  await dialog.getByRole('searchbox').fill('pikachu')
-  const result = dialog.locator('[data-wish-option]')
-  // No "Any Pikachu": only a binder slot can hold that wish.
-  await expect(result).toHaveCount(1)
-  await result.click()
-  await expect(result).toContainText('On your wishlist')
-  await expect(result).toBeDisabled()
+  const { saved } = calls
+  const add = async option => {
+    await page.getByRole('button', { name: 'Add a wish', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add a wish' })
+    await dialog.getByRole('searchbox').fill('pikachu')
+    await dialog.locator('[data-wish-option]').filter({ hasText: option }).click()
+    return dialog
+  }
+  let dialog = await add('Any Pikachu')
+  await dialog.getByRole('radio', { name: /^Any normal Pikachu/ }).check()
   await page.waitForTimeout(400)
   await page.screenshot({ path: testInfo.outputPath('wish-add.png') })
+  await dialog.getByRole('button', { name: 'Add to wishlist', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  expect(saved).toEqual([['POST', null, { card_id: null, dex_id: 25, variant: null, condition: null, rule: 'normal' }]])
+  await expect(page.locator('[data-wishlist-entry="open"]')).toContainText('Any normal Pikachu')
+
+  dialog = await add('Sample Pikachu')
+  await dialog.getByRole('radio', { name: /^Only this card/ }).check()
+  // An exact wishlist card has no finish or condition to set.
+  await expect(dialog.getByText('Any finish · Any condition')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Add to wishlist', exact: true }).click()
+  await expect(dialog).toBeHidden()
   expect([...calls]).toEqual([['wish', 'sample-1_en', 1]])
+  // Already listed: the same card cannot be added twice, a wider wish still can.
+  dialog = await add('Sample Pikachu')
+  await expect(dialog.getByText('On your wishlist').last()).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Add to wishlist', exact: true })).toBeDisabled()
+  await dialog.getByRole('radio', { name: /^Any card named/ }).check()
+  await expect(dialog.getByRole('button', { name: 'Add to wishlist', exact: true })).toBeEnabled()
+})
+
+test('the wishlist is one list with filters and a remembered layout', async ({ page }, testInfo) => {
+  await installWishlist(page, [timepieceWish, { ...cardWish, page: 2 }, { ...speciesWish, page: 1, slot: 6 }], [anyCharizard])
+  const entries = page.locator('[data-wishlist-entry]')
+  await expect(entries).toHaveCount(4)
+  await expect(page.getByRole('button', { name: 'Pictures' })).toHaveAttribute('aria-pressed', 'true')
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: testInfo.outputPath('list-pictures.png'), fullPage: true })
+  await page.getByRole('button', { name: 'In binders 3' }).click()
+  await expect(entries).toHaveCount(3)
+  await page.getByRole('button', { name: 'Not in a binder 1' }).click()
+  await expect(entries).toHaveCount(1)
+  await page.getByRole('button', { name: 'All 4' }).click()
+  await page.getByLabel('Find in your wishlist').fill('snorlax')
+  await expect(entries).toHaveCount(1)
+  await page.getByLabel('Find in your wishlist').fill('')
+  await page.getByRole('button', { name: 'Rows' }).click()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: testInfo.outputPath('list-rows.png'), fullPage: true })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Rows' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(entries).toHaveCount(4)
+})
+
+test('a wider wish can be changed, removed and settled by a new card', async ({ page }, testInfo) => {
+  const calls = await installWishlist(page, [], [anyCharizard])
+  const { saved } = calls
+  const entry = page.locator('[data-wishlist-entry="open"]')
+  await entry.getByRole('button', { name: /Any normal Charizard/ }).click()
+  let dialog = page.getByRole('dialog', { name: 'Wanted card' })
+  await dialog.getByRole('radio', { name: /^Any Charizard/ }).check()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(entry).toContainText('Any Charizard')
+  expect(saved).toEqual([['PUT', 'open-1', { card_id: null, dex_id: 6, variant: null, condition: null }]])
+
+  await page.route('**/api/wishlist/open', route => route.fulfill({ json: [anyCharizard] }))
+  await entry.getByRole('button', { name: 'Got it', exact: true }).click()
+  dialog = page.getByRole('dialog', { name: /Got it: Any/ })
+  await expect(dialog.getByRole('searchbox')).toHaveValue('Charizard')
+  await dialog.locator('[data-wish-option]').first().click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Add to Collection', exact: true }).click()
+  dialog = page.getByRole('dialog', { name: 'Take it off your wishlist?' })
+  await expect(dialog.getByRole('checkbox')).toBeChecked()
+  await expect(dialog).toContainText('Any normal Charizard')
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('open-got.png') })
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => saved.at(-1)).toEqual(['DELETE', 'open-1', null])
+  expect(calls[0][0]).toBe('own')
+})
+
+test('removing a slot entry from the wishlist frees that slot', async ({ page }) => {
+  const fixture = await install(page, { wishes: [speciesWish] })
+  await page.goto('/wishlist')
+  await page.locator('[data-wishlist-entry="slot"]').getByRole('button', { name: 'Remove', exact: true }).click()
+  const ask = page.getByRole('dialog', { name: 'Remove' })
+  await expect(ask).toContainText('The binder slot stops waiting for this card.')
+  await ask.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(page.locator('[data-wishlist-entry]')).toHaveCount(0)
+  expect(fixture.writes).toEqual([{ page: 1, slot: 4, expected_revision: 'r1' }])
 })
 
 const got = async page => {
@@ -1522,7 +1623,9 @@ const timepieceWish = { id: 'wish-t', page: 1, slot: 4, card_id: 'sample-9_en', 
 
 test('Got it puts the card in the slot that wants it', async ({ page }, testInfo) => {
   const calls = await installWishlist(page, [timepieceWish])
-  await expect(page.getByRole('region', { name: 'Wanted in binders (1)' })).toBeVisible()
+  // The card and the slot waiting for it are one entry.
+  await expect(page.locator('[data-wishlist-entry]')).toHaveCount(1)
+  await expect(page.getByRole('link', { name: /Page 1 · Slot 4/ })).toBeVisible()
   await got(page)
   const ask = page.getByRole('dialog', { name: 'Put it in your binder?' })
   await expect(ask.getByRole('radio', { name: /Page 1 · Slot 4/ })).toBeChecked()
@@ -1534,7 +1637,7 @@ test('Got it puts the card in the slot that wants it', async ({ page }, testInfo
   // The finish the slot asked for is chosen for the new copy.
   expect([...calls]).toEqual([['own', 'sample-9_en', 'Reverse Holo'], ['remove', '/api/wishlist/91']])
   expect(calls.writes).toEqual([{ collection_item_id: 23, page: 1, slot: 4, expected_revision: 'r1' }])
-  await expect(page.getByRole('region', { name: /Wanted in binders/ })).toHaveCount(0)
+  await expect(page.locator('[data-wishlist-entry]')).toHaveCount(0)
 })
 
 test('a different version is offered to the slot but not chosen, and Not now changes nothing', async ({ page }, testInfo) => {
@@ -1569,7 +1672,7 @@ const wishFor = (id, slot, extra = {}) => ({ id, page: 1, slot, card_id: 'spare-
 /** Overrides the wishlist with one card and records its removal. */
 async function listOnWishlist(page, card_id, name, quantity = 1) {
   const removed = []
-  await page.route(url => url.pathname.startsWith('/api/wishlist/') && !url.pathname.endsWith('binder-wishes'), route => {
+  await page.route(url => url.pathname.startsWith('/api/wishlist/') && !/(binder-wishes|open)/.test(url.pathname), route => {
     if (route.request().method() === 'DELETE') { removed.push(new URL(route.request().url()).pathname); return route.fulfill({ json: {} }) }
     return route.fulfill({ json: removed.length ? [] : [{ id: 91, card_id, quantity, card: { id: card_id, name, lang: 'en' } }] })
   })
@@ -1578,7 +1681,9 @@ async function listOnWishlist(page, card_id, name, quantity = 1) {
 
 test('removing a card from the wishlist can also free the slot waiting for it', async ({ page }, testInfo) => {
   const calls = await installWishlist(page, [timepieceWish])
-  await expect(page.getByRole('region', { name: 'Wanted in binders (1)' })).toBeVisible()
+  // The card and the slot waiting for it are one entry.
+  await expect(page.locator('[data-wishlist-entry]')).toHaveCount(1)
+  await expect(page.getByRole('link', { name: /Page 1 · Slot 4/ })).toBeVisible()
   await page.getByRole('button', { name: 'Remove', exact: true }).click()
   const ask = page.getByRole('dialog', { name: 'Remove' })
   await expect(ask.getByRole('checkbox', { name: /Also stop wanting it in Sample physical binder \(Page 1 · Slot 4\)/ })).toBeChecked()
@@ -1587,7 +1692,7 @@ test('removing a card from the wishlist can also free the slot waiting for it', 
   await ask.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect.poll(() => [...calls]).toEqual([['remove', '/api/wishlist/91']])
   expect(calls.writes).toEqual([{ page: 1, slot: 4, expected_revision: 'r1' }])
-  await expect(page.getByRole('region', { name: /Wanted in binders/ })).toHaveCount(0)
+  await expect(page.locator('[data-wishlist-entry]')).toHaveCount(0)
 })
 
 for (const both of [true, false]) test(`Stop wanting ${both ? 'clears' : 'can keep'} the wishlist entry`, async ({ page }, testInfo) => {

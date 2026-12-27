@@ -19,6 +19,7 @@ export function invalidateCardState(queryClient, { setId } = {}) {
   queryClient.invalidateQueries({ queryKey: ['species-duplicates'] })
   queryClient.invalidateQueries({ queryKey: ['printing-detail-tags'] })
   queryClient.invalidateQueries({ queryKey: ['wishlist'] })
+  queryClient.invalidateQueries({ queryKey: ['open-wishes'] })
   queryClient.invalidateQueries({ queryKey: ['dashboard'] })
   queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === 'card-search' })
   queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === 'artist-checklist' })

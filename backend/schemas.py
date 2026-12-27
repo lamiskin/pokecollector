@@ -407,8 +407,8 @@ class BinderWishClear(BaseModel):
     expected_revision: str = Field(min_length=64, max_length=64)
 
 
-class BinderWishSet(BinderWishClear):
-    """Want a card, or any card of a species, in an empty slot."""
+class WishTarget(BaseModel):
+    """What is wanted: a card, or any card of a species."""
     card_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
     dex_id: Optional[int] = Field(default=None, ge=1, le=1025)
     # Other cards that would do instead of `card_id`: 60 choices in all.
@@ -431,6 +431,20 @@ class BinderWishSet(BinderWishClear):
         if self.rule and self.alternate_card_ids:
             raise ValueError("Choose either a rule or a list of cards")
         self.alternate_card_ids = [card_id for card_id in dict.fromkeys(self.alternate_card_ids) if card_id != self.card_id]
+        return self
+
+
+class BinderWishSet(WishTarget, BinderWishClear):
+    """Want something in an empty slot."""
+
+
+class OpenWishSet(WishTarget):
+    """Want something outside any binder that several cards satisfy."""
+
+    @model_validator(mode="after")
+    def is_open(self):
+        if self.card_id and not self.rule and not self.alternate_card_ids:
+            raise ValueError("Add one exact card to the wishlist instead")
         return self
 
 

@@ -4,10 +4,10 @@ from sqlalchemy.orm import Session, joinedload
 from typing import List
 from api.auth import get_current_user
 from database import get_db
-from models import WishlistItem, Card, User
-from schemas import WishlistItemCreate, WishlistItemUpdate, WishlistItemResponse
+from models import OpenWish, WishlistItem, Card, User
+from schemas import OpenWishSet, WishlistItemCreate, WishlistItemUpdate, WishlistItemResponse
 from api.collection import ensure_card_exists
-from services.binder_wishes import user_wishes
+from services.binder_wishes import open_wishes, save_open_wish, user_wishes
 from services.card_visibility import visible_any_card_filter
 from services.card_image_overrides import decorate_cards_with_overrides
 from services.display_language import get_tcgdex_display_language
@@ -56,6 +56,64 @@ def get_binder_wishes(
 ):
     """Slots across the owner's binders that are waiting for a card."""
     return user_wishes(db, current_user.id, language=get_tcgdex_display_language(db, current_user.id))
+
+
+@router.get("/open")
+def get_open_wishes(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Wishes outside binders that more than one card satisfies."""
+    return open_wishes(db, current_user.id, language=get_tcgdex_display_language(db, current_user.id))
+
+
+def _owned_open_wish(db, user_id, wish_id):
+    wish = db.query(OpenWish).filter(OpenWish.id == wish_id, OpenWish.user_id == user_id).first()
+    if not wish:
+        raise HTTPException(status_code=404, detail="Wish not found")
+    return wish
+
+
+def _store_open_wish(db, user_id, request, wish_id=None):
+    if wish_id:
+        _owned_open_wish(db, user_id, wish_id)
+    for card_id in filter(None, (request.card_id, *request.alternate_card_ids)):
+        # May fetch and commit a catalogue card.
+        ensure_card_exists(db, card_id, user_id=user_id)
+    wish = save_open_wish(db, user_id, request, _owned_open_wish(db, user_id, wish_id) if wish_id else None)
+    db.commit()
+    return {"id": wish.id}
+
+
+@router.post("/open")
+def add_open_wish(
+    request: OpenWishSet,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Want any card that fits, without a binder slot. Repeating it changes nothing."""
+    return _store_open_wish(db, current_user.id, request)
+
+
+@router.put("/open/{wish_id}")
+def update_open_wish(
+    wish_id: str,
+    request: OpenWishSet,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return _store_open_wish(db, current_user.id, request, wish_id)
+
+
+@router.delete("/open/{wish_id}")
+def remove_open_wish(
+    wish_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    db.delete(_owned_open_wish(db, current_user.id, wish_id))
+    db.commit()
+    return {"message": "Removed from wishlist"}
 
 
 @router.post("/", response_model=WishlistItemResponse)
