@@ -767,6 +767,7 @@ This update does not rotate credentials, erase existing stored values on upgrade
 ### Selective Backup
 
 `GET /api/backup/download` accepts `include` as a comma-separated query param.
+The server deletes its copy once the download ends.
 
 Supported groups:
 

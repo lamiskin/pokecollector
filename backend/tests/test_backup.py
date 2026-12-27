@@ -1,3 +1,5 @@
+import asyncio
+import os
 import subprocess
 import tempfile
 import unittest
@@ -78,6 +80,50 @@ class BackupCommandTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertNotIn("--exclude-table-data", command)
         self.assertNotIn("--exclude-table", command)
+
+    def _download(self, result):
+        def dump(command, **_kwargs):
+            path = Path(command[command.index("-f") + 1])
+            path.write_bytes(b"-- dump")
+            self.dump_mode = path.stat().st_mode & 0o777
+            if isinstance(result, Exception):
+                raise result
+            return subprocess.CompletedProcess([], result, "", "relation secret_table")
+
+        with patch.object(backup_api, "BACKUP_DIR", self.temp_dir.name), \
+             patch.object(backup_api, "get_db_params", return_value=self.params), \
+             patch.object(backup_api.subprocess, "run", side_effect=dump):
+            return backup_api.download_backup(include="full", current_user=self.admin)
+
+    def test_a_download_leaves_no_file_behind(self):
+        async def still_connected():
+            await asyncio.Event().wait()
+
+        async def deliver(send):
+            await self._download(0)({"type": "http", "method": "GET", "headers": []}, still_connected, send)
+
+        body = []
+
+        async def receive_body(message):
+            body.append(message.get("body", b""))
+
+        async def disconnect(_message):
+            raise OSError("client went away")
+
+        asyncio.run(deliver(receive_body))
+        self.assertEqual(b"".join(body), b"-- dump")
+        self.assertEqual(self.dump_mode, 0o600)
+        self.assertEqual(os.listdir(self.temp_dir.name), [])
+        with self.assertRaises(OSError):
+            asyncio.run(deliver(disconnect))
+        self.assertEqual(os.listdir(self.temp_dir.name), [])
+
+    def test_a_failed_download_leaves_no_file_and_hides_the_database_error(self):
+        for result in (1, subprocess.TimeoutExpired("pg_dump", 120), FileNotFoundError()):
+            with self.subTest(result=result), self.assertRaises(HTTPException) as error:
+                self._download(result)
+            self.assertNotIn("secret_table", error.exception.detail)
+            self.assertEqual(os.listdir(self.temp_dir.name), [])
 
     def test_collection_backup_includes_printing_detail_tags_and_links(self):
         completed = subprocess.CompletedProcess([], 0, "", "")
