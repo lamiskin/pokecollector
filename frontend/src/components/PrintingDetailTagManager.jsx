@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Trash2, X } from 'lucide-react'
@@ -41,7 +42,7 @@ export default function PrintingDetailTagManager({ isOpen, onClose }) {
       refresh()
       toast.success(t('printingDetails.renamed'))
     },
-    onError: error => toast.error(error?.response?.data?.detail || t('common.error')),
+    onError: error => toast.error(apiErrorDetail(error, t('common.error'))),
   })
 
   const deleteMutation = useMutation({
@@ -50,7 +51,7 @@ export default function PrintingDetailTagManager({ isOpen, onClose }) {
       refresh()
       toast.success(t('printingDetails.deleted'))
     },
-    onError: error => toast.error(error?.response?.data?.detail || t('common.error')),
+    onError: error => toast.error(apiErrorDetail(error, t('common.error'))),
   })
 
   const requestDelete = async (tag) => {

@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { useState } from 'react'
 import BinderIcon from '../components/card-lists/BinderIcon'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -234,7 +235,7 @@ export default function Binders() {
       invalidateTcgdexFilterLanguages(queryClient)
       setEditingId(null)
     },
-    onError: (error) => toast.error(error.response?.data?.detail || t('binders.updateFailed')),
+    onError: (error) => toast.error(apiErrorDetail(error, t('binders.updateFailed'))),
   })
 
   const deleteMutation = useMutation({
@@ -256,7 +257,7 @@ export default function Binders() {
       toast.success(t('binders.publicUpdated'))
       queryClient.invalidateQueries({ queryKey: ['binders'] })
     },
-    onError: (error) => toast.error(error.response?.data?.detail || t('binders.updateFailed')),
+    onError: (error) => toast.error(apiErrorDetail(error, t('binders.updateFailed'))),
   })
 
   const showWishesMutation = useMutation({

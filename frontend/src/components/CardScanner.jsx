@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, FolderInput, Loader2, Plus } from 'lucide-react'
@@ -113,7 +114,7 @@ function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, 
       onAdded && onAdded(created)
       onClose()
     } catch (err) {
-      const msg = err?.response?.data?.detail || t('card.addFailed')
+      const msg = apiErrorDetail(err, t('card.addFailed'))
       toast.error(msg)
     } finally {
       setAdding(false)

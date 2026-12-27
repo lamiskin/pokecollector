@@ -1,3 +1,4 @@
+import { apiErrorDetail } from '../utils/apiErrorText'
 import { bulkRemoveCollectionItems } from '../api/client'
 
 import { useBulkRemoval } from '../hooks/useBulkRemoval'
@@ -36,7 +37,7 @@ import { normalizeTcgdexLanguage, tcgdexLanguageLabel } from '../utils/tcgdexLan
 import { invalidateCardState, invalidateCollectionPhotoState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { useVisibleTcgdexLanguages } from '../hooks/useVisibleTcgdexLanguages'
 import { getScanCatalogueEvidence } from '../hooks/useScanCatalogue'
-import { formatMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
+import { formatMoneyInputValue, parseEditedMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
 import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
 import CollectionFilterPanel from '../components/CollectionFilterPanel'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
@@ -499,7 +500,7 @@ export function CollectionEditModal({ item, onClose }) {
       variant,
       printing_details: printingDetails,
       lang,
-      purchase_price: parseMoneyInputValue(price, exchangeRate, null),
+      purchase_price: parseEditedMoneyInputValue(price, exchangeRate, item.purchase_price, null),
     }),
     onSuccess: () => {
       setActionError(null)
@@ -563,7 +564,7 @@ export function CollectionEditModal({ item, onClose }) {
       queryClient.invalidateQueries({ queryKey: ['collection'] })
       invalidateTcgdexFilterLanguages(queryClient)
     },
-    onError: (err) => toast.error(err?.response?.data?.detail || t('card.addFailed')),
+    onError: (err) => toast.error(apiErrorDetail(err, t('card.addFailed'))),
   })
 
   const customImageMutation = useMutation({
@@ -579,14 +580,14 @@ export function CollectionEditModal({ item, onClose }) {
       invalidateTcgdexFilterLanguages(queryClient)
     },
     onError: (err) => {
-      const detail = err?.response?.data?.detail || t('common.error')
+      const detail = apiErrorDetail(err, t('common.error'))
       toast.error(detail)
     },
   })
 
   const manualValueMutation = useMutation({
     mutationFn: () => updateCardManualValue(item.card_id, {
-      manual_value_override: parseMoneyInputValue(manualValue, exchangeRate, null),
+      manual_value_override: parseEditedMoneyInputValue(manualValue, exchangeRate, card?.manual_value_override, null),
     }),
     onSuccess: (updatedCard) => {
       setManualValue(formatMoneyInputValue(updatedCard?.manual_value_override, exchangeRate))
@@ -594,7 +595,7 @@ export function CollectionEditModal({ item, onClose }) {
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
     },
-    onError: (err) => toast.error(err?.response?.data?.detail || t('common.error')),
+    onError: (err) => toast.error(apiErrorDetail(err, t('common.error'))),
   })
 
   // Invalidating the photo query is what makes the new picture appear: the blob

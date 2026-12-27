@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getPeriodCutoff } from '../components/PeriodSelector'
-import { localDateString } from './localDate'
+import { localDateString, parseUtcTimestamp } from './localDate'
 
 describe('local dates', () => {
   const zone = process.env.TZ
@@ -18,6 +18,12 @@ describe('local dates', () => {
 
   it('uses the day on the user\'s clock', () => {
     expect(localDateString()).toBe('2026-03-02')
+  })
+
+  it('reads a server timestamp without a zone as UTC', () => {
+    expect(new Date(parseUtcTimestamp('2026-03-01T22:30:00')).getDate()).toBe(2)
+    expect(parseUtcTimestamp('2026-03-01T22:30:00Z')).toBe(parseUtcTimestamp('2026-03-02T08:30:00+10:00'))
+    expect(parseUtcTimestamp(null)).toBeNaN()
   })
 
   it('counts periods back from that day', () => {

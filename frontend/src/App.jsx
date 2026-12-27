@@ -1,3 +1,4 @@
+import { apiErrorDetail } from './utils/apiErrorText'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useParams } from 'react-router-dom'
 import { Suspense, lazy, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
@@ -143,7 +144,7 @@ function ForcePasswordChangeScreen() {
         )}
         {forceChangeMutation.isError && (
           <p className="text-sm text-brand-red">
-            {forceChangeMutation.error?.response?.data?.detail || t('common.error')}
+            {apiErrorDetail(forceChangeMutation.error, t('common.error'))}
           </p>
         )}
         <button type="submit" disabled={!canSubmit} className="btn-primary w-full">
