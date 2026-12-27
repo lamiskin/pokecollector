@@ -8,11 +8,13 @@ import unittest
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 try:
     import psycopg2
     from psycopg2 import sql
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
     from fastapi import HTTPException
 
     from api import backup as backup_api
@@ -121,7 +123,7 @@ class BackupPostgresTests(unittest.TestCase):
                 )
 
             result = asyncio.run(
-                backup_api.restore_backup(ChunkedUpload(dump_bytes), current_user=self.admin)
+                backup_api.restore_backup(ChunkedUpload(dump_bytes), current_user=self.admin, db=Mock())
             )
 
         self.assertEqual(result, {"message": "Database restored successfully"})
@@ -136,6 +138,22 @@ class BackupPostgresTests(unittest.TestCase):
             )
             self.assertGreater(cursor.fetchone()[0], 0)
 
+    def test_restore_is_not_blocked_by_its_own_request(self):
+        """Signing in reads a table the dump drops, on the request's session."""
+        backup_dir, params = self._api_patches()
+        engine = create_engine("postgresql+psycopg2://", creator=lambda: self._connect(self.params))
+        self.addCleanup(engine.dispose)
+        # Fail a blocked restore quickly instead of after its two-minute limit.
+        no_waiting = patch.dict(os.environ, {"PGOPTIONS": "-c lock_timeout=3000"})
+        with backup_dir, params, no_waiting, Session(engine) as db:
+            response = backup_api.download_backup(include="full", current_user=self.admin)
+            dump = Path(response.path).read_bytes()
+            db.execute(text("SELECT value FROM restore_marker")).all()
+            result = asyncio.run(
+                backup_api.restore_backup(ChunkedUpload(dump), current_user=self.admin, db=db)
+            )
+        self.assertEqual(result, {"message": "Database restored successfully"})
+
     def test_sql_error_rolls_back_every_statement_and_removes_upload(self):
         broken_dump = b"""
             DELETE FROM restore_marker;
@@ -145,7 +163,7 @@ class BackupPostgresTests(unittest.TestCase):
         backup_dir, params = self._api_patches()
         with backup_dir, params, self.assertRaises(HTTPException):
             asyncio.run(
-                backup_api.restore_backup(ChunkedUpload(broken_dump), current_user=self.admin)
+                backup_api.restore_backup(ChunkedUpload(broken_dump), current_user=self.admin, db=Mock())
             )
 
         with self._connect(self.params) as connection, connection.cursor() as cursor:

@@ -540,12 +540,16 @@ export const exportPDF = (params = {}) => {
   })
 }
 
-// Backup
+// Backup. A full backup holds every card photo and can be hundreds of megabytes,
+// so neither direction can use the client-wide 30 s limit.
+const BACKUP_TIMEOUT_MS = 30 * 60 * 1000
+
 export const downloadBackup = (include = 'full') => {
   const token = localStorage.getItem('token')
   const config = {
     responseType: 'blob',
     params: { include },
+    timeout: BACKUP_TIMEOUT_MS,
   }
   if (token) {
     config.headers = { Authorization: `Bearer ${token}` }
@@ -554,7 +558,7 @@ export const downloadBackup = (include = 'full') => {
     const url = window.URL.createObjectURL(r.data)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'pokemon_tcg_backup.sql'
+    a.download = include.split(',').includes('full') ? 'pokemon_tcg_backup.sql' : 'pokemon_tcg_export.sql'
     a.click()
     window.URL.revokeObjectURL(url)
   })
@@ -565,6 +569,7 @@ export const restoreBackup = async (file) => {
   await appendUpload(formData, 'file', file)
   return api.post('/backup/restore', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: BACKUP_TIMEOUT_MS,
   })
 }
 

@@ -1635,7 +1635,7 @@ export default function Settings() {
                   <Download size={13} /> {t('settings.exportButton')}
                 </button>
               </SettingsRow>
-              <SettingsRow label={t('settings.backupDownload')} description={t('settings.backupDownloadDesc')}>
+              <SettingsRow label={t('settings.backupDownload')} description={t('settings.backupFullOnlyRestores')}>
                 <div className="flex flex-col gap-2 items-end">
                   <div className="flex flex-wrap gap-1.5 justify-end">
                     {[
@@ -1671,17 +1671,22 @@ export default function Settings() {
                       )
                     })}
                   </div>
+                  {backupOptions.length > 0 && !backupOptions.includes('full') && (
+                    <p role="status" className="text-xs font-semibold text-amber-400 sm:max-w-sm sm:text-right">
+                      {t('settings.backupExportWarning')}
+                    </p>
+                  )}
                   <button
                     onClick={() => downloadBackup(backupOptions.join(',') || 'full')}
                     disabled={backupOptions.length === 0}
                     className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg transition-opacity disabled:opacity-50"
                     style={{ background: 'rgba(255,255,255,0.07)', color: '#90a4ae', border: '1px solid rgba(255,255,255,0.1)' }}
                   >
-                    <Download size={13} /> {t('settings.backupButton')}
+                    <Download size={13} /> {backupOptions.length > 0 && !backupOptions.includes('full') ? t('settings.exportButton') : t('settings.backupButton')}
                   </button>
                 </div>
               </SettingsRow>
-              <SettingsRow label={t('settings.backupImport')} description={t('settings.backupImportDesc')} last>
+              <SettingsRow label={t('settings.backupImport')} description={t('settings.backupImportFullOnly')} last>
                 <button
                   onClick={() => fileInputRef.current?.click()}
                   disabled={restoring}

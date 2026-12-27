@@ -134,7 +134,7 @@ Binders, Planned Binders, Planned Decks, and Real Decks share the existing `bind
 - Full SQL backup and atomic restore, plus selective backup groups for targeted exports
 - Backend image proxy/cache for cards and sets
 
-For complete recovery, use a **full** backup. Selective groups are intended for
+**Exports cannot be used to restore; only full backups can.** Selective groups are intended for
 targeted exports, may depend on rows outside their group, and do not currently
 cover every newer feature table, such as trades and private collection-card
 photos.

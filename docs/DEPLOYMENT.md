@@ -430,7 +430,11 @@ clears its stored idempotency keys; after a manual `psql` restore, run
 `DELETE FROM idempotency_keys;` yourself so a retried request cannot be
 mistaken for one that was already applied.
 
-Selective backup groups are useful for targeted exports, but they may depend on
+The bundled proxy accepts restore files up to 2 GB. A proxy or tunnel in front of
+the app may have a lower limit; use the `psql` command above when it does.
+
+**Exports cannot be used to restore; only full backups can.** Selective backup
+groups are useful for targeted exports, but they may depend on
 rows outside their group and do not currently include every newer feature
 table. Full backups are the recovery and upgrade format.
 

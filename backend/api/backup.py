@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,6 +23,12 @@ logger = logging.getLogger(__name__)
 BACKUP_DIR = "/app/backups"
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 RESTORE_CHUNK_SIZE = 1024 * 1024
+# Last line of every export of selected groups, so a restore can refuse it.
+EXPORT_MARKER = b"-- PokeCollector export: cannot be restored"
+EXPORT_RESTORE_ERROR = (
+    "This file is an export. Exports cannot be used to restore; "
+    "only full backups can. Nothing was changed."
+)
 BACKUP_GROUPS = {
     "collection": [
         "collection",
@@ -73,7 +80,9 @@ def download_backup(
 
     groups = [group.strip() for group in include.split(",") if group.strip()]
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"pokemon_tcg_backup_{timestamp}.sql"
+    is_export = "full" not in groups
+    kind = "export" if is_export else "backup"
+    filename = f"pokemon_tcg_{kind}_{timestamp}.sql"
     filepath = os.path.join(BACKUP_DIR, filename)
 
     env = os.environ.copy()
@@ -90,7 +99,7 @@ def download_backup(
         "--if-exists",
     ]
 
-    if "full" in groups:
+    if not is_export:
         if "images" not in groups:
             # Keep the cache schema and its owned sequence, but omit the large cache rows.
             cmd.extend(["--exclude-table-data", "image_cache"])
@@ -117,6 +126,10 @@ def download_backup(
         if result.returncode != 0:
             raise HTTPException(status_code=500, detail=f"pg_dump failed: {result.stderr}")
 
+        if is_export:
+            with open(filepath, "ab") as export_file:
+                export_file.write(b"\n" + EXPORT_MARKER + b"\n")
+
         return FileResponse(
             filepath,
             media_type="application/sql",
@@ -128,6 +141,13 @@ def download_backup(
         raise HTTPException(status_code=500, detail="Backup timed out")
     except FileNotFoundError:
         raise HTTPException(status_code=500, detail="pg_dump not found")
+
+
+def _is_export(path: Path) -> bool:
+    with open(path, "rb") as dump:
+        dump.seek(0, os.SEEK_END)
+        dump.seek(max(0, dump.tell() - 256))
+        return dump.read().rstrip().endswith(EXPORT_MARKER)
 
 
 def _clear_idempotency_keys() -> None:
@@ -151,6 +171,7 @@ def _clear_idempotency_keys() -> None:
 async def restore_backup(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Restore database from a SQL dump file."""
     if current_user.role != "admin":
@@ -179,10 +200,18 @@ async def restore_backup(
                 uploaded_bytes += len(chunk)
         if uploaded_bytes == 0:
             raise HTTPException(status_code=400, detail="Backup file is empty")
+        if _is_export(restore_path):
+            raise HTTPException(status_code=400, detail=EXPORT_RESTORE_ERROR)
 
         env = os.environ.copy()
         env["PGPASSWORD"] = params["password"]
-        result = subprocess.run(
+        # Signing in left this request's own transaction open with a read lock on
+        # ``users``. The dump has to drop that table, so end the transaction first
+        # or psql waits for this request until it times out.
+        db.close()
+        # In a worker thread, so other requests can finish and release theirs.
+        result = await run_in_threadpool(
+            subprocess.run,
             [
                 "psql",
                 "-h", params["host"],
@@ -201,9 +230,16 @@ async def restore_backup(
         )
 
         if result.returncode != 0:
-            raise HTTPException(status_code=500, detail=f"Restore failed: {result.stderr}")
+            detail = f"Restore failed: {result.stderr}"
+            if "other objects depend on" in result.stderr:
+                # Exports made before the marker existed usually fail this way.
+                detail = (
+                    "Restore failed and nothing was changed. If this file is an export, "
+                    f"it cannot be used to restore; only full backups can. {result.stderr}"
+                )
+            raise HTTPException(status_code=500, detail=detail)
 
-        _clear_idempotency_keys()
+        await run_in_threadpool(_clear_idempotency_keys)
         return {"message": "Database restored successfully"}
 
     except subprocess.TimeoutExpired:
