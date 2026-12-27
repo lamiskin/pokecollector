@@ -250,12 +250,16 @@ async def restore_backup(
         )
 
         if result.returncode != 0:
-            detail = f"Restore failed: {result.stderr}"
+            # Other stderr lines can quote rows of the backup.
+            logger.error("psql restore failed: %s", "; ".join(
+                line for line in result.stderr.splitlines() if "ERROR:" in line or "FATAL:" in line
+            ))
+            detail = "Restore failed and nothing was changed. See the server log."
             if "other objects depend on" in result.stderr:
                 # Exports made before the marker existed usually fail this way.
                 detail = (
                     "Restore failed and nothing was changed. If this file is an export, "
-                    f"it cannot be used to restore; only full backups can. {result.stderr}"
+                    "it cannot be used to restore; only full backups can."
                 )
             raise HTTPException(status_code=500, detail=detail)
 

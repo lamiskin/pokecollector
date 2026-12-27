@@ -290,10 +290,12 @@ class RestoreBackupTests(unittest.IsolatedAsyncioTestCase):
     async def test_dependency_failure_explains_older_exports(self):
         failed = subprocess.CompletedProcess([], 1, "", "ERROR: cannot drop table cards because other objects depend on it")
         backup_dir, params, run = self._patches(failed)
-        with backup_dir, params, run, self.assertRaises(HTTPException) as raised:
+        with backup_dir, params, run, self.assertLogs("api.backup", "ERROR") as logs, \
+                self.assertRaises(HTTPException) as raised:
             await backup_api.restore_backup(ChunkedUpload(b"SELECT 1;"), current_user=self.admin, db=Mock())
         self.assertIn("only full backups can", raised.exception.detail)
-        self.assertIn("cannot drop table cards", raised.exception.detail)
+        self.assertNotIn("cannot drop table cards", raised.exception.detail)
+        self.assertIn("cannot drop table cards", "\n".join(logs.output))
 
     async def test_missing_filename_is_rejected_without_creating_a_file(self):
         upload = ChunkedUpload(b"SELECT 1;", filename=None)
