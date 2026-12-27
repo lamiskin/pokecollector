@@ -505,6 +505,15 @@ def compare_users(
     only_a = len(set(user_a_cards) - set(user_b_cards))
     only_b = len(set(user_b_cards) - set(user_a_cards))
 
+    # One card can span several rows (condition, finish), so count all its copies.
+    copies = {
+        (owner_id, card_id): int(quantity or 0)
+        for owner_id, card_id, quantity in db.query(
+            CollectionItem.user_id, CollectionItem.card_id, func.sum(CollectionItem.quantity)
+        ).filter(
+            CollectionItem.user_id.in_([current_user.id, user_id]),
+        ).group_by(CollectionItem.user_id, CollectionItem.card_id)
+    }
     trade_suggestions = []
     seen_pairs = set()
 
@@ -513,7 +522,7 @@ def compare_users(
         (stats[user_id], stats[current_user.id], user_b_cards, user_a_wishlist),
     ]:
         for card_id, row in owner_cards.items():
-            if row.quantity <= 1 or card_id not in wanted_cards:
+            if copies.get((owner_stats["user_id"], card_id), 0) <= 1 or card_id not in wanted_cards:
                 continue
             pair = (card_id, owner_stats["user_id"], wants_stats["user_id"])
             if pair in seen_pairs:
