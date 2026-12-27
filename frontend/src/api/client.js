@@ -554,7 +554,7 @@ export const downloadBackup = (include = 'full') => {
     const url = window.URL.createObjectURL(r.data)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'pokemon_tcg_backup.sql'
+    a.download = include.split(',').includes('full') ? 'pokemon_tcg_backup.sql' : 'pokemon_tcg_export.sql'
     a.click()
     window.URL.revokeObjectURL(url)
   })

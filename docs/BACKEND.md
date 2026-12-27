@@ -803,7 +803,10 @@ and queued-photo files remain filesystem data and are not part of SQL backups.
 
 `POST /api/backup/restore` accepts only a non-empty `.sql` upload, streams it to
 a temporary file, and invokes `psql` with `ON_ERROR_STOP=1`, `--no-psqlrc`, and
-`--single-transaction`. Any SQL error rolls back the whole restore. The request
+`--single-transaction`. Any SQL error rolls back the whole restore. Only full
+backups can be restored: a download of selected groups is an export, named
+`pokemon_tcg_export_*.sql` and ending in a marker line that makes this endpoint
+refuse it with a 400. The request
 ends its own database transaction first, because its read lock on `users` would
 block the dump, and `psql` runs in a worker thread. The
 temporary file is removed whether the operation succeeds or fails. After a

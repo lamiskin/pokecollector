@@ -215,6 +215,40 @@ class RestoreBackupTests(unittest.IsolatedAsyncioTestCase):
         run_mock.assert_not_called()
         self.assertEqual(self._remaining_files(), [])
 
+    async def test_export_is_refused_but_full_backup_is_not(self):
+        def fake_run(command, **_kwargs):
+            if command[0] == "pg_dump":
+                Path(command[command.index("-f") + 1]).write_bytes(b"SELECT 1;\n")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        for include, refused in (("collection", True), ("images,cards", True), ("full", False), ("full,images", False)):
+            with self.subTest(include=include):
+                backup_dir, params, run = self._patches(fake_run)
+                with backup_dir, params, run as run_mock:
+                    response = backup_api.download_backup(include=include, current_user=self.admin)
+                    self.assertIn("_export_" if refused else "_backup_", response.filename)
+                    upload = ChunkedUpload(Path(response.path).read_bytes(), chunk_size=4096)
+                    Path(response.path).unlink()
+                    run_mock.reset_mock()
+                    if refused:
+                        with self.assertRaises(HTTPException) as raised:
+                            await backup_api.restore_backup(upload, current_user=self.admin, db=Mock())
+                        self.assertEqual(raised.exception.status_code, 400)
+                        self.assertEqual(raised.exception.detail, backup_api.EXPORT_RESTORE_ERROR)
+                        run_mock.assert_not_called()
+                    else:
+                        await backup_api.restore_backup(upload, current_user=self.admin, db=Mock())
+                        run_mock.assert_called_once()
+                self.assertEqual(self._remaining_files(), [])
+
+    async def test_dependency_failure_explains_older_exports(self):
+        failed = subprocess.CompletedProcess([], 1, "", "ERROR: cannot drop table cards because other objects depend on it")
+        backup_dir, params, run = self._patches(failed)
+        with backup_dir, params, run, self.assertRaises(HTTPException) as raised:
+            await backup_api.restore_backup(ChunkedUpload(b"SELECT 1;"), current_user=self.admin, db=Mock())
+        self.assertIn("only full backups can", raised.exception.detail)
+        self.assertIn("cannot drop table cards", raised.exception.detail)
+
     async def test_missing_filename_is_rejected_without_creating_a_file(self):
         upload = ChunkedUpload(b"SELECT 1;", filename=None)
         with patch.object(backup_api, "BACKUP_DIR", self.temp_dir.name), \
