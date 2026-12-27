@@ -57,6 +57,16 @@ BACKUP_GROUPS = {
 }
 
 
+class _TemporaryFileResponse(FileResponse):
+    """Send a file and delete it, also when the download is interrupted."""
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            Path(self.path).unlink(missing_ok=True)
+
+
 def get_db_params():
     """Parse DATABASE_URL into pg params."""
     return parse_database_url(DATABASE_URL)
@@ -83,7 +93,6 @@ def download_backup(
     is_export = "full" not in groups
     kind = "export" if is_export else "backup"
     filename = f"pokemon_tcg_{kind}_{timestamp}.sql"
-    filepath = os.path.join(BACKUP_DIR, filename)
 
     env = os.environ.copy()
     env["PGPASSWORD"] = params["password"]
@@ -94,7 +103,6 @@ def download_backup(
         "-p", params["port"],
         "-U", params["user"],
         "-d", params["dbname"],
-        "-f", filepath,
         "--clean",
         "--if-exists",
     ]
@@ -114,6 +122,13 @@ def download_backup(
         for table in tables:
             cmd.extend(["-t", table])
 
+    # The dump holds password hashes and keys: mkstemp makes it owner-only, and
+    # it is deleted once sent or as soon as anything fails.
+    descriptor, filepath = tempfile.mkstemp(prefix="download_", suffix=".sql", dir=BACKUP_DIR)
+    os.close(descriptor)
+    cmd.extend(["-f", filepath])
+    response = None
+
     try:
         result = subprocess.run(
             cmd,
@@ -124,23 +139,28 @@ def download_backup(
         )
 
         if result.returncode != 0:
-            raise HTTPException(status_code=500, detail=f"pg_dump failed: {result.stderr}")
+            logger.error("pg_dump failed: %s", result.stderr)
+            raise HTTPException(status_code=500, detail="The backup could not be created. See the server log.")
 
         if is_export:
             with open(filepath, "ab") as export_file:
                 export_file.write(b"\n" + EXPORT_MARKER + b"\n")
 
-        return FileResponse(
+        response = _TemporaryFileResponse(
             filepath,
             media_type="application/sql",
             filename=filename,
             headers={"Content-Disposition": f"attachment; filename={filename}"},
         )
+        return response
 
     except subprocess.TimeoutExpired:
         raise HTTPException(status_code=500, detail="Backup timed out")
     except FileNotFoundError:
         raise HTTPException(status_code=500, detail="pg_dump not found")
+    finally:
+        if response is None:
+            Path(filepath).unlink(missing_ok=True)
 
 
 def _is_export(path: Path) -> bool:
