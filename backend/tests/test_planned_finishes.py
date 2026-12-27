@@ -1,6 +1,7 @@
 import unittest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from database import Base
 from models import Binder, BinderCard, Card, CollectionItem, Set, User, WishlistItem
 from api.binders import add_card_to_binder, get_binder_cards
@@ -8,7 +9,9 @@ from api.binders import add_card_to_binder, get_binder_cards
 
 class PlannedFinishTests(unittest.TestCase):
     def setUp(self):
-        self.engine = create_engine('sqlite:///:memory:')
+        # CSV imports run in a worker thread.
+        self.engine = create_engine(
+            'sqlite:///:memory:', connect_args={'check_same_thread': False}, poolclass=StaticPool)
         Base.metadata.create_all(self.engine)
         self.db = sessionmaker(bind=self.engine)()
         self.user = User(username='finish-owner', hashed_password='x', role='trainer', is_active=True)
