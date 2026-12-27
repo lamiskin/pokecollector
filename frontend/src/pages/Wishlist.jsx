@@ -242,7 +242,7 @@ function WishlistEntry({ entry, view, title, t, formatPrice, priceField, editing
 }
 
 export default function Wishlist() {
-  const { t, formatPrice, pricePrimaryField } = useSettings()
+  const { t, formatPrice, pricePrimaryField, convertDisplayToEur } = useSettings()
   const confirmDialog = useConfirmDialog()
   const [editingId, setEditingId] = useState(null)
   const [selectedItem, setSelectedItem] = useState(null)
@@ -362,9 +362,9 @@ export default function Wishlist() {
   const hasActiveFilters = Boolean(filterSet || filterRarity || filterMinPrice || filterMaxPrice || filterHasAlert)
 
   const shown = useMemo(() => sortWishlist(filterWishlist(entries, {
-    where, search, set: filterSet, rarity: filterRarity, minPrice: filterMinPrice, maxPrice: filterMaxPrice, hasAlert: filterHasAlert, priceField: pricePrimaryField, titleOf,
+    where, search, set: filterSet, rarity: filterRarity, minPrice: filterMinPrice, maxPrice: filterMaxPrice, hasAlert: filterHasAlert, priceField: pricePrimaryField, titleOf, convertDisplayToEur,
   }), { by: sortBy, order: sortOrder, priceField: pricePrimaryField, titleOf }),
-  [entries, where, search, filterSet, filterRarity, filterMinPrice, filterMaxPrice, filterHasAlert, sortBy, sortOrder, pricePrimaryField, titleOf])
+  [entries, where, search, filterSet, filterRarity, filterMinPrice, filterMaxPrice, filterHasAlert, sortBy, sortOrder, pricePrimaryField, titleOf, convertDisplayToEur])
 
   const scopes = [['', 'scopeAll', entries.length], ['binder', 'scopeBinder', inBinders], ['other', 'scopeOther', entries.length - inBinders]]
   const toggleClass = active => `min-h-11 rounded-lg border px-3 text-sm font-medium transition-colors ${active ? 'border-brand-red bg-brand-red/15 text-text-primary' : 'border-border text-text-secondary hover:text-text-primary'}`

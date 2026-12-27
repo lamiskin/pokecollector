@@ -76,10 +76,23 @@ class SessionRevocationTests(unittest.TestCase):
         self.assertEqual(self.status(old), 401)
         self.assertEqual(self.status(admin), 200)
 
+    def test_an_admin_reset_asks_for_a_new_password_unless_told_otherwise(self):
+        admin = create_user_token(self.admin)
+        for sent, expected in (({}, True), ({"must_change_password": False}, False), ({"must_change_password": True}, True)):
+            with self.subTest(sent=sent):
+                response = self.request(
+                    "PUT", f"/users/{self.trainer.id}", admin, json={"password": "new-password", **sent},
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.db.refresh(self.trainer)
+                self.assertEqual(self.trainer.must_change_password, expected)
+
     def test_an_admin_changing_their_own_password_stays_signed_in(self):
         old = create_user_token(self.admin)
         response = self.request("PUT", f"/users/{self.admin.id}", old, json={"password": "new-password"})
         self.assert_only_new_session_survives(response, old)
+        self.db.refresh(self.admin)
+        self.assertFalse(self.admin.must_change_password)
 
     def test_a_session_from_before_the_upgrade_lasts_until_the_password_changes(self):
         legacy = create_access_token({"sub": str(self.trainer.id), "role": "trainer"})

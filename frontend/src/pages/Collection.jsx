@@ -31,6 +31,7 @@ import { cardImageUrl, hasCatalogueImage, resolveCardImageUrl } from '../utils/i
 import AuthenticatedCardImage from '../components/AuthenticatedCardImage'
 import { cardNumberMatches } from '../utils/cardNumbers'
 import { normalizeSearchText, textIncludes } from '../utils/textSearch'
+import { eurPriceInRange } from '../utils/currencyFormatting'
 import { getEffectiveCardPrice } from '../utils/prices'
 import TcgdexLanguageSelect from '../components/TcgdexLanguageSelect'
 import { normalizeTcgdexLanguage, tcgdexLanguageLabel } from '../utils/tcgdexLanguages'
@@ -1124,7 +1125,7 @@ export function CollectionEditModal({ item, onClose }) {
 }
 
 export default function Collection() {
-  const { t, settings, formatPrice, pricePrimaryField, currency } = useSettings()
+  const { t, settings, formatPrice, pricePrimaryField, currency, convertDisplayToEur } = useSettings()
   const visibleLanguages = useVisibleTcgdexLanguages()
   const [viewMode, setViewMode] = useState('grid')
   const [editingCollectionItem, setEditingCollectionItem] = useState(null) // for CollectionEditModal
@@ -1363,8 +1364,7 @@ export default function Collection() {
       }
       if (filterLegality === 'standard' && !item.standard_legal) return false
       if (filterLang && item.lang !== filterLang) return false
-      if (filterMinPrice && marketPrice < parseFloat(filterMinPrice)) return false
-      if (filterMaxPrice && marketPrice > parseFloat(filterMaxPrice)) return false
+      if (!eurPriceInRange(marketPrice, filterMinPrice, filterMaxPrice, convertDisplayToEur)) return false
       if (filterDuplicates && item.quantity < 2) return false
       if (!collectionItemMatchesListMembership(item, filterListMembership)) return false
       if (searchText) {
@@ -1407,7 +1407,7 @@ export default function Collection() {
     })
 
     return result
-  }, [items, filterRarity, filterCondition, filterVariant, filterPrintingDetail, filterSet, filterType, filterCategories, filterSubtypes, filterLegality, filterLang, filterMinPrice, filterMaxPrice, filterDuplicates, filterListMembership, searchText, sortBy, sortOrder, pricePrimaryField])
+  }, [items, filterRarity, filterCondition, filterVariant, filterPrintingDetail, filterSet, filterType, filterCategories, filterSubtypes, filterLegality, filterLang, filterMinPrice, filterMaxPrice, filterDuplicates, filterListMembership, searchText, sortBy, sortOrder, pricePrimaryField, convertDisplayToEur])
 
   const bulkRemoval = useBulkRemoval({
     items: filtered, kind: 'collection', scopeKey: 'collection', t,

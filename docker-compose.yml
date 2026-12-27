@@ -92,6 +92,8 @@ services:
       LIVE_SCAN_DIR: /app/data/live-scan
       # Megabytes of snapshots each account may keep.
       LIVE_SCAN_FRAME_QUOTA_MB: ${LIVE_SCAN_FRAME_QUOTA_MB:-2048}
+      # Delete snapshots older than this many days; 0 keeps them.
+      LIVE_SCAN_FRAME_RETENTION_DAYS: ${LIVE_SCAN_FRAME_RETENTION_DAYS:-0}
     depends_on:
       postgres:
         condition: service_healthy

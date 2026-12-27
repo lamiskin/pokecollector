@@ -419,7 +419,9 @@ Rules:
   (it also widens the frontend CSP for the detector). Full-frame uploads are
   refused while Debug Mode is off or once an account has stored
   `LIVE_SCAN_FRAME_QUOTA_MB` (2048); stored frames are never deleted to make
-  room (`personal/live-scan-frame-limits`, #116).
+  room (`personal/live-scan-frame-limits`, #116). An account may send 30 uploads
+  a minute, and `LIVE_SCAN_FRAME_RETENTION_DAYS` (0, off) deletes older frames
+  daily (`personal/debug-frame-limits`, #127).
   Auto-capture holds back a
   card among the last three captured; a card already in the tray or the scan
   queue is captured and set aside as a duplicate. Review's Set aside group beats
@@ -473,6 +475,8 @@ a status; promote one to a full entry if it grows beyond a fix.
 | TCGdex vintage-JP name override | `services/card_upsert.py` (`KNOWN_NAME_OVERRIDES`) | `fork-only` | none | Preserves one explicit correction (`VS1-041_ja`) during upsert instead of restoring the source's incorrect name |
 | Simultaneous collection adds keep every copy | `api/collection.py` (`_upsert_collection_item`, `import_collection_csv`) | `upstream-candidate` | Propose upstream; retire when merged | Adds take the user's allocation lock before reading the quantity; CSV import runs in a worker thread so waiting for that lock cannot stall the server. `test_collection_add_postgres` (opt-in) covers both. Fork source: `personal/collection-add-lock`, #106 |
 | Readable errors, local dates and exact amounts in forms | `frontend/src/utils/apiErrorText.js`, `localDate.js`, `moneyInput.js` and the pages using them | `upstream-candidate` | Propose upstream; retire when merged | A validation error is a list, which could crash the page showing it; it is now turned into text. Scan expiry and wishlist notification dates read server time as UTC. Saving a form without changing an amount keeps the stored value instead of rounding it through the shown currency. Fork source: `personal/ui-error-date-money`, #128 |
+| An admin password reset is temporary | `api/auth.py` (`update_user`), `pages/Settings.jsx` | `upstream-candidate` | Propose upstream; retire when merged | The user must choose a new password after an administrator sets one, unless the administrator turns that off. `test_auth_session_revocation` covers it. Fork source: `personal/admin-reset-password-change`, #126 |
+| Price filters use the shown currency | `utils/currencyFormatting.js` (`eurPriceInRange`), `pages/Collection.jsx`, `pages/Wishlist.jsx`, `utils/wishlistEntries.js` | `upstream-candidate` | Propose upstream; retire when merged | The typed minimum and maximum were compared with stored EUR prices. Without an exchange rate the range hides nothing. `currencyFormatting.test.js` and `wishlistEntries.test.js` cover it. Fork source: `personal/price-filter-currency`, #123 |
 | Server errors keep their detail in the log | `api/cards.py`, `api/sets.py`, `api/recognize.py`, `api/backup.py` | `upstream-candidate` | Propose upstream; retire when merged | Unexpected failures return a general message; the detail is logged. `test_server_error_text` covers search and restore. Fork source: `personal/generic-server-errors`, #125 |
 | Scanner reads refusals and set codes correctly | `api/recognize.py` (`_picked_label`, number-first search) | `upstream-candidate` | Propose upstream; retire when merged | An answer such as "0, none is a match" was read as candidate A, and a read set code never matched sets whose card rows hold the plain TCGdex id. `test_recognize` covers both. Fork source: `personal/scanner-answer-and-set-code`, #124 |
 | Trade suggestions count every copy of a card | `api/social.py` (`compare_users`) | `upstream-candidate` | Propose upstream; retire when merged | A card held in several conditions or finishes spans several rows, and only one was checked for spares. `test_public_wishlists_decks` covers it. Fork source: `personal/trade-suggestion-copies`, #122 |
