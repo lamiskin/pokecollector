@@ -4,6 +4,9 @@ from datetime import datetime, date
 from services.collection_variants import CollectionVariant
 from services.rarities import rarity_rank
 
+# An amount of money a client may send. JSON bodies can carry NaN and Infinity.
+MoneyInput = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
 
 class PricingWarningsRequest(BaseModel):
     card_ids: List[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=500)
@@ -189,7 +192,7 @@ class CardCustomImageUpdate(BaseModel):
 
 
 class CardManualValueUpdate(BaseModel):
-    manual_value_override: Optional[float] = None
+    manual_value_override: Optional[MoneyInput] = None
 
 
 class CardWithSet(CardBase):
@@ -222,7 +225,7 @@ class CollectionItemCreate(BaseModel):
     condition: str = "NM"
     variant: CollectionVariant = CollectionVariant.NORMAL
     printing_details: List[str] = Field(default_factory=list, max_length=10)
-    purchase_price: Optional[float] = None
+    purchase_price: Optional[MoneyInput] = None
     lang: str = "en"  # fixed TCGdex language of this card item
 
 
@@ -231,7 +234,7 @@ class CollectionItemUpdate(BaseModel):
     condition: Optional[str] = None
     variant: Optional[CollectionVariant] = None
     printing_details: Optional[List[str]] = Field(default=None, max_length=10)
-    purchase_price: Optional[float] = None
+    purchase_price: Optional[MoneyInput] = None
     lang: Optional[str] = None
 
 
@@ -305,14 +308,14 @@ class CollectionOfflineManifestResponse(BaseModel):
 class WishlistItemCreate(BaseModel):
     card_id: str
     quantity: int = Field(1, ge=1, le=99)
-    price_alert_above: Optional[float] = None
-    price_alert_below: Optional[float] = None
+    price_alert_above: Optional[MoneyInput] = None
+    price_alert_below: Optional[MoneyInput] = None
 
 
 class WishlistItemUpdate(BaseModel):
     quantity: Optional[int] = Field(None, ge=1, le=99)
-    price_alert_above: Optional[float] = None
-    price_alert_below: Optional[float] = None
+    price_alert_above: Optional[MoneyInput] = None
+    price_alert_below: Optional[MoneyInput] = None
 
 
 class WishlistItemResponse(BaseModel):

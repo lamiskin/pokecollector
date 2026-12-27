@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
@@ -9,6 +10,7 @@ import os
 import time
 
 from services.api_info import API_FEATURES, API_LEVEL
+from services.validation_errors import validation_error_response
 from services.rate_limit import limiter
 from services.auth_request_limits import PasswordLoginBodyLimitMiddleware
 from services.rate_limit_middleware import RouterAwareSlowAPIMiddleware
@@ -121,6 +123,7 @@ app = FastAPI(
 # without an import cycle; RouterAwareSlowAPIMiddleware applies its 60/minute default here.
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(RequestValidationError, validation_error_response)
 app.add_middleware(RouterAwareSlowAPIMiddleware)
 app.add_middleware(PasswordLoginBodyLimitMiddleware)
 
