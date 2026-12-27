@@ -214,6 +214,30 @@ try {
     JSON.stringify(largeStart))
   await expectElementScroll(page, 'a large grid')
 
+  // ── Scrolling before the grid has settled on its scroller ───────────────
+  // The scroll lands in the same task that mounts the first rows, which is the
+  // moment a late attachment to the scroller used to throw it back to the top.
+  const early = await context.newPage()
+  early.on('pageerror', error => pageErrors.push(error.message))
+  await early.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('[data-window-item]')) return
+      observer.disconnect()
+      document.querySelector('[data-scroller]').scrollTop = 2400
+    })
+    observer.observe(document, { childList: true, subtree: true })
+  })
+  for (const mode of ['modal', 'hidden', 'empty', 'large']) {
+    await early.goto(`${base}/tests/fixtures/windowed-grid.html?mode=${mode}`)
+    if (mode === 'hidden') await early.evaluate(() => window.__show())
+    if (mode === 'empty') await early.evaluate(() => window.__fill())
+    await mountPeak(early)
+    await early.waitForTimeout(300)
+    const state = await early.evaluate(snapshot)
+    check(`${mode}: a scroll during startup is kept`, state.scrollerTop === 2400 && state.visible[0] > 20,
+      `scrollTop ${state.scrollerTop}, visible ${state.visible[0]}`)
+  }
+
   check('no page errors in any scenario', pageErrors.length === 0, pageErrors.join('; '))
   await context.close()
 } finally {
