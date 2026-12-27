@@ -57,12 +57,14 @@ from services.artist_gallery import select_artist_previews
 from services.card_values import effective_market_price, cross_language_tcgplayer_fallback_enabled
 from models import Setting
 from services.product_sources import annotate_product_sources
+import logging
 import re
 from uuid import uuid4
 
 from schemas import PricingWarningsRequest, PricingWarningsResponse
 from services.pricing_warnings import find_pricing_warnings
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -680,9 +682,10 @@ def delete_custom_card(
         )
 
     try:
+        # Binder entries point at collection rows, so they have to go first.
+        db.query(BinderCard).filter(BinderCard.card_id == card_id).delete(synchronize_session=False)
         db.query(CollectionItem).filter(CollectionItem.card_id == card_id).delete(synchronize_session=False)
         db.query(WishlistItem).filter(WishlistItem.card_id == card_id).delete(synchronize_session=False)
-        db.query(BinderCard).filter(BinderCard.card_id == card_id).delete(synchronize_session=False)
         forget_card(db, card_id)
         db.query(PriceHistory).filter(PriceHistory.card_id == card_id).delete(synchronize_session=False)
         db.query(CustomCardMatch).filter(CustomCardMatch.custom_card_id == card_id).delete(synchronize_session=False)
@@ -694,9 +697,10 @@ def delete_custom_card(
         db.query(TradeItem).filter(TradeItem.card_id == card_id).update({"card_id": None}, synchronize_session=False)
         db.delete(card)
         db.commit()
-    except Exception as e:
+    except Exception as exc:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("Deleting custom card %s failed", card_id)
+        raise HTTPException(status_code=500, detail="The custom card could not be deleted.") from exc
 
     return {"message": "Custom card deleted"}
 
