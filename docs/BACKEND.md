@@ -938,23 +938,27 @@ race. That suite creates and removes only a randomly named test schema.
 
 Each item is committed independently, so one invalid or unavailable card does not roll back the rest of the batch. Existing rows are matched by card, variant, language, and current user.
 
-`bulk-add` and `import-csv` ignore the `Idempotency-Key` header (see below).
+`bulk-add` ignores the `Idempotency-Key` header (see below).
 
 ## Idempotency
 
-Three append operations can be retried safely with an `Idempotency-Key` header, so a client that lost the response can resend the request without applying it twice:
+Five append operations can be retried safely with an `Idempotency-Key` header, so a client that lost the response can resend the request without applying it twice:
 
 | Route | Scope |
 |---|---|
 | `POST /api/collection/` | `collection.add` |
 | `POST /api/wishlist/` | `wishlist.add` |
 | `POST /api/cards/recognize/jobs` | `scan.enqueue` |
+| `POST /api/collection/import-csv` | `collection.import` |
+| `POST /api/binders/{binder_id}/import-csv` | `binder.import` |
 
-Every other route, including `bulk-add` and `import-csv`, ignores the header. Without the header the three routes behave exactly as before and never touch the `idempotency_keys` table.
+CSV imports store a result only when the rows were written; an import refused for invalid rows can be sent again. Both run in a worker thread, so a long import does not hold up other requests.
 
-**Headers.** `Idempotency-Key` is 16-64 characters of `A-Z a-z 0-9 _ -` (one pair of surrounding double quotes is stripped); a UUID works. `X-Expected-User-Id` is an optional integer; on the three routes a value that differs from the authenticated user is rejected with `409 wrong_account`, with or without a key. A replayed response carries `Idempotent-Replayed: true`.
+Every other route, including `bulk-add`, ignores the header. Without the header these routes behave exactly as before and never touch the `idempotency_keys` table.
 
-**Semantics.** Results are deduplicated per `(user, key)`. The key row is written in the same database transaction as the business write, and only successful (2xx) results are stored, so a failed request leaves nothing behind and a retry runs again. A key is kept for 14 days (`KEY_TTL`); an expired key is treated as new, and the scheduler removes expired rows hourly. A key reused with a different scope or request fingerprint (the JSON body, or for scans the selection and the SHA-256 of each photo) is rejected. On PostgreSQL an advisory try-lock detects a duplicate that is still running without ever waiting.
+**Headers.** `Idempotency-Key` is 16-64 characters of `A-Z a-z 0-9 _ -` (one pair of surrounding double quotes is stripped); a UUID works. `X-Expected-User-Id` is an optional integer; on these routes a value that differs from the authenticated user is rejected with `409 wrong_account`, with or without a key. A replayed response carries `Idempotent-Replayed: true`.
+
+**Semantics.** Results are deduplicated per `(user, key)`. The key row is written in the same database transaction as the business write, and only successful (2xx) results are stored, so a failed request leaves nothing behind and a retry runs again. A key is kept for 14 days (`KEY_TTL`); an expired key is treated as new, and the scheduler removes expired rows hourly. A key reused with a different scope or request fingerprint (the JSON body, for scans the selection and the SHA-256 of each photo, or for CSV imports the SHA-256 of the file and the target list) is rejected. On PostgreSQL an advisory try-lock detects a duplicate that is still running without ever waiting.
 
 | HTTP | `detail.code` | Meaning |
 |---|---|---|
