@@ -542,6 +542,18 @@ def run_idempotency_cleanup():
         db.close()
 
 
+def run_live_scan_frame_cleanup():
+    """Delete Live scan debug frames past the configured retention age."""
+    from api.live_scan_witness import purge_expired_frames
+
+    try:
+        removed = purge_expired_frames()
+        if removed:
+            logger.info("Live scan cleanup removed %s expired frame(s)", removed)
+    except Exception:
+        logger.exception("Live scan frame cleanup failed")
+
+
 def run_pokedex_metadata_backfill():
     """One-time startup backfill for Pokédex mappings added to existing card rows."""
     from database import SessionLocal
@@ -716,6 +728,15 @@ def start_scheduler():
             name="Idempotency Key Cleanup",
             replace_existing=True,
             next_run_time=now_utc + datetime.timedelta(minutes=5),
+        )
+
+        scheduler.add_job(
+            run_live_scan_frame_cleanup,
+            trigger=IntervalTrigger(hours=24),
+            id="live_scan_frame_cleanup_job",
+            name="Live Scan Frame Cleanup",
+            replace_existing=True,
+            next_run_time=now_utc + datetime.timedelta(minutes=10),
         )
 
         if needs_pokedex_backfill:

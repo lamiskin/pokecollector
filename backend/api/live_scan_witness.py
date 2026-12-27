@@ -29,7 +29,8 @@ read as evidence. An oversized or malformed entry is refused with its own status
 and message rather than being stored partially. The routes share Live scan's
 enable guard (``LIVE_SCAN_ENABLED``) and login dependency, so a disabled
 instance answers 404 before authentication runs. Uploads also need Debug Mode
-(403 otherwise) and room in the account's quota (507 otherwise).
+(403 otherwise), room in the account's quota (507 otherwise) and fewer than
+``UPLOADS_PER_MINUTE`` recent requests from the account (429 otherwise).
 """
 
 from __future__ import annotations
@@ -43,6 +44,8 @@ import logging
 import os
 import re
 import secrets
+import threading
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -76,6 +79,53 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 DEFAULT_QUOTA_MB = 2048
+UPLOADS_PER_MINUTE = 30
+
+_recent_uploads: dict[int, list[float]] = {}
+_recent_uploads_lock = threading.Lock()
+
+
+def _limit_upload_rate(user_id: int) -> None:
+    """Refuse an account's upload before its body is read when it sends too many."""
+    now = time.monotonic()
+    with _recent_uploads_lock:
+        recent = [stamp for stamp in _recent_uploads.get(user_id, ()) if now - stamp < 60]
+        if len(recent) < UPLOADS_PER_MINUTE:
+            _recent_uploads[user_id] = [*recent, now]
+            return
+    raise HTTPException(
+        status_code=429,
+        detail="Too many Live scan frame uploads. Try again in a minute.",
+        headers={**NO_STORE, "Retry-After": str(max(1, int(61 - (now - recent[0]))))},
+    )
+
+
+def _retention_days() -> int:
+    """Age at which stored frames are deleted (``LIVE_SCAN_FRAME_RETENTION_DAYS``); 0 keeps them."""
+    try:
+        return max(int(os.getenv("LIVE_SCAN_FRAME_RETENTION_DAYS") or 0), 0)
+    except ValueError:
+        return 0
+
+
+def purge_expired_frames() -> int:
+    """Delete account frames and sidecars older than the retention age, if one is set."""
+    days = _retention_days()
+    if not days:
+        return 0
+    cutoff = time.time() - days * 86400
+    removed = 0
+    for path in _witnesses_dir().glob("u*/*.jpg"):
+        try:
+            if path.is_symlink() or path.stat().st_mtime >= cutoff:
+                continue
+            # Sidecar first: a frame left behind by a failure is found again.
+            path.with_name(f"{path.name}.json").unlink(missing_ok=True)
+            path.unlink()
+            removed += 1
+        except OSError:
+            logger.warning("Could not delete an expired Live scan frame", exc_info=True)
+    return removed
 
 
 def _quota_bytes() -> int:
@@ -309,6 +359,7 @@ async def upload_witness(
     and its own ``receivedAt``; it is authoritative if the body repeats those
     keys.
     """
+    _limit_upload_rate(user.id)
     raw = await _read_bounded_body(
         request,
         max_bytes=MAX_WITNESS_REQUEST_BYTES,
