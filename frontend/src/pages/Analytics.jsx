@@ -16,6 +16,7 @@ import { CollectionCardIdentity, CollectionCardRow, OwnPhotoOverlayBadge, showsO
 import { CardModal } from '../components/CardItem'
 import { format, parseISO } from 'date-fns'
 import clsx from 'clsx'
+import { localDateString } from '../utils/localDate'
 import PeriodSelector, { CARD_PERIODS, PERIOD_DAYS } from '../components/PeriodSelector'
 import AnalyticsSectionNav from '../components/AnalyticsSectionNav'
 import toast from 'react-hot-toast'
@@ -57,7 +58,7 @@ function AddExpenseModal({ onClose, onSuccess }) {
   const [amount, setAmount] = useState('')
   const [description, setDescription] = useState('')
   const [productType, setProductType] = useState('Booster Pack')
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(() => localDateString())
   const queryClient = useQueryClient()
 
   const { t, exchangeRate, exchangeRateReady } = useSettings()
