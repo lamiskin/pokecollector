@@ -1,6 +1,7 @@
 from schemas import BulkRemoveRequest, BulkRemoveResponse, ReleaseAssignmentsRequest
 from services.collection_removal_conflicts import removal_conflicts, release_confirmed_assignments, owned_items
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -312,6 +313,10 @@ def _upsert_collection_item(
         elif db.query(Card.id).filter(Card.id == effective_card_id).first() is None:
             raise HTTPException(status_code=404, detail="Card is no longer available locally.")
 
+    # Two adds that read the same quantity would each write their own total and
+    # lose copies, so serialize before reading it. This must stay after
+    # ensure_card_exists, whose commit would release the lock.
+    lock_user_card_allocations(db, current_user.id)
     candidates_query = db.query(CollectionItem).filter(
         CollectionItem.card_id == effective_card_id,
         CollectionItem.variant == item_variant,
@@ -835,6 +840,17 @@ async def import_collection_csv(
     if len(raw) > CSV_IMPORT_MAX_BYTES:
         raise HTTPException(status_code=413, detail="CSV file is too large")
 
+    # The rows wait for the user's allocation lock. Waiting on the event loop
+    # could block the very request that has to finish to release it.
+    return await run_in_threadpool(_import_collection_csv_rows, db, current_user, raw, background)
+
+
+def _import_collection_csv_rows(
+    db: Session,
+    current_user: User,
+    raw: bytes,
+    background: BackgroundTasks | None,
+) -> BulkCollectionAddResponse:
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
