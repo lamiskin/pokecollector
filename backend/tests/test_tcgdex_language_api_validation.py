@@ -29,6 +29,13 @@ class _EmptyQuery:
     def first(self):
         return None
 
+    # The add path locks the user's row before reading quantities.
+    def with_for_update(self):
+        return self
+
+    def one(self):
+        return None
+
 
 class _FakeCollectionDb:
     def __init__(self):
