@@ -6658,6 +6658,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       return
     }
     batchScanRef.current = true
+    const trayStore = trayStoreRef.current
     if (!auto) {
       setBatchScanning(true)
       setBatchScanMessage('')
@@ -6676,6 +6677,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         // Same snapshot and order; omitted when no item has a frozen crop.
         geometries: submission.geometries,
         captureDefaults: submission.captureDefaults,
+        captureIds: submission.captureIds,
         onProgress: progress => {
           if (auto) return
           if (progress.phase === 'prepare') {
@@ -6695,11 +6697,14 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       let job = null
       let positions = files.map((_, index) => index)
       let itemIds = []
+      // A capture that had already arrived may be in an earlier job.
+      let jobIds = []
       if (sessionJobRef.current != null) {
         try {
           job = await appendScanJobItems(sessionJobRef.current, files, options)
           positions = (job.appended || []).map(entry => entry.position)
           itemIds = (job.appended || []).map(entry => entry.id)
+          jobIds = (job.appended || []).map(entry => entry.job_id)
         } catch (error) {
           // A full or expired sitting job: carry on in a new one.
           const detail = String(error?.response?.data?.detail || '')
@@ -6716,29 +6721,37 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           liveSessionRef.current?.binderId ?? null,
           options,
         )
-        positions = files.map((_, index) => index)
-        itemIds = []
+        positions = job.appended ? job.appended.map(entry => entry.position) : files.map((_, index) => index)
+        itemIds = (job.appended || []).map(entry => entry.id)
+        jobIds = (job.appended || []).map(entry => entry.job_id)
         sessionJobRef.current = job.id
       }
+      // Delete the persisted records for the submitted items, in the same
+      // sequence order the tray submitted them. One transaction: a failure
+      // removes none, so nothing is silently forgotten unsent. Done even when
+      // the collector has left the page, or they would go up again on return.
+      void trayStore?.forget(items.map(item => item.id))
       if (!mountedRef.current) return
+      const jobIdOf = index => jobIds[index] ?? job.id
+      const sentJobIds = [...new Set(items.map((_, index) => jobIdOf(index)))]
       items.forEach((item, index) => updatePending(item.id, {
         scanStatus: 'done',
         scanProgress: 100,
-        scanJobId: job.id,
+        scanJobId: jobIdOf(index),
         // Where the capture sits in the job, so it can be taken back.
         scanPosition: positions[index] ?? null,
         scanItemId: itemIds[index] ?? null,
       }))
-      // Delete the persisted records for the submitted items, in the same
-      // sequence order the tray submitted them. One transaction: a failure
-      // removes none, so nothing is silently forgotten unsent.
-      void trayStoreRef.current?.forget(items.map(item => item.id))
       // The server keeps the frozen tray order as item positions.
-      beginRecognitionWatch({
-        jobId: job.id,
-        targets: items.map((item, index) => ({ trayItemId: item.id, position: positions[index] })),
-      })
-      if (!sittingJobsRef.current.includes(job.id)) sittingJobsRef.current = [...sittingJobsRef.current, job.id]
+      for (const jobId of sentJobIds) {
+        beginRecognitionWatch({
+          jobId,
+          targets: items
+            .map((item, index) => ({ trayItemId: item.id, position: positions[index], jobId: jobIdOf(index) }))
+            .filter(target => target.jobId === jobId),
+        })
+      }
+      sittingJobsRef.current = [...new Set([...sittingJobsRef.current, ...sentJobIds])]
       // With Debug Mode on, Live scan sends each capture's full frame with its
       // batch, so an instance keeping a scan corpus can file it beside the
       // reviewed scan (backend/services/scan_corpus.py); the lab still sends
@@ -6746,14 +6759,17 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       const framesSent = debugCaptureRef.current ? sendWitnesses() : null
       if (auto) return
       // Same frozen order as the job positions: one preview upgrade per item.
-      void upgradeTrayPreviews(
-        job.id,
-        items.map((item, index) => ({
-          trayItemId: item.id,
-          position: positions[index],
-          sequence: item.sequence,
-        })),
-      )
+      for (const jobId of sentJobIds) {
+        void upgradeTrayPreviews(
+          jobId,
+          items.map((item, index) => ({
+            trayItemId: item.id,
+            position: positions[index],
+            sequence: item.sequence,
+            jobId: jobIdOf(index),
+          })).filter(target => target.jobId === jobId),
+        )
+      }
       setBatchScanMessage(
         `Sent ${items.length} capture${items.length === 1 ? '' : 's'} as job ${job.id}.`,
       )

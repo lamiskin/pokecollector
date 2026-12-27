@@ -1091,6 +1091,9 @@ class ScanJobItem(Base):
     # either key absent for "mixed". Review stages the scan with these instead
     # of its own defaults. Null for a scan uploaded any other way.
     capture_defaults = Column(JSON, nullable=True)
+    # The sender's own id for this capture (Live scan), so sending it again after
+    # a lost response finds this item instead of adding a second one.
+    capture_id = Column(String(80), nullable=True)
     no_candidates = Column(Boolean, nullable=True)
     recovery_hint = Column(String, nullable=True)
     error = Column(Text)
@@ -1101,6 +1104,7 @@ class ScanJobItem(Base):
 
     __table_args__ = (
         UniqueConstraint("job_id", "position", name="uq_scan_job_item_position"),
+        Index("uq_scan_job_items_user_capture", "user_id", "capture_id", unique=True),
         CheckConstraint(
             "status IN ('pending', 'processing', 'retrying', 'done', 'failed')",
             name="ck_scan_job_items_status",

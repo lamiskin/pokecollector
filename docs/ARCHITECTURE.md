@@ -275,7 +275,8 @@ persistent queue as the scanner: `POST /api/cards/recognize/jobs`, then
 (the scanner and CollectorVision name the same printing; "Add all" adds them),
 Already own, Needs review, Still recognising, Failed and Done. Each item keeps
 its finish and condition defaults in the nullable `scan_job_items.capture_defaults`
-column.
+column. Uploads name each capture (`capture_ids`), so one sent again after a lost
+response returns the stored item instead of adding a second.
 
 Ownership checks go through `POST /api/live-scan/owned` (`services/owned_cards.py`).
 Set-aside rules (worth over an amount, or by artist) are evaluated in the browser

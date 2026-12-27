@@ -15,6 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.auth import get_current_user
@@ -777,6 +778,51 @@ def _requested_capture_geometry(
     return normalised
 
 
+_CAPTURE_ID = re.compile(r"[A-Za-z0-9._:-]{8,80}")
+
+
+def _requested_capture_ids(raw: str | None, file_count: int) -> list[str] | None:
+    """The sender's id per photo, or None when the client sent none."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        ids = json.loads(raw)
+    except ValueError:
+        ids = None
+    if (
+        not isinstance(ids, list)
+        or len(ids) != file_count
+        or not all(isinstance(value, str) and _CAPTURE_ID.fullmatch(value) for value in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise HTTPException(status_code=422, detail="Invalid capture ids.")
+    return ids
+
+
+def _stored_captures(db: Session, user_id: int, capture_ids: list[str]) -> dict[str, ScanJobItem]:
+    rows = db.query(ScanJobItem).filter(
+        ScanJobItem.user_id == user_id, ScanJobItem.capture_id.in_(capture_ids),
+    )
+    return {row.capture_id: row for row in rows}
+
+
+def _captures_payload(db: Session, user_id: int, job: ScanJob, capture_ids: list[str]) -> dict:
+    """The job, and where each sent capture is: one that had already arrived may
+    be in an earlier job than the rest."""
+    stored = _stored_captures(db, user_id, capture_ids)
+    return {
+        **_job_payload(db, job),
+        "appended": [
+            {"id": stored[key].id, "position": stored[key].position, "job_id": stored[key].job_id}
+            for key in capture_ids
+        ],
+    }
+
+
+def _capture_in_progress() -> HTTPException:
+    return HTTPException(status_code=409, detail="These captures are already being sent. Try again shortly.")
+
+
 @router.post("/recognize/jobs")
 async def enqueue_scan_job(
     background_tasks: BackgroundTasks,
@@ -786,6 +832,7 @@ async def enqueue_scan_job(
     capture_geometry: str | None = Form(None),
     binder_id: str | None = Form(None),
     capture_defaults: str | None = Form(None),
+    capture_ids: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     request: Request = None,
@@ -806,6 +853,7 @@ async def enqueue_scan_job(
     # and a per-photo abstention must not depend on anything read later.
     requested_geometry = _requested_capture_geometry(capture_geometry, len(files))
     requested_defaults = _requested_capture_defaults(capture_defaults, len(files))
+    requested_ids = _requested_capture_ids(capture_ids, len(files))
     # The optional destination Card List is parsed up front but validated just
     # below and after the idempotent replay. A queued upload replayed after the
     # list was deleted must still return its original job instead of failing on
@@ -852,6 +900,25 @@ async def enqueue_scan_job(
         if idem.replay is not None:
             return replay_response(idem.replay)
 
+    if idem is None:
+        requested_individual = _requested_individual_positions(individual_positions, len(files))
+    new_ids = None
+    if requested_ids is not None:
+        # Captures that arrived before their sender heard back are not stored twice.
+        stored = _stored_captures(db, current_user.id, requested_ids)
+        if len(stored) == len(requested_ids):
+            job = _get_own_job(db, stored[requested_ids[0]].job_id, current_user)
+            return _captures_payload(db, current_user.id, job, requested_ids)
+        keep = [index for index, key in enumerate(requested_ids) if key not in stored]
+        files = [files[index] for index in keep]
+        requested_rotations = [requested_rotations[index] for index in keep]
+        requested_geometry = requested_geometry and [requested_geometry[index] for index in keep]
+        requested_defaults = requested_defaults and [requested_defaults[index] for index in keep]
+        new_ids = [requested_ids[index] for index in keep]
+        requested_individual = [
+            position for position, index in enumerate(keep) if index in set(requested_individual)
+        ]
+
     provider = get_provider(db, current_user.id)
     capability_mode = require_scanner_capability_mode(
         db, current_user.id, provider.name, provider.model()
@@ -861,8 +928,6 @@ async def enqueue_scan_job(
             status_code=400,
             detail=provider.missing_credential_message(),
         )
-    if idem is None:
-        requested_individual = _requested_individual_positions(individual_positions, len(files))
 
     # A rejected list leaves no trace: nothing has been persisted yet, and no
     # job row exists until create_scan_job runs below.
@@ -899,13 +964,21 @@ async def enqueue_scan_job(
             rotations=requested_rotations,
             capture_geometry=requested_geometry,
             capture_defaults=requested_defaults,
+            capture_ids=new_ids,
             binder_id=destination_id,
             before_commit=before_commit,
         )
     except ScanUploadError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except IntegrityError:
+        # An earlier request with the same captures finished first.
+        if requested_ids is None:
+            raise
+        raise _capture_in_progress()
 
     background_tasks.add_task(_kick_drain, max_items=len(files))
+    if requested_ids is not None:
+        return _captures_payload(db, current_user.id, job, requested_ids)
     return _job_payload(db, job)
 
 
@@ -917,6 +990,7 @@ async def append_scan_job_items(
     rotations: str | None = Form(None),
     capture_geometry: str | None = Form(None),
     capture_defaults: str | None = Form(None),
+    capture_ids: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     request: Request = None,
@@ -931,7 +1005,21 @@ async def append_scan_job_items(
     requested_rotations = _requested_rotations(rotations, len(files))
     requested_geometry = _requested_capture_geometry(capture_geometry, len(files))
     requested_defaults = _requested_capture_defaults(capture_defaults, len(files))
+    requested_ids = _requested_capture_ids(capture_ids, len(files))
     job = _get_own_job(db, job_id, current_user)
+    new_ids = None
+    if requested_ids is not None:
+        # Before the expiry and size checks: a capture that already arrived is
+        # not a new one, however late its sender asks again.
+        stored = _stored_captures(db, current_user.id, requested_ids)
+        if len(stored) == len(requested_ids):
+            return _captures_payload(db, current_user.id, job, requested_ids)
+        keep = [index for index, key in enumerate(requested_ids) if key not in stored]
+        files = [files[index] for index in keep]
+        requested_rotations = [requested_rotations[index] for index in keep]
+        requested_geometry = requested_geometry and [requested_geometry[index] for index in keep]
+        requested_defaults = requested_defaults and [requested_defaults[index] for index in keep]
+        new_ids = [requested_ids[index] for index in keep]
     if job.expires_at is not None and job.expires_at <= datetime.datetime.utcnow():
         raise HTTPException(status_code=409, detail="This scan session has expired.")
     provider = get_provider(db, current_user.id)
@@ -947,11 +1035,19 @@ async def append_scan_job_items(
             rotations=requested_rotations,
             capture_geometry=requested_geometry,
             capture_defaults=requested_defaults,
+            capture_ids=new_ids,
         )
     except ScanUploadError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except IntegrityError:
+        # An earlier request with the same captures finished first.
+        if requested_ids is None:
+            raise
+        raise _capture_in_progress()
     background_tasks.add_task(_kick_drain, max_items=len(files))
     db.refresh(job)
+    if requested_ids is not None:
+        return _captures_payload(db, current_user.id, job, requested_ids)
     return {
         **_job_payload(db, job),
         "appended": [{"id": item.id, "position": item.position} for item in created],

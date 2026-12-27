@@ -605,6 +605,9 @@ def _run_migrations(conn):
         "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMP",
         # Live scan: the finish and condition in force when each card was taken.
         "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS capture_defaults JSON",
+        # Live scan: recognise a capture that is sent again.
+        "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS capture_id VARCHAR(80)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_scan_job_items_user_capture ON scan_job_items(user_id, capture_id)",
         "CREATE INDEX IF NOT EXISTS ix_scan_job_items_confirmed_card_id ON scan_job_items(confirmed_card_id)",
         "CREATE INDEX IF NOT EXISTS ix_scan_jobs_user_id ON scan_jobs(user_id)",
         "CREATE INDEX IF NOT EXISTS ix_scan_jobs_status ON scan_jobs(status)",

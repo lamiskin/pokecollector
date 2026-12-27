@@ -3,6 +3,7 @@ a capture withdrawn from the tray after it went up, and review filing one card
 into another Card List than the job's ("move to list")."""
 
 import datetime
+import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -47,6 +48,72 @@ class ScanSessionTests(unittest.TestCase):
         self.assertEqual([item.position for item in items], [0, 1, 2])
         self.assertFalse(any(item.batch_mode for item in items[1:]), "each appended capture is recognised alone")
         self.assertTrue(all(item.image_path for item in items))
+
+    def _send(self, ids, job_id=None):
+        """Send one photo per capture id, as a new job or into ``job_id``."""
+        path = "/api/cards/recognize/jobs" + (f"/{job_id}/items" if job_id else "")
+        with patch("api.recognize.get_gemini_key", return_value="secret-key"), \
+                patch("api.scan_jobs.drain_scan_queue", new=AsyncMock(return_value=0)):
+            return self.client.post(
+                path,
+                files=[("files", (f"{key}.jpg", _jpeg_bytes(), "image/jpeg")) for key in ids],
+                data={"capture_ids": json.dumps(ids)},
+            )
+
+    def _stored_ids(self):
+        self.db.expire_all()
+        return [item.capture_id for item in self.db.query(ScanJobItem).order_by(ScanJobItem.id)]
+
+    def test_a_first_send_repeated_after_a_lost_response_stores_nothing_new(self):
+        first = self._send(["capture-a", "capture-b"]).json()
+        again = self._send(["capture-a", "capture-b"])
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(again.json()["id"], first["id"])
+        self.assertEqual(again.json()["appended"], first["appended"])
+        self.assertEqual(self._stored_ids(), ["capture-a", "capture-b"])
+        self.assertEqual(self.db.query(ScanJob).count(), 1)
+
+    def test_a_repeated_append_stores_only_the_captures_that_are_new(self):
+        job_id = self._send(["capture-a"]).json()["id"]
+        first = self._send(["capture-b"], job_id).json()["appended"]
+        again = self._send(["capture-b", "capture-c"], job_id)
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(again.json()["appended"][0], first[0])
+        self.assertEqual([entry["position"] for entry in again.json()["appended"]], [1, 2])
+        self.assertEqual(self._stored_ids(), ["capture-a", "capture-b", "capture-c"])
+
+    def test_a_repeat_sent_with_new_captures_names_the_job_each_is_in(self):
+        old = self._send(["capture-a"]).json()["id"]
+        body = self._send(["capture-a", "capture-b"]).json()
+        self.assertNotEqual(body["id"], old)
+        self.assertEqual([entry["job_id"] for entry in body["appended"]], [old, body["id"]])
+        self.assertEqual(self._stored_ids(), ["capture-a", "capture-b"])
+
+    def test_a_capture_that_arrived_is_recognised_after_the_sitting_expires(self):
+        job_id = self._send(["capture-a"]).json()["id"]
+        self.db.get(ScanJob, job_id).expires_at = datetime.datetime(2000, 1, 1)
+        self.db.commit()
+        self.assertEqual(self._send(["capture-a"], job_id).status_code, 200)
+        self.assertEqual(self._send(["capture-b"], job_id).status_code, 409)
+        self.assertEqual(self._stored_ids(), ["capture-a"])
+
+    def test_another_users_capture_id_is_not_a_repeat(self):
+        self._send(["capture-a"])
+        self.app.dependency_overrides[get_current_user] = lambda: self.other_user
+        self.assertEqual(self._send(["capture-a"]).status_code, 200)
+        self.assertEqual(self._stored_ids(), ["capture-a", "capture-a"])
+
+    def test_unusable_capture_ids_are_refused(self):
+        for raw in ("nope", '["short"]', '["capture-a", "capture-b"]', "[1]"):
+            with self.subTest(raw=raw):
+                self.assertEqual(self._post_ids(raw).status_code, 422)
+        self.assertEqual(self._stored_ids(), [])
+
+    def _post_ids(self, raw):
+        return self.client.post(
+            "/api/cards/recognize/jobs",
+            files=[("files", ("c.jpg", _jpeg_bytes(), "image/jpeg"))], data={"capture_ids": raw},
+        )
 
     def test_only_the_owner_appends_to_a_live_job(self):
         job = self._enqueue()

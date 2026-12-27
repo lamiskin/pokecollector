@@ -682,7 +682,7 @@ endpoint exposes user settings or collection data.
 - `SyncLog`
 - `ImageCache`
 - `CustomCardMatch`
-- `ScanJob` / `ScanJobItem` / `ScanQueueUserState` (`ScanJobItem.capture_defaults`, a nullable JSON column that Live scan fills with the finish and condition in force when a card was taken; added at startup)
+- `ScanJob` / `ScanJobItem` / `ScanQueueUserState` (`ScanJobItem.capture_defaults`, a nullable JSON column that Live scan fills with the finish and condition in force when a card was taken, and `capture_id`, the sender's id for a capture, unique per user, so a repeated send is recognised; both added at startup)
 - `IdempotencyKey` (replayable `Idempotency-Key` results; see [Idempotency](#idempotency))
 - `PushSubscription` (Web Push subscriptions, one row per device; see [Web push](#web-push))
 - `GeminiQuotaState` / `ScannerProviderLimitState`
