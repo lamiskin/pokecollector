@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { currencySymbolFor, formatSelectedCurrency, rateForSelectedCurrency } from './currencyFormatting'
+import { currencySymbolFor, eurPriceInRange, formatSelectedCurrency, rateForSelectedCurrency } from './currencyFormatting'
 
 describe('selected-currency formatting', () => {
+  it('compares a typed price range in the selected currency', () => {
+    const toEur = amount => Number(amount) / 10
+    expect(eurPriceInRange(2, '15', '25', toEur)).toBe(true)
+    expect(eurPriceInRange(1, '15', '', toEur)).toBe(false)
+    expect(eurPriceInRange(3, '', '25', toEur)).toBe(false)
+    expect(eurPriceInRange(3, '15', '25', () => null)).toBe(true)
+  })
+
   it('uses Intl formatting for each selected currency', () => {
     for (const currency of ['DKK', 'CAD', 'JPY']) {
       const result = formatSelectedCurrency(10, currency, 1.25, 'en')

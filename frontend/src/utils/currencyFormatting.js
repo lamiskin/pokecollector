@@ -43,3 +43,13 @@ export function formatSelectedCurrency(amount, currency, rate, locale = 'en') {
     return `${code} ${converted.toFixed(2)}`
   }
 }
+
+/**
+ * Whether a stored EUR price is inside a range typed in the selected currency.
+ * Without a rate the range cannot be compared, so it does not hide anything.
+ */
+export function eurPriceInRange(eurPrice, min, max, convertDisplayToEur) {
+  const low = min ? convertDisplayToEur(min) : null
+  const high = max ? convertDisplayToEur(max) : null
+  return !(low != null && eurPrice < low) && !(high != null && eurPrice > high)
+}
