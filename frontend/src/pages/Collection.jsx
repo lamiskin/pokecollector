@@ -6,7 +6,7 @@ import { useState, useMemo, useId, useRef, useEffect, useLayoutEffect } from 're
 import { createPortal } from 'react-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Trash2, Check, X, Filter, SortAsc, Download, Upload, Loader2, ChevronUp, ChevronDown, Search, PenLine, Grid2X2, List, Library, BookOpen, Heart, Copy, ArrowLeft, Package, Tags } from 'lucide-react'
-import { getCollection, updateCollectionItem, updateCardCustomImage, updateCardManualValue, removeFromCollection, importCollectionCsv, exportCSV, exportPDF, getSets, addToCollection, getBinders, addCollectionItemToBinder, getWishlist, getApiErrorMessage, uploadCollectionItemPhoto, deleteCollectionItemPhoto } from '../api/client'
+import { getCollection, updateCollectionItem, updateCardCustomImage, updateCardManualValue, removeFromCollection, importCollectionCsv, exportCSV, exportPDF, getSets, addToCollection, getBinders, addCollectionItemToBinder, getApiErrorMessage, uploadCollectionItemPhoto, deleteCollectionItemPhoto } from '../api/client'
 import { CustomCardModal } from '../components/CardItem'
 import ActionErrorNotice, { productLinkErrorNotice } from '../components/ActionErrorNotice'
 import ProductSourceList from '../components/ProductSourceList'
@@ -14,6 +14,7 @@ import { useSettings } from '../contexts/SettingsContext'
 import { useAuth } from '../contexts/AuthContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { useGotCard } from '../contexts/GotCardContext'
+import { useWishlistEntries } from '../hooks/useWishlistEntries'
 import WindowedCardGrid from '../components/WindowedCardGrid'
 import CollectionSpeciesView from '../components/CollectionSpeciesView'
 import { cardDexIds } from '../utils/species'
@@ -1201,11 +1202,7 @@ export default function Collection() {
     }
   }, [isLoading, saveScrollPosition])
 
-  const { data: wishlistItems = [] } = useQuery({
-    queryKey: ['wishlist'],
-    queryFn: () => getWishlist().then(r => r.data),
-    staleTime: 60000,
-  })
+  const { items: wishlistItems, entries: wishlistEntries } = useWishlistEntries()
   const wishlistedCardIds = useMemo(() => new Set(
     wishlistItems.flatMap(item => [
       item.card_id,
@@ -1221,7 +1218,7 @@ export default function Collection() {
   const COLLECTION_TABS = [
     { to: '/collection', label: t('nav.collection'), icon: Library },
     { to: '/binders', label: t('nav.binders'), icon: BookOpen },
-    { to: '/wishlist', label: t('nav.wishlist'), icon: Heart, badge: wishlistItems.length },
+    { to: '/wishlist', label: t('nav.wishlist'), icon: Heart, badge: wishlistEntries.length },
   ]
 
   const { data: allSets = [] } = useQuery({

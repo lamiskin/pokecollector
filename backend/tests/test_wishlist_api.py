@@ -9,10 +9,11 @@ try:
 
     from api.binders import add_binder_cards_to_wishlist, add_binder_entry_to_wishlist
     from api.cards import migrate_custom_card
-    from api.wishlist import add_to_wishlist, update_wishlist_item
+    from api.wishlist import add_open_wish, add_to_wishlist, get_open_wishes, remove_open_wish, update_open_wish, update_wishlist_item
     from database import Base
-    from models import Binder, BinderCard, Card, CollectionCardPhoto, CollectionItem, CustomCardMatch, User, WishlistItem
-    from schemas import WishlistItemCreate, WishlistItemUpdate
+    from models import Binder, BinderCard, Card, CollectionCardPhoto, CollectionItem, CustomCardMatch, OpenWish, User, WishlistItem
+    from schemas import OpenWishSet, WishlistItemCreate, WishlistItemUpdate
+    from services.binder_wishes import forget_card, reassign_card
     API_TEST_DEPS_AVAILABLE = True
 except ModuleNotFoundError:
     HTTPException = Exception
@@ -271,6 +272,95 @@ class WishlistApiTests(unittest.TestCase):
         self.assertEqual(photos[0].card_id, self.card.id)
         self.assertEqual(photos[0].data, b"existing-official-photo")
         self.assertIsNone(self.db.query(Card).filter(Card.id == custom_card.id).first())
+
+
+    def _want(self, user=None, **target):
+        return add_open_wish(OpenWishSet(**target), current_user=user or self.user, db=self.db)["id"]
+
+    def _open(self, user=None):
+        return get_open_wishes(current_user=user or self.user, db=self.db)
+
+    def _own(self, card_id, user=None, **card):
+        if not self.db.get(Card, card_id):
+            self.db.add(Card(id=card_id, lang="en", **card))
+            self.db.flush()
+        item = CollectionItem(card_id=card_id, user_id=(user or self.user).id, quantity=1, variant="Normal", condition="NM")
+        self.db.add(item)
+        self.db.commit()
+        return item.id
+
+    def _other_user(self):
+        other = User(username="misty", hashed_password="x", role="trainer", is_active=True)
+        self.db.add(other)
+        self.db.commit()
+        return other
+
+    def test_open_wish_lists_the_owned_copies_that_fit(self):
+        plain = self._own("sv2-1_en", name="Snorlax", dex_ids=[143], set_id="sv2")
+        special = self._own("sv2-2_en", name="Snorlax ex", suffix="ex", dex_ids=[143], set_id="sv2")
+        other = self._other_user()
+        self._own("sv2-1_en", user=other)
+        wish = self._want(dex_id=143, rule="normal")
+        rows = self._open()
+        self.assertEqual([(r["id"], r["name"], r["rule"], r["match_count"]) for r in rows], [(wish, "Snorlax", "normal", 1)])
+        self.assertEqual(rows[0]["matches"], [{"collection_item_id": plain}])
+        self.assertNotIn("page", rows[0])
+        # Changing the preset keeps the entry and changes what fits.
+        update_open_wish(wish, OpenWishSet(dex_id=143, rule="special"), current_user=self.user, db=self.db)
+        self.assertEqual([(r["id"], r["matches"]) for r in self._open()], [(wish, [{"collection_item_id": special}])])
+        # It is not an ordinary wishlist card, and nobody else sees it.
+        self.assertEqual(self.db.query(WishlistItem).count(), 0)
+        self.assertEqual(self._open(other), [])
+
+    def test_a_copy_kept_in_a_binder_still_counts_for_an_open_wish(self):
+        item = self._own(self.card.id)
+        binder = Binder(name="Example", user_id=self.user.id, binder_type="collection")
+        self.db.add(binder)
+        self.db.flush()
+        self.db.add(BinderCard(binder_id=binder.id, card_id=self.card.id, collection_item_id=item, required_quantity=1))
+        self.db.commit()
+        self._want(card_id=self.other_card.id, alternate_card_ids=[self.card.id])
+        self.assertEqual(self._open()[0]["matches"], [{"collection_item_id": item}])
+
+    def test_wanting_the_same_thing_twice_keeps_one_open_wish(self):
+        first = self._want(card_id=self.card.id, rule="name")
+        self.assertEqual(self._want(card_id=self.card.id, rule="name"), first)
+        second = self._want(card_id=self.card.id, rule="name", variant="Holo")
+        self.assertNotEqual(first, second)
+        update_open_wish(second, OpenWishSet(card_id=self.card.id, rule="name"), current_user=self.user, db=self.db)
+        self.assertEqual([row["id"] for row in self._open()], [first])
+
+    def test_an_open_wish_must_accept_more_than_one_card(self):
+        for target in ({"card_id": self.card.id}, {}, {"dex_id": 143, "rule": "name"},
+                       {"card_id": self.card.id, "alternate_card_ids": [self.card.id]}):
+            with self.subTest(target), self.assertRaises(ValueError):
+                OpenWishSet(**target)
+        with self.assertRaises(HTTPException) as refused:
+            self._want(card_id=self.card.id, rule="set")
+        self.assertEqual(refused.exception.status_code, 422)
+        self.assertEqual(self.db.query(OpenWish).count(), 0)
+
+    def test_open_wishes_belong_to_their_owner(self):
+        wish, other = self._want(dex_id=143), self._other_user()
+        for attempt in (lambda: remove_open_wish(wish, current_user=other, db=self.db),
+                        lambda: update_open_wish(wish, OpenWishSet(dex_id=6), current_user=other, db=self.db)):
+            with self.assertRaises(HTTPException) as refused:
+                attempt()
+            self.assertEqual(refused.exception.status_code, 404)
+        self.assertEqual(self._open()[0]["dex_id"], 143)
+        remove_open_wish(wish, current_user=self.user, db=self.db)
+        self.assertEqual(self._open(), [])
+
+    def test_open_wishes_follow_manual_cards(self):
+        for n in (1, 2):
+            self.db.add(Card(id=f"custom-{n}", name="Manual", lang="en", is_custom=True, custom_owner_id=self.user.id))
+        self.db.commit()
+        self._want(card_id="custom-1", alternate_card_ids=["custom-2", self.card.id])
+        reassign_card(self.db, "custom-1", self.other_card.id)
+        forget_card(self.db, "custom-2")
+        self.db.commit()
+        row = self._open()[0]
+        self.assertEqual((row["card_id"], [c["card_id"] for c in row["alternates"]]), (self.other_card.id, [self.card.id]))
 
 
 if __name__ == "__main__":

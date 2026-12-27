@@ -3,7 +3,8 @@ import BinderIcon from '../components/card-lists/BinderIcon'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { Plus, Trash2, Edit2, BookOpen, Star, Package, PackageCheck, Check, X, Library, Heart, Globe, Lock, Copy, Layers3, Inbox } from 'lucide-react'
-import { getBinders, createBinder, updateBinder, updateDeck, deleteBinder, getWishlist, getProfile, getCollectionUnfiledSummary, getApiErrorMessage } from '../api/client'
+import { getBinders, createBinder, updateBinder, updateDeck, deleteBinder, getProfile, getCollectionUnfiledSummary, getApiErrorMessage } from '../api/client'
+import { useWishlistEntries } from '../hooks/useWishlistEntries'
 import { isCancelled, usePlacedRelease } from '../hooks/usePlacedRelease'
 import { useSettings } from '../contexts/SettingsContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
@@ -194,11 +195,7 @@ export default function Binders() {
     queryFn: getCollectionUnfiledSummary,
   })
 
-  const { data: wishlistItems = [] } = useQuery({
-    queryKey: ['wishlist'],
-    queryFn: () => getWishlist().then(r => r.data),
-    staleTime: 60000,
-  })
+  const wishlistCount = useWishlistEntries().entries.length
 
   const { data: profileData } = useQuery({
     queryKey: ['profile'],
@@ -213,7 +210,7 @@ export default function Binders() {
   const COLLECTION_TABS = [
     { to: '/collection', label: t('nav.collection'), icon: Library },
     { to: '/binders', label: t('nav.binders'), icon: BookOpen },
-    { to: '/wishlist', label: t('nav.wishlist'), icon: Heart, badge: wishlistItems.length },
+    { to: '/wishlist', label: t('nav.wishlist'), icon: Heart, badge: wishlistCount },
   ]
 
   const createMutation = useMutation({

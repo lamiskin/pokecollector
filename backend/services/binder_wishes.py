@@ -1,7 +1,11 @@
-"""What empty binder slots are waiting for, and which free copies would fit."""
+"""What binder slots and the wishlist are waiting for, and which copies would fit."""
+import datetime
+import uuid
+
+from fastapi import HTTPException
 from sqlalchemy.orm import joinedload
 
-from models import Binder, BinderPlacement, BinderCard, BinderWish, Card, CollectionItem
+from models import Binder, BinderPlacement, BinderCard, BinderWish, Card, CollectionItem, OpenWish
 from services.binder_allocations import collection_binder_allocation_counts, stored_binder_quantity
 from services.card_mechanics import is_normal_card
 from services.pokedex import normalize_dex_ids, pokedex_by_id
@@ -17,7 +21,8 @@ def binder_wishes(db, binder_id):
 
 def wish_values(wish):
     """The stored row, as kept in revisions and undo tokens."""
-    row = {key: getattr(wish, key) for key in ("id", "page", "slot", "card_id", "dex_id", "variant", "condition")}
+    place = ("page", "slot") if isinstance(wish, BinderWish) else ()
+    row = {key: getattr(wish, key) for key in ("id", *place, "card_id", "dex_id", "variant", "condition")}
     # Only when set, so revisions and undo tokens of other wishes stay valid.
     if wish.alternate_card_ids:
         row["alternate_card_ids"] = list(wish.alternate_card_ids)
@@ -202,10 +207,54 @@ def user_wishes(db, user_id, *, language="en"):
             for row in wish_payloads(db, wishes, language=language)]
 
 
+def open_wishes(db, user_id, *, language="en"):
+    """What the owner wants outside any binder, newest first.
+
+    A match is any owned copy that fits, wherever it is kept: unlike a slot,
+    such a wish is about having the card, not about where it goes.
+    """
+    wishes = db.query(OpenWish).filter(OpenWish.user_id == user_id).order_by(
+        OpenWish.created_at.desc(), OpenWish.id).all()
+    if not wishes:
+        return []
+    # Held so that reading each rule's card below does not query one by one.
+    shown = _cards(db, [wish.card_id for wish in wishes if wish.rule and wish.card_id])  # noqa: F841
+    items = db.query(CollectionItem).options(joinedload(CollectionItem.card)).filter(
+        CollectionItem.user_id == user_id, CollectionItem.quantity > 0).order_by(CollectionItem.id).all()
+    by_id = {wish.id: wish for wish in wishes}
+    rows = []
+    for row in wish_payloads(db, wishes, language=language):
+        wish = by_id[row["id"]]
+        matches = [{"collection_item_id": item.id} for item in items if wish_accepts(wish, item)]
+        rows.append({**row, "created_at": wish.created_at, "matches": matches, "match_count": len(matches)})
+    return rows
+
+
+def save_open_wish(db, user_id, request, wish=None):
+    """Add or replace a wish. Asking twice for the same thing keeps one."""
+    if request.rule == "set" and not can_want_set(db.get(Card, request.card_id)):
+        raise HTTPException(422, "This card has no Pokémon or set to match")
+    values = {"card_id": request.card_id, "dex_id": request.dex_id, "rule": request.rule,
+              "alternate_card_ids": request.alternate_card_ids or None,
+              "variant": request.variant, "condition": request.condition}
+    same = next((other for other in db.query(OpenWish).filter(OpenWish.user_id == user_id)
+                 if other is not wish and all(getattr(other, key) == value for key, value in values.items())), None)
+    if same:
+        if wish:
+            db.delete(wish)
+        return same
+    if wish is None:
+        wish = OpenWish(id=str(uuid.uuid4()), user_id=user_id, created_at=datetime.datetime.utcnow())
+        db.add(wish)
+    for key, value in values.items():
+        setattr(wish, key, value)
+    return wish
+
+
 def _wishes_naming(db, card_id):
-    """Wishes in any binder that name this card, shown or as an alternative."""
-    return [wish for wish in db.query(BinderWish).filter(
-        (BinderWish.card_id == card_id) | BinderWish.alternate_card_ids.isnot(None),
+    """Wishes in or outside binders that name this card, shown or as an alternative."""
+    return [wish for model in (BinderWish, OpenWish) for wish in db.query(model).filter(
+        (model.card_id == card_id) | model.alternate_card_ids.isnot(None),
     ) if card_id in accepted_card_ids(wish)]
 
 
