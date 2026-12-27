@@ -11,6 +11,7 @@ import io
 import json
 import os
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -65,6 +66,9 @@ class LiveScanWitnessTests(unittest.TestCase):
         app.include_router(router, prefix="/api/live-scan")
         app.dependency_overrides[get_current_user] = lambda: self.user
         self.client = TestClient(app)
+
+        from api import live_scan_witness
+        live_scan_witness._recent_uploads.clear()
 
     def tearDown(self):
         self.client.close()
@@ -474,6 +478,37 @@ class LiveScanWitnessTests(unittest.TestCase):
                 # A repeat needs no room, and other accounts have their own.
                 self.assertEqual(self._send(_capture()).status_code, 200)
             self.assertEqual(self._witness_path().read_bytes(), stored)
+
+    def test_an_account_that_uploads_too_often_waits_without_blocking_others(self):
+        with self._enabled_env(), patch("api.live_scan_witness.UPLOADS_PER_MINUTE", 2):
+            for _ in range(2):
+                self.assertEqual(self._send(_capture()).status_code, 200)
+            refused = self._send(_capture(attempt_id="att-2"))
+            self.assertEqual(refused.status_code, 429, refused.text)
+            self.assertGreater(int(refused.headers["Retry-After"]), 0)
+            self.assertFalse(self._witness_path(attempt_id="att-2").exists())
+            other = types.SimpleNamespace(id=8, username="other", role="trainer")
+            with self._client_for(other) as client:
+                response = client.post("/api/live-scan/witness", json={"captures": [_capture()]})
+            self.assertEqual(response.status_code, 200, response.text)
+            with patch("api.live_scan_witness.time.monotonic", return_value=time.monotonic() + 61):
+                self.assertEqual(self._send(_capture(attempt_id="att-2")).status_code, 200)
+
+    def test_old_frames_are_deleted_only_when_a_retention_age_is_set(self):
+        from services.scheduler import run_live_scan_frame_cleanup
+
+        with self._enabled_env():
+            self._send(_capture(), _capture(attempt_id="att-2"))
+            old, new = self._witness_path(), self._witness_path(attempt_id="att-2")
+            stamp = time.time() - 8 * 86400
+            os.utime(old, (stamp, stamp))
+            for days in ("", "0", "soon", "-3", "9"):
+                with patch.dict(os.environ, {"LIVE_SCAN_FRAME_RETENTION_DAYS": days}):
+                    run_live_scan_frame_cleanup()
+                self.assertTrue(old.exists(), days)
+            with patch.dict(os.environ, {"LIVE_SCAN_FRAME_RETENTION_DAYS": "7"}):
+                run_live_scan_frame_cleanup()
+            self.assertEqual(sorted(p.name for p in old.parent.iterdir()), [new.name, f"{new.name}.json"])
 
     def test_the_quota_setting_is_in_megabytes_with_a_safe_default(self):
         from api.live_scan_witness import DEFAULT_QUOTA_MB, _quota_bytes
