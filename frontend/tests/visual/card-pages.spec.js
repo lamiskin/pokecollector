@@ -1341,6 +1341,66 @@ test('trade history opens a prefilled edit draft and submits immutable values', 
   expect(payload.incoming[0]).not.toHaveProperty('value_per_card')
 })
 
+const tradeSettings = overrides => ({
+  language: 'en',
+  price_primary: 'trend',
+  price_display: '["trend","avg","avg1","avg7","avg30","low"]',
+  tcgdex_sync_languages: 'en,de',
+  currency: 'EUR',
+  ...overrides,
+})
+
+test('trades value cards with the price type chosen in Settings', async ({ page }) => {
+  await page.route('**/api/settings/', route => route.fulfill({ json: tradeSettings({ price_primary: 'avg7' }) }))
+  await page.goto('/trades')
+  await page.getByRole('button', { name: 'Add' }).first().click()
+  // Visual card 1 has a 7-day average of 4.60 and a trend price of 5.00.
+  await expect(page.locator('input[type="number"][value="4.60"]')).toHaveCount(1)
+
+  const createRequest = page.waitForRequest(request => (
+    request.method() === 'POST' && new URL(request.url()).pathname === '/api/trades/'
+  ))
+  await page.locator('#trade-finalize').getByRole('button', { name: /Save/ }).click()
+  const request = await createRequest
+  expect(new URL(request.url()).searchParams.get('price_field')).toBe('price_avg7')
+  expect(request.postDataJSON().outgoing[0].value_per_card).toBe(4.6)
+})
+
+test('a trade cannot be edited or saved before its currency rate loads, so its cash is kept', async ({ page }) => {
+  let releaseRate
+  const rateGate = new Promise(resolve => { releaseRate = resolve })
+  const cash = (id, direction, value) => ({
+    id, trade_id: 7, direction, card_id: null, card_name: 'Cash', set_id: 'cash', card_number: 'cash',
+    quantity: 1, value_per_card: value, value_total: value,
+  })
+  await page.route('**/api/settings/', route => route.fulfill({ json: tradeSettings({ currency: 'USD' }) }))
+  await page.route('**/api/settings/exchange-rate?*', async route => {
+    await rateGate
+    const from = new URL(route.request().url()).searchParams.get('from')
+    await route.fulfill({ json: { rate: from === 'EUR' ? 1.25 : 0.8 } })
+  })
+  await page.route('**/api/trades/', route => route.fulfill({
+    json: [{ ...trades[0], items: [...trades[0].items, cash(73, 'outgoing', 50), cash(74, 'incoming', 20)] }],
+  }))
+
+  await page.goto('/trades')
+  await page.getByRole('button', { name: 'Add' }).first().click()
+  const save = page.locator('#trade-finalize').getByRole('button', { name: /Save/ })
+  await expect(save).toBeDisabled()
+  await page.getByRole('button', { name: 'History' }).click()
+  const edit = page.getByRole('button', { name: 'Edit' })
+  await expect(edit).toBeDisabled()
+
+  releaseRate()
+  await expect(edit).toBeEnabled()
+  await edit.click()
+  const updateRequest = page.waitForRequest(request => (
+    request.method() === 'PUT' && new URL(request.url()).pathname === '/api/trades/7'
+  ))
+  await save.click()
+  expect((await updateRequest).postDataJSON()).toMatchObject({ outgoing_cash: 50, incoming_cash: 20 })
+})
+
 test('Deck editor presents a segmented gallery and keyboard-navigable viewer', async ({ page }) => {
   await page.goto('/decks/1')
   await expect(page.getByLabel('Deck composition').first()).toBeVisible()

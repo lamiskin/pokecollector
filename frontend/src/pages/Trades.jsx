@@ -23,7 +23,7 @@ import { CARD_VARIANTS, getDefaultVariantOrNull } from '../utils/cardVariants'
 import { resolveCardImageUrl } from '../utils/imageUrl'
 import { CardIdentity } from '../components/card-system'
 import { CollectionCardIdentity } from '../components/CollectionCardImage'
-import { getEffectiveCardPrice, priceFieldFromPrimary } from '../utils/prices'
+import { getEffectiveCardPrice } from '../utils/prices'
 import { formatMoneyInputValue, parseMoneyInputValue } from '../utils/moneyInput'
 import { invalidateBinderState, invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { buildTradeUpdatePayload, findNewTradeDraftItem, isCashTradeItem, snapshotTradeCard, tradeToDraft } from '../utils/tradeDraft'
@@ -265,9 +265,8 @@ function SelectedPanel({ title, total, children, formatPrice }) {
 }
 
 export default function Trades() {
-  const { t, formatPrice, pricePrimaryField, exchangeRate } = useSettings()
+  const { t, formatPrice, pricePrimaryField: priceField, exchangeRate, exchangeRateReady } = useSettings()
   const queryClient = useQueryClient()
-  const priceField = priceFieldFromPrimary(pricePrimaryField)
   const [tab, setTab] = useState('live')
   const [partnerName, setPartnerName] = useState('')
   const [tradeDate, setTradeDate] = useState(today())
@@ -435,6 +434,9 @@ export default function Trades() {
   }
 
   const startEditing = (trade) => {
+    // Without a rate the stored amounts cannot be shown, and a draft opened with
+    // blank cash would save it as 0 once the rate arrives.
+    if (!exchangeRateReady) return
     const draft = tradeToDraft(trade, exchangeRate)
     setPartnerName(draft.partnerName)
     setTradeDate(draft.tradeDate)
@@ -540,7 +542,7 @@ export default function Trades() {
     },
   })
 
-  const canSave = (
+  const canSave = exchangeRateReady && (
     outgoing.length > 0
     || incoming.length > 0
     || moneyToEur(outgoingCash, exchangeRate) > 0
@@ -765,6 +767,7 @@ export default function Trades() {
                   <button
                     type="button"
                     onClick={() => startEditing(trade)}
+                    disabled={!exchangeRateReady}
                     className="btn-ghost px-3 py-2 text-sm"
                   >
                     <PenLine size={14} />
