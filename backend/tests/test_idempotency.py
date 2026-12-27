@@ -15,11 +15,12 @@ try:
     from sqlalchemy.pool import StaticPool
 
     from api.auth import get_current_user
+    from api.binders import router as binder_router
     from api.collection import router as collection_router
     from api.scan_jobs import router as scan_router
     from api.wishlist import router as wishlist_router
     from database import Base, get_db
-    from models import Card, CollectionItem, IdempotencyKey, ScanJob, User, WishlistItem
+    from models import Binder, BinderCard, Card, CollectionItem, IdempotencyKey, ScanJob, Set, User, WishlistItem
     from services import idempotency
     from services.idempotency import (
         begin_idempotent,
@@ -69,6 +70,7 @@ class IdempotencyApiTests(unittest.TestCase):
         app = FastAPI()
         app.include_router(collection_router, prefix="/api/collection")
         app.include_router(wishlist_router, prefix="/api/wishlist")
+        app.include_router(binder_router, prefix="/api/binders")
         app.include_router(scan_router, prefix="/api/cards")
 
         def override_db():
@@ -112,6 +114,63 @@ class IdempotencyApiTests(unittest.TestCase):
                 data=data or {},
                 headers=sent,
             )
+
+    # --- CSV imports -------------------------------------------------------
+
+    def _import(self, url, text, key=KEY_A):
+        return self.client.post(
+            url,
+            files={"file": ("cards.csv", text.encode(), "text/csv")},
+            headers={} if key is None else {"Idempotency-Key": key},
+        )
+
+    def _add_set(self):
+        self.db.add(Set(id="sv1_en", tcg_set_id="sv1", name="Set", abbreviation="SV1", lang="en"))
+        self.db.commit()
+
+    def test_retried_collection_import_adds_its_rows_once(self):
+        self._add_set()
+        text = (
+            "set_code,number,quantity,condition,variant,lang,purchase_price\n"
+            "SV1,1,3,NM,Normal,en,\n"
+        )
+        first = self._import("/api/collection/import-csv", text)
+        second = self._import("/api/collection/import-csv", text)
+        self.assertEqual((first.status_code, first.json()["added"]), (200, 1), first.text)
+        self.assertEqual(second.json(), first.json())
+        self.assertEqual(second.headers["Idempotent-Replayed"], "true")
+        self.assertEqual(self._quantity(), 3)
+
+        changed = self._import("/api/collection/import-csv", text.replace(",3,", ",4,"))
+        self.assertEqual(changed.status_code, 422, changed.text)
+        # A deliberate second import has its own key and still adds copies.
+        self.assertEqual(self._import("/api/collection/import-csv", text, key=KEY_B).status_code, 200)
+        self.assertEqual(self._quantity(), 6)
+
+    def test_rejected_collection_import_can_be_retried_with_the_same_key(self):
+        header = "set_code,number,quantity,condition,variant,lang,purchase_price\n"
+        text = header + "SV1,1,0,NM,Normal,en,\n"
+        self._add_set()
+        rejected = self._import("/api/collection/import-csv", text)
+        self.assertEqual(rejected.json()["failed"], 1, rejected.text)
+        self.assertEqual(self.db.query(IdempotencyKey).count(), 0)
+
+    def test_retried_binder_import_adds_its_rows_once(self):
+        self._add_set()
+        plans = [Binder(name=name, user_id=self.user.id, binder_type="wishlist") for name in ("A", "B")]
+        self.db.add_all(plans)
+        self.db.commit()
+        ids = [plan.id for plan in plans]
+        text = "set_code,number,required_quantity,lang\nSV1,1,2,en\n"
+        url = f"/api/binders/{ids[0]}/import-csv"
+        first = self._import(url, text)
+        second = self._import(url, text)
+        self.assertEqual((first.status_code, first.json()["added"]), (200, 1), first.text)
+        self.assertEqual(second.json(), first.json())
+        self.assertEqual(second.headers["Idempotent-Replayed"], "true")
+        self.assertEqual([row.required_quantity for row in self.db.query(BinderCard)], [2])
+        # The same key must not hide an import into another list.
+        self.assertEqual(self._import(f"/api/binders/{ids[1]}/import-csv", text).status_code, 422)
 
     # --- collection --------------------------------------------------------
 

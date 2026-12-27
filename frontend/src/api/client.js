@@ -5,6 +5,7 @@ import { isPublicSharePath } from '../utils/publicRoutes'
 import { prepareUploadPart } from '../utils/memoryBlob'
 import { readPwaFlags } from '../pwa/flags'
 import { notifyNetworkFailure } from '../offline/networkFailure'
+import { sendCsvImport } from './csvImport'
 import {
   scannerRecognitionRequestTimeoutMs,
   scannerTestRequestTimeoutMs,
@@ -374,9 +375,8 @@ export const bulkAddToCollection = (items) => api.post('/collection/bulk-add', {
 export const importCollectionCsv = async (file) => {
   const formData = new FormData()
   await appendUpload(formData, 'file', file)
-  return api.post('/collection/import-csv', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  }).then(r => r.data)
+  return sendCsvImport('collection', file, config =>
+    api.post('/collection/import-csv', formData, config).then(r => r.data))
 }
 export const updateCollectionItem = (id, data) => api.put(`/collection/${id}`, data)
 export const removeFromCollection = (id) => api.delete(`/collection/${id}`)
@@ -454,9 +454,8 @@ export const removeBinderEntry = (binderId, binderCardId, releasePlaced) => api.
 export const importBinderCsv = async (binderId, file) => {
   const formData = new FormData()
   await appendUpload(formData, 'file', file)
-  return api.post(`/binders/${binderId}/import-csv`, formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  }).then(r => r.data)
+  return sendCsvImport(`binder-${binderId}`, file, config =>
+    api.post(`/binders/${binderId}/import-csv`, formData, config).then(r => r.data))
 }
 export const exportBinderCsv = (binderId) => {
   const token = localStorage.getItem('token')

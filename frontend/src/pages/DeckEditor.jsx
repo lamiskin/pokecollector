@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Copy, Download, Heart, Layers3, PackageCheck, Pencil, Plus, Trash2, Upload } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { addBinderCardsToWishlist, addDeckEntry, convertDeckToPlanned, convertDeckToReal, deleteDeck, deleteDeckEntry, duplicateDeck, exportBinderCsv, getBinderEntryEquivalentPrints, getCollection, getDeck, importBinderCsv, switchBinderEntryCard, updateDeck } from '../api/client'
+import { addBinderCardsToWishlist, addDeckEntry, convertDeckToPlanned, convertDeckToReal, deleteDeck, deleteDeckEntry, duplicateDeck, exportBinderCsv, getApiErrorMessage, getBinderEntryEquivalentPrints, getCollection, getDeck, importBinderCsv, switchBinderEntryCard, updateDeck } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { useDeckQuantitySync } from '../hooks/useDeckQuantitySync'
@@ -80,7 +80,7 @@ export default function DeckEditor() {
       const summary = `${result.added} ${t('binderTypes.added')}, ${result.updated} ${t('binderTypes.updated')}${result.failed ? `, ${result.failed} ${t('binderTypes.failed')}` : ''}`
       result.failed ? toast.error(summary) : toast.success(summary)
     },
-    onError: error => toast.error(error.response?.data?.detail || t('binderTypes.csvImportFailed')),
+    onError: error => toast.error(getApiErrorMessage(error, t('binderTypes.csvImportFailed'))),
   })
   const exportMutation = useMutation({
     mutationFn: () => exportBinderCsv(deckId),
