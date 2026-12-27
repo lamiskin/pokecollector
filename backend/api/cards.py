@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from typing import Optional, List
 from api.auth import get_current_user
 from database import get_db
-from models import Binder, BinderCard, Card, CardImageOverride, Set, PriceHistory, CustomCardMatch, CollectionCardPhoto, CollectionItem, WishlistItem, User, ImageCache, ProductCard, ProductLedgerEntry, TradeItem
+from models import Binder, BinderCard, Card, CardImageOverride, Set, PriceHistory, CustomCardMatch, CollectionCardPhoto, CollectionItem, WishlistItem, User, ImageCache, ProductCard, ProductLedgerEntry, ScanJobItem, TradeItem
 from schemas import CardBase, PriceHistoryResponse, CardCustomCreate, CustomCardUpdate, CardCustomImageUpdate, CardManualValueUpdate
 from services.collection_variants import CollectionVariant
 from services import pokemon_api
@@ -36,6 +36,7 @@ from services.display_language import get_tcgdex_display_language
 from services.image_url_security import validate_public_https_image_url
 from services.pokedex import card_pokedex_entry_ids
 from services.pokedex_forms import get_entry as get_pokedex_entry
+from services.price_utils import preserve_existing_prices_for_invalid_update
 from services.card_numbers import card_number_filter, natural_card_number_key
 from services.collection_variants import CANONICAL_VARIANTS
 from services.collection_defaults import (
@@ -1593,7 +1594,8 @@ def migrate_custom_card(
 
     Steps:
     1. Load the API card and save/update it in the DB.
-    2. Move all CollectionItems, WishlistItems, BinderCards from old custom_card_id → api_card_id.
+    2. Move every record that names the custom card, including product, trade
+       and scan history, to the API card.
     3. Delete the old custom Card.
     4. Set match status to 'migrated'.
     """
@@ -1658,6 +1660,8 @@ def migrate_custom_card(
         # Upsert API card using composite ID
         existing_api_card = db.query(Card).filter(Card.id == composite_api_card_id).first()
         if existing_api_card:
+            # Same rule as a sync: a payload without a price keeps the last known one.
+            preserve_existing_prices_for_invalid_update(parsed, existing_api_card)
             for k, v in parsed.items():
                 if k != "id":
                     setattr(existing_api_card, k, v)
@@ -1805,12 +1809,24 @@ def migrate_custom_card(
             target_photo_owner_ids.add(custom_photo.user_id)
     db.flush()
 
-    # 6. Update the match before deleting the old custom card so the FK no longer points at it
+    # 6. Keep product, sale, trade and scan history pointing at the card. These
+    # links are ON DELETE SET NULL, so deleting the custom card would blank them.
+    for model, column in (
+        (ProductCard, ProductCard.card_id),
+        (ProductLedgerEntry, ProductLedgerEntry.card_id),
+        (TradeItem, TradeItem.card_id),
+        (ScanJobItem, ScanJobItem.confirmed_card_id),
+    ):
+        db.query(model).filter(column == custom_card_id).update(
+            {column: composite_api_card_id}, synchronize_session=False
+        )
+
+    # 7. Update the match before deleting the old custom card so the FK no longer points at it
     match.custom_card_id = composite_api_card_id
     match.api_card_id = api_card_id
     match.status = "migrated"
 
-    # 7. Delete the old custom card
+    # 8. Delete the old custom card
     old_card = db.query(Card).filter(Card.id == custom_card_id).first()
     if old_card:
         db.delete(old_card)
