@@ -654,6 +654,14 @@ class BinderLayoutTests(unittest.TestCase):
         self.assertEqual([w["name"] for w in state["wishes"]], ["Charizard"])
         self.assertEqual(len(self.undo()["wishes"]), 2)
 
+    def test_the_owner_sees_the_details_of_a_wanted_card(self):
+        self.b.rarity, self.b.price_trend = "Rare", 3.5
+        self.db.commit()
+        self.configure()
+        wish = self.wish(card_id=self.b.id)["wishes"][0]
+        self.assertEqual((wish["rarity"], wish["price_trend"]), ("Rare", 3.5))
+        self.assertIn("release_date", wish)
+
     def test_public_binder_shows_wishes_unless_hidden(self):
         from api.binders import update_binder
         self.own("custom-1", name="Private card", is_custom=True, custom_owner_id=self.user.id)
@@ -664,6 +672,7 @@ class BinderLayoutTests(unittest.TestCase):
         public = lambda: get_public_binder_layout("binder-owner", self.binder.id, db=self.db)["wishes"]
         self.assertEqual([w["name"] for w in public()], ["Charizard", "Raichu"])
         self.assertFalse({"id", "matches"} & {key for w in public() for key in w})
+        self.assertFalse({"price_trend", "manual_value_override"} & {key for w in public() for key in w})
         result = update_binder(self.binder.id, BinderUpdate(show_wishes=False), current_user=self.user, db=self.db)
         self.assertFalse(result.show_wishes)
         self.assertEqual(public(), [])

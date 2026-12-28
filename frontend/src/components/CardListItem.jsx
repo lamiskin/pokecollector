@@ -10,9 +10,6 @@ export function CompactCardIdentity({
   subtext,
   setNumber,
   languageLabel,
-  // At this thumbnail size an overlay badge would sit on top of the whole
-  // image, so the own-photo marker rides next to the set number instead.
-  ownPhoto = false,
   variantEffectSource = null,
   details,
   onClick,
@@ -50,11 +47,10 @@ export function CompactCardIdentity({
             )}
           </div>
         )}
-        {(setNumber || languageLabel || ownPhoto) && (
+        {(setNumber || languageLabel) && (
           <p className="flex min-w-0 items-center gap-1.5 text-xs leading-tight">
             {setNumber && <span className="truncate font-mono font-bold text-brand-red">{setNumber}</span>}
             {languageLabel && <span className="truncate text-text-muted">{languageLabel}</span>}
-            {ownPhoto && <span className="flex-shrink-0" aria-hidden>📷</span>}
           </p>
         )}
         {subtext && <p className="truncate text-xs leading-tight text-text-muted">{subtext}</p>}

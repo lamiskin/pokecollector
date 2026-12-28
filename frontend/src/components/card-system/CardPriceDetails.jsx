@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { PricingWarningDetails, PricingWarningPrice } from './PricingWarning'
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import PriceHistoryChart from './PriceHistoryChart'
 import { ExternalLink } from 'lucide-react'
 import { getPriceHistory } from '../../api/client'
 import { useSettings } from '../../contexts/SettingsContext'
@@ -46,7 +46,7 @@ export function tcgplayerPriceBreakdown(card) {
 export default function CardPriceDetails({ card, variant = 'Normal', summary = null }) {
   const { t, formatPrice, formatUsdPrice, pricePrimary, pricePrimaryField } = useSettings()
   const cardIdForHistory = card?.card_id || (typeof card?.id === 'string' ? card.id : null)
-  const { data: priceHistory = [] } = useQuery({
+  const { data: priceHistory, isSuccess: historyLoaded } = useQuery({
     queryKey: ['price-history', cardIdForHistory],
     queryFn: () => getPriceHistory(cardIdForHistory).then(response => response.data),
     enabled: typeof cardIdForHistory === 'string' && cardIdForHistory.length > 0,
@@ -54,19 +54,12 @@ export default function CardPriceDetails({ card, variant = 'Normal', summary = n
     retry: false,
   })
 
-  const safePriceHistory = Array.isArray(priceHistory) ? priceHistory : []
   const marketLinks = cardmarketLinks(card, variant)
   const jpyListingUrl = safeExternalHttpUrl(card?.price_jpy_source_url)
   const cardmarketPrices = cardmarketPriceBreakdown(card, variant)
   const tcgplayerPrices = tcgplayerPriceBreakdown(card)
   const selectedPrimaryPrice = getPrimaryCardPrice(card, variant, pricePrimary, pricePrimaryField)
   const selectedQuote = getEffectiveCardPriceDetails(card, variant, pricePrimaryField)
-  const historyPriceField = ['price_market', 'price_trend', 'price_low'].includes(pricePrimaryField)
-    ? pricePrimaryField
-    : 'price_market'
-  const historyPriceLabel = pricePrimaryField === historyPriceField
-    ? t(`prices.${pricePrimary}`)
-    : t('prices.avg')
 
   return (
     <div className="space-y-4">
@@ -182,73 +175,7 @@ export default function CardPriceDetails({ card, variant = 'Normal', summary = n
         </div>
       )}
 
-      {safePriceHistory.length > 0 && (
-        <div className="bg-bg-card rounded-xl p-3 space-y-2">
-          <p className="text-xs text-text-muted font-medium uppercase tracking-wide">
-            {t('prices.history')}
-          </p>
-          <div className="h-[140px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={safePriceHistory} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
-                <defs>
-                  <linearGradient id="priceGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#22c55e" stopOpacity={0.3} />
-                    <stop offset="100%" stopColor="#22c55e" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <XAxis
-                  dataKey="date"
-                  tick={{ fontSize: 10, fill: '#606078' }}
-                  tickFormatter={date => { try { return new Date(date).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) } catch { return '' } }}
-                  axisLine={false}
-                  tickLine={false}
-                  minTickGap={30}
-                />
-                <YAxis
-                  tick={{ fontSize: 10, fill: '#606078' }}
-                  tickFormatter={value => { try { return formatPrice(Number(value)) } catch { return '' } }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={40}
-                  domain={['auto', 'auto']}
-                />
-                <Tooltip
-                  contentStyle={{
-                    background: 'rgba(20,20,34,0.95)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: '0.75rem',
-                    fontSize: '0.75rem',
-                  }}
-                  labelFormatter={date => new Date(date).toLocaleDateString('de-DE', { day: '2-digit', month: 'short', year: 'numeric' })}
-                  formatter={value => { try { return [formatPrice(Number(value)), historyPriceLabel] } catch { return ['', ''] } }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey={historyPriceField}
-                  stroke="#22c55e"
-                  fill="url(#priceGrad)"
-                  strokeWidth={2}
-                  dot={false}
-                  activeDot={{ r: 3, fill: '#22c55e', stroke: 'none' }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-          {(() => {
-            const first = safePriceHistory[0]?.[historyPriceField]
-            const last = safePriceHistory[safePriceHistory.length - 1]?.[historyPriceField]
-            if (first && last && first > 0) {
-              const change = ((last - first) / first) * 100
-              return (
-                <p className={`text-xs font-semibold ${change >= 0 ? 'text-green' : 'text-brand-red'}`}>
-                  {change >= 0 ? '↑' : '↓'} {Math.abs(change).toFixed(1)}% {t('prices.sinceTracking')}
-                </p>
-              )
-            }
-            return null
-          })()}
-        </div>
-      )}
+      {historyLoaded && <PriceHistoryChart history={priceHistory} variant={variant} />}
     </div>
   )
 }

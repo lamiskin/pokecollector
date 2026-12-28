@@ -80,11 +80,14 @@ export const wishTitle = (t, wish) => {
     : binderMessage(t, 'wishOrOthers', { name: wish.name, count: cards.length - 1 })
 }
 
+export const wishCondition = (t, wish) => !wish.condition ? t('binderLayout.wishAnyCondition')
+  : wish.condition === 'Mint' ? 'Mint' : binderMessage(t, 'wishOrBetter', { condition: wish.condition })
+
 // The finish and lowest condition a wish accepts, in words.
 export const wishDetails = (t, wish) => [
   !isOpenWish(wish) && wish.number && `#${wish.number}`,
   wish.variant || t('binderLayout.wishAnyFinish'),
-  !wish.condition ? t('binderLayout.wishAnyCondition') : wish.condition === 'Mint' ? 'Mint' : binderMessage(t, 'wishOrBetter', { condition: wish.condition }),
+  wishCondition(t, wish),
 ].filter(Boolean).join(' · ')
 
 // The first empty pocket at or after a page, wrapping to the start; null when

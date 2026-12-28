@@ -30,6 +30,8 @@ import httpx
 from bs4 import BeautifulSoup
 from sqlalchemy.orm import Session
 
+from services.price_history_sources import HistoryQuote, PriceHistorySource
+
 logger = logging.getLogger(__name__)
 
 SEARCH_URL = "https://www.suruga-ya.jp/search"
@@ -146,6 +148,18 @@ def representative_jpy_price(
     if high is not None:
         return high
     return marketplace
+
+
+def _history_quotes(card):
+    amount = representative_jpy_price(card.price_jpy_low, card.price_jpy_high, card.price_jpy_marketplace)
+    if amount and card.price_jpy_eur_equivalent:
+        finish = "Holo" if card.price_jpy_variant == "holo" else "Normal"
+        yield HistoryQuote(amount, "JPY", card.price_jpy_eur_equivalent / amount, finish)
+
+
+# Not in PRICE_HISTORY_SOURCES: the daily sync would repeat a price that is only
+# checked weekly. It is recorded when it is checked instead.
+SURUGA_YA_HISTORY = PriceHistorySource("suruga_ya", _history_quotes)
 
 
 def build_candidate(
@@ -311,6 +325,7 @@ def sync_jp_prices_for_collection(db: Session) -> dict:
     run (not a fixed list).
     """
     from models import Card, CollectionItem, Set
+    from services.sync_service import record_history_quotes
 
     card_ids = [
         row[0]
@@ -383,6 +398,7 @@ def sync_jp_prices_for_collection(db: Session) -> dict:
                 card.price_jpy_eur_equivalent = (
                     representative_jpy * jpy_to_eur_rate if representative_jpy is not None else None
                 )
+                record_history_quotes(db, [card], datetime.date.today(), (SURUGA_YA_HISTORY,))
                 db.commit()
                 updated += 1
             except Exception:

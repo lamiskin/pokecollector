@@ -1102,7 +1102,6 @@ failures that are properties of the environment, not of the code:
 | `test_auth_oidc_routes` | reads `/backend/Dockerfile`, absent from the image |
 | `test_scan_providers` | hosted-vs-local endpoint; a local endpoint correctly needs no credential |
 | `test_scanner_settings` | same, via model validation |
-| `test_cv_crop` (default source) | image bakes `SCAN_CROP_SOURCE=collectorvision` |
 | `test_recognize` (phash, preflight) | needs the released dependency set and app-patched `db` |
 
 Run the suite in an environment matching `backend/requirements.txt` with those

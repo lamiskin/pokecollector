@@ -8,8 +8,8 @@ const USER = {
   must_change_password: false,
 }
 
-async function installCustomCardPhotoFixture(page, { referenceArtwork = false } = {}) {
-  let hasPhoto = false
+async function installCustomCardPhotoFixture(page, { referenceArtwork = false, catalogue = false } = {}) {
+  let hasPhoto = catalogue
   let uploads = 0
   let deletes = 0
   let photoReads = 0
@@ -18,12 +18,12 @@ async function installCustomCardPhotoFixture(page, { referenceArtwork = false } 
   const card = {
     id: 'custom-photo-review',
     card_id: 'custom-photo-review',
-    name: referenceArtwork ? 'Custom card with artwork' : 'Custom card without artwork',
+    name: catalogue ? 'Demo catalogue card' : referenceArtwork ? 'Custom card with artwork' : 'Custom card without artwork',
     number: '001',
     set_id: 'custom-review-set',
     set_name: 'Review Set',
     set_ref: { id: 'custom-review-set', name: 'Review Set', abbreviation: 'REV' },
-    is_custom: true,
+    is_custom: !catalogue,
     images_small: referenceArtwork ? 'https://example.test/reference.webp' : null,
     images_large: referenceArtwork ? 'https://example.test/reference.webp' : null,
     image: null,
@@ -119,6 +119,11 @@ async function installCustomCardPhotoFixture(page, { referenceArtwork = false } 
       '/api/wishlist/': [],
       '/api/sets/': [],
       '/api/products/': [],
+      '/api/analytics/top-movers': [],
+      '/api/analytics/rarity-stats': [],
+      '/api/analytics/investment-tracker': [],
+      '/api/analytics/new-sets': [],
+      '/api/analytics/duplicates': [{ ...card, id: 1, quantity: 2, total_value: 0, has_scan_photo: hasPhoto }],
       '/api/binders/': [],
     }
     await route.fulfill({
@@ -200,4 +205,25 @@ test('a custom card with artwork keeps it primary and offers the private photo a
   await expect.poll(() => artwork.evaluate(async image => (await (await fetch(image.src)).blob()).type)).toBe('image/jpeg')
   await expect.poll(() => artwork.evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true)
   await expect(dialog.getByTitle('Your own photo of this card')).toBeVisible()
+})
+
+test('list rows mark an own photo with the standard badge on the thumbnail', async ({ page }, testInfo) => {
+  await installCustomCardPhotoFixture(page, { catalogue: true })
+  const expectBadge = async name => {
+    const badge = page.locator('main .unified-card-compact-artwork').getByTitle('Your own photo of this card').filter({ visible: true })
+    await expect(badge).toHaveCount(1)
+    await expect(page.getByText('📷')).toHaveCount(0)
+    const inside = await badge.evaluate(node => {
+      const a = node.getBoundingClientRect()
+      const b = node.closest('.unified-card-compact-artwork').getBoundingClientRect()
+      return a.width * 2 < b.width && a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom
+    })
+    expect(inside).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: 'disabled' })
+  }
+  await page.goto('/collection')
+  await page.getByTitle('List view').click()
+  await expectBadge('photo-badge-collection')
+  await page.goto('/analytics')
+  await expectBadge('photo-badge-analytics')
 })

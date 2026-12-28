@@ -101,18 +101,18 @@ export function useCollectionPhotoUrl(item, options = {}) {
  * matches the established corner-badge convention (see ProductSourceBadge in
  * Collection.jsx, and the variant/condition pill in BinderDetail.jsx): -2
  * corner spacing, z-20, rounded-full, theme-aware translucent background with
- * a blur, not flat black.
+ * a blur, not flat black. `compact` fits the thumbnails in list rows.
  */
-export function OwnPhotoOverlayBadge({ t, className = 'h-6 w-6' }) {
+export function OwnPhotoOverlayBadge({ t, compact = false }) {
   return (
     <span
       title={t('collection.ownPhoto')}
       className={clsx(
-        'absolute bottom-2 right-2 z-20 inline-flex items-center justify-center rounded-full border border-white/30 bg-bg/85 text-white shadow-lg backdrop-blur-xs',
-        className,
+        'absolute z-20 inline-flex items-center justify-center rounded-full border border-white/30 bg-bg/85 text-white shadow-lg backdrop-blur-xs',
+        compact ? 'bottom-0.5 right-0.5 h-4 w-4' : 'bottom-2 right-2 h-6 w-6',
       )}
     >
-      <Camera size={12} />
+      <Camera size={compact ? 9 : 12} />
     </span>
   )
 }
@@ -203,24 +203,24 @@ export function CollectionCardDisplay({ item, card = item?.card ?? item, image, 
 
 /**
  * CollectionCardDisplay's counterpart for the compact list/table identity —
- * see it for the shape of `item`/`card`. The thumbnail here is small enough
- * that an overlay badge would sit on top of the whole image, so the own-photo
- * marker rides as a badge pill in `details` instead.
+ * see it for the shape of `item`/`card`. The thumbnail takes the compact badge.
  */
 export function CollectionCardIdentity({ item, card = item?.card ?? item, image, size = 'small', ...identityProps }) {
+  const { t } = useSettings()
   const { resolvedImage, showOwnPhotoBadge, viewportRef } = useOwnPhotoDisplay(item, card, image, size)
-  return <CardIdentity card={card} image={resolvedImage} ownPhoto={showOwnPhotoBadge} viewportRef={viewportRef} {...identityProps} />
+  return <CardIdentity card={card} image={resolvedImage} imageOverlay={showOwnPhotoBadge && <OwnPhotoOverlayBadge t={t} compact />} viewportRef={viewportRef} {...identityProps} />
 }
 
 /** CollectionCardDisplay's counterpart for the full row layout — see it for the shape of `item`/`card`. */
-export function CollectionCardRow({ item, card = item?.card ?? item, image, size = 'small', badges = [], ...rowProps }) {
+export function CollectionCardRow({ item, card = item?.card ?? item, image, size = 'small', ...rowProps }) {
+  const { t } = useSettings()
   const { resolvedImage, showOwnPhotoBadge, viewportRef } = useOwnPhotoDisplay(item, card, image, size)
   return (
     <CardRow
       card={card}
       image={resolvedImage}
       viewportRef={viewportRef}
-      badges={showOwnPhotoBadge ? [...badges, { label: '📷', variant: 'gray' }] : badges}
+      imageOverlay={showOwnPhotoBadge && <OwnPhotoOverlayBadge t={t} compact />}
       {...rowProps}
     />
   )

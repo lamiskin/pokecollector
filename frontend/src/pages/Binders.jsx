@@ -176,6 +176,27 @@ function BinderForm({ initial = {}, onSubmit, onCancel, loading }) {
   )
 }
 
+function CardSwitch({ label, on, disabled, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      aria-pressed={on}
+      className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ${
+        on ? 'bg-brand-red' : 'bg-bg-elevated border border-border'
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+          on ? 'translate-x-4' : 'translate-x-0'
+        }`}
+      />
+    </button>
+  )
+}
+
 export default function Binders() {
   const navigate = useNavigate()
   const { t } = useSettings()
@@ -393,22 +414,12 @@ export default function Binders() {
                                 {binder.is_public ? <Globe size={12} className="text-green" /> : <Lock size={12} />}
                                 {t('binders.sharePublicly')}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => publicToggleMutation.mutate({ id: binder.id, is_public: !binder.is_public, isDeck })}
+                              <CardSwitch
+                                label={t('binders.sharePublicly')}
+                                on={!!binder.is_public}
                                 disabled={publicToggleMutation.isPending}
-                                aria-label={t('binders.sharePublicly')}
-                                aria-pressed={!!binder.is_public}
-                                className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ${
-                                  binder.is_public ? 'bg-brand-red' : 'bg-bg-elevated border border-border'
-                                }`}
-                              >
-                                <span
-                                  className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
-                                    binder.is_public ? 'translate-x-4' : 'translate-x-0'
-                                  }`}
-                                />
-                              </button>
+                                onClick={() => publicToggleMutation.mutate({ id: binder.id, is_public: !binder.is_public, isDeck })}
+                              />
                             </div>
                           ) : (
                             <p className="text-[10px] text-text-muted leading-snug">
@@ -416,16 +427,15 @@ export default function Binders() {
                             </p>
                           )}
                           {!isDeck && binder.is_public && profileIsPublic && (
-                            <label className="mt-1 flex cursor-pointer items-center justify-between gap-2 text-[11px] text-text-muted">
-                              {t('binderLayout.wishPublic')}
-                              <input
-                                type="checkbox"
-                                className="h-4 w-4 accent-brand-red"
-                                checked={binder.show_wishes !== false}
+                            <div className="mt-1 flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-text-muted">{t('binderLayout.wishPublic')}</span>
+                              <CardSwitch
+                                label={t('binderLayout.wishPublic')}
+                                on={binder.show_wishes !== false}
                                 disabled={showWishesMutation.isPending}
-                                onChange={event => showWishesMutation.mutate({ id: binder.id, show_wishes: event.target.checked })}
+                                onClick={() => showWishesMutation.mutate({ id: binder.id, show_wishes: binder.show_wishes === false })}
                               />
-                            </label>
+                            </div>
                           )}
                           {binder.is_public && profileIsPublic && publicHandle && (
                             <button

@@ -7,6 +7,7 @@ from sqlalchemy.orm import joinedload
 
 from models import Binder, BinderPlacement, BinderCard, BinderWish, Card, CollectionItem, OpenWish
 from services.binder_allocations import collection_binder_allocation_counts, stored_binder_quantity
+from services.card_facts import PRICE_FIELDS
 from services.card_mechanics import is_normal_card
 from services.pokedex import normalize_dex_ids, pokedex_by_id
 
@@ -124,7 +125,13 @@ def _card_payload(card, public):
         small = large = _public_card_image_url(card.id)
     else:
         small, large = card.images_small, card.images_large
-    return {"name": card.name, "images_small": small, "images_large": large, "tcg_card_id": card.tcg_card_id,
+    # Prices can hold the owner's own figures, so visitors do not get them.
+    private = {} if public else {
+        "rarity": card.rarity, "release_date": card.set_ref.release_date if card.set_ref else None,
+        "tcgplayer_fallback_allowed": bool(card.tcgplayer_fallback_allowed),
+        **{field: getattr(card, field, None) for field in PRICE_FIELDS},
+    }
+    return {**private, "name": card.name, "images_small": small, "images_large": large, "tcg_card_id": card.tcg_card_id,
             "lang": card.lang, "number": card.number, "set_name": card.set_ref.name if card.set_ref else None,
             "dex_ids": [] if card.is_custom else normalize_dex_ids(card.dex_ids)}
 

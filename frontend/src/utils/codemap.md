@@ -96,6 +96,8 @@ Data flows through these modules in two directions:
 **API → view (read path).** A page receives payloads and pipes them through a pure
 transform for display:
 
+- `priceHistory.buildPriceHistory(history, options)` turns recorded days into chart
+  rows and one series per entry in `PRICE_HISTORY_SOURCES`.
 - `prices.getEffectiveCardPriceDetails(card, variant, priceField)` resolves one
   quote through an ordered candidate list (reverse-holo field map → requested
   field → market), then the allowed TCGplayer fallback (only English, or German

@@ -170,6 +170,9 @@ Rules:
   name, the same Pokémon in one set, or only normal or only special cards (ex,
   GX, V and so on, told apart in `services/card_mechanics.py` by the catalogue
   labels and the card name) (`personal/binder-wish-groups`).
+  Opening a wanted slot shows a larger picture that opens full size, with the
+  set, number, rarity, release date and price of an exact card
+  (`personal/wanted-card-details`). Public binders do not receive those prices.
   The Wishlist page adds catalogue cards with the same search. Adding a wanted
   card to the collection (Got it, or any card dialog) asks once whether to put
   that copy in the slot that wants it and to clear the wish
@@ -185,6 +188,9 @@ Rules:
   (`/api/wishlist/open`), and one exact card stays an ordinary wishlist row,
   the only kind with a quantity and price alerts. Any owned copy that fits,
   binder or not, counts as a match for a wish without a slot.
+  Several entries can be selected and removed together. Binder slots keep
+  waiting for their cards unless the confirmation's option is ticked, which it
+  is not by default (`personal/wishlist-multi-select`).
 - **Upstream overlap:** Builds on upstream binders and membership.
 - **Evidence:** coverage inventory `test_binder_layouts.py`,
   `test_binder_layouts_postgres.py`, `BinderWorkspace.test.jsx`,
@@ -238,7 +244,12 @@ Rules:
   upstream has no yen equivalent. Since upstream `v1.64.3` (upstream #503) the
   search grid and set-page sort price through `getPrimaryCardPrice` and
   `getEffectiveCardPrice`, so the fallback chain applies there too.
+- **Price history:** Each weekly check also records the yen price as a
+  `suruga_ya` quote, drawn as its own line. It builds on the *Price history per
+  market* delta below. The daily sync does not record it, because that would
+  repeat a price that was not checked. Fork source: `personal/price-history-yen`.
 - **Evidence:** coverage inventory `test_suruga_ya_pricing.py`,
+  `test_suruga_ya_history.py`, `priceHistory.test.js`, `price-history.spec.js`,
   `test_jp_price_sync_guard.py`, `test_card_manual_value_auth.py`,
   `prices.test.js`, `externalUrl.test.js`. Recorded: release notes
   `fork-v1.57.9-*` and `fork-v1.58.4-1`.
@@ -467,6 +478,8 @@ a status; promote one to a full entry if it grows beyond a fix.
 | Species-duplicate photo refresh | `frontend/src/utils/queryInvalidation.js` | `fork-only` | none | Own-photo changes also invalidate the `species-duplicates` query |
 | Unpriced cards do not trigger price alerts | `services/sync_service.py` (`check_wishlist_alerts`) | `upstream-candidate` | Propose upstream; retire when merged | The shared valuation reports a card without a price as 0, which satisfied every "below" alert. `test_push` covers it. Fork source: `personal/unpriced-alerts`, #104 |
 | New physical sets announced to Telegram once per sync | `services/telegram.py` (`send_new_sets_notification`), `services/sync_service.py` (`_notify_new_sets`) | `fork-only` | none | Upstream #502 (bot tokens out of logs and settings, `v1.66.5`) does not add it: both functions exist only in the fork (checked against `v1.67.1`). Announces newly discovered physical sets after catalogue sync, excluding the initial empty-catalogue sync and digital sets. Recipients come from complete per-user bot configurations, falling back to the global target; a notification failure does not fail the sync |
+| Standard own photo badge in list rows | `components/CollectionCardImage.jsx` (`OwnPhotoOverlayBadge`), `components/CardListItem.jsx` | `upstream-candidate` | Propose upstream; retire when merged | List rows marked an own photo with a camera emoji in the text; they now show a compact version of the standard badge on the thumbnail. `custom-card-photo.spec.js` covers it. Fork source: `personal/own-photo-badge`, #133 |
+| Matching switches on public binders | `frontend/src/pages/Binders.jsx` (`CardSwitch`) | `fork-only` | Retire with the wanted cards feature | Show wanted cards was a checkbox beside the Share publicly switch; both now use one switch. `card-pages.spec.js` covers it. Fork source: `personal/wanted-cards-switch`, #132 |
 | A custom card in a binder can be deleted | `api/cards.py` (`delete_custom_card`) | `upstream-candidate` | Propose upstream; retire when merged | Binder entries point at collection rows, so PostgreSQL refused the delete while they were removed last. They now go first, and a failure no longer returns the database error. `test_custom_card_ownership` covers it. Fork source: `personal/custom-card-delete`, #112 |
 | Catalogue image browser cache | `api/images.py` (`get_card_image`) | `fork-only` | none | Catalogue artwork is sent with `public, max-age=3600, s-maxage=60, must-revalidate` where upstream uses `max-age=0`; the cache key embeds a hash of the source URL, so a changed URL busts the entry, while an in-place blob refill can stay stale in a browser for up to an hour. Custom artwork stays `private, no-store` |
 | Trades wait for the exchange rate and use the chosen price type | `frontend/src/pages/Trades.jsx` | `upstream-candidate` | Propose upstream; retire when merged | Edit and Save stay disabled until the rate loads, because a draft opened without one saved its cash as 0. Card values follow the price type chosen in Settings. `card-pages.spec.js` covers both. Fork source: `personal/trade-values`, #105 |
@@ -477,6 +490,7 @@ a status; promote one to a full entry if it grows beyond a fix.
 | Stricter collection input, visible migration errors, shared scan jobs and Asian PDF text | `schemas.py`, `database.py`, `services/scan_storage.py` (`append_scan_items`), `api/export.py` | `upstream-candidate` | Propose upstream; retire when merged | Unknown conditions, null quantities and non-finite trade amounts answer 422. Failed startup migrations are logged; startup still continues. Two devices adding to one scan job no longer collide. The PDF export uses Asian fonts supplied by the viewer. `test_scan_append_postgres` (opt-in) covers the scan jobs. Fork source: `personal/server-input-and-startup`, #129 |
 | Readable errors, local dates and exact amounts in forms | `frontend/src/utils/apiErrorText.js`, `localDate.js`, `moneyInput.js` and the pages using them | `upstream-candidate` | Propose upstream; retire when merged | A validation error is a list, which could crash the page showing it; it is now turned into text. Scan expiry and wishlist notification dates read server time as UTC. Saving a form without changing an amount keeps the stored value instead of rounding it through the shown currency. Fork source: `personal/ui-error-date-money`, #128 |
 | An admin password reset is temporary | `api/auth.py` (`update_user`), `pages/Settings.jsx` | `upstream-candidate` | Propose upstream; retire when merged | The user must choose a new password after an administrator sets one, unless the administrator turns that off. `test_auth_session_revocation` covers it. Fork source: `personal/admin-reset-password-change`, #126 |
+| Price history per market | `services/price_history_sources.py`, `models.py` (`PriceHistoryQuote`), `services/sync_service.py` (`record_price_history_batch`), `api/cards.py` (`get_price_history`), `utils/priceHistory.js`, `card-system/PriceHistoryChart.jsx` | `upstream-candidate` | Propose upstream when wanted; retire when merged, converting recorded quotes if the layout differs | History kept only Cardmarket prices, so a card priced only by TCGplayer had an empty chart. Syncs also record TCGplayer per finish, and the chart draws one line per market. A market is one entry in a source list on each side. The quotes table has no foreign key to `cards`, so older backups still restore. `test_price_history_sources`, `priceHistory.test.js` and `price-history.spec.js` cover it. Fork source: `personal/price-history-sources` |
 | Price filters use the shown currency | `utils/currencyFormatting.js` (`eurPriceInRange`), `pages/Collection.jsx`, `pages/Wishlist.jsx`, `utils/wishlistEntries.js` | `upstream-candidate` | Propose upstream; retire when merged | The typed minimum and maximum were compared with stored EUR prices. Without an exchange rate the range hides nothing. `currencyFormatting.test.js` and `wishlistEntries.test.js` cover it. Fork source: `personal/price-filter-currency`, #123 |
 | Server errors keep their detail in the log | `api/cards.py`, `api/sets.py`, `api/recognize.py`, `api/backup.py` | `upstream-candidate` | Propose upstream; retire when merged | Unexpected failures return a general message; the detail is logged. `test_server_error_text` covers search and restore. Fork source: `personal/generic-server-errors`, #125 |
 | An unfinished upgrade is reported and not recorded | `database.py` (`failed_migrations`), `main.py`, `api/settings.py` (`get_upgrade_status`), `pages/Settings.jsx` | `upstream-candidate` | Propose upstream; retire when merged | When a startup database change fails, the new app version is not recorded, one error sums it up and administrators see a warning in Settings. The app still starts and tries again at the next start. PostgreSQL only. `test_unfinished_upgrade` (partly opt-in) and `backup-settings.spec.js` cover it. Fork source: `personal/unfinished-upgrade-warning`, #131 |

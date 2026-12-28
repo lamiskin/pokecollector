@@ -81,7 +81,7 @@ never performs implicit admin bootstrap.
 | POST | `/api/cards/custom/migrate/{match_id}` | Migrate custom card to API card |
 | POST | `/api/cards/custom/dismiss/{match_id}` | Dismiss match |
 | GET | `/api/cards/{card_id}/lang/{lang}` | Resolve equivalent card in another language |
-| GET | `/api/cards/{card_id}/price-history` | Price history |
+| GET | `/api/cards/{card_id}/price-history` | Price history, with each day's `quotes` from other markets |
 | GET | `/api/cards/{card_id}/valuation` | Matching-variant value with source and selected-currency conversion |
 | PUT | `/api/cards/{card_id}/custom-image` | Set/clear the signed-in trainer's HTTPS fallback image for an API card with no TCGdex artwork; `scope="shared"` edits the installation-wide fallback and requires an administrator |
 | GET | `/api/cards/{card_id}` | Card detail |
@@ -197,6 +197,10 @@ The selected Cardmarket field and its existing market-price fallback take preced
 The response includes `amount`, `currency`, `amount_eur`, `source` (`cardmarket`, `tcgplayer`, or `null`), `source_amount`, and `source_currency`. A TCGplayer quote also includes `usd_to_eur`. For example, a USD 8 first-edition price with a saved USD/EUR rate of 0.9 has `amount_eur: 7.2`, independently of the requested display currency. Missing prices or a missing saved USD/EUR rate return zero with a null source, not dollars labelled as euros. A failed display-currency conversion returns HTTP 503 rather than an invented amount. Nonexistent or inaccessible private custom cards return HTTP 404.
 
 Valuation does not trigger a sync. Existing sync APIs refresh the raw provider prices and saved conversion; a provider outage can reuse the last saved exchange rate. Price-history records retain their existing Cardmarket meaning. Manual price overrides are separate from this fallback.
+
+Syncs also record other markets once a day in `price_history_quotes`: one row per card, source and finish, holding the original amount and currency plus that day's rate to EUR. The first price recorded on a day is kept. The history endpoint returns these as `quotes` on each day; a day that only has quotes has a null `id` and null Cardmarket fields. Prices without a usable amount or rate are skipped, and earlier days are not backfilled. To add a market, add an entry to `PRICE_HISTORY_SOURCES` in `backend/services/price_history_sources.py` and to the list of the same name in `frontend/src/utils/priceHistory.js`.
+
+Suruga-ya yen prices use the same table under the source `suruga_ya`. They are recorded when the weekly Japanese price sync checks a card, not by the daily sync.
 
 ### Set display metadata
 
@@ -683,6 +687,7 @@ endpoint exposes user settings or collection data.
 - `Set`
 - `WishlistItem`
 - `PriceHistory`
+- `PriceHistoryQuote`
 - `PortfolioSnapshot`
 - `SyncLog`
 - `ImageCache`
@@ -789,7 +794,7 @@ Current table mapping:
 - `collection`: `collection`, `wishlist`, `binders`, `binder_cards`,
   `printing_detail_tags`, `collection_printing_detail_tags`
 - `users`: `users`, `user_settings`, `settings`, `printing_detail_tags`
-- `cards`: `cards`, `sets`, `price_history`, `custom_card_matches`
+- `cards`: `cards`, `sets`, `price_history`, `price_history_quotes`, `custom_card_matches`
 - `products`: `product_purchases`, `product_cards`, `product_ledger_entries`,
   `portfolio_snapshots`, `printing_detail_tags`,
   `product_card_printing_detail_tags`, `product_ledger_printing_detail_tags`

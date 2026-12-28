@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from models import Card, Set, CollectionItem, WishlistItem, BinderCard, PriceHistory, SyncLog, PortfolioSnapshot, CustomCardMatch, User, UserSetting
+from models import Card, Set, CollectionItem, WishlistItem, BinderCard, PriceHistory, PriceHistoryQuote, SyncLog, PortfolioSnapshot, CustomCardMatch, User, UserSetting
 from services import pokemon_api, push, telegram
 from services.card_fallbacks import apply_cross_language_fallbacks, build_missing_language_cards_for_set
 from services.card_metadata import enrich_missing_card_metadata
@@ -19,6 +19,7 @@ from services.card_visibility import card_pair_filter, get_configured_sync_langu
 from services.digital_sets import digital_sets_enabled, refresh_digital_catalogue_flags
 from services.card_values import effective_market_price, normalize_price_field
 from services.portfolio_valuation import calculate_portfolio_valuation, portfolio_snapshot_fields
+from services.price_history_sources import history_quote_rows
 from services.price_utils import PRICE_FIELDS, has_valid_price
 from services.tcgdex_languages import with_lang_suffix
 
@@ -541,7 +542,7 @@ def record_price_history_batch(
     *,
     recorded_on: datetime.date | None = None,
 ) -> int:
-    """Upsert one daily price-history row per card near the sync commit.
+    """Upsert daily price-history rows and other markets' quotes near the sync commit.
 
     Full and price syncs may overlap. Buffering their history rows until all
     network work is complete avoids holding database locks throughout the
@@ -586,7 +587,18 @@ def record_price_history_batch(
             index_elements=["card_id", "date"]
         )
         db.execute(stmt)
+
+    record_history_quotes(db, (cards_by_id[card_id] for card_id in sorted(cards_by_id)), recorded_on)
     return len(rows)
+
+
+def record_history_quotes(db: Session, cards: Iterable[Card], recorded_on: datetime.date, sources=None) -> None:
+    """Add the day's quotes, keeping any already recorded. The caller commits."""
+    insert_fn = pg_insert if _db_dialect_name(db) == "postgresql" else sqlite_insert
+    for row_chunk in _chunks(history_quote_rows(cards, recorded_on, sources), PRICE_HISTORY_UPSERT_CHUNK_SIZE):
+        db.execute(insert_fn(PriceHistoryQuote).values(row_chunk).on_conflict_do_nothing(
+            index_elements=["card_id", "date", "source", "finish"]
+        ))
 
 
 def _telegram_recipient_user_ids(db: Session) -> list[int]:

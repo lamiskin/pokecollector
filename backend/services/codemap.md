@@ -97,7 +97,8 @@ after a language is deselected.
 and parser. `scan_providers.ScanProvider` abstracts Gemini vs OpenAI-compatible
 endpoints behind one `generate_text` call site. `exchange_rates.py` wraps
 Frankfurter with a DB-backed, refresh-interval cache. `suruga_ya_pricing.py`
-scrapes Suruga-ya via the Byparr sidecar.
+scrapes Suruga-ya via the Byparr sidecar, and records each checked yen price as a
+`suruga_ya` price-history quote.
 
 **OIDC profile enrichment.** `oidc_provider.py` validates discovery and signed ID
 tokens, then retrieves JSON UserInfo when advertised. The bearer access token is
@@ -171,7 +172,8 @@ sync sets for configured languages → refresh pinned set rows → enrich
 detail-less sets → sync each set's card catalogue (native rows then
 cross-language fallbacks) → enrich missing card metadata (bounded) → run the fair
 price-sync queue (collection/wishlist/binder + pinned-set cards) → record daily
-price history → fire wishlist alerts via Telegram and Web Push → snapshot
+price history (Cardmarket columns, plus one quote per `price_history_sources` market
+and finish) → fire wishlist alerts via Telegram and Web Push → snapshot
 portfolio values → probe custom cards for new TCGdex equivalents.
 `perform_price_sync` runs the price-only subset on the scheduler's short
 interval.

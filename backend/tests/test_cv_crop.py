@@ -649,7 +649,10 @@ class CvCropTests(unittest.TestCase):
         return float(xs.mean()), float(ys.mean())
 
     def test_default_crop_source_is_phone(self):
-        self.assertEqual(cv_crop.crop_source(), "phone")
+        # The backend image sets SCAN_CROP_SOURCE, so drop it to see the default.
+        with patch.dict(os.environ):
+            os.environ.pop("SCAN_CROP_SOURCE", None)
+            self.assertEqual(cv_crop.crop_source(), "phone")
 
     def test_known_crop_source_is_read_from_the_environment(self):
         with patch.dict(os.environ, {"SCAN_CROP_SOURCE": "collectorvision"}):
