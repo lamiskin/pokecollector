@@ -136,6 +136,30 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
     dupeOn.setAside.find(entry => entry.item.id === 13).reasons.map(reason => reason.kind), ['value', 'duplicate'])
 }
 
+// ── cards the collector already owns, let through ────────────────────────
+{
+  const owned = { a_en: { quantityOwned: 2 }, b_en: { quantityOwned: 1 }, c_en: { quantityOwned: 1 } }
+  const items = [
+    agreed(1, 'a_en'),                                                   // owned, agreed
+    open(2, { matches: [card('b_en')] }),                                // owned, not agreed
+    agreed(3, 'z_en'),                                                   // new, agreed
+    agreed(4, 'c_en', { captureDefaults: { duplicateOf: 'queue' } }),    // owned duplicate: set aside
+  ]
+  const base = groupScanItems(items, owned)
+  equal('by default owned cards are held', [base.owned.map(e => e.item.id), base.autoApproved.map(i => i.id), base.setAside.map(e => e.item.id)], [[1, 2], [3], [4]])
+  const all = groupScanItems(items, owned, { includeOwned: true })
+  equal('the switch lets agreed owned cards into Auto-approved', all.autoApproved.map(i => i.id), [3, 1])
+  equal('... leaves non-agreed owned cards in Needs review', [all.owned.map(e => e.item.id), all.needsReview.map(i => i.id)], [[], [2]])
+  equal('... set aside still beats the switch', all.setAside.map(e => e.item.id), [4])
+  const one = groupScanItems(items, owned, { extraOwnedIds: new Set([2]) })
+  equal('one card marked as an extra moves alone', [one.owned.map(e => e.item.id), one.needsReview.map(i => i.id), one.autoApproved.map(i => i.id)], [[1], [2], [3]])
+  const extraAgreed = groupScanItems(items, owned, { extraOwnedIds: new Set([1]) })
+  equal('an agreed extra joins Auto-approved after the new cards', [extraAgreed.autoApproved.map(i => i.id), extraAgreed.owned.map(e => e.item.id)], [[3, 1], [2]])
+  const excluded = groupScanItems(items, owned, { includeOwned: true, excluded: new Set([1]) })
+  equal('"Not this one" still removes one from Auto-approved', excluded.needsReview.map(i => i.id), [1, 2])
+  equal('an allowed owned card is in the display order as auto-approved', displayOrder(all).map(i => i.id).slice(0, 3), [3, 1, 4])
+}
+
 // ── wiring ───────────────────────────────────────────────────────────────
 {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -159,6 +183,10 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   check('adding selected cards asks first', queue.includes("type: 'bulkAdd'"))
   check('the panel shows the agreement badge', panel.includes("t('scanner.agreesBadge')"))
   check('a shift-click reaches the page', panel.includes('onToggleSelect?.(item, { range: Boolean(event.nativeEvent?.shiftKey) })'))
+  check('the review switch and per-card extra reach the grouping',
+    queue.includes('includeOwned,') && queue.includes('extraOwnedIds: ownedExtras')
+    && queue.includes("t('scanner.includeOwnedToggle')") && queue.includes("t('scanner.ownedAddExtra')"))
+  check('an owned card let into Auto-approved keeps its Owned badge', queue.includes("t('scanner.ownedCount')"))
 }
 
 if (failures) {

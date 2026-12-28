@@ -15,6 +15,17 @@ const pixel = Buffer.from(
   'base64',
 )
 
+// Generated placeholder card art for the mocked card images (demo only).
+const artSvg = id => {
+  const palettes = [
+    ['#ffcb05', '#3b4cca'], ['#7c3aed', '#c4b5fd'], ['#0f766e', '#5eead4'],
+    ['#9f1239', '#fda4af'], ['#b45309', '#fde68a'], ['#1d4ed8', '#93c5fd'],
+  ]
+  const seed = [...String(id)].reduce((sum, ch) => sum + ch.charCodeAt(0), 0)
+  const [base, accent] = palettes[seed % palettes.length]
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="140" viewBox="0 0 100 140"><rect width="100" height="140" fill="${base}"/><rect x="10" y="10" width="80" height="120" rx="8" fill="${accent}" opacity="0.35"/><circle cx="50" cy="62" r="24" fill="${accent}" opacity="0.8"/><rect x="22" y="104" width="56" height="8" rx="4" fill="#ffffff" opacity="0.75"/></svg>`
+}
+
 const card = (id, name, set, number, series = 'me') => ({
   id: `${id}_en`,
   tcg_card_id: id,
@@ -60,7 +71,7 @@ function sitting() {
   ]
 }
 
-async function installSitting(page, { debug = false, wishes = [], photoUpload = null } = {}) {
+async function installSitting(page, { debug = false, wishes = [], photoUpload = null, owned = null } = {}) {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'scan-review-groups-token')
     localStorage.setItem('user', JSON.stringify(user))
@@ -74,7 +85,10 @@ async function installSitting(page, { debug = false, wishes = [], photoUpload = 
     failed: 1, active: 1, attention: items.filter(item => !item.resolved).length,
     expires_at: '2030-01-01T00:00:00Z', binder: { id: 4, name: 'Sitting binder', binder_type: 'collection' }, items,
   })
-  await page.route('https://assets.tcgdex.net/**', route => route.fulfill({ body: pixel, contentType: 'image/png' }))
+  await page.route('https://assets.tcgdex.net/**', route => {
+    const path = new URL(route.request().url()).pathname
+    return route.fulfill({ body: artSvg(path), contentType: 'image/svg+xml' })
+  })
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -92,6 +106,14 @@ async function installSitting(page, { debug = false, wishes = [], photoUpload = 
       ] })
     }
     if (path === '/api/cards/recognize/jobs') return route.fulfill({ json: { jobs: [job()] } })
+    if (path === '/api/cards/collection-defaults' && request.method() === 'POST') {
+      const ids = request.postDataJSON()?.card_ids || []
+      const results = {}
+      for (const id of ids) {
+        if (owned && owned[id]) results[id] = { quantity_owned: owned[id] }
+      }
+      return route.fulfill({ json: { results, missing: [] } })
+    }
     if (path === '/api/cards/recognize/jobs/377') return route.fulfill({ json: job() })
     if (/\/api\/cards\/recognize\/jobs\/377\/items\/\d+\/(image|candidates\/\d+\/image)$/.test(path)) {
       const own = path.match(/\/items\/(\d+)\/image$/)
@@ -344,4 +366,41 @@ test('a failed background photo upload offers a retry without blocking review', 
   await expect.poll(() => evidence.photoPosts.filter(post => post.itemId === 1531)).toHaveLength(2)
   await expect(failed).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Needs review (2)' })).toBeVisible()
+})
+
+test('an owned card can be let into Auto-approved by Add as extra or the switch', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, { owned: { 'me06-039_en': 2 } })
+  await page.goto('/scans/377')
+  const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  const ownedSection = page.locator('section[aria-labelledby="scan-owned-heading"]')
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible({ timeout: 20_000 })
+  await expect(ownedSection.getByRole('heading', { name: 'Already own (1)' })).toBeVisible()
+  await ownedSection.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath(`owned-held-${testInfo.project.name}.png`) })
+
+  // One tap on the owned card's own "Add as extra" moves it into Auto-approved.
+  await ownedSection.getByRole('button', { name: 'Add as extra' }).click()
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible()
+  await expect(ownedSection).toHaveCount(0)
+  await expect(auto.getByText('Own ×2')).toBeVisible()
+  await expect(auto.getByRole('button', { name: 'Add all 3' })).toBeVisible()
+
+  // The switch is for this scan only: a fresh load comes back with the owned card held.
+  await page.reload()
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible({ timeout: 20_000 })
+  await expect(ownedSection.getByRole('heading', { name: 'Already own (1)' })).toBeVisible()
+  const includeOwned = page.getByRole('checkbox', { name: /Include cards I already own in Auto-approved/ })
+  await expect(includeOwned).not.toBeChecked()
+  await includeOwned.check()
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible()
+  await expect(ownedSection).toHaveCount(0)
+  await expect(auto.getByText('Own ×2')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath(`owned-included-${testInfo.project.name}.png`) })
+
+  evidence.adding = true
+  await auto.getByRole('button', { name: 'Add all 3' }).click()
+  await expect.poll(() => evidence.adds.length).toBe(3)
+  expect(evidence.adds.map(add => add.item)).toEqual([1531, 1533, 1530])
+  expect(evidence.adds.map(add => add.body.review_group)).toEqual(['autoApproved', 'autoApproved', 'autoApproved'])
 })
