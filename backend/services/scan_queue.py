@@ -878,27 +878,48 @@ async def drain_scan_queue(
     return processed
 
 
+def mark_job_reviewed(db: Session, job: ScanJob) -> None:
+    """Stamp a job once its last item is reviewed, so it is kept as a record.
+
+    Called before the surrounding commit; the count flushes the pending item
+    changes first, so the item just resolved is not counted as outstanding.
+    """
+    if job.reviewed_at is not None:
+        return
+    remaining = (
+        db.query(ScanJobItem)
+        .filter(ScanJobItem.job_id == job.id, ScanJobItem.resolved.is_(False))
+        .count()
+    )
+    if remaining == 0:
+        job.reviewed_at = datetime.datetime.utcnow()
+
+
 def resolve_scan_item(
     db: Session,
     item: ScanJobItem,
     confirmed_card_id: str | None = None,
     *,
     dismiss_reason: str | None = None,
+    review: dict | None = None,
 ) -> ScanJobItem:
     """Mark one review complete and immediately remove its stored photo.
 
     ``confirmed_card_id`` is the stored ``cards.id`` the reviewer chose. It is
     recorded together with the confirmation time so accuracy can be measured
-    later; a dismissal passes None and leaves both columns null.
+    later; a dismissal passes None and leaves both columns null. ``review``
+    freezes what the capture became for the reviewed-scan summary.
     """
     relative_path = item.image_path
     item.resolved = True
     item.image_path = None
     item.confirmed_card_id = confirmed_card_id or None
+    item.review_outcome = review
     item.confirmed_at = (
         datetime.datetime.utcnow() if item.confirmed_card_id else None
     )
     item.updated_at = datetime.datetime.utcnow()
+    mark_job_reviewed(db, item.job)
     db.commit()
     db.refresh(item)
     # Instances that keep a labelled corpus (SCAN_CORPUS_DIR) copy the photo
@@ -945,9 +966,19 @@ def retry_scan_item(db: Session, item: ScanJobItem) -> ScanJobItem:
 
 
 def purge_expired_scan_jobs(db: Session, *, now: datetime.datetime | None = None) -> int:
-    """Delete every job and review photo at its fixed 14-day expiry."""
+    """Delete jobs still awaiting review at their fixed 14-day expiry.
+
+    A fully reviewed job is kept: its photos are already gone (each is deleted
+    as its item is resolved), and what remains is the scan's record — what
+    each capture became and why it was flagged. Deleting a reviewed scan stays
+    available to its owner through the ordinary delete endpoint.
+    """
     now = now or datetime.datetime.utcnow()
-    jobs = db.query(ScanJob).filter(ScanJob.expires_at <= now).all()
+    jobs = (
+        db.query(ScanJob)
+        .filter(ScanJob.expires_at <= now, ScanJob.reviewed_at.is_(None))
+        .all()
+    )
     job_ids = [job.id for job in jobs]
     for job in jobs:
         archive_items(db, job.items, "expired")
@@ -1003,5 +1034,6 @@ def job_progress(db: Session, job: ScanJob) -> dict:
         "created_at": job.created_at.isoformat() if job.created_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
         "expires_at": job.expires_at.isoformat() if job.expires_at else None,
+        "reviewed_at": job.reviewed_at.isoformat() if job.reviewed_at else None,
         "error_message": job.error_message,
     }
