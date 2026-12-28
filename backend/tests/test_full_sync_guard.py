@@ -149,7 +149,7 @@ class FullSyncGuardTests(unittest.TestCase):
         log = db.query(SyncLog).one()
         self.assertEqual(log.sync_type, "full")
         self.assertEqual(log.status, "error")
-        self.assertEqual(log.error_message, "catalogue failed")
+        self.assertEqual(log.error_message, "Sync failed. See the server log.")
 
 
 class FakeResult:

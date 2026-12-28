@@ -792,16 +792,20 @@ async def process_claimed_scan_item(
             except HTTPException as exc:
                 db.rollback()
                 error = _scan_error_from_http(exc)
-            except (FileNotFoundError, OSError, ScanUploadError) as exc:
+            except ScanUploadError as exc:
                 db.rollback()
                 error = PermanentScanError(f"Stored scan photo is unavailable: {exc}")
+            except OSError:
+                db.rollback()
+                logger.exception("Stored scan photo is unavailable for item %s", claim.item_id)
+                error = PermanentScanError("Stored scan photo is unavailable.")
             except (TransientScanError, RecognitionScanError, PermanentScanError) as exc:
                 db.rollback()
                 error = exc
-            except Exception as exc:
+            except Exception:
                 db.rollback()
                 logger.exception("Unexpected scan processing error for item %s", claim.item_id)
-                error = TransientScanError(str(exc))
+                error = TransientScanError("The scan could not be processed. See the server log.")
             else:
                 if claim.composite:
                     complete_claim_group(db, claim, results)

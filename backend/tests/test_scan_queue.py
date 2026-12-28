@@ -910,6 +910,32 @@ class ScanQueueTests(unittest.TestCase):
 
         composite_processor.assert_not_awaited()
 
+    def test_unexpected_failures_do_not_store_their_text(self):
+        leak = "relation private_table does not exist"
+        # (photo on disk, stored status, text that belongs only in the log)
+        for photo_exists, status, private in [
+            (True, "retrying", leak),
+            (False, "failed", self.temp_dir.name),
+        ]:
+            with self.subTest(photo_exists=photo_exists):
+                self._job(self.users[0])
+                claim = claim_next_scan_item(self.db)
+                if photo_exists:
+                    path = scan_storage.resolve_scan_path(self.db.get(ScanJobItem, claim.item_id).image_path)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"jpeg")
+                with patch("database.SessionLocal", self.Session), \
+                        self.assertLogs("services.scan_queue", "ERROR") as logs:
+                    asyncio.run(scan_queue.process_claimed_scan_item(
+                        claim, processor=AsyncMock(side_effect=RuntimeError(leak)),
+                    ))
+                self.db.expire_all()
+                item = self.db.get(ScanJobItem, claim.item_id)
+                self.assertEqual(item.status, status)
+                self.assertTrue(item.error)
+                self.assertNotIn(private, item.error)
+                self.assertIn(private, "\n".join(logs.output))
+
     def test_transient_failure_does_not_consume_recognition_attempts(self):
         self._job(self.users[0])
         claim = claim_next_scan_item(self.db)

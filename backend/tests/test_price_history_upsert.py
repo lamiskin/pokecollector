@@ -85,7 +85,7 @@ class RecordPriceHistoryBatchTests(unittest.TestCase):
         log = db.query(SyncLog).one()
         self.assertEqual(log.sync_type, "price")
         self.assertEqual(log.status, "error")
-        self.assertEqual(log.error_message, "database write failed")
+        self.assertEqual(log.error_message, "Sync failed. See the server log.")
         db.close()
 
     def test_large_batch_uses_bounded_bulk_statements(self):

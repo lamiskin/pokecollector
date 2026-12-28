@@ -532,7 +532,6 @@ async def post_gemini_generate(
     max_attempts: int = 3,
 ) -> httpx.Response:
     """Call Gemini with small retries for transient capacity errors."""
-    last_error = None
 
     for attempt in range(max_attempts):
         try:
@@ -613,8 +612,7 @@ async def post_gemini_generate(
             )
         except HTTPException:
             raise
-        except httpx.RequestError as e:
-            last_error = e
+        except httpx.RequestError:
             if attempt < max_attempts - 1:
                 await asyncio.sleep(2 ** attempt)
                 continue
@@ -623,7 +621,7 @@ async def post_gemini_generate(
                 detail="Gemini konnte gerade nicht erreicht werden. Bitte Verbindung prüfen oder später erneut versuchen.",
             )
 
-    raise HTTPException(status_code=500, detail=f"Gemini Anfrage fehlgeschlagen: {last_error}")
+    raise HTTPException(status_code=500, detail="Gemini Anfrage fehlgeschlagen.")
 
 
 RECOGNIZE_PROMPT = """Read this photo of one Pokemon Trading Card Game card and transcribe the text printed on it into one JSON object.
