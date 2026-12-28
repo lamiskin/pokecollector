@@ -1,4 +1,5 @@
 import { Camera, Check, Clock3, Copy, Flag, PackageCheck, X } from 'lucide-react'
+import CardImage from './CardImage'
 import { parseUtcTimestamp } from '../utils/localDate'
 import { buildScanSummary } from '../utils/scanSummary'
 
@@ -80,6 +81,25 @@ export function scanSummaryCardLine(entry, t) {
     ? [entry.variant, entry.condition, entry.quantity > 1 ? `×${entry.quantity}` : null].filter(Boolean).join(' · ')
     : null
   return { name, number, card, set: entry.set, filed, filedText }
+}
+
+// Small artwork tile for a capture or duplicate header. With no artwork (some
+// promos, custom cards) a neutral bordered tile keeps the row aligned; the card
+// name carries the meaning.
+function CardThumb({ src, name }) {
+  if (!src) {
+    return (
+      <span
+        aria-hidden="true"
+        className="block h-[34px] aspect-[2.5/3.5] flex-shrink-0 rounded border border-border bg-bg-card"
+      />
+    )
+  }
+  return (
+    <span className="block h-[34px] aspect-[2.5/3.5] flex-shrink-0 overflow-hidden rounded bg-bg-surface">
+      <CardImage src={src} alt={name || ''} className="h-full w-full object-cover" compactError />
+    </span>
+  )
 }
 
 function ReasonDot({ group }) {
@@ -193,24 +213,29 @@ function TallyPill({ group, count, t }) {
 }
 
 function DuplicateCard({ group, t }) {
+  const name = group.name || t('scanner.summaryUnknownCard')
+  const firstCopy = group.copies[0]
   return (
     <article className="rounded-2xl border border-brand-red/[0.22] bg-gradient-to-b from-brand-red/[0.055] to-white/[0.018] p-3 sm:p-3.5">
       <div className="mb-3 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-            <h4 className="text-base font-extrabold leading-[1.3] text-text-primary">
-              {group.name || t('scanner.summaryUnknownCard')}
-            </h4>
-            {group.number && (
-              <span className="font-mono text-xs font-semibold leading-[1.3] tracking-[0.01em] text-brand-red-light">
-                #{group.number}
-              </span>
+        <div className="flex min-w-0 items-start gap-2.5">
+          <CardThumb src={firstCopy?.image} name={name} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              <h4 className="text-base font-extrabold leading-[1.3] text-text-primary">
+                {name}
+              </h4>
+              {group.number && (
+                <span className="font-mono text-xs font-semibold leading-[1.3] tracking-[0.01em] text-brand-red-light">
+                  #{group.number}
+                </span>
+              )}
+              <DuplicateFlag t={t} />
+            </div>
+            {group.set && (
+              <p className="mt-0.5 text-[11px] leading-[1.4] text-text-secondary">{group.set}</p>
             )}
-            <DuplicateFlag t={t} />
           </div>
-          {group.set && (
-            <p className="mt-0.5 text-[11px] leading-[1.4] text-text-secondary">{group.set}</p>
-          )}
         </div>
         <div
           role="group"
@@ -287,12 +312,15 @@ function CaptureRow({ entry, t }) {
 
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-xl border border-border bg-[#08080f]/[0.3] py-2.5 pl-3 pr-2.5 max-[420px]:grid-cols-[auto_minmax(0,1fr)] max-[420px]:gap-2">
-      <span
-        aria-label={t('scanner.summaryCaptureAria').replace('{number}', String(entry.sequence ?? ''))}
-        className="grid h-6 w-6 place-items-center rounded-lg border border-border bg-white/[0.045] font-mono text-[10px] font-bold leading-none tabular-nums text-text-secondary max-[420px]:h-[22px] max-[420px]:w-[22px] max-[420px]:rounded-[7px] max-[420px]:text-[9px]"
-      >
-        {sequence}
-      </span>
+      <div className="flex flex-shrink-0 items-center gap-2 max-[420px]:gap-1.5">
+        <CardThumb src={entry.image} name={name} />
+        <span
+          aria-label={t('scanner.summaryCaptureAria').replace('{number}', String(entry.sequence ?? ''))}
+          className="grid h-6 w-6 place-items-center rounded-lg border border-border bg-white/[0.045] font-mono text-[10px] font-bold leading-none tabular-nums text-text-secondary max-[420px]:h-[22px] max-[420px]:w-[22px] max-[420px]:rounded-[7px] max-[420px]:text-[9px]"
+        >
+          {sequence}
+        </span>
+      </div>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-sm font-bold leading-[1.35] text-text-primary max-[420px]:text-[13px]">{name}</span>

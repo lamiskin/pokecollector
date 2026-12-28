@@ -14,6 +14,13 @@ export function scanSummaryEntry(item, index = null) {
   const outcome = item?.reviewOutcome || null
   const matches = Array.isArray(item?.matches) ? item.matches : []
   const match = matches[0] || {}
+  // The confirmed card's artwork: the match the reviewer settled on when it is
+  // still among the candidates, else the first candidate's artwork.
+  const confirmedCardId = outcome?.cardId || item?.confirmedCardId || null
+  const confirmedMatch = confirmedCardId != null
+    ? matches.find(candidate => candidate?.id != null && String(candidate.id) === String(confirmedCardId))
+    : null
+  const image = confirmedMatch?.image || match.image || null
   const resolved = Boolean(item?.resolved)
   const result = outcome?.result || (resolved ? (item?.confirmedCardId ? 'added' : 'dismissed') : 'pending')
   const position = item?.position != null && Number.isFinite(Number(item.position))
@@ -35,6 +42,7 @@ export function scanSummaryEntry(item, index = null) {
     // No stored outcome means the scan predates summaries: say so, don't invent.
     group: outcome?.group || (resolved ? 'reviewed' : 'pending'),
     cardId: outcome?.cardId || item?.confirmedCardId || match.id || null,
+    image,
     name: outcome?.name || match.name || null,
     set: outcome?.set || match.set || null,
     number: outcome?.number || match.number || null,

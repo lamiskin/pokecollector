@@ -7,6 +7,28 @@ import { expect, test } from '@playwright/test'
 
 const user = { id: 1, username: 'demo', role: 'admin', is_active: true, must_change_password: false }
 
+const artwork = id => `https://artwork.example.test/${id}.webp`
+
+// Synthetic card art so the summary screenshot shows distinct thumbnails.
+const artworkSvg = id => {
+  const colors = {
+    '30th-099_en': ['#33246e', '#7dd3fc'],
+    '30th-103_en': ['#123a54', '#fbbf24'],
+    '30th-081_en': ['#4a1d3d', '#f9a8d4'],
+    'alt-001_en': ['#324033', '#a3e635'],
+  }
+  const [base, accent] = colors[id] || ['#334155', '#94a3b8']
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="140" viewBox="0 0 100 140"><rect width="100" height="140" fill="${base}"/><rect x="10" y="10" width="80" height="120" rx="8" fill="${accent}" opacity="0.35"/><circle cx="50" cy="62" r="24" fill="${accent}" opacity="0.8"/><rect x="22" y="104" width="56" height="8" rx="4" fill="#ffffff" opacity="0.75"/></svg>`
+}
+
+const match = (id, name, number) => ({
+  id,
+  name,
+  set: '30th Celebration',
+  number,
+  image: artwork(id),
+})
+
 const outcome = (result, group, extra = {}) => ({
   result,
   group,
@@ -24,21 +46,29 @@ const outcome = (result, group, extra = {}) => ({
 
 const items = [
   {
-    id: 11, position: 0, status: 'done', resolved: true, matches: [],
+    id: 11, position: 0, status: 'done', resolved: true,
+    matches: [match('30th-099_en', 'Hydreigon', '099')],
     reviewOutcome: outcome('added', 'autoApproved'),
   },
   {
-    id: 12, position: 1, status: 'done', resolved: true, matches: [],
+    id: 12, position: 1, status: 'done', resolved: true,
+    matches: [match('30th-099_en', 'Hydreigon', '099')],
     reviewOutcome: outcome('dismissed', 'setAside', { duplicateOf: 'queue' }),
   },
   {
-    id: 13, position: 2, status: 'done', resolved: true, matches: [],
+    id: 13, position: 2, status: 'done', resolved: true,
+    matches: [match('30th-103_en', 'Dialga', '103')],
     reviewOutcome: outcome('dismissed', 'owned', {
       cardId: '30th-103_en', name: 'Dialga', number: '103', ownedBefore: true,
     }),
   },
   {
-    id: 14, position: 3, status: 'done', resolved: true, matches: [],
+    id: 14, position: 3, status: 'done', resolved: true,
+    // The confirmed card is second here: its own artwork wins over the first candidate.
+    matches: [
+      match('alt-001_en', 'Other Candidate', '001'),
+      match('30th-081_en', 'Gimmighoul', '081'),
+    ],
     reviewOutcome: outcome('added', 'needsReview', {
       cardId: '30th-081_en', name: 'Gimmighoul', number: '081',
     }),
@@ -59,6 +89,10 @@ async function mockApi(page) {
     localStorage.setItem('user', JSON.stringify(user))
     localStorage.setItem('app_language', 'en')
   }, user)
+  await page.route('https://artwork.example.test/**', route => {
+    const id = new URL(route.request().url()).pathname.replace(/^\//, '').replace(/\.webp$/, '')
+    return route.fulfill({ body: artworkSvg(id), contentType: 'image/svg+xml' })
+  })
   await page.route(url => url.pathname.startsWith('/api/'), route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -130,6 +164,19 @@ test('a reviewed scan keeps its summary, duplicates and reasons', async ({ page 
   await expect(reasons.getByText('Copy 1 of 2')).toBeVisible()
   await expect(reasons.getByText('Copy 2 of 2')).toBeVisible()
   await expect(summary.getByText(/kept as a record/)).toBeVisible()
+
+  // Card artwork thumbnails: the duplicate header and every capture row show
+  // the card's own artwork, resolved from the confirmed card id.
+  await duplicates.scrollIntoViewIfNeeded()
+  await expect(duplicates.getByRole('img', { name: 'Hydreigon' })).toHaveCount(1)
+  await reasons.scrollIntoViewIfNeeded()
+  await expect(reasons.getByRole('img', { name: 'Hydreigon' })).toHaveCount(2)
+  await expect(reasons.getByRole('img', { name: 'Dialga' })).toHaveCount(1)
+  await reasons.getByText('Gimmighoul').scrollIntoViewIfNeeded()
+  const gimmighoulArt = reasons.getByRole('img', { name: 'Gimmighoul' })
+  await expect(gimmighoulArt).toHaveCount(1)
+  await expect(gimmighoulArt).toHaveAttribute('src', artwork('30th-081_en'))
+  await expect(reasons.getByRole('img', { name: 'Other Candidate' })).toHaveCount(0)
 
   // The panel is taller than the review modal's scroll viewport: expand it for
   // the screenshot so the whole receipt is visible.
