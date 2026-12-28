@@ -106,6 +106,8 @@ function useRetryClock(enabled) {
 }
 
 function expiryLabel(job, t) {
+  // A fully reviewed scan is kept as a record, not deleted at the photo expiry.
+  if (job?.reviewed_at) return t('scanner.keptReviewed')
   if (!job?.expires_at) return ''
   return `${t('scanner.expiresOn')} ${new Date(parseUtcTimestamp(job.expires_at)).toLocaleDateString()}`
 }

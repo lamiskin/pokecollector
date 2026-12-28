@@ -2214,6 +2214,7 @@
     "reviewedScans": "Reviewed scans ({count})",
     "reviewedScansHint": "Kept after their photos are deleted. Open one for its summary.",
     "reviewedScanTotal": "{count} cards · reviewed",
+    "keptReviewed": "Reviewed — kept as a record",
     "processed": "processed",
     "needReview": "need review",
     "failed": "failed",
