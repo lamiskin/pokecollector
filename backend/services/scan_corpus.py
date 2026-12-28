@@ -1,10 +1,10 @@
 """A labelled scan corpus, kept on instances that opt in (Dev).
 
-A scan's uploaded photo is deleted the moment it is reviewed, which is exactly
-when it becomes valuable: the reviewer has just said which card it is. With
-``SCAN_CORPUS_DIR`` set **and the admin's Debug Mode on** (Settings,
-``debug_mode``), every scan is copied there just before its photo is deleted,
-with a label:
+A scan's uploaded photo is most valuable the moment it is reviewed: the
+reviewer has just said which card it is. With ``SCAN_CORPUS_DIR`` set **and the
+admin's Debug Mode on** (Settings, ``debug_mode``), every scan is copied there
+when it is reviewed (or withdrawn, or its scan is deleted or expires), with a
+label:
 
     SCAN_CORPUS_DIR/u{user_id}/{item_id}/
         original.jpg              the photo the scanner received
@@ -17,8 +17,7 @@ with a label:
 ``outcome`` is ``confirmed`` (a card was chosen), ``dismissed``, ``withdrawn``
 (Live scan: taken back from the tray after it went up), or, for a scan never
 reviewed, ``job-deleted`` / ``expired``. Nothing is copied unless the
-variable is set and Debug Mode is on, so the released behaviour (delete on
-review) is unchanged.
+variable is set and Debug Mode is on, so the released behaviour is unchanged.
 
 Label versions: v1 the outcome and the scanner's reading; v2 (2026-12-03) adds
 the card's place in the full frame, the capture context and the review; v3
@@ -320,10 +319,9 @@ def archive_item(
 def archive_items(db, items: Iterable, outcome: str) -> int:
     """Archive several scans (a deleted or expired job); the count archived.
 
-    A scan already reviewed keeps its photo only when the review made a custom
-    card from it (create-custom); it reaches here when its job goes, and is
-    archived as ``confirmed``, not as ``outcome``: the reviewer did say which
-    card it is.
+    A scan already reviewed still has its photo (kept until the scan is
+    deleted); it reaches here when its job goes, and is archived as
+    ``confirmed``, not as ``outcome``: the reviewer did say which card it is.
     """
     if collecting(db) is None:
         return 0

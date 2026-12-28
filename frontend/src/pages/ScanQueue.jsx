@@ -764,9 +764,9 @@ function JobDetail({ jobId, onObscuredChange }) {
   // Add one scan as `card` without the add form: the atomic resolve-and-add
   // with the scan's staged defaults, its own per-field decisions and its list
   // ("move to list"). `variant` and `lang` are the catalogue's defaults for the
-  // card. Resolving deletes the stored photo, so its bytes are kept first and
-  // attached afterwards (best effort, never undoing the add). Throws on failure.
-  // Quick add, Add all and Add selected all go through here.
+  // card. The photo's bytes are fetched first and attached to the new
+  // collection item afterwards (best effort, never undoing the add). Throws on
+  // failure. Quick add, Add all and Add selected all go through here.
   const addScanAs = async (item, card, { catalogueId, variant, lang, photo: prefetched }) => {
     const resolution = resolveScanItemDefaults({
       overrides: itemDecisions[item.id],

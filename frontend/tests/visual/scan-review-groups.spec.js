@@ -177,8 +177,8 @@ test('agreed scans wait in Auto-approved and are added on one tap', async ({ pag
   evidence.adding = true
   await auto.getByRole('button', { name: 'Add all 2' }).click()
   await expect.poll(() => evidence.adds.length).toBe(2)
-  // Each photo is fetched ahead, before any card is added (resolving deletes
-  // the stored photo, so its own fetch must always come first).
+  // Each photo is fetched ahead, before any card is added (the bytes are ready
+  // to attach to the new collection item, keeping the add off the photo path).
   expect(evidence.events.slice(0, 2).sort()).toEqual(['photo 1531', 'photo 1533'])
   expect(evidence.events.slice(2)).toEqual(['add 1531', 'add 1533'])
   expect(evidence.adds.map(add => [add.item, add.body.card_id, add.body.confirmed_card_id])).toEqual([
