@@ -188,6 +188,9 @@ Rules:
   (`/api/wishlist/open`), and one exact card stays an ordinary wishlist row,
   the only kind with a quantity and price alerts. Any owned copy that fits,
   binder or not, counts as a match for a wish without a slot.
+  Several entries can be selected and removed together. Binder slots keep
+  waiting for their cards unless the confirmation's option is ticked, which it
+  is not by default (`personal/wishlist-multi-select`).
 - **Upstream overlap:** Builds on upstream binders and membership.
 - **Evidence:** coverage inventory `test_binder_layouts.py`,
   `test_binder_layouts_postgres.py`, `BinderWorkspace.test.jsx`,

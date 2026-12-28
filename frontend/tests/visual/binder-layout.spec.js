@@ -1718,6 +1718,65 @@ test('removing a card from the wishlist can also free the slot waiting for it', 
   await expect(page.locator('[data-wishlist-entry]')).toHaveCount(0)
 })
 
+/** Three cards, the first also wanted by a slot, and a slot-only wish. */
+async function installSelectable(page, failing = []) {
+  const { writes } = await install(page, { wishes: [{ ...timepieceWish, slot: 1 }, speciesWish] })
+  const removed = []
+  const items = [[91, 'sample-9_en', 'Strange Sample Timepiece'], [92, 'spare-1_en', 'Spare'], [93, 'spare-2_en', 'Another']]
+  await page.route(url => url.pathname.startsWith('/api/wishlist/') && !/(binder-wishes|open)/.test(url.pathname), route => {
+    if (route.request().method() !== 'DELETE') return route.fulfill({ json: items.filter(([id]) => !removed.includes(id)).map(([id, card_id, name]) => ({ id, card_id, quantity: 1, card: { id: card_id, name, lang: 'en' } })) })
+    const id = Number(new URL(route.request().url()).pathname.split('/').pop())
+    if (failing.includes(id)) return route.fulfill({ status: 500, json: { detail: 'No' } })
+    removed.push(id)
+    return route.fulfill({ json: {} })
+  })
+  await page.goto('/wishlist')
+  await expect(page.locator('[data-wishlist-entry]')).toHaveCount(4)
+  await page.getByRole('button', { name: 'Select cards', exact: true }).click()
+  return { removed, writes }
+}
+
+for (const clear of [false, true]) test(`selected wishlist entries are removed together and binders ${clear ? 'can be cleared too' : 'are left alone'}`, async ({ page }, testInfo) => {
+  const { removed, writes } = await installSelectable(page)
+  const entries = page.locator('[data-wishlist-entry]')
+  const remove = page.getByRole('button', { name: 'Remove selected', exact: true })
+  await expect(remove).toBeDisabled()
+  await page.getByRole('button', { name: 'Select visible', exact: true }).click()
+  await expect(entries.locator('[aria-pressed="true"]')).toHaveCount(4)
+  await entries.filter({ hasText: 'Another' }).getByRole('button').click()
+  await expect(page.getByText('3 selected')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('wishlist-select.png') })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await remove.click()
+  const ask = page.getByRole('dialog', { name: 'Remove from wishlist?' })
+  await expect(ask).toContainText('Wanted in a binder: 2.')
+  const option = ask.getByRole('checkbox', { name: 'Also stop wanting them in binders' })
+  await expect(option).not.toBeChecked()
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('wishlist-select-confirm.png') })
+  if (clear) await option.check()
+  await ask.getByRole('button', { name: 'Remove selected', exact: true }).click()
+  // Kept slots still list what they wait for.
+  await expect(entries).toHaveCount(clear ? 1 : 3)
+  expect([...removed].sort()).toEqual([91, 92])
+  expect(writes.map(write => write.slot).sort()).toEqual(clear ? [1, 4] : [])
+  await expect(page.getByRole('button', { name: 'Select cards', exact: true })).toBeVisible()
+})
+
+test('entries hidden by a filter are not removed, and a failed one stays selected', async ({ page }) => {
+  const { removed } = await installSelectable(page, [93])
+  await page.getByRole('button', { name: 'Select visible', exact: true }).click()
+  await page.getByRole('group', { name: 'Which entries to show' }).getByRole('button', { name: /Not in a binder/ }).click()
+  await expect(page.getByText('2 selected')).toBeVisible()
+  await page.getByRole('button', { name: 'Remove selected', exact: true }).click()
+  const ask = page.getByRole('dialog', { name: 'Remove from wishlist?' })
+  await expect(ask.getByRole('checkbox')).toHaveCount(0)
+  await ask.getByRole('button', { name: 'Remove selected', exact: true }).click()
+  await expect(page.getByText('1 of 2 entries could not be removed. Try again.')).toBeVisible()
+  expect(removed).toEqual([92])
+  await expect(page.getByText('1 selected')).toBeVisible()
+})
+
 for (const both of [true, false]) test(`Stop wanting ${both ? 'clears' : 'can keep'} the wishlist entry`, async ({ page }, testInfo) => {
   const { writes } = await install(page, { wishes: [wishFor('wish-s', 4)] })
   const removed = await listOnWishlist(page, 'spare-1_en', 'Spare')
