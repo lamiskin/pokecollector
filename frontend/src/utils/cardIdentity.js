@@ -42,6 +42,11 @@ export const IDENTITY_CROP_QUALITY = 0.85
 // A capture names the card from the latest confident answer, if it is this
 // recent; otherwise from the first identity accepted after the capture.
 export const IDENTITY_CAPTURE_FRESH_MS = 1500
+// ... but only from a crop sent this soon after the shutter, and before the
+// latch was released for the next card. A later answer may already show the next
+// card (2026-12-28 webcam: Trevenant was captured unnamed and took the name
+// Minior, the card after it, which was then held back as already captured).
+export const IDENTITY_LATE_NAME_MS = 1500
 
 
 /**
@@ -237,11 +242,15 @@ export function createIdentityShadow({
   fastScore = IDENTITY_FAST_SCORE,
   fastMargin = IDENTITY_FAST_MARGIN,
   freshMs = IDENTITY_CAPTURE_FRESH_MS,
+  lateNameMs = IDENTITY_LATE_NAME_MS,
 } = {}) {
   let accepted = null
   let lastConfident = null
   let pending = null
-  let captured = null // { attemptId, key } — key null until the captured card is known
+  // { attemptId, key, at, releasedAt, doubtful } — key null until the captured
+  // card is known. A doubtful key is only what was in view well after the
+  // shutter: it lets a different card advance, but never names the capture.
+  let captured = null
   let wouldRearm = null
   let last = null
   // The last few different cards captured, newest last: { attemptId, key }. A
@@ -255,6 +264,17 @@ export function createIdentityShadow({
       ...recent.filter(entry => entry.attemptId !== captured.attemptId && entry.key !== key),
       { attemptId: captured.attemptId, key },
     ].slice(-RECENT_CAPTURE_MEMORY)
+  }
+
+  // Name an unnamed capture from an answer for a crop sent at `at`.
+  const nameLate = (key, at) => {
+    if (captured.releasedAt != null && at >= captured.releasedAt) return
+    if (at - captured.at <= lateNameMs) {
+      nameCaptured(key)
+      return
+    }
+    captured.key = key
+    captured.doubtful = true
   }
 
   const summary = (match, runnerUp) => {
@@ -281,8 +301,8 @@ export function createIdentityShadow({
     if (!captured) return
     if (captured.key == null) {
       // The captured card was never named while it was in view: the first
-      // identity accepted after the capture is taken to be it.
-      nameCaptured(entry.key)
+      // identity accepted soon after the capture is taken to be it.
+      nameLate(entry.key, at)
       return
     }
     if (entry.key !== captured.key && wouldRearm?.attemptId !== captured.attemptId) {
@@ -322,7 +342,7 @@ export function createIdentityShadow({
         // unnamed, the next card would be taken as the captured one and never
         // advance (2026-12-02 webcam: Drapion captured 1.6 s after its last
         // answer, then Sliggoo was taken as the captured card).
-        if (captured && captured.key == null && at >= captured.at) nameCaptured(entry.key)
+        if (captured && captured.key == null && at >= captured.at) nameLate(entry.key, at)
         return { accepted, changed: false }
       }
       pending = pending && pending.key === entry.key
@@ -351,7 +371,7 @@ export function createIdentityShadow({
       // look like a new card and release the latch onto it again. Such a
       // capture is unnamed: the next accepted identity is taken as its card.
       const fresh = lastConfident && at - lastConfident.at <= freshMs
-        && !(captured?.key && lastConfident.key === captured.key)
+        && !(captured?.key && !captured.doubtful && lastConfident.key === captured.key)
         ? lastConfident
         : null
       // The previous capture's card was replaced before an identity could be
@@ -360,7 +380,7 @@ export function createIdentityShadow({
         wouldRearm = { attemptId: captured.attemptId, from: captured.key, to: fresh.key, at }
         onEvent('identity-would-rearm', { attemptId: captured.attemptId, from: captured.key, to: fresh.key, name: fresh.name, number: fresh.number, at, by: 'next-capture' })
       }
-      captured = { attemptId: attemptId ?? null, key: null, at }
+      captured = { attemptId: attemptId ?? null, key: null, at, releasedAt: null, doubtful: false }
       nameCaptured(fresh?.key ?? null)
       // The captured card is, by definition, the one in view.
       if (fresh && accepted?.key !== fresh.key) {
@@ -370,6 +390,13 @@ export function createIdentityShadow({
         pending = null
         onEvent('identity-change', { from: from?.key ?? null, to: entry.key, name: entry.name, number: entry.number, set: entry.set, score: entry.score, by: 'capture' })
       }
+    },
+    /**
+     * The latch was released for the next card. Crops sent from now on may show
+     * that card, so they no longer name the capture.
+     */
+    noteRelease(at = 0) {
+      if (captured && captured.releasedAt == null) captured.releasedAt = at
     },
     /**
      * A capture was undone or taken back (Undo last, Retake of a sent capture,

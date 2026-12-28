@@ -317,7 +317,12 @@ Japanese; see **CollectorVision catalogues** below).
 - At a capture, the captured card is the latest confident answer from the last
   1.5 s. The accepted identity can still be the previous card while the new
   one is being confirmed. Without a recent answer, the first identity accepted
-  after the capture is taken as the captured card. So is a capture whose
+  after the capture is taken as the captured card, if its crop was sent within
+  1.5 s of the shutter (`IDENTITY_LATE_NAME_MS`) and before the latch was
+  released for the next card. A later answer may already show the next card
+  (2026-12-28: Trevenant took the name of Minior, the card after it, and Minior
+  was held back as already captured), so it leaves the capture unnamed and the
+  scanner's reading names it. The same applies to a capture whose
   latest answer names the previous capture's card: that answer is stale (or
   this is the same card again), and taking it would make the real name that
   follows look like a new card.
