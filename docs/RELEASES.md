@@ -38,6 +38,7 @@ pulled by digest, never rebuilt on the server.
 | `fork-v1.67.1-5` | `67a7f9d` | `505bf9d` (1.67.1) | `sha256:4be5319e5c36ee779dab565be7c2441ec8d4b2572313995b19e67974062a48ba` | `sha256:dfb1614758bcb603be6cd1fd0466602c90ad0933db6efa6ceb6b38b7be02259e` | 2026-12-27 |
 | `fork-v1.67.1-7` | `78bf592` | `505bf9d` (1.67.1) | `sha256:0b72ee17503e47b28780f98ac786c74e3a82234219c5a0b11b5bf0d033b50c20` | `sha256:c253b38e18aef2cafd74c7ae6d4f541008659d510963684a34008b5e73fff38b` | 2026-12-28 |
 | `fork-v1.67.1-8` | `88c89dd` | `505bf9d` (1.67.1) | `sha256:bf6d0dae2dff41455b97fb853770abaa089a897c9c34f8a657a28319e7e12ff8` | `sha256:58a45e746fb00a278cf23238cb17f3bd5d98a7f141c1566bb71f0b6d46a2772a` | 2026-12-28 |
+| `fork-v1.67.1-9` | `209a830` | `505bf9d` (1.67.1) | `sha256:df9496b539cb72c80510157d5840719e6d8857215314ed68f67db246abea2e2d` | `sha256:89f65ac43c16526efdeee486450c9d682daf044b8b6e04a3b1c7d3d083b3f905` | 2026-12-28 |
 
 `fork-v1.55.1-1` is deliberately absent: it is a local annotated tag on
 `2f3c2b8` (the OIDC release candidate) and names the local images Prod ran
