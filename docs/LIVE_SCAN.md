@@ -738,8 +738,8 @@ corpus entry can include its capture's whole frame.
 behind the admin's **Debug Mode** (Settings, `debug_mode`):
 
 - The server archives only with `SCAN_CORPUS_DIR` set **and** Debug Mode on
-  (`scan_corpus.collecting`, read from the database on each archive). Off, the
-  photo is deleted on review as released.
+  (`scan_corpus.collecting`, read from the database on each archive). Off, nothing
+  is copied; the photo stays with the scan until the scan is deleted.
 - The browser sends the capture context, the frame block and (Live scan) the
   per-batch full frames only with Debug Mode on. The geometry the crop needs is
   always sent.

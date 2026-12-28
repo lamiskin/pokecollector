@@ -1091,8 +1091,8 @@ class ScanJobItem(Base):
     position = Column(Integer, nullable=False)
     image_path = Column(String, nullable=True)
     # The stored image's filename stem (a UUID4 hex), recorded when the item is
-    # created so a reviewed scan can still be linked to its Live scan
-    # crop proposal after resolve nulls image_path and deletes the photo.
+    # created so a reviewed scan can still be linked to its Live scan crop
+    # proposal after review (the photo itself is kept until the scan is deleted).
     image_stem = Column(String, nullable=True)
     # The card the reviewer actually confirmed, as a stored cards.id. Null for
     # an unresolved or dismissed item; this is the ground truth accuracy needs.
