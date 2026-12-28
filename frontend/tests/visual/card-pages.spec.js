@@ -1448,6 +1448,33 @@ test('Card Lists overview includes deck metadata without technical inventory con
   await expect(page.getByRole('button', { name: 'Planned Binder', exact: true })).toBeVisible()
 })
 
+test('A public binder shows matching switches for sharing and wanted cards', async ({ page }, testInfo) => {
+  let binder = { ...plannedBinder, id: 12, name: 'Demo Binder', binder_type: 'collection', is_public: true, show_wishes: true }
+  const updates = []
+  await page.route(url => url.pathname === '/api/profile/', route => route.fulfill({
+    json: { feature_enabled: true, is_profile_public: true, public_handle: 'demo' },
+  }))
+  await page.route(url => url.pathname === '/api/binders/', route => route.fulfill({ json: [binder] }))
+  await page.route(url => url.pathname === '/api/binders/12', route => {
+    const change = route.request().postDataJSON()
+    updates.push(change)
+    binder = { ...binder, ...change }
+    return route.fulfill({ json: binder })
+  })
+  await page.goto('/binders')
+  const share = page.getByRole('button', { name: 'Share publicly', exact: true })
+  const wanted = page.getByRole('button', { name: 'Show wanted cards', exact: true })
+  await expect(wanted).toHaveAttribute('aria-pressed', 'true')
+  const [shareBox, wantedBox] = [await share.boundingBox(), await wanted.boundingBox()]
+  expect([wantedBox.x, wantedBox.width, wantedBox.height]).toEqual([shareBox.x, shareBox.width, shareBox.height])
+  await page.screenshot({ path: testInfo.outputPath('binder-switches.png'), animations: 'disabled' })
+  await wanted.click()
+  await expect(wanted).toHaveAttribute('aria-pressed', 'false')
+  await wanted.click()
+  await expect(wanted).toHaveAttribute('aria-pressed', 'true')
+  expect(updates).toEqual([{ show_wishes: false }, { show_wishes: true }])
+})
+
 test('Deck comparison starts from the current Deck Analytics tab', async ({ page }) => {
   await page.goto('/decks/1')
   await page.getByRole('tab', { name: 'Analytics' }).click()
