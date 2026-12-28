@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Crown, RefreshCw, Download, Upload, Plus, Pencil, Trash2, User, UserCheck, UserX, Copy, Link2, ShieldCheck, Unlink } from 'lucide-react'
 import api, {
   downloadBackup, restoreBackup, exportCSV, clearImageCache,
-  getArtworkStatus, startArtworkRecheck,
+  getArtworkStatus, getUpgradeStatus, startArtworkRecheck,
   getSetting, setSetting, getTelegramStatus, setAuthMode,
   getUsers, createUser, updateUser, deleteUser, changePassword, changeAvatar, changeUsername,
   getContributors, getSupporters, downloadDebugLog,
@@ -355,6 +355,12 @@ export default function Settings() {
   const { data: alertThresholdData } = useQuery({
     queryKey: ['setting', 'price_alert_threshold'],
     queryFn: () => getSetting('price_alert_threshold').catch(() => ({ value: '10' })),
+  })
+
+  const { data: upgradeStatus } = useQuery({
+    queryKey: ['upgrade-status'],
+    queryFn: getUpgradeStatus,
+    enabled: user?.role === 'admin',
   })
 
   const { data: artworkStatus, dataUpdatedAt: artworkStatusUpdatedAt, isLoading: artworkStatusLoading, isError: artworkStatusError } = useQuery({
@@ -943,6 +949,11 @@ export default function Settings() {
         <h1 className="text-2xl font-black text-text-primary tracking-tight">{t('settings.title')}</h1>
         <p className="text-sm text-text-muted mt-1">{t('settings.appConfig')}</p>
       </div>
+      {upgradeStatus?.failed_changes > 0 && (
+        <p role="alert" className="rounded-xl border border-amber-400/40 px-4 py-3 text-sm font-semibold text-amber-400">
+          {t('settings.upgradeUnfinished')}
+        </p>
+      )}
       <div className="flex border-b border-border overflow-x-auto scrollbar-none -mx-4 px-4" style={{WebkitOverflowScrolling:"touch"}}>
         {[
           { key: 'general', label: t('settings.tabs.general') },

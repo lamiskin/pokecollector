@@ -97,7 +97,9 @@ async def lifespan(app: FastAPI):
         from services.debug_logging import configure_debug_logging
         debug_setting = db.query(Setting).filter(Setting.key == "debug_mode").first()
         configure_debug_logging(debug_setting is not None and debug_setting.value == "true")
-        record_successful_app_version(engine, current_version)
+        from database import failed_migrations
+        if not failed_migrations:
+            record_successful_app_version(engine, current_version)
     finally:
         db.close()
 
