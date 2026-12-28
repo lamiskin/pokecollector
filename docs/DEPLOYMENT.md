@@ -406,6 +406,10 @@ creates a full automatic SQL dump in `./backups`. Startup stops before migration
 when that safety backup fails unless `PRE_UPGRADE_BACKUP_REQUIRED=false` was
 explicitly selected.
 
+If a database change fails at startup on PostgreSQL, the app still starts, but the
+new version is not recorded as installed and administrators see a warning in
+Settings. The failed changes are tried again at each start; the log names them.
+
 ## Roll back
 
 1. Retain the failed/current database state for diagnosis, then stop frontend
