@@ -2035,6 +2035,8 @@
     "avg7": "7-Day Avg",
     "avg30": "30-Day Avg",
     "history": "Price History",
+    "noHistory": "No price history yet",
+    "historyStandardFinish": "Cardmarket history follows the standard finish, not Reverse Holo.",
     "sinceTracking": "since tracking",
     "cardmarketTitle": "Cardmarket Prices",
     "surugaYaTitle": "Suruga-ya Price (JPY)",

@@ -171,7 +171,8 @@ sync sets for configured languages → refresh pinned set rows → enrich
 detail-less sets → sync each set's card catalogue (native rows then
 cross-language fallbacks) → enrich missing card metadata (bounded) → run the fair
 price-sync queue (collection/wishlist/binder + pinned-set cards) → record daily
-price history → fire wishlist alerts via Telegram and Web Push → snapshot
+price history (Cardmarket columns, plus one quote per `price_history_sources` market
+and finish) → fire wishlist alerts via Telegram and Web Push → snapshot
 portfolio values → probe custom cards for new TCGdex equivalents.
 `perform_price_sync` runs the price-only subset on the scheduler's short
 interval.

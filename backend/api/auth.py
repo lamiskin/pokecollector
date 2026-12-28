@@ -1450,6 +1450,7 @@ def delete_user(
         OpenWish,
         PortfolioSnapshot,
         PriceHistory,
+        PriceHistoryQuote,
         ProductCard,
         ProductLedgerEntry,
         ProductPurchase,
@@ -1525,6 +1526,9 @@ def delete_user(
         ).delete(synchronize_session=False)
         db.query(PriceHistory).filter(
             PriceHistory.card_id.in_(owned_custom_card_ids)
+        ).delete(synchronize_session=False)
+        db.query(PriceHistoryQuote).filter(
+            PriceHistoryQuote.card_id.in_(owned_custom_card_ids)
         ).delete(synchronize_session=False)
         db.query(TradeItem).filter(
             TradeItem.card_id.in_(owned_custom_card_ids)
