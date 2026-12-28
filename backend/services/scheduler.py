@@ -386,7 +386,7 @@ def run_cv_catalog_update_job() -> dict | None:
     except Exception as e:  # noqa: BLE001 - a failed check must not stop the scheduler
         logger.warning("CollectorVision catalogue update failed", exc_info=True)
         log.status = "error"
-        log.error_message = f"{type(e).__name__}: {e}"[:500]
+        log.error_message = "Update failed. See the server log."
         return None
     finally:
         log.finished_at = datetime.datetime.utcnow()
@@ -471,8 +471,8 @@ def run_jp_price_sync():
         )
     except Exception as e:
         log.status = "error"
-        log.error_message = str(e)
-        logger.error(f"Scheduled JP price sync failed: {e}")
+        log.error_message = "Sync failed. See the server log."
+        logger.exception("Scheduled JP price sync failed")
     finally:
         log.finished_at = dt.datetime.utcnow()
         db.commit()

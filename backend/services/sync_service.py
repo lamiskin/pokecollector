@@ -1106,11 +1106,11 @@ def _perform_full_sync_locked(db: Session) -> dict:
         return {"cards_updated": cards_updated, "sets_updated": sets_updated, "status": "success"}
 
     except Exception as e:
-        logger.error(f"Full sync failed: {e}")
+        logger.exception("Full sync failed")
         db.rollback()
         log.finished_at = datetime.datetime.utcnow()
         log.status = "error"
-        log.error_message = str(e)
+        log.error_message = "Sync failed. See the server log."
         db.commit()
         raise
 
@@ -1234,11 +1234,11 @@ def perform_price_sync(db: Session, *, force: bool = False) -> dict:
         return {"cards_updated": cards_updated, "sets_updated": 0, "status": "success"}
 
     except Exception as e:
-        logger.error(f"Price sync failed: {e}")
+        logger.exception("Price sync failed")
         db.rollback()
         log.finished_at = datetime.datetime.utcnow()
         log.status = "error"
-        log.error_message = str(e)
+        log.error_message = "Sync failed. See the server log."
         db.commit()
         raise
 

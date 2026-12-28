@@ -9,7 +9,10 @@ try:
     from api.auth import get_current_user
     from api.backup import router as backup_router
     from api.cards import router as cards_router
+    from api.collection import bulk_add_to_collection
     from database import get_db
+    from schemas import BulkCollectionAddRequest
+    from services import scheduler
 
     DEPS_AVAILABLE = True
 except ModuleNotFoundError:
@@ -48,6 +51,34 @@ class ServerErrorTextTests(unittest.TestCase):
             self.assert_logged_not_returned("api.backup", lambda: self.client.post(
                 "/api/backup/restore", files={"file": ("b.sql", b"SELECT 1;", "application/sql")},
             ))
+
+    def test_bulk_add(self):
+        user, db = Mock(id=1), Mock()
+        request = BulkCollectionAddRequest(items=[{"card_id": "a_en", "quantity": 1, "lang": "en"}])
+        with patch("api.collection._upsert_collection_item", side_effect=RuntimeError(LEAK)), \
+                patch("api.collection._schedule_card_artwork_warm"), \
+                self.assertLogs("api.collection", "ERROR") as logs:
+            result = bulk_add_to_collection(request, current_user=user, db=db)
+        self.assertEqual((result.failed, result.errors), (1, ["a_en: Could not be added. See the server log."]))
+        self.assertIn(LEAK, "\n".join(logs.output))
+
+    def test_scheduled_sync_logs(self):
+        for job, target, log_name in [
+            (scheduler.run_jp_price_sync, "services.suruga_ya_pricing.sync_jp_prices_for_collection", "ERROR"),
+            (scheduler.run_cv_catalog_update_job, "services.cv_catalog.update_catalogues", "WARNING"),
+        ]:
+            with self.subTest(job=job.__name__):
+                db = Mock()
+                with patch("database.SessionLocal", return_value=db), \
+                        patch("services.cv_catalog.library_installed", return_value=True), \
+                        patch(target, side_effect=RuntimeError(LEAK)), \
+                        self.assertLogs("services.scheduler", log_name) as logs:
+                    job()
+                row = db.add.call_args.args[0]
+                self.assertEqual(row.status, "error")
+                self.assertIn("See the server log", row.error_message)
+                self.assertNotIn("private_table", row.error_message)
+                self.assertIn(LEAK, "\n".join(logs.output))
 
 
 if __name__ == "__main__":

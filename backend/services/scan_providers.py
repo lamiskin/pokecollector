@@ -746,7 +746,6 @@ async def post_openai_chat(
         record_provider_scope_success,
     )
 
-    last_error = None
     scope = provider_scope_fingerprint(OPENAI, url, api_key)
     # One in-flight request at a time against a single-slot local server.
     gate = _SINGLE_SLOT_ENDPOINT_GATE if uses_single_slot_endpoint() else nullcontext()
@@ -870,8 +869,7 @@ async def post_openai_chat(
                     "it is free."
                 )
             raise HTTPException(status_code=504, detail=detail) from None
-        except httpx.RequestError as exc:
-            last_error = exc
+        except httpx.RequestError:
             if attempt < max_attempts - 1:
                 await asyncio.sleep(2 ** attempt)
                 continue
@@ -880,7 +878,7 @@ async def post_openai_chat(
                 detail="The scanner endpoint could not be reached. Check the connection and try again.",
             )
 
-    raise HTTPException(status_code=500, detail=f"The scanner request failed: {last_error}")
+    raise HTTPException(status_code=500, detail="The scanner request failed.")
 
 
 def extract_openai_text(payload: dict) -> str:
@@ -957,7 +955,6 @@ async def post_anthropic_messages(
     unavailable_detail = (
         "The scanner provider is temporarily unavailable. Please try again shortly."
     )
-    last_error = None
     scope = provider_scope_fingerprint(ANTHROPIC, ANTHROPIC_MESSAGES_URL, api_key)
     for attempt in range(max_attempts):
         try:
@@ -1071,8 +1068,7 @@ async def post_anthropic_messages(
             return resp
         except HTTPException:
             raise
-        except httpx.RequestError as exc:
-            last_error = type(exc).__name__
+        except httpx.RequestError:
             if attempt < max_attempts - 1:
                 await asyncio.sleep(2 ** attempt)
                 continue
@@ -1081,7 +1077,7 @@ async def post_anthropic_messages(
                 detail="The Anthropic API could not be reached. Check the connection and try again.",
             )
 
-    raise HTTPException(status_code=500, detail=f"The scanner request failed: {last_error}")
+    raise HTTPException(status_code=500, detail="The scanner request failed.")
 
 
 def extract_anthropic_text(payload: dict) -> str:

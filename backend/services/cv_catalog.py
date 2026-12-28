@@ -187,7 +187,7 @@ def update_catalogues(
             results[game] = {"from": before, "to": int(catalog.version)}
         except Exception as exc:  # noqa: BLE001 - recorded, and the old copy keeps serving
             ok = False
-            results[game] = {"from": before, "error": f"{type(exc).__name__}: {exc}"[:300]}
+            results[game] = {"from": before, "error": type(exc).__name__}
             logger.warning("CollectorVision catalogue %s could not be updated: %s", game, exc)
     return {"ok": ok, "games": results}
 

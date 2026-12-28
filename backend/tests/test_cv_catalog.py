@@ -141,7 +141,7 @@ class UpdateTests(unittest.TestCase):
             resolve_weights=lambda catalog: None,
         )
         self.assertFalse(result["ok"])
-        self.assertIn("OSError: feed unreachable", result["games"]["pokemon"]["error"])
+        self.assertEqual(result["games"]["pokemon"]["error"], "OSError")
         self.assertEqual(result["games"]["pokemon-japan"], {"from": 30, "to": 35})
         self.assertIn("pokemon 75 failed", cv_catalog.describe(result))
 

@@ -810,10 +810,11 @@ def bulk_add_to_collection(
             db.rollback()
             failed += 1
             errors.append(f"{item.card_id}: {exc.detail}")
-        except Exception as exc:
+        except Exception:
             db.rollback()
+            logger.exception("Bulk collection add failed for %s", item.card_id)
             failed += 1
-            errors.append(f"{item.card_id}: {str(exc)}")
+            errors.append(f"{item.card_id}: Could not be added. See the server log.")
 
     _schedule_card_artwork_warm(background, db, warmed_card_ids)
     return BulkCollectionAddResponse(added=added, updated=updated, failed=failed, errors=errors, items=rows)
