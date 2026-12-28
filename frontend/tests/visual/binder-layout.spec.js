@@ -1409,6 +1409,29 @@ test('a wanted slot offers the owned copy that fits', async ({ page }, testInfo)
   await expect(page.locator('[data-page="1"][data-slot="3"]')).toBeFocused()
 })
 
+test('a wanted card shows its details and opens full size', async ({ page }, testInfo) => {
+  const wish = { ...cardWish, matches: [], set_name: 'Sample set', rarity: 'Rare', release_date: '2014-05-23', price_trend: 3.5, images_small: '/sample.png' }
+  await install(page, { wishes: [wish, speciesWish] })
+  await page.goto('/binders/11')
+  await page.locator('[data-page="1"][data-slot="1"]').click()
+  const details = page.locator('[data-wanted-card]')
+  for (const text of ['Sample set · #143', 'Rare', '2014-05-23', '3.50', 'Normal', 'LP or better']) await expect(details).toContainText(text)
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('wanted-card.png') })
+  const enlarge = details.getByRole('button', { name: 'Zoom image — Sample Snorlax' })
+  await enlarge.click()
+  await expect(page.getByTestId('image-zoom-surface')).toBeVisible()
+  // Escape closes only the picture, not the dialog behind it.
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('image-zoom-surface')).toHaveCount(0)
+  await expect(details).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.locator('[data-page="1"][data-slot="4"]').click()
+  await expect(details).toContainText('Any Charizard')
+  await expect(details).not.toContainText('Rarity')
+  await expect(details.getByRole('button', { name: /Zoom image/ })).toHaveCount(0)
+})
+
 test('a wanted slot can be changed or cleared', async ({ page }) => {
   const fixture = await install(page, { wishes: [speciesWish] })
   await page.goto('/binders/11')
