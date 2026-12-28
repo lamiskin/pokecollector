@@ -488,8 +488,9 @@ Rules:
   `pages/ScanQueue.jsx` and the English strings.
 - **Intentional behavior:** The outcome is frozen when the reviewer acts, so a
   duplicate stays a duplicate after the cards are added. Fully reviewed jobs
-  are kept; unfinished jobs still expire, and deleting a reviewed scan remains
-  available. Photos are still deleted as each item is resolved.
+  are kept, photos included — a resolved card's photo stays until the scan is
+  deleted (delete-scan removes the job's whole directory). Unfinished jobs
+  still expire, and deleting a reviewed scan remains available.
 - **Upstream overlap:** none.
 - **Evidence:** `backend/tests/test_scan_review_summary.py`,
   `frontend/src/utils/scanSummary.test.js`,

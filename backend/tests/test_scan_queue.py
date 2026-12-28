@@ -1088,7 +1088,7 @@ class ScanQueueTests(unittest.TestCase):
         self.assertEqual(progress["next_retry_at"], retry_at.isoformat())
         self.assertEqual(progress["retry_reason"], "daily_quota")
 
-    def test_resolve_removes_the_review_photo_immediately(self):
+    def test_resolve_keeps_the_review_photo_until_the_job_is_deleted(self):
         job = self._job(self.users[0])
         item = self.db.query(ScanJobItem).one()
         job_dir = scan_storage.scan_upload_root() / str(job.id)
@@ -1101,9 +1101,11 @@ class ScanQueueTests(unittest.TestCase):
 
         resolve_scan_item(self.db, item)
 
-        self.assertFalse(image.exists())
+        # Retention: the photo stays with the record; deleting the job removes
+        # its whole directory (delete_job_directory).
+        self.assertTrue(image.exists())
         self.assertTrue(item.resolved)
-        self.assertIsNone(item.image_path)
+        self.assertEqual(item.image_path, f"{job.id}/0.jpg")
 
     def test_resolve_records_confirmation_and_dismissal_leaves_it_null(self):
         job = self._job(self.users[0], positions=(0, 1))
