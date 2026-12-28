@@ -24,6 +24,8 @@ engine = create_engine(parse_database_url(DATABASE_URL), **engine_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 logger = logging.getLogger(__name__)
+# Database changes that failed during the latest init_db().
+failed_migrations: list[str] = []
 
 
 def get_db():
@@ -816,7 +818,8 @@ def _run_migrations(conn):
             conn.commit()
         except Exception as exc:
             conn.rollback()
-            logger.warning("Startup migration failed: %s: %s", " ".join(stmt.split())[:160], getattr(exc, "orig", exc))
+            failed_migrations.append(" ".join(stmt.split())[:160])
+            logger.warning("Startup migration failed: %s: %s", failed_migrations[-1], getattr(exc, "orig", exc))
 
 
 def harden_collection_variant_constraints(target_engine=None):
@@ -1382,6 +1385,7 @@ def migrate_legacy_collection_binder_entries():
     except Exception as e:
         db.rollback()
         logger.warning("migrate_legacy_collection_binder_entries: migration aborted: %s", e)
+        failed_migrations.append("binder entries")
     finally:
         db.close()
 
@@ -1548,6 +1552,7 @@ def migrate_custom_card_ownership():
     except Exception as e:
         db.rollback()
         logger.warning("migrate_custom_card_ownership: migration aborted: %s", e)
+        failed_migrations.append("custom card ownership")
     finally:
         db.close()
 
@@ -1603,6 +1608,7 @@ def migrate_card_ids():
                 db.commit()
             except Exception as e:
                 db.rollback()
+                failed_migrations.append(f"card id {old_id}")
                 logger.warning(f"migrate_card_ids: failed to migrate card '{old_id}': {e}")
 
         # Step 2: Backfill tcg_card_id for already-composite cards that have NULL tcg_card_id
@@ -1625,6 +1631,7 @@ def migrate_card_ids():
                 db.commit()
             except Exception as e:
                 db.rollback()
+                failed_migrations.append(f"card id {composite_id}")
                 logger.warning(f"migrate_card_ids: failed to backfill tcg_card_id for '{composite_id}': {e}")
 
         if rows or composite_rows:
@@ -1634,6 +1641,7 @@ def migrate_card_ids():
         db.rollback()
         import logging as _logging
         _logging.getLogger(__name__).warning(f"migrate_card_ids: migration aborted: {e}")
+        failed_migrations.append("card ids")
     finally:
         db.close()
 
@@ -1693,6 +1701,7 @@ def init_db(*, enable_oidc_schema: bool | None = None):
 
         enable_oidc_schema = load_auth_policy().oidc is not None
 
+    failed_migrations.clear()
     from models import Base as ModelBase, Setting, User
     ModelBase.metadata.create_all(bind=engine)
 
@@ -1702,6 +1711,7 @@ def init_db(*, enable_oidc_schema: bool | None = None):
             _run_migrations(conn)
     except Exception:
         logger.exception("Startup migrations did not finish")
+        failed_migrations.append("schema changes")
 
     if enable_oidc_schema:
         # Authentication schema is a security boundary: OIDC identity uniqueness
@@ -1725,6 +1735,7 @@ def init_db(*, enable_oidc_schema: bool | None = None):
         migrate_card_ids()
     except Exception:
         logger.exception("Card id migration failed")
+        failed_migrations.append("card ids")
 
     # Unlike historical cleanup migrations, this is a data-integrity boundary:
     # ambiguous stored variants must stop startup rather than silently changing
@@ -1736,12 +1747,14 @@ def init_db(*, enable_oidc_schema: bool | None = None):
         migrate_legacy_collection_binder_entries()
     except Exception:
         logger.exception("Binder entry migration failed")
+        failed_migrations.append("binder entries")
 
     # Isolate every user's references to legacy global manual cards.
     try:
         migrate_custom_card_ownership()
     except Exception:
         logger.exception("Custom card ownership migration failed")
+        failed_migrations.append("custom card ownership")
 
     # Initialize default settings (INSERT IF NOT EXISTS)
     db = SessionLocal()
@@ -1780,8 +1793,18 @@ def init_db(*, enable_oidc_schema: bool | None = None):
     except Exception as e:
         db.rollback()
         logger.warning("User settings migration: %s", e)
+        failed_migrations.append("user settings")
     finally:
         db.close()
+
+    if engine.dialect.name != "postgresql":
+        # Some of these statements are PostgreSQL only and never succeed elsewhere.
+        failed_migrations.clear()
+    if failed_migrations:
+        logger.error(
+            "%s database change(s) failed, so this upgrade is not complete. "
+            "They are tried again at the next start.", len(failed_migrations),
+        )
 
 
 def get_setting(key: str, default=None):
