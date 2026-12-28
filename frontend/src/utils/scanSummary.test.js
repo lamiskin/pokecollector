@@ -31,6 +31,7 @@ describe('buildScanSummary', () => {
     expect(summary.total).toBe(3)
     expect(summary.counts.added).toBe(2)
     expect(summary.counts.pending).toBe(1)
+    expect(summary.counts.autoApproved).toBe(1)
     expect(summary.counts.owned).toBe(1)
     // An added second copy is both added and already owned.
     expect(summary.groups.owned[0].id).toBe(1)
@@ -51,6 +52,16 @@ describe('buildScanSummary', () => {
     expect(summary.counts.duplicateExtra).toBe(1)
     expect(summary.counts.dismissed).toBe(1)
     expect(summary.counts.setAside).toBe(1)
+    // Each copy carries its own number, total and filed state.
+    expect(hydreigon.copies.map(copy => copy.copyNumber)).toEqual([1, 2])
+    expect(hydreigon.copies.map(copy => copy.copyCount)).toEqual([2, 2])
+    expect(hydreigon.copies.map(copy => copy.filed)).toEqual([true, false])
+    // The entries themselves know their copy position for the detail rows.
+    expect(summary.entries.map(entry => [entry.id, entry.copyNumber, entry.copyCount])).toEqual([
+      [1, 1, 2],
+      [2, 2, 2],
+      [3, undefined, undefined],
+    ])
   })
 
   it('does not call an unresolved capture added or dismissed', () => {
@@ -67,10 +78,22 @@ describe('buildScanSummary', () => {
     expect(summary.counts.added).toBe(1)
   })
 
-  it('handles an empty batch', () => {
+  it('numbers captures from their scan position, falling back to their order', () => {
+    const summary = buildScanSummary([
+      { ...capture(1, 'a'), position: 0 },
+      { ...capture(2, 'b'), position: 4 },
+      { ...capture(3, 'c'), position: undefined },
+    ])
+    expect(summary.entries.map(entry => entry.sequence)).toEqual([1, 5, 3])
+  })
+
+  it('keeps every reason count at zero when a group is empty', () => {
     const summary = buildScanSummary([])
     expect(summary.total).toBe(0)
     expect(summary.duplicates).toEqual([])
+    for (const key of ['added', 'dismissed', 'pending', 'autoApproved', 'owned', 'setAside', 'needsReview', 'failed', 'reviewed', 'duplicateCards', 'duplicateExtra']) {
+      expect(summary.counts[key]).toBe(0)
+    }
   })
 })
 
@@ -82,6 +105,8 @@ describe('duplicateScanCards', () => {
     const duplicates = duplicateScanCards(entries)
     expect(duplicates).toHaveLength(1)
     expect(duplicates[0].copies.map(entry => entry.id)).toEqual([1, 2, 3])
+    expect(duplicates[0].copies.map(entry => entry.copyNumber)).toEqual([1, 2, 3])
+    expect(duplicates[0].copies.map(entry => entry.copyCount)).toEqual([3, 3, 3])
     expect(duplicates[0].extra).toBe(2)
   })
 })
