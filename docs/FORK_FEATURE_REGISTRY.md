@@ -170,6 +170,9 @@ Rules:
   name, the same Pokémon in one set, or only normal or only special cards (ex,
   GX, V and so on, told apart in `services/card_mechanics.py` by the catalogue
   labels and the card name) (`personal/binder-wish-groups`).
+  Opening a wanted slot shows a larger picture that opens full size, with the
+  set, number, rarity, release date and price of an exact card
+  (`personal/wanted-card-details`). Public binders do not receive those prices.
   The Wishlist page adds catalogue cards with the same search. Adding a wanted
   card to the collection (Got it, or any card dialog) asks once whether to put
   that copy in the slot that wants it and to clear the wish
