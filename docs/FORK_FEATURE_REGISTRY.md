@@ -71,6 +71,7 @@ Rules:
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
 | 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
 | 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | `fork-v1.62.1-2` |
+| 14 | Reviewed scan summary and retention | `upstream-candidate` | unreleased |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
@@ -467,6 +468,32 @@ Rules:
   real printing difference stays visible. A fit outside sane limits abstains.
 - **Upstream overlap:** none.
 - **Evidence:** `test_card_tone.py`, `test_live_scan_crops.py`.
+
+### 14. Reviewed scan summary and retention
+
+- **Purpose:** Keep a batch as a reviewed scan after processing: how many cards,
+  which were duplicates of which, what was flagged and why, and what each
+  capture was filed as. Previously the review groups were recomputed from the
+  live collection, so adding the cards changed the answers, and the whole job
+  was deleted at the 14-day photo expiry.
+- **Upstream status:** `upstream-candidate` — small, self-contained review
+  record on top of the existing scan queue. Next: offer once the UI has had a
+  little use.
+- **Fork source:** `personal/scan-review-summary`.
+- **Scope:** `models.py` (`ScanJob.reviewed_at`, `ScanJobItem.review_outcome`),
+  `database.py` migrations, `services/scan_queue.py` (freeze and stamp on
+  resolve, keep reviewed jobs at purge), `api/scan_jobs.py` (`review_group`,
+  `reviewOutcome`, `GET /recognize/jobs?reviewed=true`),
+  `frontend/src/utils/scanSummary.js`, `components/ScanSummary.jsx`,
+  `pages/ScanQueue.jsx` and the English strings.
+- **Intentional behavior:** The outcome is frozen when the reviewer acts, so a
+  duplicate stays a duplicate after the cards are added. Fully reviewed jobs
+  are kept; unfinished jobs still expire, and deleting a reviewed scan remains
+  available. Photos are still deleted as each item is resolved.
+- **Upstream overlap:** none.
+- **Evidence:** `backend/tests/test_scan_review_summary.py`,
+  `frontend/src/utils/scanSummary.test.js`,
+  `frontend/tests/visual/scan-review-summary.spec.js`.
 
 ## Small behaviour deltas
 

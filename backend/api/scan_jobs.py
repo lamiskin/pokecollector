@@ -44,6 +44,7 @@ from services.scan_queue import (
     job_progress,
     resolve_scan_item,
     retry_scan_item,
+    mark_job_reviewed,
 )
 from services.scan_corpus import archive_item, archive_items
 from services.scan_storage import (
@@ -110,12 +111,18 @@ MAX_CAPTURE_GEOMETRY_EDGE = 100_000
 
 DISMISS_REASONS = ("bad_photo", "duplicate", "not_wanted", "already_own", "other")
 
+# Review groups a resolved capture can be filed under (utils/scanGroups.js on
+# the client). The client tells the server which one the collector saw, because
+# set-aside rules and prices live there; the server infers it when absent.
+REVIEW_GROUPS = ("autoApproved", "setAside", "owned", "needsReview", "failed")
+
 
 class ResolveScanItemRequest(BaseModel):
     card_id: str | None = None
     # Why a scan was dismissed, asked only with Debug Mode on; kept in the scan
     # corpus label (services/scan_corpus.py), nowhere else.
     dismiss_reason: Literal[DISMISS_REASONS] | None = None
+    review_group: Literal[REVIEW_GROUPS] | None = None
 
 
 class ResolveAndAddScanItemRequest(CollectionItemCreate):
@@ -123,6 +130,7 @@ class ResolveAndAddScanItemRequest(CollectionItemCreate):
     # Review's "move to list": file this card into another Card List than the
     # job's destination. Sent only to override; ``null`` means collection only.
     binder_id: int | None = None
+    review_group: Literal[REVIEW_GROUPS] | None = None
 
 
 class ResolveAndAddScanItemResponse(BaseModel):
@@ -345,6 +353,7 @@ def _item_payload(item: ScanJobItem) -> dict:
         "batch_mode": item.batch_mode,
         "status": item.status,
         "resolved": item.resolved,
+        "reviewOutcome": item.review_outcome,
         "attempts": item.attempts,
         "transient_failures": item.transient_failures,
         "recognized": item.recognized,
@@ -365,6 +374,69 @@ def _item_payload(item: ScanJobItem) -> dict:
         "retry_reason": item.retry_reason,
         "created_at": item.created_at.isoformat() if item.created_at else None,
         "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+    }
+
+
+def _owned_before(db: Session, user_id: int, card_id: str | None) -> bool | None:
+    """Whether the collector already held this card, asked *before* adding."""
+    if not card_id:
+        return None
+    return (
+        db.query(CollectionItem)
+        .filter(CollectionItem.user_id == user_id, CollectionItem.card_id == card_id)
+        .first()
+    ) is not None
+
+
+def _review_outcome(
+    db: Session,
+    item: ScanJobItem,
+    *,
+    result: str,
+    group: str | None = None,
+    card_id: str | None = None,
+    collection: CollectionItemCreate | None = None,
+    owned_before: bool | None = None,
+    dismiss_reason: str | None = None,
+) -> dict:
+    """Freeze what one capture became for the reviewed-scan summary.
+
+    Reasons must survive the review itself: adding a card makes it owned, and
+    the next batch changes what is in the queue, so the group and the card are
+    recorded now rather than recomputed from the collection later.
+    """
+    matches = [entry for entry in (item.matches or []) if isinstance(entry, dict)]
+    chosen = next(
+        (entry for entry in matches if card_id and str(entry.get("tcg_card_id")) == str(card_id)),
+        None,
+    )
+    match = chosen or (matches[0] if matches else {})
+    card = db.query(Card).filter(Card.id == card_id).first() if card_id else None
+    duplicate_of = (item.capture_defaults or {}).get("duplicateOf")
+    if group not in REVIEW_GROUPS:
+        if duplicate_of:
+            group = "setAside"
+        elif owned_before:
+            group = "owned"
+        elif ((item.recognized or {}).get("_agreement") or {}).get("agrees"):
+            group = "autoApproved"
+        elif item.status == "failed" or not matches:
+            group = "failed"
+        else:
+            group = "needsReview"
+    return {
+        "result": result,
+        "group": group,
+        "cardId": card.id if card else (match.get("id") or card_id),
+        "name": card.name if card else match.get("name"),
+        "set": match.get("set") or (card.set_id if card else None),
+        "number": card.number if card else match.get("number"),
+        "quantity": int(collection.quantity or 1) if collection else 0,
+        "condition": collection.condition if collection else None,
+        "variant": collection.variant if collection else None,
+        "duplicateOf": duplicate_of,
+        "ownedBefore": owned_before,
+        "dismissReason": dismiss_reason,
     }
 
 
@@ -1056,10 +1128,20 @@ async def append_scan_job_items(
 
 @router.get("/recognize/jobs")
 def list_scan_jobs(
+    reviewed: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Return active or actionable jobs for the current user's scan inbox."""
+    """Return the user's scan inbox, or their reviewed scans on request."""
+    if reviewed:
+        jobs = (
+            db.query(ScanJob)
+            .filter(ScanJob.user_id == current_user.id, ScanJob.reviewed_at.is_not(None))
+            .order_by(ScanJob.reviewed_at.desc())
+            .limit(50)
+            .all()
+        )
+        return {"jobs": [_job_payload(db, job) for job in jobs]}
     jobs = (
         db.query(ScanJob)
         .join(ScanJobItem, ScanJobItem.job_id == ScanJob.id)
@@ -1196,7 +1278,16 @@ def resolve_scan_job_item(
         confirmed_card_id = _confirmed_card_db_id(db, card_id, item.matches)
         record_ground_truth(current_user.id, job_id, item_id, card_id)
     dismiss_reason = data.dismiss_reason if data and not confirmed_card_id else None
-    return _item_payload(resolve_scan_item(db, item, confirmed_card_id, dismiss_reason=dismiss_reason))
+    review = _review_outcome(
+        db,
+        item,
+        result="dismissed",
+        group=data.review_group if data else None,
+        card_id=confirmed_card_id,
+        owned_before=_owned_before(db, current_user.id, confirmed_card_id),
+        dismiss_reason=dismiss_reason,
+    )
+    return _item_payload(resolve_scan_item(db, item, confirmed_card_id, dismiss_reason=dismiss_reason, review=review))
 
 
 @router.post(
@@ -1224,7 +1315,7 @@ def resolve_and_add_scan_job_item(
     from services import pokemon_api
     from services.scan_trace import record_ground_truth
 
-    collection_data = CollectionItemCreate(**data.model_dump(exclude={"confirmed_card_id", "binder_id"}))
+    collection_data = CollectionItemCreate(**data.model_dump(exclude={"confirmed_card_id", "binder_id", "review_group"}))
     destination_override = "binder_id" in data.model_fields_set
     if destination_override and data.binder_id is not None:
         _get_scan_destination(db, current_user, int(data.binder_id))
@@ -1267,6 +1358,9 @@ def resolve_and_add_scan_job_item(
     # the harmless precheck and this transaction.
     validate_review(item)
 
+    # Asked before the add: afterwards every confirmed card is owned, and the
+    # reviewed summary would call every card "already own".
+    owned_before = _owned_before(db, current_user.id, collection_data.card_id)
     _status, collection_item = _upsert_collection_item(
         db,
         current_user,
@@ -1304,8 +1398,18 @@ def resolve_and_add_scan_job_item(
     # The collection row was just created/updated from the confirmed candidate,
     # so its card_id is the stored ground truth for this scan.
     item.confirmed_card_id = collection_item.card_id
+    item.review_outcome = _review_outcome(
+        db,
+        item,
+        result="added",
+        group=data.review_group,
+        card_id=collection_item.card_id,
+        collection=collection_data,
+        owned_before=owned_before,
+    )
     item.confirmed_at = datetime.datetime.utcnow()
     item.updated_at = datetime.datetime.utcnow()
+    mark_job_reviewed(db, item.job)
     record_ground_truth(current_user.id, job_id, item_id, confirmed_card_id)
     db.commit()
     db.refresh(item)
@@ -1411,8 +1515,23 @@ def create_custom_card_from_scan_item(
     # photo stays available for the client's private-photo upload.
     item.resolved = True
     item.confirmed_card_id = card.id
+    item.review_outcome = _review_outcome(
+        db,
+        item,
+        result="added",
+        card_id=card.id,
+        collection=CollectionItemCreate(
+            card_id=card.id,
+            quantity=int(collection_item.quantity or 1),
+            condition=collection_item.condition,
+            variant=collection_item.variant,
+            lang=collection_item.lang,
+        ),
+        owned_before=False,  # a custom card is created by this review
+    )
     item.confirmed_at = datetime.datetime.utcnow()
     item.updated_at = datetime.datetime.utcnow()
+    mark_job_reviewed(db, item.job)
     db.commit()
     db.refresh(item)
     db.refresh(collection_item)

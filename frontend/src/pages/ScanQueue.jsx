@@ -11,6 +11,7 @@ import {
   getCard,
   getScanJob,
   getScanJobs,
+  getReviewedScanJobs,
   fetchCardFacts,
   resolveAndAddScanJobItem,
   resolveScanJobItem,
@@ -25,6 +26,7 @@ import { ScanCustomCardModal } from '../components/ScanCustomCardModal'
 import FindCardDialog from '../components/FindCardDialog'
 import CardImage from '../components/CardImage'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
+import ScanSummary from '../components/ScanSummary'
 import Modal from '../components/ui/Modal'
 import { useSettings } from '../contexts/SettingsContext'
 import { useGotCards } from '../contexts/GotCardContext'
@@ -104,6 +106,8 @@ function useRetryClock(enabled) {
 }
 
 function expiryLabel(job, t) {
+  // A fully reviewed scan is kept as a record, not deleted at the photo expiry.
+  if (job?.reviewed_at) return t('scanner.keptReviewed')
   if (!job?.expires_at) return ''
   return `${t('scanner.expiresOn')} ${new Date(parseUtcTimestamp(job.expires_at)).toLocaleDateString()}`
 }
@@ -302,7 +306,7 @@ function JobDetail({ jobId, onObscuredChange }) {
   }
 
   const resolveMutation = useMutation({
-    mutationFn: ({ item, cardId = null, reason = null }) => resolveScanJobItem(jobId, item.id, cardId, { dismissReason: reason }),
+    mutationFn: ({ item, cardId = null, reason = null }) => resolveScanJobItem(jobId, item.id, cardId, { dismissReason: reason, reviewGroup: reviewGroupFor(item) }),
     onSuccess: (_data, { item, fromReview }) => {
       // Resolved items stay in job.items (collapsed, not removed — see
       // get_scan_job in backend/api/scan_jobs.py), so "nothing left to do"
@@ -352,7 +356,7 @@ function JobDetail({ jobId, onObscuredChange }) {
     let skipped = 0
     try {
       for (const item of targets) {
-        await resolveScanJobItem(jobId, item.id, null, { dismissReason: debugMode ? 'already_own' : null })
+        await resolveScanJobItem(jobId, item.id, null, { dismissReason: debugMode ? 'already_own' : null, reviewGroup: 'owned' })
         recordDecision(item, REVIEW_DECISION.DISMISS)
         skipped += 1
       }
@@ -480,6 +484,23 @@ function JobDetail({ jobId, onObscuredChange }) {
   })
   const orderedItems = displayOrder(groups)
   const setOptionsForSelect = scanSetOptions(items)
+
+  // A finished batch opens on its summary; while reviewing it is a toggle.
+  const [showSummary, setShowSummary] = useState(null)
+  const summaryVisible = showSummary ?? Boolean(
+    job?.reviewed_at || (items.length > 0 && items.every(item => item.resolved)),
+  )
+
+  // Which review group a capture is in when the reviewer acts on it. Sent with
+  // the resolve so the summary keeps the reason the collector actually saw.
+  function reviewGroupFor(item) {
+    if (!item) return null
+    if (groups.setAside.some(entry => entry.item.id === item.id)) return 'setAside'
+    if (groups.owned.some(entry => entry.item.id === item.id)) return 'owned'
+    if (groups.autoApproved.some(entry => entry.id === item.id)) return 'autoApproved'
+    if (groups.needsReview.some(entry => entry.id === item.id)) return 'needsReview'
+    return 'failed'
+  }
 
   // The suggestion for one item: the chosen card first, then the other
   // candidates. Matches arrive with a numeric or string id depending on the
@@ -752,6 +773,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       variant: resolution.values.variant ?? variant,
       printing_details: Array.isArray(resolution.values.printingDetails) ? resolution.values.printingDetails : [],
       lang: resolution.values.lang === undefined ? lang : resolution.values.lang,
+      review_group: reviewGroupFor(item),
       ...destinationPayload(itemDestinations, item.id),
     })
     noteAdded(result.collection_item, card, 1)
@@ -953,6 +975,11 @@ function JobDetail({ jobId, onObscuredChange }) {
           <ArrowLeft size={16} /> {t('scanner.backToScans')}
         </button>
         <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setShowSummary(previous => !summaryVisible)}
+            className="btn-ghost px-3 py-1.5 text-sm"
+            aria-pressed={summaryVisible}>
+            {summaryVisible ? t('scanner.summaryHide') : t('scanner.summaryShow')}
+          </button>
           {studyEnabled && (
             <button type="button" onClick={exportReviewLog}
               className="btn-ghost px-3 py-1.5 text-sm"
@@ -1202,6 +1229,8 @@ function JobDetail({ jobId, onObscuredChange }) {
           {t('scanner.addingProgress').replace('{done}', String(adding.done)).replace('{count}', String(adding.count))}
         </p>
       ) : null}
+
+      {summaryVisible && <ScanSummary items={items} t={t} />}
 
       {groups.autoApproved.length > 0 ? (
         <section className="space-y-3 rounded-2xl border border-green/40 bg-green/[0.06] p-3" aria-labelledby="scan-auto-heading">
@@ -1636,6 +1665,12 @@ export default function ScanQueue() {
   const { jobId } = useParams()
   const [isNestedOpen, setIsNestedOpen] = useState(false)
 
+  const { data: reviewedData } = useQuery({
+    queryKey: ['scan-jobs-reviewed'],
+    queryFn: getReviewedScanJobs,
+  })
+  const reviewedJobs = reviewedData?.jobs || []
+
   const { data, isLoading } = useQuery({
     queryKey: SCAN_JOBS_QUERY_KEY,
     queryFn: getScanJobs,
@@ -1668,6 +1703,31 @@ export default function ScanQueue() {
               <div className="space-y-2">
                 {jobs.map(job => <JobRow key={job.id} job={job} onOpen={id => navigate(`/scans/${id}`)} retryNow={retryNow} t={t} />)}
               </div>
+            )}
+
+            {reviewedJobs.length > 0 && (
+              <section className="space-y-2 pt-2">
+                <h2 className="text-sm font-bold text-text-primary">
+                  {t('scanner.reviewedScans').replace('{count}', String(reviewedJobs.length))}
+                </h2>
+                <p className="text-xs text-text-muted">{t('scanner.reviewedScansHint')}</p>
+                {reviewedJobs.map(job => (
+                  <button key={job.id} type="button" onClick={() => navigate(`/scans/${job.id}`)}
+                    className="w-full rounded-2xl border border-border bg-bg-surface p-4 text-left transition-colors hover:border-brand-red/40">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-text-primary">
+                          {t('scanner.reviewedScanTotal').replace('{count}', String(job.total))}
+                        </p>
+                        <p className="mt-1 text-xs text-text-muted">
+                          {job.reviewed_at ? parseUtcTimestamp(job.reviewed_at).toLocaleString() : ''}
+                        </p>
+                      </div>
+                      <Check size={16} className="flex-shrink-0 text-text-muted" aria-hidden />
+                    </div>
+                  </button>
+                ))}
+              </section>
             )}
           </>
         )}

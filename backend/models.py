@@ -1058,6 +1058,10 @@ class ScanJob(Base):
     started_at = Column(DateTime)
     finished_at = Column(DateTime)
     expires_at = Column(DateTime, nullable=False, index=True)
+    # When the last item was reviewed. A fully reviewed job is the scan's
+    # permanent record and is kept past the photo retention period; only jobs
+    # still awaiting review expire (services/scan_queue.purge_expired_scan_jobs).
+    reviewed_at = Column(DateTime, nullable=True)
     error_message = Column(Text)
 
     items = relationship(
@@ -1117,6 +1121,11 @@ class ScanJobItem(Base):
     # either key absent for "mixed". Review stages the scan with these instead
     # of its own defaults. Null for a scan uploaded any other way.
     capture_defaults = Column(JSON, nullable=True)
+    # What the reviewer did with this capture, frozen at review time: added or
+    # dismissed, the review group it was in, the card and the finish it was
+    # filed with. Kept so a reviewed scan still says *why* each card was
+    # flagged after the collection has changed and the photo is gone.
+    review_outcome = Column(JSON, nullable=True)
     # The sender's own id for this capture (Live scan), so sending it again after
     # a lost response finds this item instead of adding a second one.
     capture_id = Column(String(80), nullable=True)

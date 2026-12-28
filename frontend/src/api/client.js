@@ -266,6 +266,8 @@ export const appendScanJobItems = async (jobId, files = [], { onProgress, rotati
 export const withdrawScanJobItem = (jobId, itemId) =>
   api.delete(`/cards/recognize/jobs/${jobId}/items/${itemId}`).then(r => r.data)
 export const getScanJobs = () => api.get('/cards/recognize/jobs').then(r => r.data)
+// Reviewed scans are kept as a record after their photos are gone.
+export const getReviewedScanJobs = () => api.get('/cards/recognize/jobs', { params: { reviewed: true } }).then(r => r.data)
 export const getScanJob = jobId => api.get(`/cards/recognize/jobs/${jobId}`).then(r => r.data)
 // "Not one of these? Find the card": catalogue cards by set and number for a
 // scan, and adding the reviewer's pick to its candidates.
@@ -277,10 +279,11 @@ export const addScanCandidate = (jobId, itemId, cardId) =>
   api.post(`/cards/recognize/jobs/${jobId}/items/${itemId}/candidates`, { card_id: cardId }).then(r => r.data)
 
 // `dismissReason` (Debug Mode only): why a scan was dismissed, for the corpus.
-export const resolveScanJobItem = (jobId, itemId, cardId = null, { dismissReason = null } = {}) =>
+export const resolveScanJobItem = (jobId, itemId, cardId = null, { dismissReason = null, reviewGroup = null } = {}) =>
   api.post(`/cards/recognize/jobs/${jobId}/items/${itemId}/resolve`, {
     card_id: cardId,
     ...(dismissReason ? { dismiss_reason: dismissReason } : {}),
+    ...(reviewGroup ? { review_group: reviewGroup } : {}),
   }).then(r => r.data)
 export const resolveAndAddScanJobItem = (jobId, itemId, data) =>
   api.post(`/cards/recognize/jobs/${jobId}/items/${itemId}/resolve-and-add`, data)

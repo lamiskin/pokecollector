@@ -1,0 +1,111 @@
+// Reviewed scan summary (docs/FORK_FEATURE_REGISTRY.md): what a batch became
+// once it has been processed — how many cards, which were duplicates of which,
+// and why each one was flagged.
+//
+// Resolved items carry `reviewOutcome`, frozen by the server when the reviewer
+// acted (api/scan_jobs.py `_review_outcome`). That matters: adding a card makes
+// it owned, and the next batch changes the queue, so recomputing the flags from
+// the collection later would describe a different scan than the one reviewed.
+// Items reviewed before this existed fall back to "reviewed" rather than a
+// guessed reason.
+
+/** One row of the summary: a capture, its card and what became of it. */
+export function scanSummaryEntry(item) {
+  const outcome = item?.reviewOutcome || null
+  const matches = Array.isArray(item?.matches) ? item.matches : []
+  const match = matches[0] || {}
+  const resolved = Boolean(item?.resolved)
+  return {
+    id: item?.id,
+    position: item?.position,
+    resolved,
+    result: outcome?.result || (resolved ? (item?.confirmedCardId ? 'added' : 'dismissed') : 'pending'),
+    // No stored outcome means the scan predates summaries: say so, don't invent.
+    group: outcome?.group || (resolved ? 'reviewed' : 'pending'),
+    cardId: outcome?.cardId || item?.confirmedCardId || match.id || null,
+    name: outcome?.name || match.name || null,
+    set: outcome?.set || match.set || null,
+    number: outcome?.number || match.number || null,
+    quantity: Number(outcome?.quantity) || 0,
+    condition: outcome?.condition || null,
+    variant: outcome?.variant || null,
+    duplicateOf: outcome?.duplicateOf || item?.captureDefaults?.duplicateOf || null,
+    ownedBefore: outcome?.ownedBefore ?? null,
+  }
+}
+
+export const scanSummaryCardKey = entry => entry.cardId
+  || [entry.name, entry.set, entry.number].map(part => part || '').join('|')
+
+/** Every capture of the same card, in the order they were taken. */
+export function duplicateScanCards(entries = []) {
+  const byCard = new Map()
+  for (const entry of entries) {
+    if (!entry.cardId && !entry.name) continue
+    const key = scanSummaryCardKey(entry)
+    if (!byCard.has(key)) byCard.set(key, [])
+    byCard.get(key).push(entry)
+  }
+  return [...byCard.values()]
+    .filter(copies => copies.length > 1)
+    .map(copies => ({
+      key: scanSummaryCardKey(copies[0]),
+      name: copies[0].name,
+      set: copies[0].set,
+      number: copies[0].number,
+      copies,
+      // Extra captures beyond the first one of this card.
+      extra: copies.length - 1,
+      flagged: copies.filter(entry => entry.duplicateOf).length,
+    }))
+    .sort((a, b) => b.copies.length - a.copies.length || String(a.name).localeCompare(String(b.name)))
+}
+
+export const SCAN_SUMMARY_GROUPS = ['added', 'autoApproved', 'owned', 'setAside', 'needsReview', 'failed', 'dismissed', 'pending', 'reviewed']
+
+/**
+ * The whole summary for one job.
+ *
+ * `groups.added` is every capture filed into the collection, whatever review
+ * group it came from; the other groups say why a capture was flagged. A capture
+ * appears in `groups.added` *and* in its flag group, because "added" and
+ * "already owned" are both true of a second copy.
+ */
+export function buildScanSummary(items = []) {
+  const entries = (Array.isArray(items) ? items : []).map(scanSummaryEntry)
+  const groups = Object.fromEntries(SCAN_SUMMARY_GROUPS.map(key => [key, []]))
+  for (const entry of entries) {
+    if (entry.result === 'added') groups.added.push(entry)
+    if (entry.result === 'dismissed') groups.dismissed.push(entry)
+    if (entry.result === 'pending') groups.pending.push(entry)
+    else if (groups[entry.group] && entry.group !== 'added') groups[entry.group].push(entry)
+  }
+  const duplicates = duplicateScanCards(entries)
+  return {
+    entries,
+    groups,
+    duplicates,
+    total: entries.length,
+    counts: {
+      total: entries.length,
+      added: groups.added.length,
+      addedCopies: groups.added.reduce((sum, entry) => sum + (entry.quantity || 1), 0),
+      dismissed: groups.dismissed.length,
+      pending: groups.pending.length,
+      owned: groups.owned.length,
+      setAside: groups.setAside.length,
+      needsReview: groups.needsReview.length,
+      failed: groups.failed.length,
+      reviewed: groups.reviewed.length,
+      duplicateCards: duplicates.length,
+      duplicateExtra: duplicates.reduce((sum, card) => sum + card.extra, 0),
+    },
+  }
+}
+
+/** "Hydreigon · 099/128 · 30th Celebration", without empty separators. */
+export function scanSummaryCardLabel(entry) {
+  return [entry.name, entry.number ? `#${entry.number}` : null, entry.set]
+    .filter(Boolean)
+    .join(' · ')
+}
