@@ -7,6 +7,7 @@ import { addOpenWish, addToWishlist, removeFromWishlist, removeOpenWish, updateO
 import { useSettings } from '../contexts/SettingsContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { CardDialog, CardPriceDetails } from '../components/card-system'
+import SelectionActions, { SelectionToggle } from '../components/SelectionActions'
 import TabNav from '../components/TabNav'
 import toast from 'react-hot-toast'
 import { resolveCardImageUrl } from '../utils/imageUrl'
@@ -178,7 +179,7 @@ const slotHref = wish => `/binders/${wish.binder_id}?view=pages&page=${wish.page
 const slotPlace = (t, wish) => `${wish.binder_name} · ${binderMessage(t, 'location', wish)}`
 
 /** One thing wanted, as a picture tile or a row. */
-function WishlistEntry({ entry, view, title, t, formatPrice, priceField, editing, quantityBusy, onOpen, onEdit, onEditDone, onQuantity, onGot, onRemove }) {
+function WishlistEntry({ entry, view, title, t, formatPrice, priceField, editing, quantityBusy, selecting, selected, onToggle, onOpen, onEdit, onEditDone, onQuantity, onGot, onRemove }) {
   const { item, wish } = entry
   const card = item?.card
   const pictures = view === 'pictures'
@@ -205,14 +206,18 @@ function WishlistEntry({ entry, view, title, t, formatPrice, priceField, editing
   const quantity = item?.quantity || 1
 
   return (
-    <li data-wishlist-entry={entry.kind} className={`rounded-xl border border-border bg-bg-card p-2 ${pictures ? 'flex flex-col gap-2' : 'flex flex-wrap items-center gap-x-3 gap-y-2'}`}>
-      {entry.kind === 'slot'
+    <li data-wishlist-entry={entry.kind} className={`relative rounded-xl border bg-bg-card p-2 ${selected ? 'border-brand-red ring-2 ring-brand-red' : 'border-border'} ${pictures ? 'flex flex-col gap-2' : 'flex flex-wrap items-center gap-x-3 gap-y-2'}`}>
+      {selected && <span className="pointer-events-none absolute right-1 top-1 z-20 grid h-6 w-6 place-items-center rounded-full bg-brand-red text-white" aria-hidden="true"><Check size={14} /></span>}
+      {selecting ? <button type="button" aria-pressed={selected} className={bodyClass} onClick={onToggle}>{body}</button> : entry.kind === 'slot'
         ? <Link to={slotHref(wish)} className={bodyClass}>{body}</Link>
         : <button type="button" className={bodyClass} onClick={onOpen}>{body}</button>}
       {entry.slots.length > 0 && <div className="flex min-w-0 flex-wrap gap-1">
-        {entry.slots.map(slot => <Link key={slot.id} to={slotHref(slot)} className="inline-flex min-h-6 items-center rounded-lg bg-blue/20 px-2 py-0.5 text-xs text-text-primary hover:bg-blue/30">
-          {[slotPlace(t, slot), card && slot.variant].filter(Boolean).join(' · ')}
-        </Link>)}
+        {entry.slots.map(slot => {
+          const place = [slotPlace(t, slot), card && slot.variant].filter(Boolean).join(' · ')
+          const placeClass = 'inline-flex min-h-6 items-center rounded-lg bg-blue/20 px-2 py-0.5 text-xs text-text-primary'
+          return selecting ? <span key={slot.id} className={placeClass}>{place}</span>
+            : <Link key={slot.id} to={slotHref(slot)} className={`${placeClass} hover:bg-blue/30`}>{place}</Link>
+        })}
       </div>}
       {item && (pictures ? (
         <div className="mt-auto flex flex-wrap items-center gap-1">
@@ -220,7 +225,7 @@ function WishlistEntry({ entry, view, title, t, formatPrice, priceField, editing
           {quantity > 1 && <span className="badge badge-purple text-xs">×{quantity}</span>}
           {alerts}
         </div>
-      ) : editing ? <WishlistItemEditor item={item} onDone={onEditDone} /> : (
+      ) : selecting ? price > 0 && <span className="font-bold text-green">{formatPrice(price)}</span> : editing ? <WishlistItemEditor item={item} onDone={onEditDone} /> : (
         <div className="flex flex-wrap items-center gap-2">
           {alerts}
           {item.notified_at && <span className="text-xs text-text-muted">{t('wishlist.lastNotified')}: {new Date(parseUtcTimestamp(item.notified_at)).toLocaleDateString()}</span>}
@@ -233,10 +238,10 @@ function WishlistEntry({ entry, view, title, t, formatPrice, priceField, editing
           <button type="button" aria-label={t('common.edit')} title={t('wishlist.priceAlerts')} onClick={onEdit} className="grid h-9 w-9 place-items-center text-text-muted hover:text-text-primary"><Edit2 size={16} /></button>
         </div>
       ))}
-      <div className={`flex items-center justify-between gap-1 ${pictures ? item ? '' : 'mt-auto' : 'ml-auto'}`}>
+      {!selecting && <div className={`flex items-center justify-between gap-1 ${pictures ? item ? '' : 'mt-auto' : 'ml-auto'}`}>
         <button type="button" onClick={onGot} title={t('wishlist.addToCollection')} className="btn-ghost min-h-11 whitespace-nowrap px-2 text-xs text-green"><Check size={14} aria-hidden /> {t('wishlist.gotIt')}</button>
         <button type="button" aria-label={t('common.remove')} onClick={onRemove} className="grid h-11 w-9 place-items-center text-text-muted hover:text-brand-red"><Trash2 size={16} /></button>
-      </div>
+      </div>}
     </li>
   )
 }
@@ -253,6 +258,8 @@ export default function Wishlist() {
   // `true` for a new wish, or the wider wish being changed.
   const [wishForm, setWishForm] = useState(null)
   const [view, setView] = useState(savedView)
+  // The keys picked for removal, or null when not selecting.
+  const [picked, setPicked] = useState(null)
   const [sortBy, setSortBy] = useState('created_at')
   const [sortOrder, setSortOrder] = useState('desc')
   const [showFilters, setShowFilters] = useState(false)
@@ -272,24 +279,39 @@ export default function Wishlist() {
   }
   const titleOf = useCallback(entry => entry.item ? entry.item.card?.name || entry.item.card_id : wishTitle(t, entry.wish), [t])
 
+  // `removals` is a list of { entry, slots }, with the binder slots to clear too.
   const removeMutation = useMutation({
-    mutationFn: async ({ entry, slots }) => {
+    mutationFn: async removals => {
       const layouts = new Map()
-      for (const slot of slots) {
-        const layout = layouts.get(slot.binder_id) || await getBinderLayout(slot.binder_id)
-        // Already filled or changed: there is no wish left to clear.
-        if (!layout.wishes?.some(wish => wish.id === slot.id)) continue
-        layouts.set(slot.binder_id, await clearBinderWish(slot.binder_id, { page: slot.page, slot: slot.slot, expected_revision: layout.revision }))
+      const errors = []
+      for (const { entry, slots } of removals) {
+        try {
+          for (const slot of slots) {
+            const layout = layouts.get(slot.binder_id) || await getBinderLayout(slot.binder_id)
+            layouts.set(slot.binder_id, layout)
+            // Already filled or changed: there is no wish left to clear.
+            if (!layout.wishes?.some(wish => wish.id === slot.id)) continue
+            // Forget the revision first, so a refused change is read again.
+            layouts.delete(slot.binder_id)
+            layouts.set(slot.binder_id, await clearBinderWish(slot.binder_id, { page: slot.page, slot: slot.slot, expected_revision: layout.revision }))
+          }
+          if (entry.kind === 'card') await removeFromWishlist(entry.item.id)
+          if (entry.kind === 'open') await removeOpenWish(entry.wish.id)
+        } catch (error) { errors.push(error) }
       }
-      if (entry.kind === 'card') return removeFromWishlist(entry.item.id)
-      if (entry.kind === 'open') return removeOpenWish(entry.wish.id)
+      return errors
     },
-    onSuccess: () => toast.success(t('wishlist.removed')),
-    onError: error => toast.error(getApiErrorMessage(error, t('wishlist.removeFailed'))),
-    onSettled: (_data, _error, { slots }) => {
+    onSuccess: (errors, removals) => {
+      if (!errors.length) {
+        setPicked(null)
+        toast.success(t('wishlist.removed'))
+      } else if (removals.length === 1) toast.error(getApiErrorMessage(errors[0], t('wishlist.removeFailed')))
+      else toast.error(t('wishlist.removeSomeFailed').replace('{failed}', errors.length).replace('{count}', removals.length))
+    },
+    onSettled: (_data, _error, removals) => {
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
-      if (slots.length) invalidateBinderState(queryClient)
+      if (removals.some(({ slots }) => slots.length)) invalidateBinderState(queryClient)
     },
   })
   // Asks once, and names the binder slots that would otherwise keep waiting. A
@@ -306,7 +328,7 @@ export default function Wishlist() {
       ...(!isSlot && entry.slots.length ? { optionLabel: `${t('wishlist.removeSlots')} ${entry.slots.map(wish => `${wish.binder_name} (${binderMessage(t, 'location', wish)})`).join(', ')}` } : {}),
     })
     if (!answer) return false
-    removeMutation.mutate({ entry, slots: isSlot || answer.option ? entry.slots : [] })
+    removeMutation.mutate([{ entry, slots: isSlot || answer.option ? entry.slots : [] }])
     return true
   }
 
@@ -366,11 +388,38 @@ export default function Wishlist() {
   }), { by: sortBy, order: sortOrder, priceField: pricePrimaryField, titleOf }),
   [entries, where, search, filterSet, filterRarity, filterMinPrice, filterMaxPrice, filterHasAlert, sortBy, sortOrder, pricePrimaryField, titleOf, convertDisplayToEur])
 
+  // Only what is on screen is removed, so a filter never hides a removal.
+  const selected = picked ? shown.filter(entry => picked.has(entry.key)) : []
+  const togglePicked = key => setPicked(current => {
+    const next = new Set(current)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
+  // A card that a slot also wants stays listed for that slot unless the slot is
+  // cleared too, so the question says so and leaves the binders alone by default.
+  const removeSelected = async () => {
+    const wanted = selected.filter(entry => entry.slots.length).length
+    const onlySlots = selected.every(entry => entry.kind === 'slot')
+    const answer = await confirmDialog({
+      title: t('wishlist.removeSelectedTitle'),
+      message: [
+        t('wishlist.removeSelectedConfirm').replace('{count}', selected.length),
+        onlySlots ? t('wishlist.stopSlots') : wanted > 0 && t('wishlist.wantedStay').replace('{count}', wanted),
+      ].filter(Boolean).join(' '),
+      confirmLabel: t('bulkRemoval.removeSelected'),
+      destructive: true,
+      ...(!onlySlots && wanted > 0 ? { optionLabel: t('wishlist.removeSlotsToo'), optionChecked: false } : {}),
+    })
+    if (!answer) return
+    const clearSlots = onlySlots || Boolean(answer.option)
+    removeMutation.mutate(selected.filter(entry => clearSlots || entry.kind !== 'slot').map(entry => ({ entry, slots: clearSlots ? entry.slots : [] })))
+  }
+
   const scopes = [['', 'scopeAll', entries.length], ['binder', 'scopeBinder', inBinders], ['other', 'scopeOther', entries.length - inBinders]]
   const toggleClass = active => `min-h-11 rounded-lg border px-3 text-sm font-medium transition-colors ${active ? 'border-brand-red bg-brand-red/15 text-text-primary' : 'border-border text-text-secondary hover:text-text-primary'}`
 
   return (
-    <div className="space-y-4 pb-2">
+    <div className={`space-y-4 ${picked ? 'pb-36 lg:pb-2' : 'pb-2'}`}>
       <TabNav tabs={COLLECTION_TABS} />
       <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
         <div className="min-w-0">
@@ -380,7 +429,15 @@ export default function Wishlist() {
           </h1>
           <p className="text-sm text-text-secondary mt-1">{t('wishlist.subtitle')}</p>
         </div>
-        <button type="button" className="btn-primary min-h-11" onClick={() => setWishForm(true)}><Plus size={16} aria-hidden /> {t('wishlist.addWish')}</button>
+        <SelectionActions active={Boolean(picked)} label={t('bulkRemoval.actions')} status={`${selected.length} ${t('cardSearch.selected')}`}
+          defaultActions={<div className="flex flex-wrap gap-2">
+            {entries.length > 0 && <SelectionToggle label={t('bulkRemoval.select')} disabled={removeMutation.isPending} onClick={() => { setEditingId(null); setPicked(new Set()) }} />}
+            <button type="button" className="btn-primary min-h-11" onClick={() => setWishForm(true)}><Plus size={16} aria-hidden /> {t('wishlist.addWish')}</button>
+          </div>}>
+          <button type="button" className="btn-ghost text-sm" disabled={removeMutation.isPending || !shown.length} onClick={() => setPicked(new Set(shown.map(entry => entry.key)))}>{t('bulkRemoval.selectVisible')}</button>
+          <button type="button" className="btn-ghost text-sm" disabled={removeMutation.isPending} onClick={() => setPicked(null)}>{t('bulkRemoval.cancelSelection')}</button>
+          <button type="button" className="btn-danger text-sm" disabled={removeMutation.isPending || !selected.length} onClick={removeSelected}>{t('bulkRemoval.removeSelected')}</button>
+        </SelectionActions>
       </div>
 
       {incomplete && <p role="alert" className="card text-sm text-yellow">{t('wishlist.partFailed')}</p>}
@@ -473,6 +530,7 @@ export default function Wishlist() {
             <ul aria-label={t('wishlist.title')} className={view === 'pictures' ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6' : 'space-y-2'}>
               {shown.map(entry => <WishlistEntry key={entry.key} entry={entry} view={view} title={titleOf(entry)} t={t} formatPrice={formatPrice} priceField={pricePrimaryField}
                 editing={entry.item && editingId === entry.item.id} quantityBusy={quantityMutation.isPending}
+                selecting={Boolean(picked)} selected={Boolean(picked?.has(entry.key))} onToggle={() => { if (!removeMutation.isPending) togglePicked(entry.key) }}
                 onOpen={() => entry.item ? setSelectedItem(entry.item) : setWishForm(entry.wish)}
                 onEdit={() => setEditingId(entry.item.id)} onEditDone={() => setEditingId(null)}
                 onQuantity={delta => changeQuantity(entry.item, delta)} onGot={() => gotEntry(entry)} onRemove={() => removeEntry(entry)} />)}
