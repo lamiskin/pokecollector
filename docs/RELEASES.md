@@ -49,6 +49,10 @@ so this directory holds one file per published tag.
 `fork-v1.67.1-1` was tagged but never published: its notes did not list the
 release PR, so validation stopped before building. `fork-v1.67.1-2` replaces it.
 
+`fork-v1.67.1-6` was tagged but never published: its publish run was cancelled
+before any image was built, to include one more fix. `fork-v1.67.1-7` replaces it
+and carries its notes.
+
 ## Adding a release
 
 Before running either a dry run or a publish, commit
