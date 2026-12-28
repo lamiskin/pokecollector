@@ -160,6 +160,8 @@ test('agreed scans wait in Auto-approved and are added on one tap', async ({ pag
     [1533, 'me05-044_en', 'me05-044'],
   ])
   expect(evidence.adds.every(add => !('binder_id' in add.body)), 'the job\'s own list unless moved').toBe(true)
+  // The reviewed summary keeps the group the reviewer saw.
+  expect(evidence.adds.map(add => add.body.review_group)).toEqual(['autoApproved', 'autoApproved'])
 })
 
 test('select mode picks a group or a set, moves cards to a list and adds them after asking', async ({ page }, testInfo) => {
@@ -198,7 +200,7 @@ test('with Debug Mode on, a dismissal says why', async ({ page }) => {
   await dialog.getByLabel('Bad photo').check()
   await dialog.getByRole('button', { name: 'Dismiss' }).click()
   await expect.poll(() => evidence.resolves.length).toBe(1)
-  expect(evidence.resolves[0]).toEqual({ item: 1532, body: { card_id: null, dismiss_reason: 'bad_photo' } })
+  expect(evidence.resolves[0]).toEqual({ item: 1532, body: { card_id: null, dismiss_reason: 'bad_photo', review_group: 'needsReview' } })
 })
 
 test('without Debug Mode, no reason is asked or sent', async ({ page }) => {
@@ -210,7 +212,7 @@ test('without Debug Mode, no reason is asked or sent', async ({ page }) => {
   await expect(dialog.getByText('Why?')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Dismiss' }).click()
   await expect.poll(() => evidence.resolves.length).toBe(1)
-  expect(evidence.resolves[0].body).toEqual({ card_id: null })
+  expect(evidence.resolves[0].body).toEqual({ card_id: null, review_group: 'needsReview' })
 })
 
 test('in select mode, a press on a box can slide over other scans to select them all', async ({ page }, testInfo) => {
