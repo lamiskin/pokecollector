@@ -3,6 +3,7 @@ import math
 import re
 from functools import lru_cache
 from typing import Optional, Dict, Any, List
+from urllib.parse import quote, urlparse
 from services.card_gameplay import playable_fingerprint
 from services.pokedex import load_pokedex
 from services.pokedex_forms import classify_pokedex_entries
@@ -17,6 +18,16 @@ from services.tcgdex_languages import (
 from services.digital_sets import is_digital_set_data
 
 TCGDEX_BASE = "https://api.tcgdex.net/v2"
+TCGDEX_ASSETS_BASE = "https://assets.tcgdex.net"
+TCGDEX_ARTWORK_SIZES = ("low", "high")
+TCGDEX_ARTWORK_CONTENT_TYPES = frozenset({
+    "image/avif",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+})
+TCGDEX_ASSET_TIMEOUT = 5.0
+_ASSET_SEGMENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _POKEMON_CATEGORY_VALUES = {"pokemon", "pokémon"}
 _NAME_SUFFIX_TOKENS = {"ex", "gx", "v", "vmax", "vstar"}
 _MEGA_FORM_TOKENS = {"x", "y"}
@@ -349,6 +360,110 @@ def get_set_card_briefs(tcg_id: str, lang: str = "en") -> List[Dict]:
     if not isinstance(payload, list):
         raise ValueError("TCGdex returned an invalid card list")
     return payload
+
+
+def get_set_serie_id(set_id: str, lang: str = "en") -> Optional[str]:
+    """Return the TCGdex series id a set belongs to, or None if unavailable.
+
+    Artwork URLs are published under the series id (``.../en/me/me06/088/...``),
+    which is not part of the card brief and must not be inferred from the set
+    or card ids. Callers fetch this once per set and reuse it.
+    """
+    detail = get_set_detail(set_id, lang)
+    if not isinstance(detail, dict):
+        return None
+    serie = detail.get("serie")
+    if not isinstance(serie, dict):
+        return None
+    serie_id = serie.get("id")
+    return str(serie_id) if serie_id else None
+
+
+def _asset_segment(value: Any) -> Optional[str]:
+    """Validate one TCGdex path segment and percent-encode it for a URL."""
+    text = str(value or "").strip()
+    if not text or not _ASSET_SEGMENT_RE.fullmatch(text):
+        return None
+    return quote(text, safe="")
+
+
+def build_tcgdex_artwork_url(
+    lang: str,
+    serie_id: str,
+    set_id: str,
+    local_id: str,
+    size: str,
+) -> Optional[str]:
+    """Build a fixed-origin TCGdex artwork URL from validated API fields.
+
+    Only the path is derived from TCGdex data; the scheme and host always come
+    from ``TCGDEX_ASSETS_BASE``. Returns None when the language is unsupported,
+    the size is unknown, or any segment is unsafe, so callers never probe a URL
+    assembled from unvalidated input.
+    """
+    if size not in TCGDEX_ARTWORK_SIZES:
+        return None
+    normalized_lang = normalize_tcgdex_language(lang)
+    if not is_supported_tcgdex_language(normalized_lang):
+        return None
+    segments: list[str] = []
+    for value in (normalized_lang, serie_id, set_id, local_id):
+        segment = _asset_segment(value)
+        if segment is None:
+            return None
+        segments.append(segment)
+    return f"{TCGDEX_ASSETS_BASE}/{'/'.join(segments)}/{size}.webp"
+
+
+def _is_available_image_response(response: Any) -> bool:
+    if getattr(response, "status_code", None) != 200:
+        return False
+    content_type = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    return content_type in TCGDEX_ARTWORK_CONTENT_TYPES
+
+
+def _is_tcgdex_asset_url(url: str) -> bool:
+    """Accept only direct HTTPS URLs on the fixed TCGdex asset origin."""
+    parsed = urlparse(str(url or ""))
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and (parsed.hostname or "").rstrip(".").lower() == "assets.tcgdex.net"
+        and not parsed.username
+        and not parsed.password
+        and port in (None, 443)
+    )
+
+
+def verify_tcgdex_artwork_pair(
+    low_url: str,
+    high_url: str,
+    *,
+    timeout: float = TCGDEX_ASSET_TIMEOUT,
+) -> bool:
+    """Whether both artwork sizes exist as real image responses.
+
+    A HEAD request avoids downloading the body; the CDN returns 200 with an
+    ``image/*`` content type for objects that exist. Status is checked too
+    because missing paths still answer with an image content type. Redirects
+    are not followed, keeping every probe on the fixed asset origin.
+    """
+    if not low_url or not high_url:
+        return False
+    if not _is_tcgdex_asset_url(low_url) or not _is_tcgdex_asset_url(high_url):
+        return False
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+            if not _is_available_image_response(client.head(low_url)):
+                return False
+            return _is_available_image_response(client.head(high_url))
+    except Exception:
+        # A timeout, connection failure or malformed response means "not
+        # verified", never "assume it exists".
+        return False
 
 
 def strip_lang_suffix(card_db_id: str) -> tuple:
