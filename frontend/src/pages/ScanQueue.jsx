@@ -1230,7 +1230,7 @@ function JobDetail({ jobId, onObscuredChange }) {
         </p>
       ) : null}
 
-      {summaryVisible && <ScanSummary items={items} t={t} />}
+      {summaryVisible && <ScanSummary items={items} t={t} reviewedAt={job?.reviewed_at || null} />}
 
       {groups.autoApproved.length > 0 ? (
         <section className="space-y-3 rounded-2xl border border-green/40 bg-green/[0.06] p-3" aria-labelledby="scan-auto-heading">

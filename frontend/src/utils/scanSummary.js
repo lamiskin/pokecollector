@@ -10,16 +10,28 @@
 // guessed reason.
 
 /** One row of the summary: a capture, its card and what became of it. */
-export function scanSummaryEntry(item) {
+export function scanSummaryEntry(item, index = null) {
   const outcome = item?.reviewOutcome || null
   const matches = Array.isArray(item?.matches) ? item.matches : []
   const match = matches[0] || {}
   const resolved = Boolean(item?.resolved)
+  const result = outcome?.result || (resolved ? (item?.confirmedCardId ? 'added' : 'dismissed') : 'pending')
+  const position = item?.position != null && Number.isFinite(Number(item.position))
+    ? Number(item.position)
+    : null
   return {
     id: item?.id,
     position: item?.position,
+    // 1-based capture number: the capture's own position when known, else its
+    // place in the batch.
+    sequence: position != null
+      ? position + 1
+      : (index != null && Number.isFinite(index) ? index + 1 : null),
     resolved,
-    result: outcome?.result || (resolved ? (item?.confirmedCardId ? 'added' : 'dismissed') : 'pending'),
+    result,
+    // A filed capture has a finish/condition in the collection; a dismissed or
+    // pending one was not filed.
+    filed: result === 'added',
     // No stored outcome means the scan predates summaries: say so, don't invent.
     group: outcome?.group || (resolved ? 'reviewed' : 'pending'),
     cardId: outcome?.cardId || item?.confirmedCardId || match.id || null,
@@ -53,7 +65,12 @@ export function duplicateScanCards(entries = []) {
       name: copies[0].name,
       set: copies[0].set,
       number: copies[0].number,
-      copies,
+      // Copy 1..n in capture order, each keeping its own filed state.
+      copies: copies.map((entry, index) => ({
+        ...entry,
+        copyNumber: index + 1,
+        copyCount: copies.length,
+      })),
       // Extra captures beyond the first one of this card.
       extra: copies.length - 1,
       flagged: copies.filter(entry => entry.duplicateOf).length,
@@ -72,7 +89,16 @@ export const SCAN_SUMMARY_GROUPS = ['added', 'autoApproved', 'owned', 'setAside'
  * "already owned" are both true of a second copy.
  */
 export function buildScanSummary(items = []) {
-  const entries = (Array.isArray(items) ? items : []).map(scanSummaryEntry)
+  const baseEntries = (Array.isArray(items) ? items : []).map((item, index) => scanSummaryEntry(item, index))
+  const duplicateTotals = new Map(duplicateScanCards(baseEntries).map(group => [group.key, group.copies.length]))
+  const seenCopies = new Map()
+  const entries = baseEntries.map(entry => {
+    const key = scanSummaryCardKey(entry)
+    if (!duplicateTotals.has(key)) return entry
+    const copyNumber = (seenCopies.get(key) || 0) + 1
+    seenCopies.set(key, copyNumber)
+    return { ...entry, copyNumber, copyCount: duplicateTotals.get(key) }
+  })
   const groups = Object.fromEntries(SCAN_SUMMARY_GROUPS.map(key => [key, []]))
   for (const entry of entries) {
     if (entry.result === 'added') groups.added.push(entry)
@@ -86,12 +112,15 @@ export function buildScanSummary(items = []) {
     groups,
     duplicates,
     total: entries.length,
+    // Every count is present, including zeroes: the summary shows an empty
+    // reason group rather than hiding it.
     counts: {
       total: entries.length,
       added: groups.added.length,
       addedCopies: groups.added.reduce((sum, entry) => sum + (entry.quantity || 1), 0),
       dismissed: groups.dismissed.length,
       pending: groups.pending.length,
+      autoApproved: groups.autoApproved.length,
       owned: groups.owned.length,
       setAside: groups.setAside.length,
       needsReview: groups.needsReview.length,

@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test'
 
-// Reviewed scan summary: totals, duplicates by card, and the flags grouped by
-// reason. All data is synthetic, and every item is already resolved, so the
-// page shows the permanent record rather than the live review groups.
+// Reviewed scan summary: the outcome ledger, duplicates with each copy side
+// by side, and every capture once under its reason. All data is synthetic,
+// and every item is already resolved, so the page shows the permanent record
+// rather than the live review groups.
 
 const user = { id: 1, username: 'demo', role: 'admin', is_active: true, must_change_password: false }
 
@@ -82,20 +83,68 @@ test('a reviewed scan keeps its summary, duplicates and reasons', async ({ page 
   await page.goto('/scans/7', { waitUntil: 'domcontentloaded' })
 
   const summary = page.getByRole('region', { name: 'Scan summary' })
-  await expect(summary).toBeVisible()
-  await expect(summary.getByText('4 cards scanned')).toBeVisible()
-  await expect(summary.getByText('Duplicate cards (1)')).toBeVisible()
-  await expect(summary.getByText('Hydreigon #099').first()).toBeVisible()
-  await expect(summary.getByText('×2')).toBeVisible()
-  await expect(summary.getByText('Already in your collection (1)')).toBeVisible()
-  await expect(summary.getByText('Set aside (1)')).toBeVisible()
-  await expect(summary.getByText('Dialga #103').first()).toBeVisible()
+  await expect(summary).toBeVisible({ timeout: 15_000 })
+  await expect(summary.getByText('Batch receipt')).toBeVisible()
+  await expect(summary.getByText('4 captures scanned')).toBeVisible()
+  await expect(summary.getByText(/^Reviewed /)).toBeVisible()
+
+  // The outcome ledger always shows all three outcomes, even zero.
+  const outcome = summary.getByRole('region', { name: 'Batch outcome' })
+  await expect(outcome.getByText('Added', { exact: true })).toBeVisible()
+  await expect(outcome.getByText('Not added', { exact: true })).toBeVisible()
+  await expect(outcome.getByText('Still to review', { exact: true })).toBeVisible()
+  await expect(outcome.getByText('nothing waiting')).toBeVisible()
+  // Every reason group has a tally, including the dashed zero pill.
+  for (const label of ['Auto-approved', 'Needed review', 'Set aside', 'Already owned', 'No match or failed']) {
+    await expect(summary.getByText(label, { exact: false }).first()).toBeVisible()
+  }
+  await expect(summary.getByText(/No match or failed\s*0/)).toBeVisible()
+
+  // Duplicate cards call out each copy side by side.
+  const duplicates = summary.getByRole('region', { name: 'Duplicate cards' })
+  await expect(duplicates).toBeVisible()
+  await expect(duplicates.getByText('1 extra capture beyond the first copy')).toBeVisible()
+  await expect(duplicates.getByText('Hydreigon')).toBeVisible()
+  await expect(duplicates.getByText('#099')).toBeVisible()
+  await expect(duplicates.getByText('Copy 1', { exact: true })).toBeVisible()
+  await expect(duplicates.getByText('Copy 2', { exact: true })).toBeVisible()
+  await expect(duplicates.getByText('Holo · NM')).toBeVisible()
+  await expect(duplicates.getByText('Not filed')).toBeVisible()
   // The reason survives the review: the second Hydreigon stays a duplicate of
   // the queue even though both are resolved now.
-  await expect(summary.getByText('duplicate').first()).toBeVisible()
-  await expect(summary.getByText('Auto-approved (1)')).toBeVisible()
-  await expect(summary.getByText('Needed review (1)')).toBeVisible()
+  await expect(duplicates.getByText('Duplicate').first()).toBeVisible()
 
+  // Every capture appears once, numbered, under the reason it was handled by.
+  const reasons = summary.getByRole('region', { name: 'Captures by reason' })
+  await expect(reasons).toBeVisible()
+  await expect(summary.getByRole('heading', { name: 'Auto-approved', exact: true })).toBeVisible()
+  await expect(summary.getByRole('heading', { name: 'Needed review', exact: true })).toBeVisible()
+  await expect(summary.getByRole('heading', { name: 'Set aside', exact: true })).toBeVisible()
+  await expect(summary.getByRole('heading', { name: 'Already owned', exact: true })).toBeVisible()
+  await expect(reasons.getByText('Dialga')).toBeVisible()
+  await expect(reasons.getByText('Gimmighoul')).toBeVisible()
+  await expect(reasons.getByLabel('Capture 1')).toHaveText('01')
+  await expect(reasons.getByLabel('Capture 2')).toHaveText('02')
+  await expect(reasons.getByLabel('Capture 3')).toHaveText('03')
+  await expect(reasons.getByLabel('Capture 4')).toHaveText('04')
+  await expect(reasons.getByText('Copy 1 of 2')).toBeVisible()
+  await expect(reasons.getByText('Copy 2 of 2')).toBeVisible()
+  await expect(summary.getByText(/kept as a record/)).toBeVisible()
+
+  // The panel is taller than the review modal's scroll viewport: expand it for
+  // the screenshot so the whole receipt is visible.
+  await page.evaluate(() => {
+    document.documentElement.style.overflow = 'visible'
+    document.body.style.overflow = 'visible'
+    const dialog = document.querySelector('[role="dialog"]')
+    if (!dialog) return
+    dialog.style.maxHeight = 'none'
+    for (const element of dialog.querySelectorAll('*')) {
+      if (['auto', 'scroll'].includes(getComputedStyle(element).overflowY)) {
+        element.style.overflowY = 'visible'
+      }
+    }
+  })
   await summary.scrollIntoViewIfNeeded()
   await summary.screenshot({ path: testInfo.outputPath('reviewed-scan-summary.png'), animations: 'disabled' })
 })
@@ -103,7 +152,7 @@ test('a reviewed scan keeps its summary, duplicates and reasons', async ({ page 
 test('the scans inbox lists reviewed scans separately', async ({ page }) => {
   await mockApi(page)
   await page.goto('/scans', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByRole('heading', { name: 'Reviewed scans (1)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Reviewed scans (1)' })).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText('No scans need your attention.')).toBeVisible()
   await page.getByRole('button', { name: /4 cards · reviewed/ }).click()
   await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible()
