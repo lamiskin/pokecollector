@@ -224,6 +224,15 @@ function JobDetail({ jobId, onObscuredChange }) {
   const [bulkUndo, setBulkUndo] = useState(null)
   // Auto-approved scans the collector took out of the group ("Not this one").
   const [autoExcluded, setAutoExcluded] = useState(() => new Set())
+  // Cards already in the collection that this review lets through anyway: the
+  // "Include cards I already own" switch (whole group) and per-card ids marked
+  // "Add as extra". Never persisted; they last for this scan only.
+  const [includeOwned, setIncludeOwned] = useState(false)
+  const [ownedExtras, setOwnedExtras] = useState(() => new Set())
+  useEffect(() => {
+    setIncludeOwned(false)
+    setOwnedExtras(new Set())
+  }, [jobId])
   // "Move to list": per-scan destinations overriding the job's list
   // (utils/scanGroups.js). Never persisted; they apply to this review's adds.
   const [itemDestinations, setItemDestinations] = useState({})
@@ -493,6 +502,8 @@ function JobDetail({ jobId, onObscuredChange }) {
     factsById: setAsideFacts,
     setAside: setAsideRules,
     priceSettings: { pricePrimary, currency, exchangeRate },
+    includeOwned,
+    extraOwnedIds: ownedExtras,
   })
   const orderedItems = displayOrder(groups)
   const setOptionsForSelect = scanSetOptions(items)
@@ -1262,6 +1273,21 @@ function JobDetail({ jobId, onObscuredChange }) {
 
       {summaryVisible && <ScanSummary items={items} t={t} reviewedAt={job?.reviewed_at || null} />}
 
+      {groups.owned.length > 0 || includeOwned ? (
+        <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary">
+          <input
+            type="checkbox"
+            checked={includeOwned}
+            onChange={event => setIncludeOwned(event.target.checked)}
+            className="mt-0.5 h-4 w-4 cursor-pointer accent-brand-red"
+          />
+          <span>
+            <span className="block font-semibold text-text-primary">{t('scanner.includeOwnedToggle')}</span>
+            <span className="block text-text-muted">{t('scanner.includeOwnedHint')}</span>
+          </span>
+        </label>
+      ) : null}
+
       {groups.autoApproved.length > 0 ? (
         <section className="space-y-3 rounded-2xl border border-green/40 bg-green/[0.06] p-3" aria-labelledby="scan-auto-heading">
           <div className="flex flex-wrap items-center gap-2">
@@ -1282,6 +1308,7 @@ function JobDetail({ jobId, onObscuredChange }) {
             {groups.autoApproved.map(item => {
               const top = item.matches[0]
               const destination = destinationLabelFor(item)
+              const ownedQuantity = Number(collectionDefaults[String(top.id)]?.quantityOwned) || 0
               return (
                 <div key={item.id} className="relative w-24 flex-shrink-0">
                   <button
@@ -1297,6 +1324,14 @@ function JobDetail({ jobId, onObscuredChange }) {
                     <p className="truncate text-[10px] text-text-muted">{top.set} · {top.number}</p>
                     {destination ? <p className="truncate text-[10px] text-text-secondary">{destination}</p> : null}
                   </button>
+                  {ownedQuantity > 0 ? (
+                    <span
+                      className="pointer-events-none absolute left-1 top-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold text-white"
+                      style={{ backgroundColor: OWNED_VIOLET }}
+                    >
+                      {t('scanner.ownedCount').replace('{count}', String(ownedQuantity))}
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => setAutoExcluded(previous => new Set([...previous, item.id]))}
@@ -1370,12 +1405,21 @@ function JobDetail({ jobId, onObscuredChange }) {
           <p className="text-xs text-text-secondary">{t('scanner.ownedGroupHint')}</p>
           {groups.owned.map(({ item, quantity }) => (
             <div key={item.id} className="space-y-1">
-              <span
-                className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
-                style={{ backgroundColor: OWNED_VIOLET }}
-              >
-                {t('scanner.ownedCount').replace('{count}', String(quantity))}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                  style={{ backgroundColor: OWNED_VIOLET }}
+                >
+                  {t('scanner.ownedCount').replace('{count}', String(quantity))}
+                </span>
+                <button
+                  type="button"
+                  className="btn-ghost-sm"
+                  onClick={() => setOwnedExtras(previous => new Set([...previous, item.id]))}
+                >
+                  <Plus size={13} aria-hidden /> {t('scanner.ownedAddExtra')}
+                </button>
+              </div>
               {renderScanItem(item)}
             </div>
           ))}

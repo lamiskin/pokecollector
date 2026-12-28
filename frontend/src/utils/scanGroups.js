@@ -11,7 +11,10 @@
 //                 Only when the rules are on; the facts come from the page's
 //                 card-facts request.
 //   owned         already in the collection (utils/ownedCue.js), agreed or not:
-//                 "Add all" never adds a card the collector already has.
+//                 "Add all" never adds a card the collector already has —
+//                 unless the collector lets owned cards through for this batch
+//                 (`includeOwned`, the review switch) or marks one card as an
+//                 extra (`extraOwnedIds`, its "Add as extra" action).
 //   needsReview   recognised, with candidates, not agreed
 //   processing    still being recognised
 //   failed        recognition failed, or found no candidates
@@ -50,7 +53,11 @@ export function isAutoApproved(item) {
  *      capture of a card already in the tray or the scan queue (a duplicate,
  *      `captureDefaults.duplicateOf`), whatever the rules.
  *   2. Already own beats Auto-approved: "Add all" never adds a card the
- *      collector already has.
+ *      collector already has — unless the collector lets owned cards through
+ *      for this batch: the review switch (`includeOwned`) or a single card
+ *      added as an extra copy (`extraOwnedIds`). Those judged like any other
+ *      card below (Auto-approved when agreed, otherwise Needs review); Set
+ *      aside still wins over them.
  *   3. Auto-approved beats Needs review.
  * With the rules off (the default), only flagged duplicates are set aside.
  */
@@ -59,6 +66,8 @@ export function groupScanItems(items = [], collectionDefaults = {}, {
   factsById = {},
   setAside = null,
   priceSettings = {},
+  includeOwned = false,
+  extraOwnedIds = new Set(),
 } = {}) {
   const groups = { autoApproved: [], setAside: [], owned: [], needsReview: [], processing: [], failed: [], done: [] }
   const open = []
@@ -72,11 +81,15 @@ export function groupScanItems(items = [], collectionDefaults = {}, {
   const { owned, rest } = splitOwnedScanItems(open, collectionDefaults)
   const { setAside: matched } = splitSetAsideScanItems(open, factsById, setAside, priceSettings)
   const setAsideItems = new Set(matched.map(entry => entry.item))
-  const autoItems = new Set(rest.filter(item => isAutoApproved(item) && !excluded.has(item.id) && !setAsideItems.has(item)))
+  const extras = extraOwnedIds instanceof Set ? extraOwnedIds : new Set(extraOwnedIds || [])
+  const allowed = entry => includeOwned || extras.has(entry.item.id)
+  const held = owned.filter(entry => !allowed(entry))
+  const pool = rest.concat(owned.filter(allowed).map(entry => entry.item))
+  const autoItems = new Set(pool.filter(item => isAutoApproved(item) && !excluded.has(item.id) && !setAsideItems.has(item)))
 
   groups.setAside = matched
-  groups.owned = owned.filter(entry => !setAsideItems.has(entry.item))
-  for (const item of rest) {
+  groups.owned = held.filter(entry => !setAsideItems.has(entry.item))
+  for (const item of pool) {
     if (setAsideItems.has(item)) continue
     if (autoItems.has(item)) groups.autoApproved.push(item)
     else groups.needsReview.push(item)
