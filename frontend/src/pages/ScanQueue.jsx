@@ -17,11 +17,12 @@ import {
   resolveScanJobItem,
   retryScanJobItem,
 } from '../api/client'
-import { ScanAddModal, attachScanFallbackPhoto } from '../components/CardScanner'
+import { ScanAddModal, uploadScanFallbackPhoto } from '../components/CardScanner'
 import PrintingDetailSelector from '../components/PrintingDetailSelector'
 import { CardZoomModal, ScanItemPanel, useScanItemPhoto } from '../components/ScanReview'
 import { fetchScanPhotoToKeep } from '../hooks/useScanItemPhoto'
 import { prefetchInOrder } from '../utils/prefetchInOrder'
+import { createPhotoUploadQueue } from '../utils/photoUploadQueue'
 import { ScanCustomCardModal } from '../components/ScanCustomCardModal'
 import FindCardDialog from '../components/FindCardDialog'
 import CardImage from '../components/CardImage'
@@ -230,6 +231,17 @@ function JobDetail({ jobId, onObscuredChange }) {
   // Several cards being added in a row (Add all, Add selected): { done, count }.
   const [adding, setAdding] = useState(null)
   const addingRef = useRef(false)
+  // Own-photo uploads run behind the add flow, two at a time. The queue outlives
+  // re-renders in a ref; its listener is dropped on unmount so late completions
+  // only finish the upload and never touch a dead component.
+  const uploadQueueRef = useRef(null)
+  if (!uploadQueueRef.current) uploadQueueRef.current = createPhotoUploadQueue()
+  const [photoUploads, setPhotoUploads] = useState(() => uploadQueueRef.current.snapshot())
+  useEffect(() => uploadQueueRef.current.subscribe(setPhotoUploads), [jobId])
+  const queuePhotoUpload = ({ created, getPhoto }) => {
+    if (!getPhoto || !created?.card || created.has_scan_photo) return
+    uploadQueueRef.current.enqueue(() => uploadScanFallbackPhoto({ created, getPhoto }))
+  }
   // The last box ticked, for a shift-click range.
   const selectionAnchorRef = useRef(null)
   // The full-screen review session: which photo is open and which of its
@@ -778,9 +790,10 @@ function JobDetail({ jobId, onObscuredChange }) {
     })
     noteAdded(result.collection_item, card, 1)
     recordItemProvenance(item.id, resolution)
-    await attachScanFallbackPhoto({
+    // The card and scan are already saved; the own-photo upload drains in the
+    // background so the next add (or the row leaving) never waits for it.
+    queuePhotoUpload({
       created: result.collection_item,
-      match: card,
       getPhoto: photo ? () => Promise.resolve(photo) : undefined,
     })
     return result
@@ -1230,6 +1243,23 @@ function JobDetail({ jobId, onObscuredChange }) {
         </p>
       ) : null}
 
+      {photoUploads.pending > 0 ? (
+        <p role="status" className="flex items-center gap-2 text-sm text-text-secondary">
+          <Loader2 size={14} className="animate-spin" aria-hidden />
+          {t('scanner.photoUploadsPending').replace('{count}', String(photoUploads.pending))}
+        </p>
+      ) : null}
+
+      {photoUploads.failed > 0 ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-red/20 bg-brand-red/10 px-3 py-2 text-sm text-brand-red">
+          <span>{t('scanner.photoUploadsFailed').replace('{count}', String(photoUploads.failed))}</span>
+          <button type="button" onClick={() => uploadQueueRef.current.retryFailed()}
+            className="btn-ghost px-2 py-1 text-xs">
+            <RefreshCw size={12} aria-hidden /> {t('common.retry')}
+          </button>
+        </div>
+      ) : null}
+
       {summaryVisible && <ScanSummary items={items} t={t} reviewedAt={job?.reviewed_at || null} />}
 
       {groups.autoApproved.length > 0 ? (
@@ -1519,6 +1549,7 @@ function JobDetail({ jobId, onObscuredChange }) {
             allocationRef.current = result.binder_allocation || null
             return result.collection_item
           }}
+          deferPhotoAttach={queuePhotoUpload}
           binderName={addSelection.binderName || job.binder?.name || null}
           // Cancelling returns to the comparison for the same photo rather
           // than skipping it: backing out of the add form is not a decision

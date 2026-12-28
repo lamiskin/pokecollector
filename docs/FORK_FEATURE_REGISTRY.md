@@ -71,7 +71,8 @@ Rules:
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
 | 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
 | 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | `fork-v1.62.1-2` |
-| 14 | Reviewed scan summary and retention | `upstream-candidate` | unreleased |
+| 14 | Reviewed scan summary and retention | `upstream-candidate` | `fork-v1.67.1-9`, retention pending |
+| 15 | Non-blocking own-photo upload on scan add | `fork-only` | unreleased |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
@@ -495,6 +496,25 @@ Rules:
 - **Evidence:** `backend/tests/test_scan_review_summary.py`,
   `frontend/src/utils/scanSummary.test.js`,
   `frontend/tests/visual/scan-review-summary.spec.js`.
+
+### 15. Non-blocking own-photo upload on scan add
+
+- **Purpose:** The card and the scan are saved on resolve-and-add; its own-photo
+  upload then runs in the background instead of holding up the next add, so
+  "Add all" no longer waits on every photo. A failure still shows a retry
+  without blocking review.
+- **Upstream status:** `fork-only` — a performance change on the fork's scan
+  queue.
+- **Fork source:** `personal/scan-add-flow`.
+- **Scope:** `frontend/src/utils/photoUploadQueue.js` (concurrency 2, ordered,
+  retry), `pages/ScanQueue.jsx` (pending/failed status lines and queue wiring),
+  `components/CardScanner.jsx` (`deferPhotoAttach`), English strings.
+- **Intentional behavior:** The scan photo is still fetched before the add
+  (resolve removes it). Adds stay sequential; only photo uploads overlap. A
+  pending indicator shows uploads still draining after the adds finish.
+- **Upstream overlap:** none.
+- **Evidence:** `frontend/src/utils/photoUploadQueue.test.js`,
+  `frontend/tests/visual/scan-review-groups.spec.js`.
 
 ## Small behaviour deltas
 
