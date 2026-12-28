@@ -1,9 +1,27 @@
 <!-- Fork release 1.67.1-6 -->
-<!-- release-coverage: #102 #103 #104 #105 #106 #107 #108 #109 #110 #111 #112 #113 #114 #115 #116 #117 #118 #120 #121 #122 #123 #124 #125 #126 #127 #128 #129 #130 #131 -->
+<!-- release-coverage: #102 #103 #104 #105 #106 #107 #108 #109 #110 #111 #112 #113 #114 #115 #116 #117 #118 #120 #121 #122 #123 #124 #125 #126 #127 #128 #129 #130 #131 #132 #133 #134 #135 #136 #137 #138 -->
 
-This release fixes bugs in backups, imports, prices, trades and accounts.
+This release adds price history for each market, clearer wanted cards and bulk
+wishlist removal, and fixes bugs in backups, imports, prices, trades and accounts.
 
 ### Features
+
+- **Price history for each market.** A card's price history draws a separate line
+  for Cardmarket and TCGplayer. Japanese cards priced by Suruga-ya get their own
+  line, with a point for each weekly price check. Cards without any recorded
+  prices say so instead of showing an empty chart.
+
+![Cardmarket and TCGplayer price history](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-6/docs/release-notes/assets/fork-v1.67.1-6/price-history.png)
+
+- **Wanted card details.** Opening a wanted slot in a binder shows the card's set,
+  number, rarity, release date and price. Its picture opens full size.
+
+![Details of a wanted card](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-6/docs/release-notes/assets/fork-v1.67.1-6/wanted-card.png)
+
+- **Remove several wishlist entries at once.** Choose Select cards on the Wishlist.
+  Binders keep wanting their cards unless you choose otherwise.
+
+![Selecting wishlist entries](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-6/docs/release-notes/assets/fork-v1.67.1-6/wishlist-select.png)
 
 - **Debug frame limits.** Live scan debug frames are stored only while Debug Mode
   is on, up to 2 GB and 30 uploads a minute per account. Change the size with
@@ -72,13 +90,17 @@ This release fixes bugs in backups, imports, prices, trades and accounts.
 - Default dates, period filters and scan expiry use your local day.
 - The PDF export shows Japanese, Korean and Chinese card names.
 - Card lists in dialogs no longer jump to the top while loading.
+- Show wanted cards on a public binder is now a switch, matching Share publicly.
+- Your own photos have the same badge in list rows as elsewhere.
 
 ### Limitations and notes
 
-- Back up before upgrading. Startup adds database columns and clears unusable
-  amounts saved earlier, such as negative purchase prices. The automatic
-  pre-upgrade backup does not run when the app version is unchanged, as it is when
-  coming from another 1.67.1 release.
+- Back up before upgrading. Startup adds database columns and a price history
+  table, and clears unusable amounts saved earlier, such as negative purchase
+  prices. The automatic pre-upgrade backup does not run when the app version is
+  unchanged, as it is when coming from another 1.67.1 release.
+- TCGplayer and Suruga-ya price history starts after upgrading. Earlier prices
+  cannot be filled in.
 - Backup copies left on the server by earlier downloads stay until you delete them.
 - Exports made before this release are not marked, so the server cannot refuse
   them in advance.
