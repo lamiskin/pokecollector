@@ -66,3 +66,12 @@ test('price history says when nothing has been recorded', async ({ page }) => {
   await expect(panel).toContainText('No price history yet')
   await expect(panel.locator('svg')).toHaveCount(0)
 })
+
+test('price history shows yen prices for a Japanese card', async ({ page }) => {
+  const yen = (index, amount) => ({
+    ...day(index, null, null), quotes: [{ source: 'suruga_ya', finish: 'Normal', amount, currency: 'JPY', eur_rate: 0.0054 }],
+  })
+  const panel = await openPrices(page, [yen(1, 1000), yen(8, 1100), yen(15, 1250)])
+  await expect(lines(panel)).toHaveCount(1)
+  await expect(panel.getByRole('listitem')).toHaveText([/Suruga-ya · Normal.*25\.0%/])
+})

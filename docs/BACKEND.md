@@ -200,6 +200,8 @@ Valuation does not trigger a sync. Existing sync APIs refresh the raw provider p
 
 Syncs also record other markets once a day in `price_history_quotes`: one row per card, source and finish, holding the original amount and currency plus that day's rate to EUR. The first price recorded on a day is kept. The history endpoint returns these as `quotes` on each day; a day that only has quotes has a null `id` and null Cardmarket fields. Prices without a usable amount or rate are skipped, and earlier days are not backfilled. To add a market, add an entry to `PRICE_HISTORY_SOURCES` in `backend/services/price_history_sources.py` and to the list of the same name in `frontend/src/utils/priceHistory.js`.
 
+Suruga-ya yen prices use the same table under the source `suruga_ya`. They are recorded when the weekly Japanese price sync checks a card, not by the daily sync.
+
 ### Set display metadata
 
 `GET /api/sets/?lang=de&name_lang=en` keeps each set's original `name`, `lang`,
