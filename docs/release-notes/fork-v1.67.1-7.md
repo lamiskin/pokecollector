@@ -1,5 +1,5 @@
-<!-- Fork release 1.67.1-6 -->
-<!-- release-coverage: #102 #103 #104 #105 #106 #107 #108 #109 #110 #111 #112 #113 #114 #115 #116 #117 #118 #120 #121 #122 #123 #124 #125 #126 #127 #128 #129 #130 #131 #132 #133 #134 #135 #136 #137 #138 -->
+<!-- Fork release 1.67.1-7 -->
+<!-- release-coverage: #102 #103 #104 #105 #106 #107 #108 #109 #110 #111 #112 #113 #114 #115 #116 #117 #118 #120 #121 #122 #123 #124 #125 #126 #127 #128 #129 #130 #131 #132 #133 #134 #135 #136 #137 #138 #140 -->
 
 This release adds price history for each market, clearer wanted cards and bulk
 wishlist removal, and fixes bugs in backups, imports, prices, trades and accounts.
@@ -11,17 +11,17 @@ wishlist removal, and fixes bugs in backups, imports, prices, trades and account
   line, with a point for each weekly price check. Cards without any recorded
   prices say so instead of showing an empty chart.
 
-![Cardmarket and TCGplayer price history](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-6/docs/release-notes/assets/fork-v1.67.1-6/price-history.png)
+![Cardmarket and TCGplayer price history](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-7/docs/release-notes/assets/fork-v1.67.1-7/price-history.png)
 
 - **Wanted card details.** Opening a wanted slot in a binder shows the card's set,
   number, rarity, release date and price. Its picture opens full size.
 
-![Details of a wanted card](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-6/docs/release-notes/assets/fork-v1.67.1-6/wanted-card.png)
+![Details of a wanted card](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-7/docs/release-notes/assets/fork-v1.67.1-7/wanted-card.png)
 
 - **Remove several wishlist entries at once.** Choose Select cards on the Wishlist.
   Binders keep wanting their cards unless you choose otherwise.
 
-![Selecting wishlist entries](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-6/docs/release-notes/assets/fork-v1.67.1-6/wishlist-select.png)
+![Selecting wishlist entries](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-7/docs/release-notes/assets/fork-v1.67.1-7/wishlist-select.png)
 
 - **Debug frame limits.** Live scan debug frames are stored only while Debug Mode
   is on, up to 2 GB and 30 uploads a minute per account. Change the size with
@@ -30,7 +30,7 @@ wishlist removal, and fixes bugs in backups, imports, prices, trades and account
 - **Unfinished update warning.** If an update could not finish its database
   changes, administrators see a warning in Settings.
 
-![Warning about an unfinished update](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-6/docs/release-notes/assets/fork-v1.67.1-6/unfinished-update.png)
+![Warning about an unfinished update](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-7/docs/release-notes/assets/fork-v1.67.1-7/unfinished-update.png)
 
 ### Fixes and changes
 
@@ -44,7 +44,7 @@ wishlist removal, and fixes bugs in backups, imports, prices, trades and account
 - Choosing a CSV file again after a timeout no longer adds its cards twice. Large
   imports have five minutes to finish and no longer hold up the rest of the app.
 
-![The export warning in Settings](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-6/docs/release-notes/assets/fork-v1.67.1-6/export-warning.png)
+![The export warning in Settings](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-7/docs/release-notes/assets/fork-v1.67.1-7/export-warning.png)
 
 **Collection and prices**
 
@@ -82,7 +82,7 @@ wishlist removal, and fixes bugs in backups, imports, prices, trades and account
 - After an administrator resets a password, the user is asked to choose a new one.
   The administrator can turn this off.
 
-![The temporary password option](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-6/docs/release-notes/assets/fork-v1.67.1-6/admin-reset.png)
+![The temporary password option](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-7/docs/release-notes/assets/fork-v1.67.1-7/admin-reset.png)
 
 **Display**
 
@@ -92,6 +92,8 @@ wishlist removal, and fixes bugs in backups, imports, prices, trades and account
 - Card lists in dialogs no longer jump to the top while loading.
 - Show wanted cards on a public binder is now a switch, matching Share publicly.
 - Your own photos have the same badge in list rows as elsewhere.
+- More cards show their catalogue picture, including cards TCGdex lists without
+  an image. Missing pictures are filled in gradually by the regular artwork check.
 
 ### Limitations and notes
 
