@@ -204,7 +204,7 @@ fork's destination Card List) commit atomically.
   sync languages, currency, scanner provider/model, Telegram credentials, feature
   toggles like `digital_sets_enabled`, `cross_language_price_fallback`,
   `offline_collection_enabled`, artwork-sweep batch/interval).
-- **External providers**: TCGdex (`api.tcgdex.net`), Frankfurter
+- **External providers**: TCGdex (`api.tcgdex.net`, `assets.tcgdex.net`), Frankfurter
   (`api.frankfurter.dev`), Telegram Bot API, Gemini / OpenAI-compatible vision,
   Suruga-ya (via the `byparr` FlareSolverr sidecar), and browser push services
   (FCM/Apple/Mozilla/Windows) through `pywebpush`.
@@ -222,7 +222,8 @@ fork's destination Card List) commit atomically.
   `card_numbers`, `price_utils`, `tcgdex_languages`, `digital_sets`,
   `display_language`, `card_artwork` (shared card-artwork cache key, fetch/store
   and background warmer), `artwork_backfill` (set-level sweep with per-set
-  backoff that recovers artwork TCGdex published after the card synced).
+  backoff that recovers artwork TCGdex published after the card synced; when a
+  brief omits its image, checks the asset host before any row is locked).
 - **Pokédex**: `pokedex` (static catalogue), `pokedex_forms`, `pokedex_backfill`,
   `pokedex_images`.
 - **Scanner**: `scan_storage`, `scan_queue`, `scan_trace`, `scan_providers`,

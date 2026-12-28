@@ -11,6 +11,12 @@ still missing locally. Existing native artwork is preserved; a partially
 populated cross-language fallback is replaced with a consistent native pair
 when available. Sets are revisited on a backoff schedule because most of them
 genuinely have no art to publish.
+
+TCGdex sometimes omits ``image`` from a card brief although its asset host has
+the artwork. For cards without any stored artwork, the sweep then builds the
+expected address from the set's series id and uses it only when both sizes
+answer as images. These checks are capped per set and run before any row is
+locked.
 """
 
 from __future__ import annotations
@@ -41,6 +47,10 @@ MAX_SWEEP_BATCH_SIZE = 40
 MAX_SWEEP_INTERVAL_HOURS = 8760  # Bound configuration arithmetic to one year.
 SETTING_BATCH_SIZE = "artwork_sweep_batch_size"
 SETTING_LAST_SWEEP_AT = "artwork_sweep_last_run_at"
+
+# Cards per set whose missing brief image is looked up on the asset host. Each
+# lookup costs up to two HEAD requests.
+ARTWORK_RECOVERY_PROBE_LIMIT = 10
 
 # Queue reservation and scheduled execution share one process-local owner.
 _run_lock = threading.Lock()
@@ -181,6 +191,77 @@ def is_set_due(set_obj: Set, *, now: Optional[datetime.datetime] = None) -> bool
     return checked_at + datetime.timedelta(days=backoff_days(set_obj.artwork_check_attempts)) <= current
 
 
+def _probe_candidates(candidates: list, limit: int, attempts: Optional[int]) -> list:
+    """Pick a bounded, evenly spaced sample that shifts with each failed check.
+
+    The offset moves by one per failed check, not by ``limit``: a larger step
+    can revisit the same cards forever when it shares a factor with the number
+    of candidates.
+    """
+    if len(candidates) <= limit:
+        return list(candidates)
+    offset = max(0, int(attempts or 0))
+    return [
+        candidates[(offset + index * len(candidates) // limit) % len(candidates)]
+        for index in range(limit)
+    ]
+
+
+def _recover_brief_images(db: Session, tcg_set_id: str, lang: str,
+                          attempts: Optional[int], briefs: list) -> list:
+    """Return ``briefs`` with verified image URLs added where TCGdex omitted them.
+
+    Only cards without any stored artwork are looked up. Runs before
+    ``_apply_briefs`` locks rows and gives its connection back first, so slow
+    requests block nothing. Failures leave the briefs as they were.
+    """
+    with_image = {brief.get("id") for brief in briefs
+                  if isinstance(brief, dict) and brief.get("image")}
+    local_ids = {}
+    for brief in briefs:
+        if not isinstance(brief, dict) or not brief.get("id") or brief["id"] in with_image:
+            continue
+        local_id = str(brief.get("localId") or "").strip()
+        if local_id:
+            local_ids.setdefault(brief["id"], local_id)
+    if not local_ids:
+        return briefs
+
+    without_art = {row[0] for row in db.query(Card.tcg_card_id).filter(
+        Card.set_id == tcg_set_id,
+        Card.lang == lang,
+        Card.tcg_card_id.isnot(None),
+        _not_custom_card_filter(),
+        or_(Card.images_small.is_(None), Card.images_small == ""),
+        or_(Card.images_large.is_(None), Card.images_large == ""),
+    )}
+    release_idle_connection(db)
+    candidates = [item for item in local_ids.items() if item[0] in without_art]
+    if not candidates:
+        return briefs
+
+    try:
+        serie_id = pokemon_api.get_set_serie_id(tcg_set_id, lang)
+    except Exception as exc:
+        logger.warning("Artwork recovery could not read set %s: %s", tcg_set_id, type(exc).__name__)
+        return briefs
+    if not serie_id:
+        return briefs
+
+    recovered = []
+    for tcg_card_id, local_id in _probe_candidates(candidates, ARTWORK_RECOVERY_PROBE_LIMIT, attempts):
+        try:
+            low, high = (
+                pokemon_api.build_tcgdex_artwork_url(lang, serie_id, tcg_set_id, local_id, size)
+                for size in ("low", "high")
+            )
+            if low and high and pokemon_api.verify_tcgdex_artwork_pair(low, high):
+                recovered.append({"id": tcg_card_id, "image": low.removesuffix("/low.webp")})
+        except Exception as exc:
+            logger.warning("Artwork recovery failed for card %s: %s", tcg_card_id, type(exc).__name__)
+    return [*briefs, *recovered]
+
+
 def _apply_briefs(db: Session, set_obj: Set, briefs: list) -> int:
     """Write artwork for cards that have none. Returns how many were filled."""
     lang = set_obj.lang or "en"
@@ -261,6 +342,7 @@ def sweep_set(db: Session, set_obj: Set) -> dict:
     """
     result = {"set_id": set_obj.id, "cards_updated": 0, "failed": False, "error": None}
     set_id, tcg_set_id, lang = set_obj.id, set_obj.tcg_set_id, set_obj.lang or "en"
+    attempts = set_obj.artwork_check_attempts
     briefs: list = []
     if not tcg_set_id:
         result.update(failed=True, error="set has no TCGdex id")
@@ -269,6 +351,7 @@ def sweep_set(db: Session, set_obj: Set) -> dict:
         try:
             release_idle_connection(db)
             briefs = pokemon_api.get_set_card_briefs(tcg_set_id, lang)
+            briefs = _recover_brief_images(db, tcg_set_id, lang, attempts, briefs)
         except Exception as exc:  # network/API failure: report it, keep sweeping
             result["failed"] = True
             result["error"] = f"{type(exc).__name__}: {exc}"
