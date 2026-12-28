@@ -2441,6 +2441,8 @@
     "addingProgress": "Adding {done} of {count}…",
     "addedCount": "Added {count} cards to your collection.",
     "addStopped": "Stopped after {count}: {error}",
+    "photoUploadsPending": "Saving {count} card photo(s)…",
+    "photoUploadsFailed": "Could not save {count} card photo(s).",
     "groupNeedsReview": "Needs review ({count})",
     "groupProcessing": "Still recognising ({count})",
     "groupFailed": "Failed or no match ({count})",

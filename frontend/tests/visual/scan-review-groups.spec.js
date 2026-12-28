@@ -60,14 +60,15 @@ function sitting() {
   ]
 }
 
-async function installSitting(page, { debug = false, wishes = [] } = {}) {
+async function installSitting(page, { debug = false, wishes = [], photoUpload = null } = {}) {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'scan-review-groups-token')
     localStorage.setItem('user', JSON.stringify(user))
     localStorage.setItem('app_language', 'en')
   }, USER)
   const items = sitting()
-  const evidence = { adds: [], resolves: [], events: [], adding: false }
+  const evidence = { adds: [], resolves: [], events: [], adding: false, photoPosts: [] }
+  const photoAttempts = new Map()
   const job = () => ({
     id: 377, total: items.length, processed: items.length - 1, pending: 0, processing: 1, retrying: 0,
     failed: 1, active: 1, attention: items.filter(item => !item.resolved).length,
@@ -105,11 +106,36 @@ async function installSitting(page, { debug = false, wishes = [] } = {}) {
       const item = items.find(entry => entry.id === Number(add[1]))
       item.resolved = true
       item.has_image = false
+      const collectionItem = {
+        id: 900 + item.id, card_id: body.card_id, quantity: 1,
+        condition: body.condition, variant: body.variant, lang: 'en',
+      }
+      if (photoUpload) collectionItem.card = { id: body.card_id }
       return route.fulfill({ json: {
         item,
-        collection_item: { id: 900 + item.id, card_id: body.card_id, quantity: 1, condition: body.condition, variant: body.variant, lang: 'en' },
+        collection_item: collectionItem,
         binder_allocation: null,
       } })
+    }
+    const collectionPhoto = path.match(/^\/api\/collection\/(\d+)\/photo$/)
+    if (collectionPhoto && request.method() === 'POST' && photoUpload) {
+      const itemId = Number(collectionPhoto[1]) - 900
+      const attempt = (photoAttempts.get(itemId) || 0) + 1
+      photoAttempts.set(itemId, attempt)
+      const post = { itemId, attempt, done: false, release: null }
+      evidence.photoPosts.push(post)
+      if (photoUpload.failFirst?.has(itemId) && attempt === 1) {
+        post.done = true
+        return route.fulfill({ status: 500, json: { detail: 'Photo upload failed' } })
+      }
+      if (photoUpload.hold) {
+        await new Promise(resolve => {
+          post.release = () => { post.done = true; resolve() }
+        })
+      }
+      post.done = true
+      evidence.events.push(`photo-done ${itemId}`)
+      return route.fulfill({ json: { has_scan_photo: true } })
     }
     const resolve = path.match(/\/api\/cards\/recognize\/jobs\/377\/items\/(\d+)\/resolve$/)
     if (resolve && request.method() === 'POST') {
@@ -270,4 +296,52 @@ test('wanted cards are offered once, on leaving the review', async ({ page }) =>
   await expect(ask).toContainText('2 of your new cards are wanted.')
   await expect(ask.getByRole('checkbox', { name: /Pawmot.*Page 1 · Slot 2/ })).toBeChecked()
   await expect(ask.getByRole('checkbox', { name: /Cranidos.*Page 1 · Slot 3/ })).toBeChecked()
+})
+
+test('Add all finishes while its photo uploads are still pending', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, { photoUpload: { hold: true } })
+  await page.goto('/scans/377')
+  const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await auto.getByRole('button', { name: 'Not this one: Pawmot' }).click()
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible()
+
+  evidence.adding = true
+  await auto.getByRole('button', { name: 'Add all 2' }).click()
+  await expect.poll(() => evidence.adds.length).toBe(2)
+  // The add flow is complete and both uploads are still held open.
+  await expect(page.getByText('Added 2 cards to your collection.')).toBeVisible()
+  await expect(page.getByText('Saving 2 card photo(s)…')).toBeVisible()
+  await expect(page.getByText(/Adding \d+ of 2/)).toHaveCount(0)
+  await expect.poll(() => evidence.photoPosts.length).toBe(2)
+  expect(evidence.photoPosts.every(post => !post.done)).toBe(true)
+
+  for (const post of evidence.photoPosts) post.release()
+  await expect.poll(() => evidence.photoPosts.every(post => post.done)).toBe(true)
+  await expect(page.getByText(/Saving \d+ card photo\(s\)…/)).toHaveCount(0)
+  expect(evidence.events.indexOf('add 1533')).toBeLessThan(evidence.events.indexOf('photo-done 1531'))
+})
+
+test('a failed background photo upload offers a retry without blocking review', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, { photoUpload: { failFirst: new Set([1531]) } })
+  await page.goto('/scans/377')
+  const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await auto.getByRole('button', { name: 'Not this one: Pawmot' }).click()
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible()
+
+  evidence.adding = true
+  await auto.getByRole('button', { name: 'Add all 2' }).click()
+  await expect.poll(() => evidence.adds.length).toBe(2)
+  const failed = page.getByRole('alert').filter({ hasText: 'Could not save 1 card photo(s).' })
+  await expect(failed).toBeVisible()
+  await expect(failed.getByRole('button', { name: 'Retry' })).toBeVisible()
+  expect(evidence.photoPosts.filter(post => post.itemId === 1531)).toHaveLength(1)
+
+  await failed.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => evidence.photoPosts.filter(post => post.itemId === 1531)).toHaveLength(2)
+  await expect(failed).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Needs review (2)' })).toBeVisible()
 })

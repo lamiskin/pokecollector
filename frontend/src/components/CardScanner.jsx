@@ -17,14 +17,23 @@ import { useScanCatalogue } from '../hooks/useScanCatalogue'
 import { useDialogBehavior } from './ui/dialogBehavior'
 import PrintingDetailSelector from './PrintingDetailSelector'
 
-export async function attachScanFallbackPhoto({ created, getPhoto, uploadPhoto = uploadCollectionItemPhoto }) {
+export async function uploadScanFallbackPhoto({ created, getPhoto, uploadPhoto = uploadCollectionItemPhoto }) {
   const createdCard = created?.card
   if (!getPhoto || !createdCard || created?.has_scan_photo) return false
+  let photo = null
   try {
-    const photo = await getPhoto()
-    if (!photo) return false
-    await uploadPhoto(created.id, photo)
-    return true
+    photo = await getPhoto()
+  } catch {
+    return false
+  }
+  if (!photo) return false
+  await uploadPhoto(created.id, photo)
+  return true
+}
+
+export async function attachScanFallbackPhoto(options) {
+  try {
+    return await uploadScanFallbackPhoto(options)
   } catch {
     // Photo retention is best-effort and must never undo the collection add.
     return false
@@ -47,7 +56,7 @@ export function ScanAddModal(props) {
   return <ScanAddForm key={`${props.match.id}:${initialLang}`} {...props} initialLang={initialLang} />
 }
 
-function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, preservePhotoBeforeAdd = false, binderName = null }) {
+function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, preservePhotoBeforeAdd = false, deferPhotoAttach = null, binderName = null }) {
   const { t, exchangeRate, exchangeRateReady } = useSettings()
   const [quantity, setQuantity] = useState(1)
   const [condition, setCondition] = useState('NM')
@@ -103,11 +112,11 @@ function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, 
       // Never overwrite a photo the item already has — grouping into an
       // existing row (same card/variant/condition/lang) is common, and a
       // second scan of the same card is not necessarily a better photo.
-      await attachScanFallbackPhoto({
-        created,
-        match,
-        getPhoto: retainedPhoto ? () => Promise.resolve(retainedPhoto) : getPhoto,
-      })
+      // ScanQueue hands this to its background upload queue so the dialog
+      // closes immediately; direct scanners still await the best-effort attach.
+      const photoForAttach = retainedPhoto ? () => Promise.resolve(retainedPhoto) : getPhoto
+      if (deferPhotoAttach) deferPhotoAttach({ created, match, getPhoto: photoForAttach })
+      else await attachScanFallbackPhoto({ created, match, getPhoto: photoForAttach })
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
       toast.success(`${match.name} ${t('scanner.addedToCollection')}!`)
