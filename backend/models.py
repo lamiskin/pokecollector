@@ -511,6 +511,32 @@ class PriceHistory(Base):
     __table_args__ = (UniqueConstraint("card_id", "date", name="uq_price_history_card_date"),)
 
 
+class PriceHistoryQuote(Base):
+    """A card's daily price in one market and finish, beside `PriceHistory`.
+
+    The amount stays in the market's own currency with that day's rate to EUR,
+    so a currency movement can be told apart from a price movement.
+
+    `card_id` is deliberately not a foreign key: a backup made before this table
+    existed drops and recreates `cards`, which a constraint from here would block.
+    Code that deletes a card deletes its quotes.
+    """
+    __tablename__ = "price_history_quotes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    card_id = Column(String, nullable=False)
+    date = Column(Date, nullable=False)
+    source = Column(String(32), nullable=False)
+    finish = Column(String(32), nullable=False, default="", server_default="")
+    amount = Column(Float, nullable=False)
+    currency = Column(String(3), nullable=False)
+    eur_rate = Column(Float, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("card_id", "date", "source", "finish", name="uq_price_history_quote"),
+    )
+
+
 class Binder(Base):
     __tablename__ = "binders"
 

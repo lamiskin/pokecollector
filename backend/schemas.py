@@ -343,8 +343,17 @@ class WishlistItemResponse(BaseModel):
         from_attributes = True
 
 
+class PriceHistoryQuoteResponse(BaseModel):
+    source: str
+    finish: str = ""
+    amount: float
+    currency: str
+    eur_rate: float
+
+
 class PriceHistoryResponse(BaseModel):
-    id: int
+    # Missing on a day that only has quotes from other markets.
+    id: Optional[int] = None
     card_id: str
     date: date
     price_low: Optional[float] = None
@@ -352,6 +361,7 @@ class PriceHistoryResponse(BaseModel):
     price_high: Optional[float] = None
     price_market: Optional[float] = None
     price_trend: Optional[float] = None
+    quotes: List[PriceHistoryQuoteResponse] = []
 
     class Config:
         from_attributes = True

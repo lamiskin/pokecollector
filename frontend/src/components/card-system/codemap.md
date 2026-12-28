@@ -124,7 +124,8 @@ to the regular fields when absent.
   5-minute `staleTime`, `retry: false`.
 - Renders, in order: `summary` slot → Cardmarket section (primary price + breakdown
   grid) → Suruga-ya section (`price_jpy_*` fields, JPY-formatted) → purchase links
-  (`cardmarketLinks`) → TCGPlayer section → price-history `AreaChart` with a
+  (`cardmarketLinks`) → TCGPlayer section → `PriceHistoryChart`, an `AreaChart` with one line per
+  market from `utils/priceHistory`, with a
   first-vs-last percentage change footer.
 
 ### Control flow

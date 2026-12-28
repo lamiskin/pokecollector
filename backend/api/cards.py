@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from typing import Annotated, Optional, List
 from api.auth import get_current_user
 from database import get_db
-from models import Binder, BinderCard, Card, CardImageOverride, Set, PriceHistory, CustomCardMatch, CollectionCardPhoto, CollectionItem, WishlistItem, User, ImageCache, ProductCard, ProductLedgerEntry, ScanJobItem, TradeItem
+from models import Binder, BinderCard, Card, CardImageOverride, Set, PriceHistory, PriceHistoryQuote, CustomCardMatch, CollectionCardPhoto, CollectionItem, WishlistItem, User, ImageCache, ProductCard, ProductLedgerEntry, ScanJobItem, TradeItem
 from schemas import CardBase, PriceHistoryResponse, CardCustomCreate, CustomCardUpdate, CardCustomImageUpdate, CardManualValueUpdate
 from services.collection_variants import CollectionVariant
 from services import pokemon_api
@@ -63,6 +63,7 @@ import re
 from uuid import uuid4
 
 from schemas import PricingWarningsRequest, PricingWarningsResponse
+from services.price_history_sources import price_history_with_quotes
 from services.pricing_warnings import find_pricing_warnings
 
 logger = logging.getLogger(__name__)
@@ -690,6 +691,7 @@ def delete_custom_card(
         db.query(WishlistItem).filter(WishlistItem.card_id == card_id).delete(synchronize_session=False)
         forget_card(db, card_id)
         db.query(PriceHistory).filter(PriceHistory.card_id == card_id).delete(synchronize_session=False)
+        db.query(PriceHistoryQuote).filter(PriceHistoryQuote.card_id == card_id).delete(synchronize_session=False)
         db.query(CustomCardMatch).filter(CustomCardMatch.custom_card_id == card_id).delete(synchronize_session=False)
         db.query(ImageCache).filter(
             ImageCache.image_key.like(f"card:{card_id}:%")
@@ -1848,6 +1850,9 @@ def migrate_custom_card(
     # 8. Delete the old custom card
     old_card = db.query(Card).filter(Card.id == custom_card_id).first()
     if old_card:
+        db.query(PriceHistoryQuote).filter(
+            PriceHistoryQuote.card_id == custom_card_id
+        ).delete(synchronize_session=False)
         db.delete(old_card)
 
     try:
@@ -1950,7 +1955,13 @@ def get_price_history(
         .order_by(PriceHistory.date.asc())
         .all()
     )
-    return history
+    quotes = (
+        db.query(PriceHistoryQuote)
+        .filter(PriceHistoryQuote.card_id == card_id)
+        .order_by(PriceHistoryQuote.date, PriceHistoryQuote.source, PriceHistoryQuote.finish)
+        .all()
+    )
+    return price_history_with_quotes(history, quotes)
 
 
 @router.put("/{card_id}/custom-image", response_model=CardBase)
