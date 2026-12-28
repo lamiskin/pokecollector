@@ -265,6 +265,28 @@ or re-seeding an instance.
 ./scripts/instance.sh prod ps
 ```
 
+### Recreating containers when the stack runs under systemd
+
+On the current host each instance is supervised by a systemd user unit,
+`pokecollector-<instance>-stack.service` (start at boot, health watch). A
+container's `conmon` stays in the cgroup of whatever process started it: if
+`instance.sh up -d` runs inside a shell hosted by another service (for example
+an OpenChamber session), those containers die when that service restarts.
+
+After changing `.env.<instance>` or the pinned images, recreate the containers
+through the unit instead:
+
+```bash
+systemctl --user restart --no-block pokecollector-prod-stack.service
+systemctl --user is-active pokecollector-prod-stack.service
+```
+
+The unit runs `instance.sh <instance> down` then `up -d` and waits for the
+instance to answer `/api/health` through the frontend. If a killed container is
+left in `Stopping` after an interrupted stop: `podman stop -t 3
+pokecollector-<instance>_backend_1`, `podman rm -f --depend
+pokecollector-<instance>_backend_1`, then start the unit again.
+
 Do not run tests, migrations or experiments against Prod. Schema changes are
 rehearsed in Dev first, with a copy of the Dev database taken beforehand.
 
