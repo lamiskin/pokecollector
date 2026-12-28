@@ -1761,6 +1761,7 @@
     "exportButton": "Export",
     "backupDownload": "Download Backup",
     "backupFullOnlyRestores": "Only a full backup can be used to restore. Exports of selected data cannot.",
+    "upgradeUnfinished": "The last update did not finish. Some database changes failed, so parts of the app may not work. Restart the app to try again. If this message stays, check the server log.",
     "backupExportWarning": "This is an export, not a backup. It cannot be used to restore. Choose Full to make a backup you can restore.",
     "backupFull": "Full (excl. images)",
     "backupCollection": "Collection",

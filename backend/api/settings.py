@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from api.auth import get_current_user
 from sqlalchemy.orm import Session
-from database import get_db
+from database import failed_migrations, get_db
 from models import CollectionCardPhoto, Setting, UserSetting, User
 from services.debug_logging import configure_debug_logging, get_debug_log_path
 from services.digital_sets import DIGITAL_SETS_SETTING_KEY, refresh_digital_catalogue_flags
@@ -823,6 +823,14 @@ def download_debug_log(current_user: User = Depends(get_current_user)):
             "Expires": "0",
         },
     )
+
+
+@router.get("/upgrade-status")
+def get_upgrade_status(current_user: User = Depends(get_current_user)):
+    """Whether the latest start applied every database change. Admin only."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    return {"failed_changes": len(failed_migrations)}
 
 
 @router.delete("/scan-diagnostics")

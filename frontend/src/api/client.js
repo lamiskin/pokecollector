@@ -469,6 +469,7 @@ export const getAnalyticsNewSets = () => api.get('/analytics/new-sets')
 // Sync
 export const triggerSync = () => api.post('/sync/')
 export const triggerAllPriceSync = () => api.post('/sync/prices/all')
+export const getUpgradeStatus = () => api.get('/settings/upgrade-status').then(r => r.data)
 export const getSyncStatus = () => api.get('/sync/status')
 export const getArtworkStatus = () => api.get('/sync/artwork-status').then(r => r.data)
 export const startArtworkRecheck = (params = {}) => api.post('/sync/artwork-recheck', params).then(r => r.data)
