@@ -1,4 +1,5 @@
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -46,7 +47,9 @@ class ServerErrorTextTests(unittest.TestCase):
 
     def test_restore(self):
         failed = subprocess.CompletedProcess([], 3, "", f"psql: ERROR:  {LEAK}\nCONTEXT: COPY users, line 1: private row")
-        with patch.dict("os.environ", {"DATABASE_URL": "postgresql://u:p@db/t"}), \
+        with tempfile.TemporaryDirectory() as folder, \
+                patch("api.backup.BACKUP_DIR", folder), \
+                patch.dict("os.environ", {"DATABASE_URL": "postgresql://u:p@db/t"}), \
                 patch("api.backup.subprocess.run", return_value=failed):
             self.assert_logged_not_returned("api.backup", lambda: self.client.post(
                 "/api/backup/restore", files={"file": ("b.sql", b"SELECT 1;", "application/sql")},
