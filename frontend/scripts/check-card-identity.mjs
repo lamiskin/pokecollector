@@ -15,6 +15,7 @@ import {
   IDENTITY_CROP_LONG_EDGE,
   IDENTITY_FAST_MARGIN,
   IDENTITY_FAST_SCORE,
+  IDENTITY_LATE_NAME_MS,
   IDENTITY_MODEL_MAX_AGE_MS,
   RECENT_CAPTURE_MEMORY,
   alreadyCapturedDecision,
@@ -402,6 +403,50 @@ const replayKeys = name => {
   late.observe(clear('Tauros', '069/086'), 300)
   equal('... and is once identity names it', late.status.recentCaptured, ['tauros|69'])
 
+  // 2026-12-28 webcam: Trevenant was captured before it was named, and Minior,
+  // the next card, was named 3.6 s later. Minior must not be held back, whether
+  // the latch was released before that answer or after it.
+  for (const releasedAt of [2000, 3700]) {
+    const run = createIdentityShadow()
+    run.noteCapture('trevenant', 0)
+    if (releasedAt < 3000) run.noteRelease(releasedAt)
+    run.observe(clear('Minior', '124/128'), 3000)
+    if (releasedAt > 3000) run.noteRelease(releasedAt)
+    run.observe(clear('Minior', '124/128'), 4000)
+    const status = run.status
+    const when = `released at ${releasedAt}`
+    equal(`the next card's name is not remembered as the captured one (${when})`, status.recentCaptured, [])
+    check(`... nor shown as it (${when})`, !status.captured.key || status.captured.doubtful)
+    equal(`... so the next card is captured (${when})`, alreadyCapturedDecision({
+      accepted: status.accepted, lastConfident: status.lastConfident, latestKey: status.last?.key ?? null,
+      recentKeys: status.recentCaptured, armedAt: releasedAt,
+    }), { hold: false, reason: 'new-card' })
+    run.noteCapture('minior', 4100)
+    equal(`... under its own name (${when})`, [run.status.captured.key, run.status.recentCaptured], ['minior|124', ['minior|124']])
+  }
+  {
+    // Released at once: even a prompt answer is for the next card, but one for a
+    // crop sent before the release still names the capture.
+    const run = createIdentityShadow()
+    run.noteCapture('a', 0)
+    run.noteRelease(500)
+    run.observe(clear('Minior', '124/128'), 600)
+    equal('an answer sent after the release never names the capture', run.status.captured.key, null)
+    const before = createIdentityShadow()
+    before.noteCapture('a', 0)
+    before.noteRelease(500)
+    before.observe(clear('Trevenant', '039/086'), 400)
+    equal('... one sent before it does', before.status.recentCaptured, ['trevenant|39'])
+    // Still latched on a card named late: a different card must still advance.
+    const events = []
+    const latched = createIdentityShadow({ onEvent: (type, payload) => events.push({ type, ...payload }) })
+    latched.noteCapture('a', 0)
+    latched.observe(clear('Trevenant', '039/086'), IDENTITY_LATE_NAME_MS + 1)
+    latched.observe(clear('Minior', '124/128'), 5000)
+    check('a latched capture named too late still advances on the next card',
+      events.some(e => e.type === 'identity-would-rearm' && e.to === 'minior|124'))
+  }
+
   // The 2026-12-03 phone run, answer by answer after the capture was armed at
   // 20322 ms (send times; scores and leads as recorded). Inkay was captured
   // second, Skarmory third.
@@ -455,6 +500,9 @@ const replayKeys = name => {
   }
 
   const page = readFileSync(new URL('../src/pages/LiveScanCapture.jsx', import.meta.url), 'utf8')
+  check('re-arming for the next card ends the naming of the last capture',
+    page.includes('identityShadowRef.current?.noteRelease(armedAtRef.current)'))
+  check('a doubtful name is never shown or saved', page.includes('!captured.key || captured.doubtful) return null'))
   check('the page asks before an automatic capture fires', page.includes('const duplicate = alreadyCapturedDecision({'))
   check('... with the latest answer of any score', page.includes('latestKey: status.last?.key ?? null'))
   check('... and the unsent tray and scan queue', page.includes('otherKeys: takenCardKeys(),'))

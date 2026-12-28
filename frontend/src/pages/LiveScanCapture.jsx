@@ -2118,7 +2118,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   const capturedMatchFor = attemptId => {
     const status = identityShadowRef.current?.status
     const captured = status?.captured
-    if (!captured || captured.attemptId !== attemptId || !captured.key) return null
+    if (!captured || captured.attemptId !== attemptId || !captured.key || captured.doubtful) return null
     return status.accepted?.key === captured.key
       ? status.accepted
       : (status.last?.key === captured.key ? status.last : null)
@@ -3691,6 +3691,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       armedAtRef.current = performance.now()
       duplicateOverrideRef.current = false
       duplicateCaptureRef.current = null
+      identityShadowRef.current?.noteRelease(armedAtRef.current)
     }
     showDuplicateNotice(null)
     setLatchCancelled(false)
