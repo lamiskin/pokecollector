@@ -97,6 +97,55 @@ describe('buildScanSummary', () => {
   })
 })
 
+describe('scanSummaryEntry image', () => {
+  const art = id => `https://artwork.example.test/${id}.webp`
+
+  it('uses the artwork of the match for the confirmed card id', () => {
+    const entry = scanSummaryEntry({
+      id: 1,
+      resolved: true,
+      reviewOutcome: { result: 'added', cardId: 'b_en' },
+      matches: [
+        { id: 'a_en', name: 'A', image: art('a') },
+        { id: 'b_en', name: 'B', image: art('b') },
+      ],
+    })
+    expect(entry.image).toBe(art('b'))
+  })
+
+  it('prefers the frozen outcome card id over the item card id', () => {
+    const entry = scanSummaryEntry({
+      id: 1,
+      resolved: true,
+      confirmedCardId: 'a_en',
+      reviewOutcome: { result: 'added', cardId: 'b_en' },
+      matches: [
+        { id: 'a_en', name: 'A', image: art('a') },
+        { id: 'b_en', name: 'B', image: art('b') },
+      ],
+    })
+    expect(entry.image).toBe(art('b'))
+  })
+
+  it('falls back to the first match when the confirmed card is not among the matches', () => {
+    const entry = scanSummaryEntry({
+      id: 1,
+      resolved: true,
+      confirmedCardId: 'missing_en',
+      matches: [
+        { id: 'a_en', name: 'A', image: art('a') },
+        { id: 'b_en', name: 'B', image: art('b') },
+      ],
+    })
+    expect(entry.image).toBe(art('a'))
+  })
+
+  it('has no image when no match carries artwork', () => {
+    expect(scanSummaryEntry({ id: 1, matches: [{ id: 'a_en', name: 'A' }] }).image).toBeNull()
+    expect(scanSummaryEntry({ id: 2, resolved: true, matches: [] }).image).toBeNull()
+  })
+})
+
 describe('duplicateScanCards', () => {
   it('groups three captures of one card and ignores single captures', () => {
     const entries = [
