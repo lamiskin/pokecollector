@@ -51,6 +51,16 @@ describe('buildPriceHistory', () => {
     expect(rows).toEqual([{ date: '2026-01-01', tcgplayer: 1 }])
   })
 
+  it('charts Suruga-ya yen prices in EUR', () => {
+    const yen = amount => ({ source: 'suruga_ya', finish: 'Normal', amount, currency: 'JPY', eur_rate: 0.005 })
+    const { rows, series } = buildPriceHistory([
+      { date: '2026-01-01', quotes: [yen(1000)] },
+      { date: '2026-01-08', quotes: [yen(1200)] },
+    ], options)
+    expect(rows.map(row => row.suruga_ya)).toEqual([5, 6])
+    expect(series).toMatchObject([{ key: 'suruga_ya', label: 'Suruga-ya', finish: 'Normal' }])
+  })
+
   it('accepts another market as one more entry', () => {
     const sources = [...PRICE_HISTORY_SOURCES, { key: 'example', label: 'Example', color: '#fff', read: quoteHistory('example') }]
     const history = [{ date: '2026-01-01', quotes: [{ source: 'example', finish: '', amount: 1000, currency: 'JPY', eur_rate: 0.006 }] }]

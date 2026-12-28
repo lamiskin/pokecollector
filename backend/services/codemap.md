@@ -97,7 +97,8 @@ after a language is deselected.
 and parser. `scan_providers.ScanProvider` abstracts Gemini vs OpenAI-compatible
 endpoints behind one `generate_text` call site. `exchange_rates.py` wraps
 Frankfurter with a DB-backed, refresh-interval cache. `suruga_ya_pricing.py`
-scrapes Suruga-ya via the Byparr sidecar.
+scrapes Suruga-ya via the Byparr sidecar, and records each checked yen price as a
+`suruga_ya` price-history quote.
 
 **OIDC profile enrichment.** `oidc_provider.py` validates discovery and signed ID
 tokens, then retrieves JSON UserInfo when advertised. The bearer access token is

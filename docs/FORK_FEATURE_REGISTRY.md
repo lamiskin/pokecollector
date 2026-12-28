@@ -244,7 +244,12 @@ Rules:
   upstream has no yen equivalent. Since upstream `v1.64.3` (upstream #503) the
   search grid and set-page sort price through `getPrimaryCardPrice` and
   `getEffectiveCardPrice`, so the fallback chain applies there too.
+- **Price history:** Each weekly check also records the yen price as a
+  `suruga_ya` quote, drawn as its own line. It builds on the *Price history per
+  market* delta below. The daily sync does not record it, because that would
+  repeat a price that was not checked. Fork source: `personal/price-history-yen`.
 - **Evidence:** coverage inventory `test_suruga_ya_pricing.py`,
+  `test_suruga_ya_history.py`, `priceHistory.test.js`, `price-history.spec.js`,
   `test_jp_price_sync_guard.py`, `test_card_manual_value_auth.py`,
   `prices.test.js`, `externalUrl.test.js`. Recorded: release notes
   `fork-v1.57.9-*` and `fork-v1.58.4-1`.

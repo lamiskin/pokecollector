@@ -37,6 +37,7 @@ export function quoteHistory(source) {
 export const PRICE_HISTORY_SOURCES = [
   { key: 'cardmarket', label: 'Cardmarket', color: '#22c55e', read: cardmarketHistory },
   { key: 'tcgplayer', label: 'TCGPlayer', color: '#60a5fa', read: quoteHistory('tcgplayer') },
+  { key: 'suruga_ya', label: 'Suruga-ya', color: '#f59e0b', read: quoteHistory('suruga_ya') },
 ]
 
 // Chart rows plus one series per market that has something to plot, in EUR.

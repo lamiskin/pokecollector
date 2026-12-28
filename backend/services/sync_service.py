@@ -588,12 +588,17 @@ def record_price_history_batch(
         )
         db.execute(stmt)
 
-    quote_rows = history_quote_rows((cards_by_id[card_id] for card_id in sorted(cards_by_id)), recorded_on)
-    for row_chunk in _chunks(quote_rows, PRICE_HISTORY_UPSERT_CHUNK_SIZE):
+    record_history_quotes(db, (cards_by_id[card_id] for card_id in sorted(cards_by_id)), recorded_on)
+    return len(rows)
+
+
+def record_history_quotes(db: Session, cards: Iterable[Card], recorded_on: datetime.date, sources=None) -> None:
+    """Add the day's quotes, keeping any already recorded. The caller commits."""
+    insert_fn = pg_insert if _db_dialect_name(db) == "postgresql" else sqlite_insert
+    for row_chunk in _chunks(history_quote_rows(cards, recorded_on, sources), PRICE_HISTORY_UPSERT_CHUNK_SIZE):
         db.execute(insert_fn(PriceHistoryQuote).values(row_chunk).on_conflict_do_nothing(
             index_elements=["card_id", "date", "source", "finish"]
         ))
-    return len(rows)
 
 
 def _telegram_recipient_user_ids(db: Session) -> list[int]:
