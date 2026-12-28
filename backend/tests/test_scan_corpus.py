@@ -1,9 +1,9 @@
 """Tests for the labelled scan corpus (services/scan_corpus.py).
 
 With SCAN_CORPUS_DIR set and Debug Mode on, a scan's photo, sidecars, derived
-crops and its capture's full-frame snapshots are copied with a label just before
-the photo is deleted: on review, dismissal, job deletion and expiry. Off by
-default.
+crops and its capture's full-frame snapshots are copied with a label at each
+transition: on review, job deletion, expiry and withdrawal. The upload itself
+is kept until the scan is deleted. Off by default.
 SQLite in memory and temporary directories only.
 """
 
@@ -97,7 +97,7 @@ class ScanCorpusTests(unittest.TestCase):
         self.assertEqual(label["scanner"]["matches"][0]["id"], "sv03-137_en")
         self.assertIn("_source", label["scanner"]["matches"][0], "where each candidate came from is kept")
         self.assertEqual(label["attemptId"], "att-10")
-        self.assertFalse((self.uploads / "5" / f"{10:032x}.jpg").exists(), "the upload itself is still deleted")
+        self.assertTrue((self.uploads / "5" / f"{10:032x}.jpg").exists(), "the upload is kept until the scan is deleted")
 
     def test_a_dismissal_is_kept_as_dismissed(self):
         scan_queue.resolve_scan_item(self.db, self.items[1], None)
@@ -139,7 +139,7 @@ class ScanCorpusTests(unittest.TestCase):
         with patch.object(scan_corpus.shutil, "copy2", side_effect=OSError("disk full")):
             item = scan_queue.resolve_scan_item(self.db, self.items[0], "sv03-137_en")
         self.assertTrue(item.resolved)
-        self.assertFalse((self.uploads / "5" / f"{10:032x}.jpg").exists())
+        self.assertTrue((self.uploads / "5" / f"{10:032x}.jpg").exists())
 
     def test_a_missing_photo_is_skipped(self):
         (self.uploads / "5" / f"{11:032x}.jpg").unlink()

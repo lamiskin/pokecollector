@@ -677,7 +677,7 @@ class ScanJobsApiTests(unittest.TestCase):
         self.assertEqual(self.db.query(ScanJob).count(), 0)
         drain.assert_not_awaited()
 
-    def test_resolve_deletes_photo_and_removes_fully_handled_job_from_inbox(self):
+    def test_resolve_keeps_the_photo_and_removes_fully_handled_job_from_inbox(self):
         created = self._enqueue()
         item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == created["id"]).one()
         stored = resolve_scan_path(item.image_path)
@@ -691,7 +691,9 @@ class ScanJobsApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["resolved"])
-        self.assertFalse(stored.exists())
+        # The photo stays with the record until the scan is deleted.
+        self.assertTrue(stored.exists())
+        self.assertIsNotNone(self.db.get(ScanJobItem, item.id).image_path)
         self.assertEqual(self.client.get("/api/cards/recognize/jobs").json()["jobs"], [])
 
     def test_resolve_records_the_confirmed_card_and_keeps_the_image_stem(self):
@@ -720,8 +722,8 @@ class ScanJobsApiTests(unittest.TestCase):
         stored = self.db.get(ScanJobItem, item.id)
         self.assertEqual(stored.confirmed_card_id, "card-1_en")
         self.assertIsNotNone(stored.confirmed_at)
-        # The photo is still deleted; only the linkage survives it.
-        self.assertIsNone(stored.image_path)
+        # The photo is kept with the record; the stem linkage survives too.
+        self.assertIsNotNone(stored.image_path)
         self.assertEqual(stored.image_stem, stem)
 
     def test_dismissal_leaves_the_confirmation_columns_null(self):
@@ -858,7 +860,8 @@ class ScanJobsApiTests(unittest.TestCase):
         self.assertTrue(first.json()["item"]["resolved"])
         self.assertEqual(duplicate.status_code, 409, duplicate.text)
         self.assertEqual(self.db.query(CollectionItem).one().quantity, 2)
-        self.assertFalse(stored.exists())
+        # The photo is kept with the record until the scan is deleted.
+        self.assertTrue(stored.exists())
         label.assert_called_once_with(self.user.id, created["id"], item.id, "card-1")
 
     def test_resolve_rejects_ground_truth_outside_the_returned_candidates(self):

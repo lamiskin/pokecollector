@@ -1392,9 +1392,8 @@ def resolve_and_add_scan_job_item(
         int(collection_data.quantity or 1),
         scanned_at=_scan_time(item),
     )
-    relative_path = item.image_path
+    # The photo is retained with the record until the scan is deleted.
     item.resolved = True
-    item.image_path = None
     # The collection row was just created/updated from the confirmed candidate,
     # so its card_id is the stored ground truth for this scan.
     item.confirmed_card_id = collection_item.card_id
@@ -1415,13 +1414,12 @@ def resolve_and_add_scan_job_item(
     db.refresh(item)
     db.refresh(collection_item)
     # Instances keeping a labelled corpus (SCAN_CORPUS_DIR) copy it first.
-    archive_item(db, item, "confirmed", relative_path=relative_path, collection={
+    archive_item(db, item, "confirmed", relative_path=item.image_path, collection={
         "condition": collection_item.condition,
         "variant": collection_item.variant,
         "lang": collection_item.lang,
         "quantity": int(collection_data.quantity or 1),
     })
-    delete_scan_image(relative_path)
     return {
         "item": _item_payload(item),
         "collection_item": _annotate_collection_item(db, current_user, collection_item),

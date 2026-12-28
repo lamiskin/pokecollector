@@ -903,16 +903,19 @@ def resolve_scan_item(
     dismiss_reason: str | None = None,
     review: dict | None = None,
 ) -> ScanJobItem:
-    """Mark one review complete and immediately remove its stored photo.
+    """Mark one review complete. The stored photo is kept with the record.
 
     ``confirmed_card_id`` is the stored ``cards.id`` the reviewer chose. It is
     recorded together with the confirmation time so accuracy can be measured
     later; a dismissal passes None and leaves both columns null. ``review``
     freezes what the capture became for the reviewed-scan summary.
+
+    Photos are retained until the scan is deleted (delete_scan_job and the
+    expiry purge both remove the job's whole directory), so a resolved card
+    can still be reopened and reconsidered. The collector's own copy on the
+    collection item is separate and unaffected.
     """
-    relative_path = item.image_path
     item.resolved = True
-    item.image_path = None
     item.confirmed_card_id = confirmed_card_id or None
     item.review_outcome = review
     item.confirmed_at = (
@@ -926,9 +929,8 @@ def resolve_scan_item(
     # first: a review is when it learns which card it shows.
     archive_item(
         db, item, "confirmed" if item.confirmed_card_id else "dismissed",
-        relative_path=relative_path, dismiss_reason=dismiss_reason,
+        relative_path=item.image_path, dismiss_reason=dismiss_reason,
     )
-    delete_scan_image(relative_path)
     return item
 
 
@@ -968,10 +970,9 @@ def retry_scan_item(db: Session, item: ScanJobItem) -> ScanJobItem:
 def purge_expired_scan_jobs(db: Session, *, now: datetime.datetime | None = None) -> int:
     """Delete jobs still awaiting review at their fixed 14-day expiry.
 
-    A fully reviewed job is kept: its photos are already gone (each is deleted
-    as its item is resolved), and what remains is the scan's record — what
-    each capture became and why it was flagged. Deleting a reviewed scan stays
-    available to its owner through the ordinary delete endpoint.
+    A fully reviewed job is kept as the scan's record, photos included: they
+    stay until the owner deletes the scan, which removes the job's whole
+    directory. Only jobs still awaiting review expire.
     """
     now = now or datetime.datetime.utcnow()
     jobs = (
