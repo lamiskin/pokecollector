@@ -1,8 +1,9 @@
 <!-- Fork release 1.67.1-11 -->
-<!-- release-coverage: #159, #160, #162, #163 -->
+<!-- release-coverage: #159, #160, #162, #163, #164, #165 -->
 
 This release stops "Add all" in scan review from adding cards it should hold
-back, and makes scan review simpler and quicker to use.
+back, makes scan review simpler and quicker to use, and makes loose copies easier
+to find and delete.
 
 ### Fixes and changes
 
@@ -39,6 +40,40 @@ back, and makes scan review simpler and quicker to use.
 ![Allowed extra copy with Hold back, desktop](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-11/docs/release-notes/assets/fork-v1.67.1-11/extra-desktop.png)
 ![Allowed extra copy with Hold back, mobile](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-11/docs/release-notes/assets/fork-v1.67.1-11/extra-mobile.png)
 
+**Choosing what counts as a duplicate**
+
+- The Live scan setup sheet has a **Set aside duplicates** dropdown: Off, Exact
+  printing (default), Same card in any printing, or Any card of the same
+  Pokémon. The camera and scan review both follow it, and each card set aside
+  says which match it was.
+- The "already got this one" hold is separate and still works when this is Off.
+
+![Set aside duplicates dropdown, desktop](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-11/docs/release-notes/assets/fork-v1.67.1-11/dropdown-desktop.png)
+![Set aside duplicates dropdown, mobile](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-11/docs/release-notes/assets/fork-v1.67.1-11/dropdown-mobile.png)
+
+**Loose copies**
+
+- **Not in a list** now counts every copy that is not in a binder or Real Deck.
+  Before, one filed copy hid all the loose copies of that card.
+- Deleting from that view deletes from your collection, and only the loose
+  copies. Copies in binders and decks stay.
+- Removing cards from a binder offers **Also delete these copies from my
+  collection**, off by default.
+- The card window says how many copies are not in a binder or deck.
+
+![Deleting loose copies from the collection, desktop](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-11/docs/release-notes/assets/fork-v1.67.1-11/loose-desktop.png)
+![Deleting loose copies from the collection, mobile](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-11/docs/release-notes/assets/fork-v1.67.1-11/loose-mobile.png)
+
+**Duplicates page**
+
+- Split entries of the same printing are added together, so counts are no longer
+  too low. The Collection duplicates filter counts the same way.
+- A **Where** column links to the binders and decks holding each copy and shows
+  how many are loose.
+
+![Duplicates with the Where column, desktop](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-11/docs/release-notes/assets/fork-v1.67.1-11/duplicates-desktop.png)
+![Duplicates with the Where column, mobile](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-11/docs/release-notes/assets/fork-v1.67.1-11/duplicates-mobile.png)
+
 **Summary**
 
 - A finished scan stays open on its summary instead of returning to the list.
@@ -54,5 +89,9 @@ back, and makes scan review simpler and quicker to use.
 
 - No database changes; existing data is unchanged.
 - Duplicates already added from earlier scans are not removed.
+- Deleted copies cannot be restored in the app. Copies linked to a product must
+  be sold or unlinked first.
+- Cards with no reprint or Pokémon details in the catalogue, including many
+  Japanese cards, cannot match at the two looser duplicate settings.
 - Summaries already saved with a wrong set or reason are not corrected.
 - Screenshots use demo cards and generated placeholder artwork.
