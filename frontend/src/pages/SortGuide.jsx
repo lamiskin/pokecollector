@@ -1,29 +1,41 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Camera, Check, Loader2, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import CardImage from '../components/CardImage'
+import { uploadScanFallbackPhoto } from '../components/CardScanner'
+import { CopyArtwork, NewCardArtwork, SortThumbnail } from '../components/SortArtwork'
 import {
   beginSortJob,
+  createSortPlan,
   getApiErrorMessage,
   getSortBinders,
   getSortJob,
   getSortSetup,
   putSortChoices,
+  resolveAndAddScanJobItem,
   resolveScanJobItem,
 } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
-import { useScanItemPhoto } from '../hooks/useScanItemPhoto'
+import { fetchScanPhotoToKeep, useScanItemPhoto } from '../hooks/useScanItemPhoto'
+import {
+  invalidateBinderState,
+  invalidateCardState,
+  invalidateCollectionPhotoState,
+} from '../utils/queryInvalidation'
 import {
   chooseSortQuestions,
   finishSortQuestions,
+  groupPlanTasks,
   hasActiveSortItems,
   initialSortStage,
   nextSortStage,
   placeSortQuestions,
   previousSortStage,
+  sortFilingPayload,
+  sortItemsToFile,
   sortQuestions,
   sortVerdicts,
   stageBlocked,
@@ -95,7 +107,7 @@ function locationText(t, bindersById, location) {
   return t('sortCards.guide.copyNoBinder')
 }
 
-function placeText(t, bindersById, record) {
+function placeText(t, bindersById, record, { places = {}, choices = {}, boxName = '', holdName = '' } = {}) {
   const place = record?.place
   if (record?.verdict === 'swap') {
     const location = place?.location
@@ -116,7 +128,24 @@ function placeText(t, bindersById, record) {
     }
     return locationText(t, bindersById, location)
   }
-  if (!place || place.source === 'swap') return t('sortCards.guide.placeFull')
+  if (!place || place.source === 'swap') {
+    const unitResult = places[record?.unit_key] || {}
+    const choice = choices[String(record?.item_id)] || {}
+    if (unitResult.full && unitResult.spare) {
+      if (choice.accept_spare === true) {
+        return fill(t('sortCards.guide.placeSpareAccepted'), {
+          binder: binderName(t, bindersById, unitResult.spare.binder_id),
+          page: unitResult.spare.page,
+        })
+      }
+      return fill(t('sortCards.guide.placeBox'), { box: boxName || holdName })
+    }
+    if (unitResult.blocked_by) {
+      return fill(t('sortCards.guide.placeBlocked'), { box: boxName || holdName })
+    }
+    if (unitResult.full) return fill(t('sortCards.guide.placeBox'), { box: boxName || holdName })
+    return fill(t('sortCards.guide.placeBox'), { box: boxName || holdName })
+  }
   if (place.binder_id == null || place.page == null) return t('sortCards.guide.placeNoBinder')
   const slots = Array.isArray(place.slots) ? place.slots : []
   const name = binderName(t, bindersById, place.binder_id)
@@ -128,6 +157,52 @@ function placeText(t, bindersById, record) {
   return fill(t('sortCards.guide.placeForSlots'), {
     binder: name, page: place.page, slots: slots.join(', '),
   })
+}
+
+function taskTargetText(t, bindersById, task) {
+  const to = task?.to && typeof task.to === 'object' ? task.to : {}
+  if (to.kind === 'pocket') {
+    return fill(t('sortCards.guide.placeFor'), {
+      binder: binderName(t, bindersById, to.binder_id),
+      page: to.page,
+      slot: to.slot,
+    })
+  }
+  if (to.kind === 'box') {
+    return binderName(t, bindersById, to.binder_id)
+  }
+  if (to.kind === 'not_placed') {
+    return fill(t('sortCards.guide.copyNotPlaced'), {
+      binder: binderName(t, bindersById, to.binder_id),
+    })
+  }
+  return t('sortCards.guide.copyNoBinder')
+}
+
+function planTaskText(t, bindersById, task, { holdName = '', boxName = '' } = {}) {
+  if (task?.kind === 'swap') {
+    return fill(t('sortCards.plan.taskSwap'), {
+      to: taskTargetText(t, bindersById, task),
+      hold: holdName,
+    })
+  }
+  if (task?.kind === 'move') {
+    return fill(t('sortCards.plan.taskMove'), {
+      from: locationText(t, bindersById, task.from),
+      slot: task.to?.slot ?? '',
+    })
+  }
+  if (task?.kind === 'box') {
+    const reasonKey = {
+      lone: 'sortCards.plan.boxLone',
+      blocked: 'sortCards.plan.boxBlocked',
+      declined: 'sortCards.plan.boxFull',
+      full: 'sortCards.plan.boxFull',
+      swap_copy_missing: 'sortCards.plan.boxChanged',
+    }[task.reason] || 'sortCards.plan.boxFull'
+    return fill(t(reasonKey), { box: boxName })
+  }
+  return fill(t('sortCards.plan.taskPut'), { slot: task?.to?.slot ?? '' })
 }
 
 function verdictLabel(t, verdict) {
@@ -220,6 +295,8 @@ function GuideFooter({ back, next, nextDisabled, nextLabel, note }) {
 
 export default function SortGuide() {
   const { t } = useSettings()
+  const tRef = useRef(t)
+  tRef.current = t
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { jobId: rawJobId } = useParams()
@@ -232,6 +309,10 @@ export default function SortGuide() {
   const [block, setBlock] = useState(null) // {kind, message, openId}
   const [stage, setStage] = useState(null)
   const [saving, setSaving] = useState(false)
+  const [filing, setFiling] = useState(false)
+  const [filingProgress, setFilingProgress] = useState(null)
+  const [filingError, setFilingError] = useState('')
+  const [replanning, setReplanning] = useState(null)
 
   useEffect(() => {
     if (!validJobId) {
@@ -340,6 +421,110 @@ export default function SortGuide() {
     void submitChoices({ _stage: next }, next)
   }
 
+  async function putCardsAway() {
+    if (filing || saving || !view) return
+    if (view.plan && Array.isArray(view.plan.tasks)) {
+      setStage('list')
+      return
+    }
+    setFilingError('')
+    setFiling(true)
+    const toFile = sortItemsToFile(view)
+    try {
+      let index = 0
+      for (const entry of toFile) {
+        if (!entry.record) {
+          setFilingError(tRef.current('sortCards.guide.fileUnsettled'))
+          return
+        }
+        index += 1
+        setFilingProgress({ done: index - 1, total: toFile.length })
+        const payload = sortFilingPayload(entry.record, entry.item, setup)
+        if (!payload.card_id || !payload.confirmed_card_id || payload.binder_id == null) {
+          setFilingError(tRef.current('sortCards.guide.fileUnsettled'))
+          return
+        }
+        let result = null
+        try {
+          result = await resolveAndAddScanJobItem(jobId, entry.item.id, payload)
+        } catch (error) {
+          const status = error?.response?.status
+          const detail = String(error?.response?.data?.detail || '')
+          if (status === 409 && /already been handled/i.test(detail)) {
+            continue
+          }
+          throw error
+        }
+        const allocated = Number(result?.binder_allocation?.allocated ?? 0)
+        if (!(allocated > 0)) {
+          setFilingError(fill(tRef.current('sortCards.guide.notInHold'), {
+            name: entry.record.name || entry.record.card_id,
+          }))
+          await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
+          await viewQuery.refetch()
+          return
+        }
+        if (result?.collection_item?.id) {
+          const scanSource = {
+            id: entry.item.id,
+            has_image: entry.item.has_image,
+            imageStem: entry.item.imageStem,
+          }
+          void uploadScanFallbackPhoto({
+            created: result.collection_item,
+            getPhoto: () => fetchScanPhotoToKeep(jobId, scanSource, { throwOnError: true }),
+          }).catch(() => {})
+        }
+      }
+      if (toFile.length) {
+        invalidateCardState(queryClient)
+        invalidateBinderState(queryClient)
+        invalidateCollectionPhotoState(queryClient)
+      }
+      setFilingProgress({ done: toFile.length, total: toFile.length, planning: true })
+      try {
+        const planned = await createSortPlan(jobId)
+        queryClient.setQueryData(['sort-job', jobId], planned)
+        setStage('list')
+      } catch (error) {
+        const detail = error?.response?.data?.detail
+        if (error?.response?.status === 409 && detail?.code === 'sort_not_in_hold') {
+          setFilingError(tRef.current('sortCards.guide.notInHoldGeneric'))
+        } else if (error?.response?.status === 409 && detail?.code === 'sort_not_filed') {
+          setFilingError(tRef.current('sortCards.guide.notFiled'))
+        } else if (error?.response?.status === 409 && detail?.code === 'sort_questions_unanswered') {
+          setFilingError(tRef.current('sortCards.guide.questionsUnanswered'))
+        } else {
+          setFilingError(getApiErrorMessage(error, tRef.current('sortCards.guide.planFailed')))
+        }
+        await viewQuery.refetch()
+      }
+    } catch (error) {
+      setFilingError(getApiErrorMessage(error, tRef.current('sortCards.guide.fileFailed')))
+      await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
+      await viewQuery.refetch()
+    } finally {
+      setFiling(false)
+      setFilingProgress(null)
+    }
+  }
+
+  async function findAnotherPlace(task) {
+    if (replanning || filing || !task?.unit_key) return
+    setReplanning(task.unit_key)
+    setFilingError('')
+    try {
+      const updated = await createSortPlan(jobId, task.unit_key)
+      queryClient.setQueryData(['sort-job', jobId], updated)
+      invalidateBinderState(queryClient)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, tRef.current('sortCards.guide.replanFailed')))
+      await viewQuery.refetch()
+    } finally {
+      setReplanning(null)
+    }
+  }
+
   if (starting) {
     return (
       <div className="mx-auto max-w-xl px-1 py-10 text-center space-y-3" role="status">
@@ -440,6 +625,10 @@ export default function SortGuide() {
   const processingDone = items.filter(item => ['done', 'failed'].includes(item?.status)).length
   const currentStage = stage || initialSortStage(view, requestedStage)
   const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
+  const itemsById = new Map(items.map(entry => [entry.id, entry]))
+  const placeResults = view.places && typeof view.places === 'object' ? view.places : {}
+  const boxName = binderName(t, bindersById, setup.boxBinderId)
+  const placeContext = { places: placeResults, choices, boxName, holdName }
   const unsure = unsureSortItems(items, choices)
   const finishQuestions = finishSortQuestions(view)
   const chooseQuestions = chooseSortQuestions(view)
@@ -592,36 +781,51 @@ export default function SortGuide() {
           </p>
         ) : (
           <div className="space-y-3">
-            {finishQuestions.map(question => (
-              <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
-                <h2 className="text-sm font-semibold text-text-primary">
-                  {fill(t('sortCards.guide.finishQuestion'), {
-                    name: verdicts.find(record => record.item_id === question.item_id)?.name
-                      || t('sortCards.guide.photoNumber', { number: '' }),
-                  })}
-                </h2>
-                <div className="grid grid-cols-2 gap-2">
-                  {(question.options || []).map(option => (
-                    <button
-                      key={option.variant}
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void submitChoices({
-                        [String(question.item_id)]: { variant: option.variant },
-                      })}
-                      className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
-                    >
-                      <span className="block text-sm text-text-primary">
-                        {finishLabel(t, option.variant)}
-                      </span>
-                      <span className="block text-[11px] font-normal text-text-muted">
-                        {verdictLabel(t, option.verdict)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </article>
-            ))}
+            {finishQuestions.map(question => {
+              const record = verdicts.find(entry => entry.item_id === question.item_id)
+              const item = itemsById.get(question.item_id)
+              return (
+                <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
+                  <div className="flex gap-3">
+                    <div className="w-24 flex-shrink-0">
+                      <NewCardArtwork
+                        jobId={jobId}
+                        item={item}
+                        record={record}
+                        zoomLabel={t('card.zoomImage')}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <h2 className="text-sm font-semibold text-text-primary">
+                        {fill(t('sortCards.guide.finishQuestion'), {
+                          name: record?.name || t('sortCards.guide.photoNumber', { number: '' }),
+                        })}
+                      </h2>
+                      <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
+                        {(question.options || []).map(option => (
+                          <button
+                            key={option.variant}
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void submitChoices({
+                              [String(question.item_id)]: { variant: option.variant },
+                            })}
+                            className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
+                          >
+                            <span className="block text-sm text-text-primary">
+                              {finishLabel(t, option.variant)}
+                            </span>
+                            <span className="block text-[11px] font-normal text-text-muted">
+                              {verdictLabel(t, option.verdict)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              )
+            })}
           </div>
         )}
         <GuideFooter
@@ -686,27 +890,36 @@ export default function SortGuide() {
                   {fill(t('sortCards.guide.duplicateSubtitle'), { binder: holdName })}
                 </p>
               </div>
-              <div className="grid gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {(question.options || []).map(option => {
-                  const item = items.find(entry => entry.id === option.item_id)
+                  const item = itemsById.get(option.item_id)
+                  const optionRecord = verdicts[String(option.item_id)]
                   return (
-                    <button
-                      key={option.item_id}
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void submitChoices({
-                        [String(question.item_id)]: { duplicate_winner: option.item_id },
-                      })}
-                      className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
-                    >
-                      <span className="block text-sm text-text-primary">
+                    <div key={option.item_id} className="space-y-2 rounded-xl border border-border bg-bg-elevated p-2">
+                      <NewCardArtwork
+                        jobId={jobId}
+                        item={item}
+                        record={optionRecord}
+                        zoomLabel={t('card.zoomImage')}
+                      />
+                      <p className="text-center text-xs font-semibold text-text-primary">
                         {fill(t('sortCards.guide.duplicateOption'), { position: Number(item?.position ?? 0) + 1 })}
-                      </span>
-                      <span className="block text-[11px] font-normal text-text-muted">
+                      </p>
+                      <p className="text-center text-[11px] text-text-muted">
                         {[option.variant ? finishLabel(t, option.variant) : null, option.condition]
                           .filter(Boolean).join(' · ')}
-                      </span>
-                    </button>
+                      </p>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void submitChoices({
+                          [String(question.item_id)]: { duplicate_winner: option.item_id },
+                        })}
+                        className="min-h-11 w-full rounded-xl border border-border bg-bg-card px-2 py-2 text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
+                      >
+                        {t('sortCards.guide.decisionKeepThisOne')}
+                      </button>
+                    </div>
                   )
                 })}
               </div>
@@ -731,94 +944,99 @@ export default function SortGuide() {
                   {verdictLabel(t, record.verdict)}
                 </span>
               </div>
-              <div className="flex flex-wrap gap-1.5 text-[11px] text-text-secondary">
-                <span className="rounded-full border border-border bg-bg-primary px-2 py-0.5">
-                  {record.rarity || '—'}
-                </span>
-                <span className="rounded-full border border-border bg-bg-primary px-2 py-0.5">
-                  {finishLabel(t, record.variant)}
-                </span>
-                <span className="rounded-full border border-border bg-bg-primary px-2 py-0.5">
-                  {record.condition}
-                </span>
-              </div>
-
-              {question?.type === 'choose_copy' ? (
-                <div className="space-y-2">
-                  <p className="text-xs text-text-secondary">{t('sortCards.guide.chooseTitleCopies').replace('{name}', record.name)}</p>
-                  <div className="space-y-2">
-                    {(question.options || []).map(copyItem => (
-                      <button
-                        key={copyItem.copy_id}
-                        type="button"
-                        disabled={saving}
-                        onClick={() => void submitChoices({
-                          [String(record.item_id)]: {
-                            copy_id: copyItem.copy_id,
-                            decision: 'swap',
-                          },
-                        })}
-                        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs hover:border-text-muted disabled:opacity-50"
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-semibold text-text-primary">
-                            {copyItem.variant} · {copyItem.condition}
-                          </span>
-                          <span className="block truncate text-[11px] text-text-secondary">
-                            {locationText(t, bindersById, copyItem.location)}
-                          </span>
-                        </span>
-                        <span className="flex-shrink-0 font-semibold text-brand-red">
-                          {t('sortCards.guide.decisionTakeThis')}
-                        </span>
-                      </button>
-                    ))}
+              {(() => {
+                const item = itemsById.get(record.item_id)
+                const copyOptions = question?.type === 'choose_copy' ? (question.options || []) : (record.copies || [])
+                const factsFor = (value) => (
+                  <div className="flex flex-wrap justify-center gap-1 text-[10px] text-text-secondary">
+                    <span className="rounded-full border border-border bg-bg-primary px-1.5 py-0.5">
+                      {value.rarity || '—'}
+                    </span>
+                    <span className="rounded-full border border-border bg-bg-primary px-1.5 py-0.5">
+                      {finishLabel(t, value.variant)}
+                    </span>
+                    <span className="rounded-full border border-border bg-bg-primary px-1.5 py-0.5">
+                      {value.condition}
+                    </span>
                   </div>
-                  {decisionButtons(record, [
-                    { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
-                    { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
-                  ])}
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <div className="rounded-xl border border-border bg-bg-primary/60 p-2.5">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
-                      {t('sortCards.guide.yours')}
-                    </p>
-                    <div className="mt-1 space-y-1">
-                      {(record.copies || []).slice(0, 3).map(copyItem => (
-                        <p key={copyItem.copy_id} className="text-xs text-text-secondary">
-                          {[copyItem.variant, copyItem.rarity, copyItem.condition]
-                            .filter(Boolean).join(' · ')}
-                          {' — '}
-                          {locationText(t, bindersById, copyItem.location)}
+                )
+                return (
+                  <div className="space-y-3">
+                    {question?.type === 'choose_copy' ? (
+                      <p className="text-xs text-text-secondary">{t('sortCards.guide.chooseTitleCopies').replace('{name}', record.name)}</p>
+                    ) : null}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1.5 rounded-xl border border-border bg-bg-primary/60 p-2">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
+                          {t('sortCards.guide.newCard')}
                         </p>
+                        <NewCardArtwork
+                          jobId={jobId}
+                          item={item}
+                          record={record}
+                          zoomLabel={t('card.zoomImage')}
+                        />
+                        {factsFor(record)}
+                      </div>
+                      {copyOptions.map(copyItem => (
+                        <div key={copyItem.copy_id} className="space-y-1.5 rounded-xl border border-border bg-bg-primary/60 p-2">
+                          <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
+                            {t('sortCards.guide.yours')}
+                          </p>
+                          <CopyArtwork copy={copyItem} zoomLabel={t('card.zoomImage')} />
+                          {factsFor(copyItem)}
+                          <p className="text-center text-[11px] text-text-secondary">
+                            {locationText(t, bindersById, copyItem.location)}
+                          </p>
+                          {question?.type === 'choose_copy' ? (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void submitChoices({
+                                [String(record.item_id)]: {
+                                  copy_id: copyItem.copy_id,
+                                  decision: 'swap',
+                                },
+                              })}
+                              className="min-h-11 w-full rounded-xl border border-border bg-bg-elevated px-2 py-2 text-xs font-semibold text-brand-red hover:border-text-muted disabled:opacity-50"
+                            >
+                              {t('sortCards.guide.decisionTakeThis')}
+                            </button>
+                          ) : null}
+                        </div>
                       ))}
                     </div>
+                    {question?.type === 'choose_copy' ? (
+                      decisionButtons(record, [
+                        { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+                        { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
+                      ])
+                    ) : question?.type === 'compare' || question?.type === 'keep_both' ? (
+                      decisionButtons(record, [
+                        ...(question.type === 'compare'
+                          ? [{ decision: 'swap', label: t('sortCards.guide.decisionSwap') }]
+                          : []),
+                        { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+                        { decision: 'keep_both', label: question.type === 'keep_both'
+                          ? t('sortCards.guide.decisionKeepThisToo')
+                          : t('sortCards.guide.decisionKeepBoth') },
+                      ])
+                    ) : (
+                      decisionButtons(record, [
+                        { decision: 'swap', label: t('sortCards.guide.decisionSwap') },
+                        { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+                        { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
+                      ])
+                    )}
+                    {!question && decisionMap[record.verdict] ? (
+                      <p className="flex items-center gap-1 text-[11px] text-text-muted">
+                        <Check size={13} aria-hidden />
+                        {decisionMap[record.verdict]}
+                      </p>
+                    ) : null}
                   </div>
-                  {question?.type === 'compare' || question?.type === 'keep_both'
-                    ? decisionButtons(record, [
-                      ...(question.type === 'compare'
-                        ? [{ decision: 'swap', label: t('sortCards.guide.decisionSwap') }]
-                        : []),
-                      { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
-                      { decision: 'keep_both', label: question.type === 'keep_both'
-                        ? t('sortCards.guide.decisionKeepThisToo')
-                        : t('sortCards.guide.decisionKeepBoth') },
-                    ])
-                    : decisionButtons(record, [
-                      { decision: 'swap', label: t('sortCards.guide.decisionSwap') },
-                      { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
-                      { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
-                    ])}
-                  {!question && decisionMap[record.verdict] ? (
-                    <p className="flex items-center gap-1 text-[11px] text-text-muted">
-                      <Check size={13} aria-hidden />
-                      {decisionMap[record.verdict]}
-                    </p>
-                  ) : null}
-                </div>
-              )}
+                )
+              })()}
             </article>
           )
         })}
@@ -844,13 +1062,65 @@ export default function SortGuide() {
           title={t('sortCards.guide.placeTitle')}
           subtitle={t('sortCards.guide.placeSubtitle')}
         />
-        {placeQuestions.map(question => (
+        {placeQuestions.map(question => question.type === 'spare' ? (
           <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
-            <h2 className="text-sm font-semibold text-text-primary">
-              {fill(t('sortCards.guide.sectionQuestion'), { name: question.name || t('sortCards.guide.newCard') })}
-            </h2>
+            <div className="flex gap-3">
+              <div className="w-20 flex-shrink-0">
+                <SortThumbnail
+                  jobId={jobId}
+                  item={itemsById.get(question.item_id)}
+                  record={verdicts[String(question.item_id)]}
+                />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <h2 className="text-sm font-semibold text-text-primary">{t('sortCards.guide.spareTitle')}</h2>
+                <p className="text-xs text-text-secondary">
+                  {fill(t('sortCards.guide.spareBody'), {
+                    section: sectionLabel(t, question.section),
+                  })}
+                </p>
+              </div>
+            </div>
+            <div className="grid gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitChoices({
+                  [String(question.item_id)]: { accept_spare: true },
+                })}
+                className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs font-semibold text-text-primary hover:border-text-muted disabled:opacity-50"
+              >
+                {fill(t('sortCards.guide.useSpare'), {
+                  binder: binderName(t, bindersById, question.spare?.binder_id),
+                  page: question.spare?.page,
+                })}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitChoices({
+                  [String(question.item_id)]: { accept_spare: false },
+                })}
+                className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
+              >
+                {fill(t('sortCards.guide.keepInBox'), { box: boxName })}
+              </button>
+            </div>
+          </article>
+        ) : (
+          <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
+            <div className="flex items-center gap-3">
+              <SortThumbnail
+                jobId={jobId}
+                item={itemsById.get(question.item_id)}
+                record={verdicts[String(question.item_id)]}
+              />
+              <h2 className="min-w-0 flex-1 text-sm font-semibold text-text-primary">
+                {fill(t('sortCards.guide.sectionQuestion'), { name: question.name || t('sortCards.guide.newCard') })}
+              </h2>
+            </div>
             <div
-              className="grid grid-cols-3 gap-1.5"
+              className="grid grid-cols-2 min-[360px]:grid-cols-3 gap-1.5"
               role="group"
               aria-label={fill(t('sortCards.guide.sectionQuestion'), { name: question.name || '' })}
             >
@@ -862,14 +1132,14 @@ export default function SortGuide() {
                   onClick={() => void submitChoices({
                     [String(question.item_id)]: { section: key },
                   })}
-                  className="flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-border bg-bg-elevated px-2 py-1.5 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
+                  className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-border bg-bg-elevated px-1.5 py-1.5 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
                 >
                   <span
                     className="h-2.5 w-2.5 flex-shrink-0 rounded-sm"
                     style={{ background: SECTION_COLORS[key] }}
                     aria-hidden="true"
                   />
-                  <span className="min-w-0 truncate">{sectionLabel(t, key)}</span>
+                  <span className="min-w-0 flex-1 break-words leading-tight">{sectionLabel(t, key)}</span>
                 </button>
               ))}
             </div>
@@ -882,21 +1152,33 @@ export default function SortGuide() {
           </p>
         ) : (
           <div className="space-y-2">
-            {placeCards.map(record => (
-              <article key={record.item_id} className="rounded-2xl border border-border bg-bg-card p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <h2 className="min-w-0 break-words text-sm font-semibold text-text-primary">
-                    {record.name}
-                  </h2>
-                  <span className="flex-shrink-0 rounded-full border border-border bg-bg-elevated px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-text-secondary">
-                    {verdictLabel(t, record.verdict)}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-text-secondary">
-                  {placeText(t, bindersById, record)}
-                </p>
-              </article>
-            ))}
+            {placeCards.map(record => {
+              const item = itemsById.get(record.item_id)
+              const unitResult = placeResults[record.unit_key] || null
+              return (
+                <article key={record.item_id} className="flex gap-3 rounded-2xl border border-border bg-bg-card p-3">
+                  <SortThumbnail jobId={jobId} item={item} record={record} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <h2 className="min-w-0 break-words text-sm font-semibold text-text-primary">
+                        {record.name}
+                      </h2>
+                      <span className="flex-shrink-0 rounded-full border border-border bg-bg-elevated px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-text-secondary">
+                        {verdictLabel(t, record.verdict)}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-text-secondary">
+                      {placeText(t, bindersById, record, placeContext)}
+                    </p>
+                    {unitResult?.blocked_by ? (
+                      <p className="mt-1 text-[11px] text-text-muted">
+                        {t('sortCards.guide.blockedNote')}
+                      </p>
+                    ) : null}
+                  </div>
+                </article>
+              )
+            })}
           </div>
         )}
 
@@ -912,81 +1194,197 @@ export default function SortGuide() {
     )
   }
 
-  const newCards = verdicts.filter(record => record.verdict === 'new' && record.place)
-  const keepBoth = verdicts.filter(record => record.verdict === 'keep_both')
-  const swaps = verdicts.filter(record => record.verdict === 'swap')
-  const unplaced = verdicts.filter(record => (
-    ['new', 'keep_both'].includes(record.verdict) && !record.place
-  ))
-  const staying = verdicts.filter(record => ['keep', 'same', 'stay'].includes(record.verdict))
-  const summaryGroups = [
-    { key: 'new', title: t('sortCards.guide.checkNew'), records: newCards },
-    { key: 'keepBoth', title: t('sortCards.guide.checkKeepBoth'), records: keepBoth },
-    { key: 'swap', title: t('sortCards.guide.checkSwap'), records: swaps },
-    { key: 'unplaced', title: t('sortCards.guide.checkUnplaced'), records: unplaced },
-  ]
-
-  const stayingReason = record => {
-    if (record.reason === 'duplicate') return t('sortCards.guide.stayReasonDuplicate')
-    if (record.verdict === 'same') return t('sortCards.guide.stayReasonSame')
-    return t('sortCards.guide.stayReasonKeep')
+  if (currentStage === 'check') {
+    const newCards = verdicts.filter(record => record.verdict === 'new' && record.place)
+    const keepBoth = verdicts.filter(record => record.verdict === 'keep_both')
+    const swaps = verdicts.filter(record => record.verdict === 'swap')
+    const unplaced = verdicts.filter(record => (
+      ['new', 'keep_both'].includes(record.verdict) && !record.place
+    ))
+    const staying = verdicts.filter(record => ['keep', 'same', 'stay'].includes(record.verdict))
+    const summaryGroups = [
+      { key: 'new', title: t('sortCards.guide.checkNew'), records: newCards },
+      { key: 'keepBoth', title: t('sortCards.guide.checkKeepBoth'), records: keepBoth },
+      { key: 'swap', title: t('sortCards.guide.checkSwap'), records: swaps },
+      { key: 'unplaced', title: t('sortCards.guide.checkUnplaced'), records: unplaced },
+    ]
+    const stayingReason = record => {
+      if (record.reason === 'duplicate') return t('sortCards.guide.stayReasonDuplicate')
+      if (record.verdict === 'same') return t('sortCards.guide.stayReasonSame')
+      return t('sortCards.guide.stayReasonKeep')
+    }
+    const progress = filingProgress
+      ? fill(t('sortCards.guide.puttingAway'), {
+        done: filingProgress.done,
+        total: Math.max(filingProgress.total, 1),
+      })
+      : t('sortCards.guide.puttingAwaySimple')
+    return (
+      <div className="mx-auto max-w-xl space-y-4 pb-6">
+        {backToSort}
+        <StepHeader
+          step={SORT_STAGE_STEP.check}
+          title={t('sortCards.guide.checkTitle')}
+          subtitle={fill(t('sortCards.guide.checkSubtitle'), {
+            count: items.length,
+            binder: holdName,
+          })}
+        />
+        {summaryGroups.map(group => group.records.length === 0 ? null : (
+          <section key={group.key} className="space-y-2">
+            <h2 className="flex items-baseline gap-2 text-sm font-black uppercase tracking-[0.12em] text-text-primary">
+              {group.title}
+              <span className="text-xs font-semibold text-text-muted">{group.records.length}</span>
+            </h2>
+            <div className="space-y-2">
+              {group.records.map(record => (
+                <div key={record.item_id} className="flex gap-3 rounded-2xl border border-border bg-bg-card p-3">
+                  <SortThumbnail
+                    jobId={jobId}
+                    item={itemsById.get(record.item_id)}
+                    record={record}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-text-primary">{record.name}</p>
+                    <p className="text-xs text-text-secondary">
+                      {placeText(t, bindersById, record, placeContext)}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
+        {staying.length > 0 && (
+          <section className="space-y-2">
+            <h2 className="flex items-baseline gap-2 text-sm font-black uppercase tracking-[0.12em] text-text-primary">
+              {fill(t('sortCards.guide.checkStay'), { binder: holdName })}
+              <span className="text-xs font-semibold text-text-muted">{staying.length}</span>
+            </h2>
+            <div className="space-y-2">
+              {staying.map(record => (
+                <div key={record.item_id} className="flex gap-3 rounded-2xl border border-border bg-bg-card p-3">
+                  <SortThumbnail
+                    jobId={jobId}
+                    item={itemsById.get(record.item_id)}
+                    record={record}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-text-primary">{record.name}</p>
+                    <p className="text-xs text-text-secondary">{stayingReason(record)}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {filingError ? (
+          <p role="alert" className="rounded-xl border border-brand-red/40 bg-brand-red/10 px-3 py-2 text-sm text-brand-red-light">
+            {filingError}
+          </p>
+        ) : null}
+        <GuideFooter
+          back={{
+            onClick: () => goStage(previousSortStage('check')),
+            disabled: saving || filing,
+          }}
+          next={() => void putCardsAway()}
+          nextDisabled={filing || saving || stageBlocked(view, 'check')}
+          nextLabel={filing
+            ? progress
+            : (view.plan && Array.isArray(view.plan.tasks)
+              ? t('sortCards.guide.openTickList')
+              : t('sortCards.guide.putAway'))}
+          note={filingError || (view.plan ? null : t('sortCards.guide.putAwayNote'))}
+        />
+      </div>
+    )
   }
 
-  return (
-    <div className="mx-auto max-w-xl space-y-4 pb-6">
-      {backToSort}
-      <StepHeader
-        step={SORT_STAGE_STEP.check}
-        title={t('sortCards.guide.checkTitle')}
-        subtitle={fill(t('sortCards.guide.checkSubtitle'), {
-          count: items.length,
-          binder: holdName,
-        })}
-      />
-      {summaryGroups.map(group => group.records.length === 0 ? null : (
-        <section key={group.key} className="space-y-2">
-          <h2 className="flex items-baseline gap-2 text-sm font-black uppercase tracking-[0.12em] text-text-primary">
-            {group.title}
-            <span className="text-xs font-semibold text-text-muted">{group.records.length}</span>
-          </h2>
-          <div className="space-y-2">
-            {group.records.map(record => (
-              <div key={record.item_id} className="rounded-2xl border border-border bg-bg-card p-3">
-                <p className="text-sm font-semibold text-text-primary">{record.name}</p>
-                <p className="text-xs text-text-secondary">
-                  {placeText(t, bindersById, record)}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
-      ))}
-      {staying.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="flex items-baseline gap-2 text-sm font-black uppercase tracking-[0.12em] text-text-primary">
-            {fill(t('sortCards.guide.checkStay'), { binder: holdName })}
-            <span className="text-xs font-semibold text-text-muted">{staying.length}</span>
-          </h2>
-          <div className="space-y-2">
-            {staying.map(record => (
-              <div key={record.item_id} className="rounded-2xl border border-border bg-bg-card p-3">
-                <p className="text-sm font-semibold text-text-primary">{record.name}</p>
-                <p className="text-xs text-text-secondary">{stayingReason(record)}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-      <GuideFooter
-        back={{
-          onClick: () => goStage(previousSortStage('check')),
-          disabled: saving,
-        }}
-        next={() => {}}
-        nextDisabled
-        nextLabel={t('sortCards.guide.checkNextDisabled')}
-        note={t('sortCards.guide.checkNextNote')}
-      />
-    </div>
-  )
+  if (currentStage === 'list') {
+    const plan = view.plan && typeof view.plan === 'object' ? view.plan : null
+    const groups = groupPlanTasks(view, Array.from(bindersById.values()))
+    const taskCount = Array.isArray(plan?.tasks) ? plan.tasks.length : 0
+    return (
+      <div className="mx-auto max-w-xl space-y-4 pb-6">
+        {backToSort}
+        <StepHeader
+          step={SORT_STAGE_STEP.list}
+          title={t('sortCards.plan.title')}
+          subtitle={fill(t('sortCards.plan.subtitle'), { count: taskCount })}
+        />
+        <p className="rounded-xl border border-border bg-bg-card px-3 py-2 text-xs text-text-secondary">
+          {t('sortCards.plan.readOnly')}
+        </p>
+        {filingError ? (
+          <p role="alert" className="rounded-xl border border-brand-red/40 bg-brand-red/10 px-3 py-2 text-sm text-brand-red-light">
+            {filingError}
+          </p>
+        ) : null}
+        {groups.length === 0 ? (
+          <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
+            {t('sortCards.plan.empty')}
+          </p>
+        ) : groups.map(group => (
+          <section key={group.key} className="space-y-2">
+            <h2 className="text-sm font-black uppercase tracking-[0.12em] text-text-primary">
+              {group.page != null
+                ? fill(t('sortCards.plan.pageHeading'), {
+                  binder: group.binderName, page: group.page,
+                })
+                : (group.binderName || t('sortCards.plan.other'))}
+            </h2>
+            <div className="space-y-2">
+              {group.tasks.map(task => (
+                <article key={task.id} className="flex gap-3 rounded-2xl border border-border bg-bg-card p-3">
+                  <SortThumbnail
+                    jobId={jobId}
+                    item={itemsById.get(task.item_id)}
+                    record={task.card || task.copy}
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-sm font-semibold text-text-primary">
+                      {task.card?.name || task.copy?.name || t('sortCards.guide.newCard')}
+                    </p>
+                    <p className="text-xs text-text-secondary">
+                      {planTaskText(t, bindersById, task, { holdName, boxName })}
+                    </p>
+                    {task.changed ? (
+                      <div className="space-y-1.5 pt-1">
+                        <span className="inline-flex rounded-full border border-yellow/50 bg-yellow/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-yellow">
+                          {t('sortCards.plan.changed')}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={Boolean(replanning) || filing}
+                          onClick={() => void findAnotherPlace(task)}
+                          className="btn-secondary min-h-11 w-full justify-center text-xs disabled:opacity-50"
+                        >
+                          {replanning === task.unit_key
+                            ? t('sortCards.plan.replanning')
+                            : t('sortCards.plan.findAnother')}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                  <span
+                    className="h-6 w-6 flex-shrink-0 rounded-md border-2 border-border"
+                    aria-hidden="true"
+                  />
+                </article>
+              ))}
+            </div>
+          </section>
+        ))}
+        <GuideFooter
+          back={{
+            onClick: () => setStage('check'),
+            disabled: filing,
+          }}
+        />
+      </div>
+    )
+  }
+
+  return null
 }

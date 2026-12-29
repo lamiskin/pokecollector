@@ -145,6 +145,8 @@ def _location_reason(location, binders_by_id) -> str | None:
         binder = binders_by_id.get(int(location.get("binder_id", -1)))
         if not binder:
             return "unmarked"
+        if binder.get("box"):
+            return None
         if binder.get("protected"):
             return "protected"
         parts = _layout_parts(binder.get("layout"))
@@ -464,25 +466,40 @@ def _candidate_groups(task, state):
                     continue
                 moves = []
                 valid = True
+                assigned = {
+                    str(member_key): slot
+                    for (member_key, _card), slot in zip(members, group)
+                }
                 for (member_key, card), slot in zip(members, group):
                     placement = placements.get(slot)
                     if placement is not None:
-                        # An occupied pocket is only usable when it already
-                        # holds this member's own copy; a different physical
-                        # copy of the same catalogue card is not free.
-                        if card is None or card.get("is_new"):
+                        # An occupied pocket is free only for this member's own
+                        # copy, or for another card of the same unit that will
+                        # move out of this pocket to its own slot.
+                        owner = None
+                        for (other_key, other_card) in members:
+                            if other_card is None or other_card.get("is_new"):
+                                continue
+                            other_location = other_card.get("location")
+                            if _location_kind(other_location) != "pocket":
+                                continue
+                            if not _placement_matches_location(placement, other_location):
+                                continue
+                            if str(placement.get("card_id")) != str(other_card.get("id")):
+                                continue
+                            if _location_reason(other_location, binders_by_id) is not None:
+                                continue
+                            owner = (str(other_key), other_card, other_location)
+                            break
+                        if owner is None:
                             valid = False
                             break
-                        location = card.get("location")
-                        if not _placement_matches_location(placement, location):
-                            valid = False
-                            break
-                        if str(placement.get("card_id")) != str(card.get("id")):
-                            valid = False
-                            break
-                        if (placement.get("member_key") is not None
-                                and task.get("is_family")
-                                and str(placement.get("member_key")) != str(member_key)):
+                        owner_key, _owner_card, _owner_location = owner
+                        owner_slot = assigned.get(owner_key)
+                        if (
+                            owner_key != str(member_key)
+                            and (owner_slot is None or owner_slot == slot)
+                        ):
                             valid = False
                             break
                     wish = wishes.get(slot)
@@ -580,12 +597,17 @@ def find_places(world: dict, units: list[dict]) -> dict:
         state["promised_shapes"][(binder_id, page)].append(
             shape_category(task["shape"])
         )
+        member_slots = {
+            str(member_key): slot
+            for (member_key, _card), slot in zip(task.get("members") or [], group)
+        }
         results[task["id"]] = {
             "place": {
                 "binder_id": binder_id,
                 "page": page,
                 "slots": list(group),
                 "moves": moves,
+                "member_slots": member_slots,
             },
             "full": False,
             "blocked_by": None,
@@ -628,7 +650,7 @@ def room(world: dict, section: str) -> int:
 # Database loader: builds the finder input for one owner in a fixed query count.
 # ---------------------------------------------------------------------------
 
-def load_binder_world(db, user_id: int) -> dict:
+def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None) -> dict:
     """Build the finder's plain-data input for the owner's collection binders."""
     from sqlalchemy import or_
     from sqlalchemy.orm import aliased
@@ -647,6 +669,7 @@ def load_binder_world(db, user_id: int) -> dict:
     world_binders = [
         {
             "id": binder.id,
+            "box": box_binder_id is not None and int(binder.id) == int(box_binder_id),
             "protected": bool(binder.sort_protected),
             "layout": (
                 {

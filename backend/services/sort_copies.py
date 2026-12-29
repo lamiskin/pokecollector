@@ -13,13 +13,15 @@ from sqlalchemy import or_
 from services.binder_allocations import stored_binder_quantity
 from services.card_match import same_name_values
 
-MOVABLE_KINDS = frozenset({"pocket", "not_placed", "none"})
+MOVABLE_KINDS = frozenset({"pocket", "not_placed", "none", "box"})
 
 
-def _location_for(binder, placement, binder_card_id):
+def _location_for(binder, placement, binder_card_id, box_binder_id=None):
     binder_type = binder.binder_type or "collection"
     if binder_type == "physical_deck":
         kind = "real_deck"
+    elif box_binder_id is not None and int(binder.id) == int(box_binder_id):
+        kind = "box"
     elif bool(binder.sort_protected):
         kind = "protected"
     elif placement is not None:
@@ -39,22 +41,36 @@ def _location_for(binder, placement, binder_card_id):
     return location
 
 
-def load_owned_copies(db, user_id: int, *, start_binder_id: int | None = None) -> list[dict]:
+def load_owned_copies(
+    db, user_id: int, *, start_binder_id: int | None = None,
+    box_binder_id: int | None = None,
+) -> list[dict]:
     """All owned copies of the user's cards, one record per physical copy.
 
     Copies allocated to ``start_binder_id`` are left out entirely; they still
-    count against the collection row so they are not reported as loose.
-    Three queries regardless of how many collection rows the user has.
+    count against the collection row so they are not reported as loose. Copies
+    in ``box_binder_id`` are located as the Singles box. Four queries
+    regardless of how many collection rows the user has.
     """
-    from models import Binder, BinderCard, BinderPlacement, Card, CollectionItem
+    from models import (
+        Binder, BinderCard, BinderPlacement, Card, CollectionCardPhoto,
+        CollectionItem,
+    )
 
     item_rows = (
         db.query(
             CollectionItem.id, CollectionItem.card_id, CollectionItem.quantity,
             CollectionItem.variant, CollectionItem.condition,
             Card.name, Card.lang, Card.rarity,
+            Card.images_small, Card.images_large,
+            CollectionCardPhoto.id.isnot(None).label("has_scan_photo"),
         )
         .join(Card, Card.id == CollectionItem.card_id)
+        .outerjoin(
+            CollectionCardPhoto,
+            (CollectionCardPhoto.user_id == user_id)
+            & (CollectionCardPhoto.card_id == CollectionItem.card_id),
+        )
         .filter(CollectionItem.user_id == user_id, CollectionItem.quantity > 0)
         .order_by(CollectionItem.id)
         .all()
@@ -114,6 +130,9 @@ def load_owned_copies(db, user_id: int, *, start_binder_id: int | None = None) -
             "rarity": item.rarity,
             "variant": item.variant or "Normal",
             "condition": item.condition or "NM",
+            "images_small": item.images_small,
+            "images_large": item.images_large,
+            "has_scan_photo": bool(item.has_scan_photo),
         }
         allocated_total = 0
         for allocation in allocations_by_item.get(item.id, []):
@@ -130,7 +149,10 @@ def load_owned_copies(db, user_id: int, *, start_binder_id: int | None = None) -
             for index, placement in enumerate(entry_placements):
                 if index >= quantity_for_entry:
                     break
-                location = _location_for(binder, placement, binder_card_id)
+                location = _location_for(
+                    binder, placement, binder_card_id,
+                    box_binder_id=box_binder_id,
+                )
                 copies.append({
                     **base,
                     "copy_id": f"placement:{placement.id}",
@@ -139,7 +161,10 @@ def load_owned_copies(db, user_id: int, *, start_binder_id: int | None = None) -
                 })
             placed = min(len(entry_placements), quantity_for_entry)
             for index in range(max(quantity_for_entry - placed, 0)):
-                location = _location_for(binder, None, binder_card_id)
+                location = _location_for(
+                    binder, None, binder_card_id,
+                    box_binder_id=box_binder_id,
+                )
                 copies.append({
                     **base,
                     "copy_id": f"binder-card:{binder_card_id}:unplaced:{index + 1}",

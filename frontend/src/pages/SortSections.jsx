@@ -338,14 +338,14 @@ export default function SortSections() {
                 <p className="text-[11px] font-black uppercase tracking-[0.18em] text-text-muted">
                   {t('sortCards.sectionsLabel')}
                 </p>
-                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4" role="group" aria-label={t('sortCards.sectionsLabel')}>
+                <div className="grid grid-cols-2 min-[360px]:grid-cols-3 gap-1.5 sm:grid-cols-4" role="group" aria-label={t('sortCards.sectionsLabel')}>
                   {SECTIONS.map(key => (
                     <button
                       key={key}
                       type="button"
                       aria-pressed={selectedSection === key}
                       onClick={() => setSelectedSection(key)}
-                      className={`flex min-h-11 min-w-0 items-center gap-2 rounded-xl border-2 px-2 py-1.5 text-left text-xs font-semibold transition-colors ${
+                      className={`flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border-2 px-1.5 py-1.5 text-left text-xs font-semibold transition-colors ${
                         selectedSection === key
                           ? 'border-white bg-bg-elevated text-text-primary'
                           : 'border-border bg-bg-card text-text-secondary hover:border-text-muted'
@@ -356,7 +356,7 @@ export default function SortSections() {
                         style={{ background: SECTION_COLORS[key] }}
                         aria-hidden="true"
                       />
-                      <span className="min-w-0 truncate">{t(`sortCards.sections.${key}`)}</span>
+                      <span className="min-w-0 flex-1 break-words leading-tight">{t(`sortCards.sections.${key}`)}</span>
                     </button>
                   ))}
                 </div>

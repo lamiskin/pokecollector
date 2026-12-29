@@ -39,6 +39,7 @@ export const getSortJobs = () => api.get('/sort/jobs').then(r => r.data)
 export const beginSortJob = jobId => api.post(`/sort/jobs/${jobId}/begin`).then(r => r.data)
 export const getSortJob = jobId => api.get(`/sort/jobs/${jobId}`).then(r => r.data)
 export const putSortChoices = (jobId, rev, choices) => api.put(`/sort/jobs/${jobId}/choices`, { rev, choices }).then(r => r.data)
+export const createSortPlan = (jobId, unitKey = null) => api.post(`/sort/jobs/${jobId}/plan`, unitKey ? { unit_key: unitKey } : {}).then(r => r.data)
 // Physical binder layouts return complete, revisioned snapshots after every write.
 export const getBinderLayout = id => api.get(`/binders/${id}/layout`, { headers: { 'Cache-Control': 'no-cache' } }).then(r => r.data)
 export const previewBinderLayout = (id, data) => api.post(`/binders/${id}/layout/preview`, data).then(r => r.data)

@@ -504,6 +504,10 @@ class SortChoicesUpdate(BaseModel):
     choices: Dict[str, Any] = Field(default_factory=dict)
 
 
+class SortPlanRequest(BaseModel):
+    unit_key: Optional[str] = None
+
+
 class BinderResponse(BaseModel):
     id: int
     name: str

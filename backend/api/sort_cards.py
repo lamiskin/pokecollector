@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from api.auth import get_current_user
 from database import get_db
 from models import Binder, BinderPlacement, BinderWish, Card, ScanJob, ScanJobItem, User
-from schemas import SortBinderPatch, SortChoicesUpdate
+from schemas import SortBinderPatch, SortChoicesUpdate, SortPlanRequest
+from services.binder_allocations import lock_user_card_allocations
 from services.binder_places import find_places, load_binder_world, unit_key
 from services.binder_wishes import CONDITION_ORDER
 from services.card_match import same_name, same_name_key
@@ -23,6 +24,14 @@ from services.sort_compare import (
     verdict_for_copies,
 )
 from services.sort_copies import copies_for_card, find_copy, load_owned_copies
+from services.sort_plan import (
+    annotate_plan,
+    build_plan,
+    mark_spare_pages,
+    replan_unit,
+    spare_markings,
+    validate_filed_items,
+)
 from services.sort_setup import (
     load_saved_sort_setup,
     normalize_sort_setup,
@@ -239,18 +248,32 @@ def _copy_summary(copy_item: dict) -> dict:
         "copy_id": copy_item.get("copy_id"),
         "item_id": copy_item.get("item_id"),
         "card_id": copy_item.get("card_id"),
+        "name": copy_item.get("name"),
+        "lang": copy_item.get("lang"),
         "variant": copy_item.get("variant"),
         "condition": copy_item.get("condition"),
         "rarity": copy_item.get("rarity"),
+        "images_small": copy_item.get("images_small"),
+        "images_large": copy_item.get("images_large"),
+        "has_scan_photo": bool(copy_item.get("has_scan_photo")),
         "movable": bool(copy_item.get("movable")),
         "location": copy_item.get("location") or {"kind": "none"},
     }
 
 
-CHOICE_STAGES = frozenset({"which_card", "finish", "choose", "place", "check"})
+def _record_card_fields(card) -> dict:
+    return {
+        "tcg_card_id": getattr(card, "tcg_card_id", None),
+        "images_small": getattr(card, "images_small", None),
+        "images_large": getattr(card, "images_large", None),
+    }
+
+
+CHOICE_STAGES = frozenset({"which_card", "finish", "choose", "place", "check", "list"})
 CHOICE_DECISIONS = frozenset({"swap", "keep", "keep_both"})
 CHOICE_FIELDS = frozenset({
     "card_id", "variant", "condition", "copy_id", "decision", "duplicate_winner", "section",
+    "accept_spare",
 })
 
 
@@ -348,7 +371,11 @@ def _validate_sort_choices(db: Session, user: User, job: ScanJob, setup: dict, s
     def owned_copies(card):
         nonlocal copies_all
         if copies_all is None:
-            copies_all = load_owned_copies(db, user.id, start_binder_id=setup.get("holdBinderId"))
+            copies_all = load_owned_copies(
+                db, user.id,
+                start_binder_id=setup.get("holdBinderId"),
+                box_binder_id=setup.get("boxBinderId"),
+            )
         return copies_for_card(copies_all, card)
 
     def bad(message: str):
@@ -376,6 +403,8 @@ def _validate_sort_choices(db: Session, user: User, job: ScanJob, setup: dict, s
             bad("Unknown condition.")
         if value.get("section") is not None and value["section"] not in SECTION_SET:
             bad("Unknown section.")
+        if "accept_spare" in value and value["accept_spare"] is not None and not isinstance(value["accept_spare"], bool):
+            bad("accept_spare must be true or false.")
         if value.get("decision") is not None and value["decision"] not in CHOICE_DECISIONS:
             bad("Unknown decision.")
         if value.get("card_id") is not None:
@@ -441,7 +470,11 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         .all()
     )
     choices = state.get("choices") if isinstance(state.get("choices"), dict) else {}
-    copies_all = load_owned_copies(db, user.id, start_binder_id=setup.get("holdBinderId"))
+    copies_all = load_owned_copies(
+        db, user.id,
+        start_binder_id=setup.get("holdBinderId"),
+        box_binder_id=setup.get("boxBinderId"),
+    )
 
     entries = []
     for item in items:
@@ -573,6 +606,9 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                 "variant": entry["variant"],
                 "condition": entry["condition"],
                 "section": facts.section,
+                "member_key": facts.member_key,
+                "line_id": str(facts.line_id) if facts.line_id is not None else None,
+                **(_record_card_fields(card)),
                 "verdict": "stay",
                 "question": None,
                 "question_id": None,
@@ -595,6 +631,9 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                 "variant": entry["variant"],
                 "condition": entry["condition"],
                 "section": facts.section,
+                "member_key": facts.member_key,
+                "line_id": str(facts.line_id) if facts.line_id is not None else None,
+                **(_record_card_fields(card)),
                 "verdict": "ask",
                 "question": "duplicate",
                 "question_id": duplicate_ask_ids[item_id],
@@ -728,6 +767,9 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             "variant": used_variant,
             "condition": entry["condition"],
             "section": facts.section,
+            "member_key": facts.member_key,
+            "line_id": str(facts.line_id) if facts.line_id is not None else None,
+            **(_record_card_fields(card)),
             "verdict": verdict,
             "question": entry_question,
             "question_id": question_id,
@@ -791,7 +833,10 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                     "location": None,
                 })
 
-    places = find_places(load_binder_world(db, user.id), list(units.values())) if units else {}
+    places = find_places(
+        load_binder_world(db, user.id, box_binder_id=setup.get("boxBinderId")),
+        list(units.values()),
+    ) if units else {}
     for record in verdicts.values():
         if record.get("verdict") == "swap" and record.get("place") is not None:
             continue
@@ -800,6 +845,32 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             continue
         unit_result = places.get(record.get("unit_key")) or {}
         record["place"] = unit_result.get("place")
+
+    # A full section with a spare page asks once per unit whether to use it.
+    unit_records = {}
+    for record in verdicts.values():
+        if record.get("verdict") in {"new", "keep_both"} and record.get("section") is not None:
+            unit_records.setdefault(record.get("unit_key"), []).append(record)
+    for unit_key_value, records in unit_records.items():
+        unit_result = places.get(unit_key_value) or {}
+        if not unit_result.get("full") or not unit_result.get("spare"):
+            continue
+        answered = any(
+            isinstance(choices.get(str(record["item_id"]), {}).get("accept_spare"), bool)
+            for record in records
+        )
+        if answered:
+            continue
+        first = records[0]
+        questions.append({
+            "id": f"spare:{unit_key_value}",
+            "type": "spare",
+            "item_id": first["item_id"],
+            "item_ids": [record["item_id"] for record in records],
+            "unit_key": unit_key_value,
+            "section": first.get("section"),
+            "spare": unit_result.get("spare"),
+        })
 
     return {
         "job_id": job.id,
@@ -810,7 +881,11 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         "verdicts": verdicts,
         "questions": questions,
         "places": places,
-        "plan": copy.deepcopy(state.get("plan")),
+        "plan": (
+            annotate_plan(db, user, setup, state.get("plan"), job_id=job.id)
+            if isinstance(state.get("plan"), dict)
+            else None
+        ),
         "ticks": copy.deepcopy(state.get("ticks") or {}),
     }
 
@@ -932,6 +1007,76 @@ def put_sort_choices(
     setup = require_valid_sort_setup(db, current_user.id)
     _validate_sort_choices(db, current_user, job, setup, state, body.choices)
     updated = merge_choices(state, body.choices)
+    job.sort_state = updated
+    job.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    db.refresh(job)
+    return _sort_view(db, current_user, job, updated, setup)
+
+
+@router.post("/jobs/{job_id}/plan")
+def plan_sort_job(
+    job_id: int,
+    data: SortPlanRequest | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    with db.no_autoflush:
+        lock_user_card_allocations(db, current_user.id)
+    job = _own_job(db, job_id, current_user, for_update=True)
+    state = _sort_job_state(job)
+    if state["status"] != "open":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "sort_job_closed", "message": "This sort has been closed."},
+        )
+    setup = require_valid_sort_setup(db, current_user.id)
+    unit_key = data.unit_key if data is not None else None
+
+    if unit_key is not None:
+        if not isinstance(state.get("plan"), dict):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "sort_plan_missing", "message": "Make the plan before finding another place."},
+            )
+        validate_filed_items(db, current_user, job, setup)
+        view = _sort_view(db, current_user, job, state, setup)
+        new_plan = replan_unit(db, current_user, setup, view, state["plan"], unit_key)
+        updated = copy.deepcopy(state)
+        updated["plan"] = new_plan
+        updated["rev"] = int(state.get("rev", 0)) + 1
+        job.sort_state = updated
+        job.updated_at = datetime.datetime.utcnow()
+        db.commit()
+        db.refresh(job)
+        return _sort_view(db, current_user, job, updated, setup)
+
+    if isinstance(state.get("plan"), dict):
+        return _sort_view(db, current_user, job, state, setup)
+
+    view = _sort_view(db, current_user, job, state, setup)
+    blocking_questions = [
+        question for question in view.get("questions", [])
+        if question.get("type") != "spare"
+    ]
+    if blocking_questions:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "sort_questions_unanswered",
+                "message": "Answer the open sort questions before putting cards away.",
+                "question_ids": [question.get("id") for question in blocking_questions],
+            },
+        )
+    validate_filed_items(db, current_user, job, setup)
+    marks = spare_markings(view)
+    if marks:
+        mark_spare_pages(db, current_user, marks)
+        db.flush()
+    plan = build_plan(db, current_user, setup, view)
+    updated = copy.deepcopy(state)
+    updated["plan"] = plan
+    updated["rev"] = int(state.get("rev", 0)) + 1
     job.sort_state = updated
     job.updated_at = datetime.datetime.utcnow()
     db.commit()

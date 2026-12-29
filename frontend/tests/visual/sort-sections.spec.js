@@ -169,6 +169,26 @@ test('sections screen marks pages, batches taps, toggles protection, restores on
   await page.screenshot({ path: testInfo.outputPath('sections-grass.png'), fullPage: true })
 })
 
+test('section labels fit at 390px without truncating Supporters', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Phone width at 390px')
+  await install(page)
+  await page.goto('/sort/sections')
+  await page.getByRole('button', { name: /^Red Binder/ }).click()
+  const supporters = page.getByRole('button', { name: 'Supporters', exact: true })
+  await expect(supporters).toBeVisible()
+  const label = supporters.locator('span').last()
+  const fit = await label.evaluate(el => ({
+    text: el.textContent,
+    overflow: getComputedStyle(el).textOverflow,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }))
+  expect(fit.text).toBe('Supporters')
+  expect(fit.overflow).not.toBe('ellipsis')
+  expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth + 1)
+  await page.screenshot({ path: '/tmp/opencode/sort-new-cards/shots-step4/09-sections-supporters-390.png', fullPage: true })
+})
+
 test('sections screen demo states for screenshots and 500-page grid', async ({ page, isMobile }, testInfo) => {
   test.skip(!isMobile, 'Phone screenshots at 390px')
   const fixture = await install(page)

@@ -1,0 +1,162 @@
+import { useState } from 'react'
+import { Camera } from 'lucide-react'
+
+import { useCollectionPhotoUrl } from './CollectionCardImage'
+import { useCardImageSource } from './useCardImageSource'
+import ImageZoomOverlay from './ImageZoomOverlay'
+import { useScanItemPhoto } from '../hooks/useScanItemPhoto'
+import { resolveCardImageUrl } from '../utils/imageUrl'
+
+const CARD_BACK = '/cardback.jpg'
+
+function cardIdentity(card) {
+  if (!card) return null
+  return {
+    card_id: card.card_id || (typeof card.id === 'string' ? card.id : null),
+    images_small: card.images_small || card.images?.small || null,
+    images_large: card.images_large || card.images?.large || null,
+  }
+}
+
+function useCatalogueArt(card, size) {
+  const identity = cardIdentity(card)
+  const url = identity?.card_id ? resolveCardImageUrl(identity, size) : null
+  const { src, failed } = useCardImageSource(url, Boolean(url))
+  return {
+    url,
+    src: src || (failed ? CARD_BACK : null),
+    loading: Boolean(url) && !src && !failed,
+    failed,
+  }
+}
+
+function ArtFrame({ src, alt, loading, zoomable = true, zoomLabel = 'Zoom', className = '', onOwnPhoto = false }) {
+  const [zoom, setZoom] = useState(null)
+  const image = src ? (
+    <img src={src} alt={alt} className="h-full w-full object-contain" draggable={false} />
+  ) : loading ? (
+    <span className="unified-card-skeleton absolute inset-0 block" aria-hidden="true" />
+  ) : (
+    <span className="flex h-full w-full flex-col items-center justify-center gap-1 text-text-muted">
+      <Camera size={18} aria-hidden="true" />
+    </span>
+  )
+  const content = (
+    <>
+      {image}
+      {onOwnPhoto ? (
+        <span className="absolute bottom-1 right-1 grid h-5 w-5 place-items-center rounded-full border border-white/30 bg-bg/85 text-white shadow-lg backdrop-blur-xs" aria-hidden="true">
+          <Camera size={11} />
+        </span>
+      ) : null}
+    </>
+  )
+  return (
+    <>
+      {zoomable && src ? (
+        <button
+          type="button"
+          onClick={() => setZoom({ src, alt })}
+          aria-label={`${zoomLabel} — ${alt}`}
+          className={`relative block aspect-[2.5/3.5] w-full overflow-hidden rounded-xl border border-white/10 bg-black/40 ${className}`}
+        >
+          {content}
+        </button>
+      ) : (
+        <span className={`relative block aspect-[2.5/3.5] w-full overflow-hidden rounded-xl border border-white/10 bg-black/40 ${className}`}>
+          {content}
+        </span>
+      )}
+      {zoom ? (
+        <ImageZoomOverlay src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />
+      ) : null}
+    </>
+  )
+}
+
+/** A new scanned card: the scan photo when present, else its catalogue art. */
+export function NewCardArtwork({
+  jobId, item, record, size = 'large', zoomable = true, zoomLabel = 'Zoom', className = '',
+}) {
+  const photo = useScanItemPhoto(jobId, item)
+  const catalogue = useCatalogueArt(record, size)
+  const photoLoading = Boolean(item?.has_image) && photo.status === 'loading'
+  const src = photo.status === 'ready' && photo.url
+    ? photo.url
+    : (photoLoading ? null : (catalogue.src || (!catalogue.loading ? CARD_BACK : null)))
+  return (
+    <ArtFrame
+      src={src}
+      alt={record?.name || ''}
+      loading={photoLoading || catalogue.loading}
+      zoomable={zoomable && Boolean(src)}
+      zoomLabel={zoomLabel}
+      className={className}
+    />
+  )
+}
+
+/** An owned copy: its own photo when the app has one, else catalogue art of its printing. */
+export function CopyArtwork({
+  copy, size = 'large', zoomable = true, zoomLabel = 'Zoom', className = '',
+}) {
+  const ownPhoto = useCollectionPhotoUrl({
+    id: copy?.item_id,
+    card_id: copy?.card_id,
+    has_scan_photo: Boolean(copy?.has_scan_photo),
+  }, { eager: true })
+  const catalogue = useCatalogueArt(copy, size)
+  const src = ownPhoto || catalogue.src || (!catalogue.loading ? CARD_BACK : null)
+  return (
+    <ArtFrame
+      src={src}
+      alt={copy?.name || ''}
+      loading={!ownPhoto && catalogue.loading}
+      zoomable={zoomable && Boolean(src)}
+      zoomLabel={zoomLabel}
+      className={className}
+      onOwnPhoto={Boolean(ownPhoto)}
+    />
+  )
+}
+
+/** Catalogue-only artwork for a chosen record or list thumbnail. */
+export function CatalogueArtwork({
+  record, size = 'small', zoomable = false, zoomLabel = 'Zoom', className = '',
+}) {
+  const catalogue = useCatalogueArt(record, size)
+  const src = catalogue.src || (catalogue.loading ? null : CARD_BACK)
+  return (
+    <ArtFrame
+      src={src}
+      alt={record?.name || ''}
+      loading={catalogue.loading}
+      zoomable={zoomable && Boolean(src)}
+      zoomLabel={zoomLabel}
+      className={className}
+    />
+  )
+}
+
+/** Small list thumbnail: scan photo for a new card, else catalogue art. */
+export function SortThumbnail({
+  jobId, item, record, className = '',
+}) {
+  const catalogue = useCatalogueArt(record, 'small')
+  const photo = useScanItemPhoto(jobId, item || null)
+  const photoLoading = Boolean(item?.has_image) && photo.status === 'loading'
+  const src = photo.status === 'ready' && photo.url
+    ? photo.url
+    : (photoLoading ? null : (catalogue.src || (!catalogue.loading ? CARD_BACK : null)))
+  return (
+    <span className={`relative block h-[52px] w-[37px] flex-shrink-0 overflow-hidden rounded-lg border border-white/10 bg-black/40 ${className}`}>
+      {src ? (
+        <img src={src} alt="" className="h-full w-full object-contain" draggable={false} />
+      ) : photoLoading || catalogue.loading ? (
+        <span className="unified-card-skeleton absolute inset-0 block" aria-hidden="true" />
+      ) : (
+        <Camera size={14} className="absolute inset-0 m-auto text-text-muted" aria-hidden="true" />
+      )}
+    </span>
+  )
+}
