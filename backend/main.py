@@ -103,15 +103,19 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
-    from services.scheduler import start_scheduler
-    start_scheduler()
+    from services.stop_signal import install_signal_handlers, restore_signal_handlers
+    installed_signal_handlers = install_signal_handlers()
+    try:
+        from services.scheduler import start_scheduler
+        start_scheduler()
 
-    yield
-
-    # Shutdown
-    from services.scheduler import stop_scheduler
-    stop_scheduler()
-    logger.info("Shutdown complete")
+        yield
+    finally:
+        # Shutdown
+        from services.scheduler import stop_scheduler
+        stop_scheduler()
+        restore_signal_handlers(installed_signal_handlers)
+        logger.info("Shutdown complete")
 
 
 app = FastAPI(
