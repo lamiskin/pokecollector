@@ -41,7 +41,12 @@ def normalize_sort_state(raw) -> dict | None:
 
 
 def merge_choices(state: dict, changes: dict) -> dict:
-    """Merge answers into a copy of state; a null value removes that key."""
+    """Merge answers into a copy of state; a null value removes that key.
+
+    Per-item answer objects merge field by field, so a later answer (a
+    decision, a copy or a section) keeps the finish and condition already
+    answered for the same card.
+    """
     updated = copy.deepcopy(state)
     choices = updated.setdefault("choices", {})
     if not isinstance(choices, dict):
@@ -50,6 +55,17 @@ def merge_choices(state: dict, changes: dict) -> dict:
         key = str(key)
         if value is None:
             choices.pop(key, None)
+            continue
+        current = choices.get(key)
+        if isinstance(value, dict) and isinstance(current, dict):
+            merged = copy.deepcopy(current)
+            for field, fieldValue in value.items():
+                fieldKey = str(field)
+                if fieldValue is None:
+                    merged.pop(fieldKey, None)
+                else:
+                    merged[fieldKey] = copy.deepcopy(fieldValue)
+            choices[key] = merged
         else:
             choices[key] = copy.deepcopy(value)
     updated["rev"] = int(updated.get("rev", 0)) + 1

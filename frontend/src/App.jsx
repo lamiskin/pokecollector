@@ -39,6 +39,8 @@ const Settings = lazy(() => import('./pages/Settings'))
 const CardMigration = lazy(() => import('./pages/CardMigration'))
 const ScanQueue = lazy(() => import('./pages/ScanQueue'))
 const SortSections = lazy(() => import('./pages/SortSections'))
+const SortStart = lazy(() => import('./pages/SortStart'))
+const SortGuide = lazy(() => import('./pages/SortGuide'))
 const OfflineCenter = lazy(() => import('./pages/OfflineCenter'))
 const LiveScan = lazy(() => import('./pages/LiveScan'))
 const Login = lazy(() => import('./pages/Login'))
@@ -250,7 +252,9 @@ export function ProtectedRoutes() {
         <Route path="scans/:jobId" element={lazyRoute(<ScanQueue />)} />
         <Route path="offline" element={lazyRoute(<OfflineCenter />)} />
         <Route path="scan/live" element={lazyRoute(<LiveScan />)} />
+        <Route path="sort" element={lazyRoute(<SortCardsRoute><SortStart /></SortCardsRoute>)} />
         <Route path="sort/sections" element={lazyRoute(<SortCardsRoute><SortSections /></SortCardsRoute>)} />
+        <Route path="sort/:jobId" element={lazyRoute(<SortCardsRoute><SortGuide /></SortCardsRoute>)} />
         <Route path="sort/*" element={<SortCardsFallback />} />
       </Route>
     </Routes>

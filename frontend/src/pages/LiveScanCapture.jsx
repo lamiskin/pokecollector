@@ -6791,7 +6791,11 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       if (auto) return
       // Everything already went up in earlier batches of this sitting.
       if (sittingJobsRef.current.length) {
-        navigate(sittingJobsRef.current.length > 1 ? '/scans' : `/scans/${sittingJobsRef.current[0]}`)
+        if (liveSessionRef.current?.finishBase === '/sort') {
+          navigate(sittingJobsRef.current.length > 1 ? '/sort' : `/sort/${sittingJobsRef.current[0]}`)
+        } else {
+          navigate(sittingJobsRef.current.length > 1 ? '/scans' : `/scans/${sittingJobsRef.current[0]}`)
+        }
         return
       }
       setBatchScanMessage('All pending captures have already been scanned.')
@@ -6917,7 +6921,11 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       // A Live scan sitting ends in review: its job, or the queue when it
       // spilled into several. The frames get a moment to finish.
       if (framesSent) await Promise.race([framesSent, new Promise(resolve => window.setTimeout(resolve, 15_000))])
-      navigate(sittingJobsRef.current.length > 1 ? '/scans' : `/scans/${job.id}`)
+      if (liveSessionRef.current?.finishBase === '/sort') {
+        navigate(sittingJobsRef.current.length > 1 ? '/sort' : `/sort/${job.id}`)
+      } else {
+        navigate(sittingJobsRef.current.length > 1 ? '/scans' : `/scans/${job.id}`)
+      }
     } catch (error) {
       if (!mountedRef.current) return
       const message = scanErrorMessage(error)

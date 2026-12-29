@@ -571,10 +571,12 @@ class SortSetupAndStateApiTests(unittest.TestCase):
         )
         self.db.add(job)
         self.db.flush()
+        target = card or self.card
         item = ScanJobItem(
             job_id=job.id, user_id=job.user_id, position=position,
-            status="done", byte_size=100, confirmed_card_id=(card or self.card).id,
-            matches=[{"id": (card or self.card).id, "tcg_card_id": (card or self.card).tcg_card_id}],
+            status="done", byte_size=100, confirmed_card_id=target.id,
+            matches=[{"id": target.id, "tcg_card_id": target.tcg_card_id}],
+            recognized={"_agreement": {"agrees": True, "cardId": target.id}},
             capture_defaults={"variant": "Normal", "condition": "NM"},
         )
         self.db.add(item)
@@ -764,24 +766,24 @@ class SortSetupAndStateApiTests(unittest.TestCase):
         self.assertEqual(merged.json()["choices"][str(scan_item.id)], {"variant": "Holo"})
         merged_again = client.put(
             f"/api/sort/jobs/{job.id}/choices",
-            json={"rev": 2, "choices": {"other": {"condition": "LP"}}},
+            json={"rev": 2, "choices": {str(scan_item.id): {"condition": "LP"}}},
         )
         self.assertEqual(merged_again.status_code, 200)
         choices = merged_again.json()["choices"]
-        self.assertEqual(choices[str(scan_item.id)], {"variant": "Holo"})
-        self.assertEqual(choices["other"], {"condition": "LP"})
+        self.assertEqual(choices[str(scan_item.id)], {"variant": "Holo", "condition": "LP"})
         stale = client.put(
             f"/api/sort/jobs/{job.id}/choices",
-            json={"rev": 2, "choices": {"ignored": True}},
+            json={"rev": 2, "choices": {str(scan_item.id): {"condition": "MP"}}},
         )
         self.assertEqual(stale.status_code, 409)
         self.assertEqual(stale.json()["detail"]["code"], "stale_rev")
         cleared = client.put(
             f"/api/sort/jobs/{job.id}/choices",
-            json={"rev": 3, "choices": {"other": None}},
+            json={"rev": 3, "choices": {str(scan_item.id): {"variant": None}}},
         )
         self.assertEqual(cleared.status_code, 200)
-        self.assertNotIn("other", cleared.json()["choices"])
+        self.assertNotIn("variant", cleared.json()["choices"][str(scan_item.id)])
+        self.assertEqual(cleared.json()["choices"][str(scan_item.id)]["condition"], "LP")
 
         # Another collector cannot see or change this job.
         self.app.dependency_overrides[get_current_user] = lambda: self.other
@@ -877,6 +879,7 @@ class SortSetupAndStateApiTests(unittest.TestCase):
             job_id=job2.id, user_id=self.user.id, position=1,
             status="done", byte_size=100, confirmed_card_id=self.card.id,
             matches=[{"id": self.card.id, "tcg_card_id": self.card.tcg_card_id}],
+            recognized={"_agreement": {"agrees": True, "cardId": self.card.id}},
             capture_defaults={"variant": "Normal", "condition": "Mint"},
         )
         self.db.add(item_better)

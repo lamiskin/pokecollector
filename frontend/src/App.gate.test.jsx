@@ -57,11 +57,11 @@ function renderGate({ user = generatedAdmin, multiUser, path = '/__gate__' }) {
 }
 
 describe('sort new cards route gate', () => {
-  function renderSortGate(settings, loaded = true) {
+  function renderSortGate(settings, loaded = true, path = '/sort/sections') {
     settingsState.current = { t: key => key, loaded, settings }
     return renderToStaticMarkup(createElement(
       MemoryRouter,
-      { initialEntries: ['/sort/sections'] },
+      { initialEntries: [path] },
       createElement(SortCardsRoute, null, createElement('span', null, 'sort-content')),
     ))
   }
@@ -73,9 +73,19 @@ describe('sort new cards route gate', () => {
   })
 
   it('renders the sort screen only when the switch is on', () => {
-    const html = renderSortGate({ sort_cards_enabled: 'true' })
-    expect(html).toContain('sort-content')
-    expect(html).not.toContain('data-redirect')
+    for (const path of ['/sort', '/sort/sections', '/sort/42']) {
+      const html = renderSortGate({ sort_cards_enabled: 'true' }, true, path)
+      expect(html).toContain('sort-content')
+      expect(html).not.toContain('data-redirect')
+    }
+  })
+
+  it('redirects setup and guide routes to binders with the switch off', () => {
+    for (const path of ['/sort', '/sort/42']) {
+      const html = renderSortGate({ sort_cards_enabled: 'false' }, true, path)
+      expect(html).toContain('data-redirect="/binders|true"')
+      expect(html).not.toContain('sort-content')
+    }
   })
 
   it('redirects any unknown sort path to binders when off and sections when on', () => {

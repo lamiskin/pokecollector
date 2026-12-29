@@ -327,7 +327,7 @@ export default function Binders() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {sortCardsEnabled && (
-            <button onClick={() => navigate('/sort/sections')} className="btn-ghost">
+            <button onClick={() => navigate('/sort')} className="btn-ghost">
               <Sparkles size={16} /> {t('sortCards.open')}
             </button>
           )}
