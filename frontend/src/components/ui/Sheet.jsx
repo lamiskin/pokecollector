@@ -15,7 +15,7 @@ import { ModalFooterContext } from './modalFooterContext'
  *   children {node}     — sheet content
  *   className {string}  — extra classes for the panel
  */
-export default function Sheet({ isOpen, onClose, title, children, className = '', manageBodyScroll = true, restoreFocus = true, isObscured = false }) {
+export default function Sheet({ isOpen, onClose, title, children, className = '', manageBodyScroll = true, restoreFocus = true, isObscured = false, fullHeight = false }) {
   const { t } = useSettings()
   const titleId = useId()
   const [footerHost, setFooterHost] = useState(null)
@@ -44,10 +44,10 @@ export default function Sheet({ isOpen, onClose, title, children, className = ''
       <div
         ref={dialogRef}
         className={[
-          'fixed bottom-0 left-0 right-0 z-50',
-          'bg-bg-surface border-t border-border',
-          'rounded-t-2xl',
-          'max-h-[85dvh] flex flex-col',
+          fullHeight ? 'fixed inset-0 z-50' : 'fixed bottom-0 left-0 right-0 z-50 rounded-t-2xl max-h-[85dvh]',
+          'bg-bg-surface',
+          fullHeight ? '' : 'border-t border-border',
+          'flex flex-col',
           'animate-slide-up',
           className,
         ].join(' ')}
@@ -60,9 +60,11 @@ export default function Sheet({ isOpen, onClose, title, children, className = ''
         onKeyDown={onDialogKeyDown}
       >
         {/* Drag handle */}
-        <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
-          <div className="w-10 h-1 bg-border rounded-full" />
-        </div>
+        {!fullHeight && (
+          <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
+            <div className="w-10 h-1 bg-border rounded-full" />
+          </div>
+        )}
 
         {/* Header */}
         {title && (
@@ -79,14 +81,16 @@ export default function Sheet({ isOpen, onClose, title, children, className = ''
         )}
 
         {/* Scrollable content */}
-        <div className="flex-1 overflow-y-auto safe-area-bottom">
+        <div className={fullHeight ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex-1 overflow-y-auto safe-area-bottom'}>
           <ModalFooterContext.Provider value={footerHost}>
             {children}
           </ModalFooterContext.Provider>
         </div>
         <div
           ref={setFooterHost}
-          className="flex-shrink-0 empty:hidden px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          className={fullHeight
+            ? 'flex-shrink-0 empty:hidden'
+            : 'flex-shrink-0 empty:hidden px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'}
         />
       </div>
     </>,

@@ -42,6 +42,7 @@ root.render(
       <Toaster
         position="top-center"
         toastOptions={{
+          className: 'pc-toast',
           style: {
             background: '#1a1a2e',
             color: '#fff',

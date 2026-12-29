@@ -12,6 +12,7 @@ export default function ScanUndoBar({
   onUndo,
   onClose,
   onReason,
+  phone = false,
 }) {
   const { t } = useSettings()
   if (!action) return null
@@ -28,7 +29,9 @@ export default function ScanUndoBar({
     <div
       role="status"
       aria-live="polite"
-      className="flex w-full min-w-0 flex-wrap items-center gap-2 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-sm text-text-primary shadow-lg"
+      className={`flex w-full min-w-0 flex-wrap items-center gap-2 rounded-2xl border border-border bg-bg-elevated text-text-primary shadow-lg ${
+        phone ? 'py-1 pl-3.5 pr-1.5 text-xs font-semibold' : 'px-3 py-2 text-sm'
+      }`}
     >
       <span className="min-w-0 flex-1 basis-32">{label}</span>
       {debugMode && action.kind === 'dismiss' && (
@@ -49,7 +52,9 @@ export default function ScanUndoBar({
         type="button"
         onClick={onUndo}
         disabled={busy}
-        className="btn-secondary min-h-[45px] min-w-[45px] justify-center px-3 py-2 text-xs disabled:cursor-default disabled:opacity-60"
+        className={`${phone
+          ? 'inline-flex items-center gap-1 rounded-xl border border-brand-red/40 bg-brand-red/15 font-extrabold text-brand-red-light'
+          : 'btn-secondary'} min-h-[45px] min-w-[45px] justify-center px-3 py-2 text-xs disabled:cursor-default disabled:opacity-60`}
       >
         {progress && busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}
         {t('scanner.undoAction')}

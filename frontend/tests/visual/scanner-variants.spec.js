@@ -84,14 +84,20 @@ const add = page => dialog(page).getByRole('button', { name: 'Add to collection'
 const options = page => finish(page).locator('option')
 const enabledOptions = page => finish(page).locator('option:not([disabled])')
 
-test('persisted batch queue match uses the same catalogue default and existing resolve/photo callbacks', async ({ page }) => {
+test('persisted batch queue match uses the same catalogue default and existing resolve/photo callbacks', async ({ page }, testInfo) => {
   const api = await installApi(page, { lookup: (_route, lang) => detail(lang, knownFlags({ variants_reverse: true })) })
   await page.goto('/scans/7')
-  await page.getByRole('button', { name: 'Add to collection', exact: true }).click()
-  await expect(finish(page)).toHaveValue('Reverse Holo')
-  await expect(options(page)).toHaveText(canonicalOptions)
-  await expect(enabledOptions(page)).toHaveText(['Reverse Holo'])
-  await add(page).click()
+  // The phone review adds from its compare sheet instead of the add dialog.
+  const phone = testInfo.project.name === 'mobile'
+  const surface = phone ? page.getByRole('dialog', { name: 'Compare with your photo' }) : dialog(page)
+  if (phone) await page.getByRole('button', { name: /^Compare and review / }).click()
+  else await page.getByRole('button', { name: 'Add to collection', exact: true }).click()
+  const variant = surface.getByRole('combobox', { name: /Variant/ })
+  await expect(variant).toHaveValue('Reverse Holo')
+  await expect(variant.locator('option')).toHaveText(canonicalOptions)
+  await expect(variant.locator('option:not([disabled])')).toHaveText(['Reverse Holo'])
+  if (phone) await surface.getByRole('button', { name: /^Add 1 · / }).click()
+  else await add(page).click()
   await expect.poll(() => api.adds[0]?.variant).toBe('Reverse Holo')
   await expect.poll(() => api.photos.length).toBe(1)
   await expect.poll(() => api.resolves).toEqual([{ card_id: 'synthetic-001' }])

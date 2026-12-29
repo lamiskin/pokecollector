@@ -4,6 +4,7 @@
 // number and never offered the printing, so the reviewer looks it up by set and
 // number, then uses it, which POSTs the candidate before the ordinary add.
 import { expect, test } from '@playwright/test'
+import { isPhone, openCompareForArticle } from './fixtures/phoneReview'
 
 const USER = { id: 1, username: 'admin', role: 'admin', is_active: true, must_change_password: false }
 
@@ -106,11 +107,21 @@ async function install(page, { candidatesStatus = 200, setsGate = null } = {}) {
   return state
 }
 
+// On a phone the button is in the compare sheet, opened from the card's row.
+async function openFindCard(page, article) {
+  let scope = article
+  if (isPhone(test.info())) {
+    await openCompareForArticle(page, article, test.info())
+    scope = page.getByRole('dialog').last()
+  }
+  await scope.getByRole('button', { name: 'Not one of these? Find the card' }).click()
+}
+
 async function openDialog(page) {
   await page.goto('/scans/377')
   const article = page.locator('article').filter({ hasText: 'Gumshoos' }).first()
   await expect(article).toBeVisible({ timeout: 20_000 })
-  await article.getByRole('button', { name: 'Not one of these? Find the card' }).click()
+  await openFindCard(page, article)
   const dialog = page.getByRole('dialog', { name: 'Find the card' })
   await expect(dialog.getByText('Pick the set and type the number printed on the card')).toBeVisible()
   // Wait for the sets and the scanner's prefill, so a typed number is not overwritten.
@@ -131,7 +142,7 @@ test.describe('find the card', () => {
     await page.goto('/scans/377')
     const article = page.locator('article').filter({ hasText: 'Gumshoos' }).first()
     await expect(article).toBeVisible({ timeout: 20_000 })
-    await article.getByRole('button', { name: 'Not one of these? Find the card' }).click()
+    await openFindCard(page, article)
     const dialog = page.getByRole('dialog', { name: 'Find the card' })
     const number = dialog.locator('input[inputmode="text"]')
     await number.fill('177')

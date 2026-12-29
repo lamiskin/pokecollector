@@ -31,6 +31,7 @@ export default function Modal({
   overlayClassName = 'z-50',
   mobileSheet = true,
   isObscured = false,
+  fullHeight = false,
 }) {
   const { t } = useSettings()
   const returnFocusRef = useRef(null)
@@ -89,7 +90,7 @@ export default function Modal({
   if (mobileSheet) {
     if (!isDesktop) {
       return (
-        <Sheet isOpen={isOpen} onClose={onClose} title={title} className={className} manageBodyScroll={false} restoreFocus={false} isObscured={isObscured}>
+        <Sheet isOpen={isOpen} onClose={onClose} title={title} className={className} manageBodyScroll={false} restoreFocus={false} isObscured={isObscured} fullHeight={fullHeight}>
           {children}
         </Sheet>
       )

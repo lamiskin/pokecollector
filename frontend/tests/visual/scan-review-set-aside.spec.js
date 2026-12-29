@@ -8,6 +8,7 @@
 // copy without it (utils/liveScanSetup.js); the prices and artists come from
 // POST /api/live-scan/card-facts, which only Live scan servers answer.
 import { expect, test } from '@playwright/test'
+import { isPhone, openPhoneTab, phoneTabCount } from './fixtures/phoneReview.js'
 
 const USER = { id: 1, username: 'admin', role: 'admin', is_active: true, must_change_password: false }
 const SETUP_KEY = 'live-scan-setup-v1'
@@ -140,6 +141,7 @@ test('scans worth over the amount, or by a chosen artist, are set aside with the
   test.setTimeout(90_000)
   const evidence = await installSitting(page, { setup: RULES })
   await page.goto('/scans/377')
+  await openPhoneTab(page, testInfo, 'Set aside')
   const section = setAsideSection(page)
   await expect(section.getByRole('heading', { name: 'Set aside (3)' })).toBeVisible({ timeout: 20_000 })
   await expect(section.locator('article').filter({ hasText: 'Gumshoos' })).toBeVisible()
@@ -150,9 +152,14 @@ test('scans worth over the amount, or by a chosen artist, are set aside with the
   await expect(section.getByText(/Over €20/).first()).toBeVisible()
   await expect(section.getByText(/Mitsuhiro Arita/).first()).toBeVisible()
 
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Add all 1/ })).toBeEnabled()
-  await expect(page.getByRole('heading', { name: 'Needs review' })).toHaveCount(0)
+  if (isPhone(testInfo)) {
+    expect(await phoneTabCount(page, 'Needs review')).toBe(0)
+  } else {
+    await expect(page.getByRole('heading', { name: 'Needs review' })).toHaveCount(0)
+  }
   await page.screenshot({ path: testInfo.outputPath(`set-aside-${testInfo.project.name}.png`), fullPage: false })
 
   // One request, for the sitting's top matches only, sorted.
@@ -163,41 +170,58 @@ test('scans worth over the amount, or by a chosen artist, are set aside with the
   expect(evidence.setupSaves.map(setup => setup.setAside)).toEqual([RULES.setAside])
 })
 
-test('rules saved on another device (the phone) apply on this one', async ({ page }) => {
+test('rules saved on another device (the phone) apply on this one', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const evidence = await installSitting(page, { serverSetup: RULES })
   await page.goto('/scans/377')
+  await openPhoneTab(page, testInfo, 'Set aside')
   await expect(setAsideSection(page).getByRole('heading', { name: 'Set aside (3)' })).toBeVisible({ timeout: 20_000 })
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
   expect(evidence.setupSaves).toHaveLength(0)
 })
 
-test('with the rules off there is no set-aside group and no card-facts request', async ({ page }) => {
+test('with the rules off there is no set-aside group and no card-facts request', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const evidence = await installSitting(page)
   await page.goto('/scans/377')
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await openPhoneTab(page, testInfo, 'Needs review')
   await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: /^Set aside/ })).toHaveCount(0)
+  if (isPhone(testInfo)) {
+    expect(await phoneTabCount(page, 'Set aside')).toBe(0)
+  } else {
+    await expect(page.getByRole('heading', { name: /^Set aside/ })).toHaveCount(0)
+  }
   expect(evidence.setupSaves).toHaveLength(0)
-  await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
+  if (!isPhone(testInfo)) {
+    await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
+  }
   expect(evidence.facts).toHaveLength(0)
 })
 
-test('when card-facts is not offered, the page works without the group', async ({ page }) => {
+test('when card-facts is not offered, the page works without the group', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const evidence = await installSitting(page, { setup: RULES, factsStatus: 404 })
   await page.goto('/scans/377')
-  await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
-  await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
+  await openPhoneTab(page, testInfo, 'Needs review')
   await expect(page.locator('article').filter({ hasText: 'Gumshoos' })).toBeVisible()
+  await openPhoneTab(page, testInfo, 'Auto-approved')
+  await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  if (isPhone(testInfo)) {
+    expect(await phoneTabCount(page, 'Needs review')).toBe(1)
+    expect(await phoneTabCount(page, 'Set aside')).toBe(0)
+  } else {
+    await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
+    await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
+  }
   await expect.poll(() => evidence.facts.length).toBe(1)
   await expect(page.getByRole('button', { name: 'Add all 3' })).toBeEnabled()
   await expect(page.getByRole('alert').filter({ hasText: 'Add all is paused' })).toHaveCount(0)
 })
 
-test('when card-facts fails, Add all waits with a retryable message', async ({ page }) => {
+test('when card-facts fails, Add all waits with a retryable message', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   await installSitting(page, { setup: RULES })
   let fail = true
@@ -210,6 +234,7 @@ test('when card-facts fails, Add all waits with a retryable message', async ({ p
     return route.fulfill({ json: { facts } })
   })
   await page.goto('/scans/377')
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole('button', { name: 'Add all 3' })).toBeDisabled()
   const alert = page.getByRole('alert').filter({ hasText: 'Add all is paused' })
@@ -218,13 +243,15 @@ test('when card-facts fails, Add all waits with a retryable message', async ({ p
   fail = false
   await alert.getByRole('button', { name: 'Retry' }).click()
   await expect.poll(() => calls).toBe(2)
+  await openPhoneTab(page, testInfo, 'Set aside')
   await expect(setAsideSection(page).getByRole('heading', { name: 'Set aside (3)' })).toBeVisible()
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
   await expect(alert).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Add all 1' })).toBeEnabled()
 })
 
-test('a value rule waits for a missing exchange rate and Retry refetches it', async ({ page }) => {
+test('a value rule waits for a missing exchange rate and Retry refetches it', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   await installSitting(page, { setup: RULES })
   let rateCalls = 0
@@ -241,6 +268,7 @@ test('a value rule waits for a missing exchange rate and Retry refetches it', as
   await page.goto('/scans/377')
   // Artist rules do not need a rate: Vikavolt and Gumshoos are set aside,
   // while Pawmot's value rule waits until the USD rate is available.
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(page.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole('button', { name: 'Add all 2' })).toBeDisabled()
   const alert = page.getByRole('alert').filter({ hasText: 'Add all is paused' })
@@ -250,7 +278,9 @@ test('a value rule waits for a missing exchange rate and Retry refetches it', as
   failRate = false
   await alert.getByRole('button', { name: 'Retry' }).click()
   await expect.poll(() => rateCalls).toBeGreaterThan(callsBefore)
+  await openPhoneTab(page, testInfo, 'Set aside')
   await expect(setAsideSection(page).getByRole('heading', { name: 'Set aside (3)' })).toBeVisible()
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
   await expect(alert).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Add all 1' })).toBeEnabled()
@@ -281,6 +311,7 @@ test('a Live scan duplicate of a card already in the queue is set aside, even wi
     adjust: items => items.map(item => (item.id === 1533 ? { ...item, captureDefaults: { duplicateOf: 'queue' } } : item)),
   })
   await page.goto('/scans/377')
+  await openPhoneTab(page, testInfo, 'Set aside')
   const section = setAsideSection(page)
   await expect(section.getByRole('heading', { name: 'Set aside (1)' })).toBeVisible({ timeout: 20_000 })
   await expect(section.locator('article').filter({ hasText: 'Cranidos' })).toBeVisible()
@@ -288,10 +319,11 @@ test('a Live scan duplicate of a card already in the queue is set aside, even wi
   await expect(section.getByText(/already in its tray or your scan queue/)).toBeVisible()
   await expect(section.getByText(/set-aside rules/)).toHaveCount(0)
   // Pawmot and Vikavolt still agree and are added by "Add all"; Cranidos is not.
-  await expect(page.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Add all 2/ })).toBeEnabled()
   await section.scrollIntoViewIfNeeded()
   await section.screenshot({ path: testInfo.outputPath(`duplicate-${testInfo.project.name}.png`) })
+  await openPhoneTab(page, testInfo, 'Auto-approved')
+  await expect(page.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Add all 2/ })).toBeEnabled()
   // Rules off: no card-facts request is needed for a duplicate.
   expect(evidence.facts).toHaveLength(0)
   expect(evidence.adds).toHaveLength(0)
@@ -307,6 +339,7 @@ test('an unflagged second copy in the same scan is set aside, not added by Add a
     },
   })
   await page.goto('/scans/377')
+  await openPhoneTab(page, testInfo, 'Set aside')
   const section = setAsideSection(page)
   await expect(section.getByRole('heading', { name: 'Set aside (1)' })).toBeVisible({ timeout: 20_000 })
   await expect(section.locator('article').filter({ hasText: 'Pawmot' })).toHaveCount(1)
@@ -315,8 +348,10 @@ test('an unflagged second copy in the same scan is set aside, not added by Add a
   await expect(section.getByText(/already in its tray/)).toHaveCount(0)
   await section.screenshot({ path: testInfo.outputPath(`repeat-${testInfo.project.name}.png`) })
   // Pawmot's first copy and Cranidos.
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await page.getByRole('button', { name: /Add all 2/ }).click()
   await expect.poll(() => evidence.adds.length).toBe(2)
+  await openPhoneTab(page, testInfo, 'Set aside')
   await expect(section.locator('article').filter({ hasText: 'Pawmot' })).toHaveCount(1)
 })
 
@@ -346,23 +381,26 @@ test('species level sets aside two other printings and blocks Add all while thei
   await expect(page.getByRole('button', { name: /Add all/ })).toBeDisabled()
   fail = false
   await alert.getByRole('button', { name: 'Retry' }).click()
+  await openPhoneTab(page, testInfo, 'Set aside')
   const section = setAsideSection(page)
   await expect(section.getByRole('heading', { name: 'Set aside (2)' })).toBeVisible()
   await expect(section.getByText('Same Pokémon', { exact: true })).toHaveCount(2)
   await expect(section.getByText(/same Pokémon is already in this scan/)).toBeVisible()
   await expect(section.getByText(/already in its tray/)).toHaveCount(0)
+  await section.screenshot({ path: testInfo.outputPath(`species-${testInfo.project.name}.png`) })
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Add all 1/ })).toBeEnabled()
   await expect.poll(() => evidence.facts.length).toBe(1)
   expect(evidence.facts[0].card_ids).toEqual(['me06-039_en', 'me06-040_en', 'me06-041_en'])
-  await section.screenshot({ path: testInfo.outputPath(`species-${testInfo.project.name}.png`) })
   await page.getByRole('button', { name: /Add all 1/ }).click()
   await expect.poll(() => evidence.adds.length).toBe(1)
   expect(evidence.adds[0].item).toBe(2100)
+  await openPhoneTab(page, testInfo, 'Set aside')
   await expect(section.locator('article')).toHaveCount(2)
 })
 
-test('off leaves an exact repeat in Auto-approved and asks for no facts', async ({ page }) => {
+test('off leaves an exact repeat in Auto-approved and asks for no facts', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const evidence = await installSitting(page, {
     setup: { duplicates: 'off' },
@@ -372,9 +410,15 @@ test('off leaves an exact repeat in Auto-approved and asks for no facts', async 
     },
   })
   await page.goto('/scans/377')
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
-  await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
+  if (isPhone(testInfo)) {
+    expect(await phoneTabCount(page, 'Needs review')).toBe(1)
+    expect(await phoneTabCount(page, 'Set aside')).toBe(0)
+  } else {
+    await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
+    await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
+  }
   await expect(page.getByRole('button', { name: /Add all 3/ })).toBeEnabled()
   expect(evidence.facts).toHaveLength(0)
 })
