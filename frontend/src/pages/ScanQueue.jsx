@@ -1452,8 +1452,11 @@ function JobDetail({ jobId, onObscuredChange }) {
           {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind !== 'duplicate')) ? (
             <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupHint')}</p>
           ) : null}
-          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind === 'duplicate')) ? (
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind === 'duplicate' && reason.where !== 'scan')) ? (
             <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupDuplicateHint')}</p>
+          ) : null}
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.where === 'scan')) ? (
+            <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupRepeatHint')}</p>
           ) : null}
           {groups.setAside.map(({ item, reasons }) => (
             <div key={item.id} className="space-y-1">

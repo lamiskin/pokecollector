@@ -294,3 +294,26 @@ test('a Live scan duplicate of a card already in the queue is set aside, even wi
   expect(evidence.facts).toHaveLength(0)
   expect(evidence.adds).toHaveLength(0)
 })
+
+test('an unflagged second copy in the same scan is set aside, not added by Add all', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  // Vikavolt is a second Pawmot the camera did not flag.
+  const evidence = await installSitting(page, {
+    adjust: items => {
+      const first = items.find(item => item.id === 1530)
+      return items.map(item => (item.id === 1531 ? { ...item, recognized: first.recognized, matches: first.matches } : item))
+    },
+  })
+  await page.goto('/scans/377')
+  const section = setAsideSection(page)
+  await expect(section.getByRole('heading', { name: 'Set aside (1)' })).toBeVisible({ timeout: 20_000 })
+  await expect(section.locator('article').filter({ hasText: 'Pawmot' })).toHaveCount(1)
+  await expect(section.getByText('Duplicate', { exact: true })).toBeVisible()
+  await expect(section.getByText(/already in this scan/)).toBeVisible()
+  await expect(section.getByText(/already in its tray/)).toHaveCount(0)
+  await section.screenshot({ path: testInfo.outputPath(`repeat-${testInfo.project.name}.png`) })
+  // Pawmot's first copy and Cranidos.
+  await page.getByRole('button', { name: /Add all 2/ }).click()
+  await expect.poll(() => evidence.adds.length).toBe(2)
+  await expect(section.locator('article').filter({ hasText: 'Pawmot' })).toHaveCount(1)
+})

@@ -74,6 +74,7 @@ import {
   alreadyCapturedDecision,
   cardDisplayLabel,
   cardKey,
+  namedCaptureDuplicate,
   createIdentityShadow,
   identityCorners,
   identityCropRect,
@@ -2218,7 +2219,20 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     for (const [itemId, record] of attemptByItemIdRef.current) {
       if (record?.attemptId !== attemptId) continue
       const item = pendingRef.current.find(entry => entry.id === itemId)
-      if (item && item.cardKey !== key) updatePending(itemId, { cardKey: key })
+      if (!item || item.cardKey === key) continue
+      const patch = { cardKey: key }
+      // The check before the shutter may not have had a sure name yet.
+      const where = item.captureDefaults ? namedCaptureDuplicate({
+        key,
+        otherKeys: takenCardKeys({ exceptId: itemId }),
+        auto: record.trigger === 'auto',
+        override: record.duplicateOverride === true,
+        sent: item.scanStatus === 'uploading' || item.scanStatus === 'done',
+        flagged: Boolean(duplicateCaptureReason(item)),
+      }) : null
+      if (where) patch.captureDefaults = { ...item.captureDefaults, duplicateOf: where }
+      updatePending(itemId, patch)
+      if (where) announceDuplicateCapture({ ...item, ...patch }, record)
     }
   }
 
@@ -2254,9 +2268,10 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
 
   // The cards "Already got this one" checks besides the last few captures: the
   // unsent tray first, then the scan queue.
-  const takenCardKeys = () => {
+  const takenCardKeys = ({ exceptId = null } = {}) => {
     const keys = new Map([...queueKeysRef.current, ...sentKeysRef.current])
     for (const item of pendingRef.current) {
+      if (item.id === exceptId) continue
       // A capture Live scan already sent is waiting in the scan queue.
       if (item.cardKey) keys.set(item.cardKey, item.scanStatus === 'done' ? 'queue' : 'tray')
     }
@@ -3173,6 +3188,8 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       // the setting changed mid-session.
       holdDurationMs: holdDurationRef.current,
       trigger,
+      // Next card asked for this capture, so a second copy is deliberate.
+      duplicateOverride: duplicateOverrideRef.current,
       outcome: null,
       refusalReason: null,
       presenceAt: acquiredAt,

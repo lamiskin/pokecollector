@@ -2396,6 +2396,7 @@
     "setAsideGroup": "Set aside ({count})",
     "setAsideGroupHint": "These match your set-aside rules from Live scan: worth over your amount, or by an artist you chose. Prices are approximate.",
     "setAsideGroupDuplicateHint": "Live scan captured these while the same card was already in its tray or your scan queue.",
+    "setAsideGroupRepeatHint": "Another copy of the same card is already in this scan. Add these only if you have more than one.",
     "setAsideBadge": "Set aside",
     "ownedSkipAll": "Skip all",
     "ownedSkipConfirm": "Skip all {count} scans you already own? They are not added, and their photos stay until you delete the scan.",

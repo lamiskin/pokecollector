@@ -231,6 +231,20 @@ export function alreadyCapturedDecision({
 }
 
 /**
+ * Where a capture's card already was, asked once the capture has a name. The
+ * check before the shutter needs a sure answer; a card whose two best matches
+ * score alike is often only accepted while its photo is being taken, and was
+ * then never flagged. Only an automatic, unsent capture nobody asked for with
+ * Next card is flagged. `otherKeys` must leave out the capture itself.
+ */
+export function namedCaptureDuplicate({
+  key = null, otherKeys = null, auto = false, override = false, sent = false, flagged = false,
+} = {}) {
+  if (!key || !auto || override || sent || flagged) return null
+  return otherKeys?.get(key) ?? null
+}
+
+/**
  * Turns server answers into accepted identities and, after a capture, into
  * "would advance: a different card is in view". `onEvent(type, payload)`
  * receives `identity-change` and `identity-would-rearm` (once per capture).
