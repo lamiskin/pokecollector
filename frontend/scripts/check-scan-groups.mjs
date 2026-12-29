@@ -10,6 +10,7 @@ import {
   displayOrder,
   groupScanItems,
   isAutoApproved,
+  repeatedScanItemIds,
   scanGroupingReadiness,
   scanSetOptions,
   selectScanItemsBySet,
@@ -94,15 +95,17 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
     b_en: facts('b_en', 'Ken Sugimori', 30),
     c_en: facts('c_en', 'Ken Sugimori', 3),
     d_en: facts('d_en', 'Ken Sugimori', 30),
+    h_en: facts('h_en', 'Ken Sugimori', 30),
+    i_en: facts('i_en', 'Mitsuhiro Arita', 5),
   }
   const items = [
     agreed(1, 'b_en'),                       // agreed, worth over: set aside
     agreed(2, 'a_en'),                       // agreed, by the artist: set aside
     agreed(8, 'f_en'),                       // agreed, no rule matches: auto-approved
-    open(3, { matches: [card('b_en')] }),    // worth over: set aside
+    open(3, { matches: [card('h_en')] }),    // worth over: set aside
     open(4, { matches: [card('e_en')] }),    // no facts: needs review
     open(5, { matches: [card('c_en')] }),    // owned, nothing to set aside: owned
-    agreed(6, 'a_en'),            // taken out of auto-approved, by the artist: set aside
+    agreed(6, 'i_en'),            // taken out of auto-approved, by the artist: set aside
     open(7, { matches: [card('d_en')] }),    // owned and worth over: set aside, not owned
   ]
   const owned = { c_en: { quantityOwned: 1 }, d_en: { quantityOwned: 1 } }
@@ -126,7 +129,7 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
     agreed(11, 'f_en', { captureDefaults: { duplicateOf: 'queue' } }),        // agreed duplicate: set aside, not auto
     open(12, { matches: [card('c_en')], captureDefaults: { duplicateOf: 'tray' } }), // owned duplicate: set aside
     open(13, { matches: [card('b_en')], captureDefaults: { duplicateOf: 'tray' } }), // worth over and a duplicate
-    agreed(14, 'f_en', { captureDefaults: { duplicateOf: 'recent' } }),       // not a duplicate flag
+    agreed(14, 'g_en', { captureDefaults: { duplicateOf: 'recent' } }),       // not a duplicate flag
     { ...open(15, { matches: [card('f_en')], captureDefaults: { duplicateOf: 'tray' } }), resolved: true },
   ]
   const dupeOff = groupScanItems(dupes, owned, { factsById, priceSettings: EUR })
@@ -172,10 +175,10 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   const items = [
     agreed(1, 'z_en'),
     agreed(2, 'a_en'),
-    open(3, { matches: [card('a_en'), card('z_en')] }),
-    agreed(4, 'z_en'),
+    open(3, { matches: [card('b_en'), card('z_en')] }),
+    agreed(4, 'y_en'),
   ]
-  const owned = { a_en: { quantityOwned: 1 } }
+  const owned = { a_en: { quantityOwned: 1 }, b_en: { quantityOwned: 1 } }
   const groups = groupScanItems(items, owned, { includeOwned: true })
   equal('owned cards let through keep capture order within a group',
     groups.autoApproved.map(i => i.id), [1, 2, 4])
@@ -191,6 +194,26 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   )
   equal('an owned second candidate does not move a card to Already own',
     [secondCandidateOwned.owned.length, secondCandidateOwned.needsReview.map(i => i.id)], [0, [7]])
+}
+
+// ── repeats of a card within one scan ─────────────────────────────────────
+{
+  const ids = items => [...repeatedScanItemIds(items)]
+  const at = (position, item) => ({ ...item, position })
+  const pair = [at(5, agreed(1, 'a_en')), at(2, agreed(2, 'a_en')), at(3, agreed(3, 'b_en'))]
+  equal('the later capture is the repeat, whatever the list order', ids(pair), [1])
+  const groups = groupScanItems(pair, { a_en: { quantityOwned: 1 } }, { includeOwned: true })
+  equal('an unflagged repeat is set aside, not auto-approved',
+    [groups.autoApproved.map(i => i.id), groups.setAside.map(e => [e.item.id, e.reasons])],
+    [[2, 3], [[1, [{ kind: 'duplicate', where: 'scan' }]]]])
+  const added = { ...agreed(1, 'x_en'), resolved: true, confirmedCardId: 'a_en', reviewOutcome: { result: 'added', cardId: 'a_en' } }
+  equal('a copy stays a repeat once the other is added, also when captured first', ids([agreed(2, 'a_en'), added]), [2])
+  equal('... and an added scan counts as the card it was filed as', ids([added, agreed(2, 'x_en')]), [])
+  equal('a dismissed copy does not make the other one a repeat',
+    ids([{ ...agreed(1, 'a_en'), resolved: true, reviewOutcome: { result: 'dismissed', cardId: 'a_en' } }, agreed(2, 'a_en')]), [])
+  equal('another printing or language is no repeat', ids([agreed(1, 'a_en'), agreed(2, 'a_ja'), agreed(3, 'b_en')]), [])
+  const flagged = groupScanItems([agreed(1, 'a_en'), agreed(2, 'a_en', { captureDefaults: { duplicateOf: 'queue' } })])
+  equal('a flagged repeat has one duplicate reason', flagged.setAside[0].reasons, [{ kind: 'duplicate', where: 'queue' }])
 }
 
 // ── combined grouping readiness ───────────────────────────────────────────

@@ -40,6 +40,40 @@ export function isAutoApproved(item) {
     && String(item.matches[0]?.id) === String(agreement.cardId)
 }
 
+// The card a scan stands for: what it was filed as, else its first candidate. A
+// dismissed scan stands for none, so another copy takes its place.
+const cardIdOf = item => {
+  if (!item.resolved) return isAddableScanItem(item) ? item.matches[0]?.id ?? null : null
+  if (item.reviewOutcome?.result === 'dismissed') return null
+  return item.reviewOutcome?.cardId ?? item.confirmedCardId ?? null
+}
+
+/**
+ * The unreviewed scans that repeat a card of the same scan job: one already
+ * added, or one captured earlier. The camera flags most of these itself, but
+ * only when it had a sure name before the shutter.
+ */
+export function repeatedScanItemIds(items = []) {
+  const list = (Array.isArray(items) ? items : []).filter(Boolean)
+  const seen = new Set()
+  for (const item of list) {
+    const cardId = item.resolved ? cardIdOf(item) : null
+    if (cardId != null) seen.add(String(cardId))
+  }
+  const repeated = new Set()
+  const open = list
+    .map((item, index) => ({ item, order: Number.isFinite(item.position) ? item.position : index }))
+    .filter(({ item }) => !item.resolved)
+    .sort((a, b) => a.order - b.order)
+  for (const { item } of open) {
+    const cardId = cardIdOf(item)
+    if (cardId == null) continue
+    if (seen.has(String(cardId))) repeated.add(item.id)
+    seen.add(String(cardId))
+  }
+  return repeated
+}
+
 /**
  * `excluded`: items the collector took out of Auto-approved ("Not this one"),
  * which then wait in Needs review like any other.
@@ -51,7 +85,8 @@ export function isAutoApproved(item) {
  *      it, even when the scanner and the camera agree (2026-12-06), and an owned
  *      one is not reachable by Already own's "Skip all". So is a Live scan
  *      capture of a card already in the tray or the scan queue (a duplicate,
- *      `captureDefaults.duplicateOf`), whatever the rules.
+ *      `captureDefaults.duplicateOf`) and a repeat of a card in this same scan
+ *      (`repeatedScanItemIds`), whatever the rules.
  *   2. Already own beats Auto-approved: "Add all" never adds a card the
  *      collector already has — unless the collector lets owned cards through
  *      for this batch: the review switch (`includeOwned`) or a single card
@@ -59,7 +94,7 @@ export function isAutoApproved(item) {
  *      card below (Auto-approved when agreed, otherwise Needs review); Set
  *      aside still wins over them.
  *   3. Auto-approved beats Needs review.
- * With the rules off (the default), only flagged duplicates are set aside.
+ * With the rules off (the default), only duplicates are set aside.
  */
 export function groupScanItems(items = [], collectionDefaults = {}, {
   excluded = new Set(),
@@ -72,6 +107,7 @@ export function groupScanItems(items = [], collectionDefaults = {}, {
   const groups = { autoApproved: [], setAside: [], owned: [], needsReview: [], processing: [], failed: [], done: [] }
   const itemGroups = new Map()
   const extras = extraOwnedIds instanceof Set ? extraOwnedIds : new Set(extraOwnedIds || [])
+  const repeated = repeatedScanItemIds(items)
   const add = (group, item, entry = item) => {
     groups[group].push(entry)
     itemGroups.set(item.id, group)
@@ -95,6 +131,7 @@ export function groupScanItems(items = [], collectionDefaults = {}, {
       ? setAsideReasons(factsById?.[String(top.id)], setAside, priceSettings)
       : []
     const duplicate = duplicateCaptureReason(item)
+      ?? (repeated.has(item.id) ? { kind: 'duplicate', where: 'scan' } : null)
     if (duplicate) reasons.push(duplicate)
     if (reasons.length) {
       add('setAside', item, { item, reasons })

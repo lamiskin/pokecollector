@@ -19,6 +19,7 @@ import {
   IDENTITY_MODEL_MAX_AGE_MS,
   RECENT_CAPTURE_MEMORY,
   alreadyCapturedDecision,
+  namedCaptureDuplicate,
   cardDisplayLabel,
   cardKey,
   createIdentityShadow,
@@ -499,14 +500,34 @@ const replayKeys = name => {
     equal('Next card still overrides it', alreadyCapturedDecision({ ...run.status, lastConfident: run.status.lastConfident, otherKeys: { 'inkay|137': 'queue' }, armedAt: 500, override: true }).reason, 'override')
   }
 
+  {
+    // 2026-12-29: a second Spiritomb scored 0.81 with a 0.002 lead; its name was
+    // accepted only as the photo was taken.
+    const run = createIdentityShadow()
+    const close = [{ name: 'Spiritomb', number: '035/084', score: 0.806 }, { name: 'Spiritomb', number: '087/132', score: 0.8037 }]
+    run.observe({ status: 'ok', matches: close }, 600)
+    const otherKeys = new Map([['spiritomb|35', 'queue']])
+    const before = alreadyCapturedDecision({ ...run.status, latestKey: run.status.last?.key, otherKeys, armedAt: 500 })
+    equal('a close call is not flagged before the shutter', [before.hold, before.duplicate ?? false], [false, false])
+    run.observe({ status: 'ok', matches: close }, 1000)
+    run.noteCapture('att-s', 1100)
+    const named = { key: run.status.captured.key, otherKeys, auto: true }
+    equal('... but is once the capture is named', namedCaptureDuplicate(named), 'queue')
+    equal('... not when asked for, manual, already sent or already flagged',
+      [{ override: true }, { auto: false }, { sent: true }, { flagged: true }].map(extra => namedCaptureDuplicate({ ...named, ...extra })), [null, null, null, null])
+    equal('... nor for a new card', namedCaptureDuplicate({ ...named, otherKeys: new Map() }), null)
+  }
+
   const page = readFileSync(new URL('../src/pages/LiveScanCapture.jsx', import.meta.url), 'utf8')
+  check('a named capture is checked again, against every card but itself',
+    page.includes('otherKeys: takenCardKeys({ exceptId: itemId })') && page.includes('announceDuplicateCapture({ ...item, ...patch }, record)'))
   check('re-arming for the next card ends the naming of the last capture',
     page.includes('identityShadowRef.current?.noteRelease(armedAtRef.current)'))
   check('a doubtful name is never shown or saved', page.includes('!captured.key || captured.doubtful) return null'))
   check('the page asks before an automatic capture fires', page.includes('const duplicate = alreadyCapturedDecision({'))
   check('... with the latest answer of any score', page.includes('latestKey: status.last?.key ?? null'))
   check('... and the unsent tray and scan queue', page.includes('otherKeys: takenCardKeys(),'))
-  check('each capture remembers its card, saved with the tray', page.includes('updatePending(itemId, { cardKey: key })')
+  check('each capture remembers its card, saved with the tray', page.includes('const patch = { cardKey: key }')
     && page.includes("cardKey: typeof record.cardKey === 'string' ? record.cardKey : null,"))
   check('the queue is re-read while the camera runs', page.includes('window.setInterval(refreshQueueKeys, QUEUE_KEYS_REFRESH_MS)'))
   check('a refused attempt re-arms as a retry, keeping Next card\'s override',

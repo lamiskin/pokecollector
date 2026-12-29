@@ -143,6 +143,7 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
     c1: { id: 'c1', lang: 'en', artist: 'Mitsuhiro Arita', price_trend: 1 },
     c2: { id: 'c2', lang: 'en', artist: 'Ken Sugimori', price_trend: 1 },
     c3: { id: 'c3', lang: 'en', artist: 'Someone Else', price_trend: 5 },
+    c4: { id: 'c4', lang: 'en', artist: 'Mitsuhiro Arita', price_trend: 1 },
   }
   const card = id => ({ id, name: id, set: 'Set', number: '1', lang: 'en' })
   const scan = (id, cardId, extra = {}) => ({
@@ -153,7 +154,7 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
     scan(2, 'c2'),
     { ...scan(3, 'c1'), resolved: true },
     scan(4, null),
-    scan(5, 'c1'),
+    scan(5, 'c4'),
     scan(6, 'c3', { matches: [card('c3'), card('c1')] }),
     scan(7, 'missing'),
   ]
@@ -179,7 +180,7 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
     scan(21, 'c2', { captureDefaults: { duplicateOf: 'tray' } }),
     scan(22, null, { captureDefaults: { duplicateOf: 'queue' } }),
     scan(23, 'c2', { resolved: true, captureDefaults: { duplicateOf: 'tray' } }),
-    scan(24, 'c2', { captureDefaults: { duplicateOf: 'elsewhere' } }),
+    scan(24, 'c9', { captureDefaults: { duplicateOf: 'elsewhere' } }),
     scan(25, 'c1', { captureDefaults: { duplicateOf: 'queue' } }),
   ]
   const flagged = groupScanItems(dupes, {}, { factsById, setAside: OFF, priceSettings: EUR })
