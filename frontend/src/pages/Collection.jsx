@@ -49,6 +49,7 @@ import PrintingDetailTagManager from '../components/PrintingDetailTagManager'
 import { normalizePrintingDetailName, printingDetailNames, printingDetailValues, printingDetailLabel, matchesPrintingDetailFilter } from '../utils/printingDetails'
 import { CARD_VARIANTS, getAvailableVariants, getEditableVariants } from '../utils/cardVariants'
 import CardLocations from '../components/binders/CardLocations'
+import { collectionItemLooseCopies, collectionPrintingQuantities } from '../utils/collectionLoose'
 
 const CONDITIONS = ['Mint', 'NM', 'LP', 'MP', 'HP']
 const CONDITION_COLORS = {
@@ -93,10 +94,8 @@ export const RULE_TEXT_DEBOUNCE_MS = 300
 export function collectionItemMatchesListMembership(item, membership) {
   if (membership !== 'unfiled' && membership !== 'has_unfiled') return true
   const allocated = Number(item?.allocated_quantity) || 0
-  const available = item?.available_quantity == null
-    ? Math.max((Number(item?.quantity) || 0) - allocated, 0)
-    : Number(item.available_quantity) || 0
-  return membership === 'unfiled' ? allocated === 0 : available > 0
+  if (membership === 'unfiled') return allocated === 0
+  return collectionItemLooseCopies(item) > 0
 }
 
 export function buildCollectionQuery(ruleText) {
@@ -320,7 +319,7 @@ function CsvImportModal({ t, onClose, onChooseFile, onDownloadTemplate, isImport
 
 // ─── CollectionEditModal ────────────────────────────────────────────────────
 // Opens when clicking any card in the collection. Allows editing + deleting.
-export function CollectionEditModal({ item, onClose }) {
+export function CollectionEditModal({ item, onClose, looseOnly = false }) {
   const { t, formatPrice, pricePrimaryField, exchangeRate, exchangeRateReady, settings } = useSettings()
   const { user } = useAuth()
   // The fallback value is stored on the shared card, so only an admin sets it.
@@ -518,8 +517,14 @@ export function CollectionEditModal({ item, onClose }) {
     },
   })
 
+  const looseCopies = collectionItemLooseCopies(item)
+  const totalCopies = Number(item.quantity) || 0
+  const looseRemoval = looseCopies > 0 && (looseOnly || looseCopies < totalCopies)
+
   const deleteMutation = useMutation({
-    mutationFn: () => removeFromCollection(item.id),
+    mutationFn: () => looseRemoval
+      ? bulkRemoveCollectionItems([item.id], { looseOnly: true, expectedLoose: { [item.id]: looseCopies } })
+      : removeFromCollection(item.id),
     onSuccess: () => {
       setActionError(null)
       toast.success(t('collection.removed'))
@@ -630,6 +635,19 @@ export function CollectionEditModal({ item, onClose }) {
   })
 
   const handleDelete = async () => {
+    if (looseRemoval) {
+      const message = looseCopies < totalCopies
+        ? t('collection.deleteLooseCopiesConfirm').replace('{loose}', String(looseCopies))
+        : t('collection.deleteLooseEntryConfirm')
+      const confirmed = await confirmDialog({
+        title: t('bulkRemoval.titleCollectionLoose'),
+        message: `${card?.name || t('collection.card')}: ${message}`,
+        confirmLabel: t('bulkRemoval.deleteFromCollection'),
+        destructive: true,
+      })
+      if (confirmed) deleteMutation.mutate()
+      return
+    }
     const confirmed = await confirmDialog({
       title: t('common.remove'),
       message: `${card?.name || t('collection.card')} ${t('collection.removeConfirm')}`,
@@ -1023,7 +1041,8 @@ export function CollectionEditModal({ item, onClose }) {
                 onClick={handleDelete}
                 disabled={deleteMutation.isPending}
                 className="btn-ghost text-brand-red border-brand-red/30 hover:bg-brand-red/10 px-3"
-                title={t('collection.remove')}
+                title={looseRemoval ? t('bulkRemoval.deleteFromCollection') : t('collection.remove')}
+                aria-label={looseRemoval ? t('bulkRemoval.deleteFromCollection') : t('collection.remove')}
               >
                 <Trash2 size={16} />
               </button>
@@ -1340,6 +1359,8 @@ export default function Collection() {
 
   const hasActiveFilters = filterRarity || filterCondition || filterVariant || filterPrintingDetail || filterSet || filterType || filterCategories.length > 0 || filterSubtypes.length > 0 || filterLegality || filterLang || filterMinPrice || filterMaxPrice || filterDuplicates || filterListMembership || ruleText.trim()
 
+  const printingQuantities = useMemo(() => collectionPrintingQuantities(items), [items])
+
   const filtered = useMemo(() => {
     let result = items.filter(item => {
       const card = item.card
@@ -1365,7 +1386,7 @@ export default function Collection() {
       if (filterLegality === 'standard' && !item.standard_legal) return false
       if (filterLang && item.lang !== filterLang) return false
       if (!eurPriceInRange(marketPrice, filterMinPrice, filterMaxPrice, convertDisplayToEur)) return false
-      if (filterDuplicates && item.quantity < 2) return false
+      if (filterDuplicates && (printingQuantities.get(item.card_id || item.card?.id) || 0) < 2) return false
       if (!collectionItemMatchesListMembership(item, filterListMembership)) return false
       if (searchText) {
         const q = normalizeSearchText(searchText)
@@ -1407,12 +1428,18 @@ export default function Collection() {
     })
 
     return result
-  }, [items, filterRarity, filterCondition, filterVariant, filterPrintingDetail, filterSet, filterType, filterCategories, filterSubtypes, filterLegality, filterLang, filterMinPrice, filterMaxPrice, filterDuplicates, filterListMembership, searchText, sortBy, sortOrder, pricePrimaryField, convertDisplayToEur])
+  }, [items, printingQuantities, filterRarity, filterCondition, filterVariant, filterPrintingDetail, filterSet, filterType, filterCategories, filterSubtypes, filterLegality, filterLang, filterMinPrice, filterMaxPrice, filterDuplicates, filterListMembership, searchText, sortBy, sortOrder, pricePrimaryField, convertDisplayToEur])
 
+  const looseOnly = filterListMembership === 'unfiled' || filterListMembership === 'has_unfiled'
+  const showLooseCount = filterListMembership === 'has_unfiled'
+  const looseOfLabel = item => t('collection.looseOf')
+    .replace('{loose}', String(collectionItemLooseCopies(item)))
+    .replace('{total}', String(item.quantity))
   const bulkRemoval = useBulkRemoval({
-    items: filtered, kind: 'collection', scopeKey: 'collection', t,
-    remove: bulkRemoveCollectionItems,
+    items: filtered, kind: 'collection', scopeKey: looseOnly ? 'collection:loose' : 'collection', t,
+    remove: (ids, _token, options) => bulkRemoveCollectionItems(ids, options),
     blocked: csvImportMutation.isPending,
+    looseOnly,
   })
   const selectionCheckbox = item => (
     <input type="checkbox" className="h-4 w-4 accent-brand-red" checked={bulkRemoval.selectedIds.has(item.id)}
@@ -1481,10 +1508,20 @@ export default function Collection() {
         languageLabel={hasMixedCollectionLanguages && item.lang ? tcgdexLanguageLabel(item.lang) : null}
         variantEffectSource={item}
         stateIndicatorProps={{ card: cardState, alwaysShowQuantity: true }}
-        captionAccessory={viewMode === 'species' && cardDexIds(item).length > 1 ? (
-          <span className="badge badge-gray px-1 py-0 text-[9px]"
-            title={t('collection.multiSpeciesHint')} aria-label={t('collection.multiSpeciesHint')}>
-            +{cardDexIds(item).length - 1}
+        captionAccessory={(viewMode === 'species' && cardDexIds(item).length > 1) || showLooseCount ? (
+          <span className="flex items-center gap-1">
+            {showLooseCount && (
+              <span className="badge badge-yellow px-1 py-0 text-[9px] whitespace-nowrap"
+                title={looseOfLabel(item)} aria-label={looseOfLabel(item)}>
+                {looseOfLabel(item)}
+              </span>
+            )}
+            {viewMode === 'species' && cardDexIds(item).length > 1 && (
+              <span className="badge badge-gray px-1 py-0 text-[9px]"
+                title={t('collection.multiSpeciesHint')} aria-label={t('collection.multiSpeciesHint')}>
+                +{cardDexIds(item).length - 1}
+              </span>
+            )}
           </span>
         ) : null}
         onClick={bulkRemoval.active ? undefined : () => setEditingCollectionItem(item)}
@@ -1779,6 +1816,9 @@ export default function Collection() {
                           </td>
                           <td className="px-4 py-3 text-center">
                             <span className="font-medium text-text-primary">{item.quantity}</span>
+                            {showLooseCount && (
+                              <span className="block whitespace-nowrap text-[10px] text-yellow">{looseOfLabel(item)}</span>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-center">
                             <span className={clsx('badge text-xs', CONDITION_COLORS[item.condition] || 'badge-blue')}>{item.condition}</span>
@@ -1835,6 +1875,7 @@ export default function Collection() {
                   const pnl = item.purchase_price ? totalVal - buyTotal : null
 
                   const badges = []
+                  if (showLooseCount) badges.push({ label: looseOfLabel(item), variant: 'yellow' })
                   if (item.variant) badges.push({ label: item.variant, variant: 'purple' })
                   if (item.condition) badges.push({
                     label: `${item.condition} ×${item.quantity || 1}`,
@@ -1886,6 +1927,7 @@ export default function Collection() {
         <CollectionEditModal
           item={editingCollectionItem}
           onClose={closeCollectionItemModal}
+          looseOnly={looseOnly}
         />
       )}
 

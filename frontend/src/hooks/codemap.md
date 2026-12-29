@@ -23,7 +23,9 @@ The hooks fall into a few families:
 - **Persistence / server sync** — `useDeckQuantitySync`
 - **URL state** — `useDynamicFilterUrlState`
 - **Selection** — `useBulkRemoval` (selection, confirmation and cache invalidation
-  shared by collection, binder and deck views)
+  shared by collection, binder and deck views; loose-collection mode signs loose
+  counts and sends `loose_only`/expected counts, while collection binder removal
+  can offer the off-by-default collection-delete checkbox)
 - **Navigation / scroll** — `useListScrollRestoration` (module of helpers + hooks,
   including `usePageScrollReset`)
 - **UI appearance** — `useTheme`

@@ -1,4 +1,4 @@
-from schemas import BulkRemoveRequest, BulkRemoveResponse
+from schemas import BinderEntriesBulkRemoveRequest, BulkRemoveRequest, BulkRemoveResponse
 from services.card_list_removal import remove_card_list_entries
 from services.binder_allocations import trim_deck_allocations as _trim_deck_allocations
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
@@ -2793,9 +2793,10 @@ def remove_card_from_binder(
 
 @router.post('/{binder_id}/entries/bulk-delete', response_model=BulkRemoveResponse)
 def bulk_remove_binder_entries(
-    binder_id: int, request: BulkRemoveRequest,
+    binder_id: int, request: BinderEntriesBulkRemoveRequest,
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
     release_placed: str | None = None,
 ):
     return remove_card_list_entries(db, current_user.id, binder_id, request.item_ids, deck=False,
-                                    release_placed=release_placed)
+                                    release_placed=release_placed,
+                                    remove_owned_copies=request.remove_owned_copies)

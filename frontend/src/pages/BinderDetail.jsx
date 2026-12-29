@@ -474,8 +474,9 @@ export default function BinderDetail() {
 
   const bulkRemoval = useBulkRemoval({
     items: visibleCards, kind: 'binder', scopeKey: `binder:${binderId}`, t,
-    remove: (ids, token) => bulkRemoveBinderEntries(binderId, ids, token),
+    remove: (ids, token, options) => bulkRemoveBinderEntries(binderId, ids, token, options),
     blocked: removeMutation.isPending || updateEntryMutation.isPending || importMutation.isPending || applyPrintOptimizationMutation.isPending,
+    offerCollectionRemoval: isCollection,
   })
 
   useEffect(() => {

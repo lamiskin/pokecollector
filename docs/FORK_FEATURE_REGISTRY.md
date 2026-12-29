@@ -73,6 +73,7 @@ Rules:
 | 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | `fork-v1.62.1-2` |
 | 14 | Reviewed scan summary and retention | `upstream-candidate` | `fork-v1.67.1-9`, retention pending |
 | 15 | Non-blocking own-photo upload on scan add | `fork-only` | unreleased |
+| 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | unreleased |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
@@ -531,6 +532,38 @@ Rules:
 - **Upstream overlap:** none.
 - **Evidence:** `frontend/src/utils/photoUploadQueue.test.js`,
   `frontend/tests/visual/scan-review-groups.spec.js`.
+
+### 16. Loose-copy removal, binder collection delete and duplicate locations
+
+- **Purpose:** Make deleting cards in the "Not in a list" collection views act on
+  the owned collection (including loose copies of partly filed rows), let binder
+  bulk removal optionally delete the matching owned copies, and make duplicates
+  and card locations report where copies actually live.
+- **Upstream status:** `fork-only` — builds on the upstream shared list-membership
+  filter and Card Lists; these changes are deliberate fork behaviour.
+- **Fork source:** `personal/loose-copies`.
+- **Scope:** `schemas.py`, `api/collection.py`, `api/binders.py`, `api/analytics.py`,
+  `services/binder_allocations.py`, `services/binder_layouts.py`,
+  `services/card_list_removal.py`; `useBulkRemoval.js`, `Collection.jsx`,
+  `BinderDetail.jsx`, `Binders.jsx`, `Analytics.jsx`, `CardLocations.jsx`,
+  `api/client.js`, `utils/collectionLoose.js` and English strings.
+- **Intentional behavior:** Collection bulk delete accepts `loose_only` with
+  expected per-row loose counts; fully loose rows are deleted, partly filed rows
+  keep their quantity in physical lists, photo, tags and price, and stale counts,
+  zero-loose rows and product links below active quantity refuse the whole batch.
+  Collection binder bulk removal accepts `remove_owned_copies`, sharing the
+  single-copy product/allocation rules; other lists are untouched. The Not in a
+  list tile counts every loose copy and opens `has_unfiled`. Owner card locations
+  report `loose_copies`; public handles omit it. Duplicates group split rows by
+  printing, sum each finish's value, list physical-list locations and loose copies,
+  and show a unit price or finish range; the Collection duplicates filter agrees.
+- **Upstream overlap:** Upstream #493 provides the list-membership filter and
+  unfiled shortcut; this entry extends those fork behaviours.
+- **Evidence:** `backend/tests/test_bulk_removal.py`,
+  `test_collection_unfiled_summary.py`, `test_duplicates_and_locations.py`,
+  `test_binder_layouts.py`; `frontend/src/utils/collectionLoose.test.js`,
+  `tests/visual/bulk-removal.spec.js`, `tests/pwa/collection-unfiled.spec.js`,
+  `tests/pwa/duplicates-where.spec.js`.
 
 ## Small behaviour deltas
 

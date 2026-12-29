@@ -362,9 +362,15 @@ export const importCollectionCsv = async (file) => {
 }
 export const updateCollectionItem = (id, data) => api.put(`/collection/${id}`, data)
 export const removeFromCollection = (id) => api.delete(`/collection/${id}`)
-export const bulkRemoveCollectionItems = itemIds => api.post('/collection/bulk-delete', { item_ids: itemIds })
+export const bulkRemoveCollectionItems = (itemIds, options = {}) => api.post('/collection/bulk-delete', {
+  item_ids: itemIds,
+  ...(options?.looseOnly ? { loose_only: true, expected_loose_copies: options.expectedLoose } : {}),
+})
 export const releaseCollectionAssignments = (payload, releasePlaced) => api.post('/collection/release-assignments', payload, placedParams(releasePlaced))
-export const bulkRemoveBinderEntries = (binderId, itemIds, releasePlaced) => api.post(`/binders/${binderId}/entries/bulk-delete`, { item_ids: itemIds }, placedParams(releasePlaced))
+export const bulkRemoveBinderEntries = (binderId, itemIds, releasePlaced, options = {}) => api.post(`/binders/${binderId}/entries/bulk-delete`, {
+  item_ids: itemIds,
+  ...(options?.removeOwnedCopies ? { remove_owned_copies: true } : {}),
+}, placedParams(releasePlaced))
 export const bulkRemoveDeckEntries = (deckId, itemIds) => api.post(`/decks/${deckId}/entries/bulk-delete`, { item_ids: itemIds })
 export const getPrintingDetailOptions = (params) => api.get('/collection/printing-detail-options', { params }).then(r => r.data)
 export const getPrintingDetailTags = () => api.get('/collection/printing-detail-tags').then(r => r.data)

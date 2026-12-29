@@ -125,7 +125,9 @@ gateway" between the user and the binder CSV import endpoint.
   copy); it uses the explicit copy-removal route without a layout revision, keeps
   the collection copy, and refetches the panel from the server. Rows keep the
   binder link as the tap target; the button is never nested inside it, and the
-  public view renders no removal at all.
+  public view renders no removal at all. The non-compact owner view states how
+  many owned copies are not in a binder or deck from the same scoped response;
+  public handles never expose that count.
   Ordinary binders without layouts retain Cards view; linked unplaced entries
   receive an explicit explanation and an action opening the associated card.
 - `utils/binderLayout.js` owns spread calculations, translated interpolation,

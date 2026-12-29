@@ -54,7 +54,7 @@ class CollectionUnfiledSummaryTests(unittest.TestCase):
     def test_untouched_collection_is_entirely_unfiled(self):
         self.assertEqual(self.summary(), {"items": 2, "copies": 5})
 
-    def test_allocating_any_copy_files_the_whole_row(self):
+    def test_allocating_one_copy_keeps_the_loose_copies_counted(self):
         self.db.add(BinderCard(
             binder_id=self.binder.id,
             card_id=self.card.id,
@@ -63,7 +63,7 @@ class CollectionUnfiledSummaryTests(unittest.TestCase):
         ))
         self.db.commit()
 
-        self.assertEqual(self.summary(), {"items": 1, "copies": 2})
+        self.assertEqual(self.summary(), {"items": 2, "copies": 4})
 
     def test_planned_rows_do_not_count_as_filing(self):
         wishlist = Binder(name="Planned", user_id=self.user.id, binder_type="wishlist")
@@ -91,7 +91,7 @@ class CollectionUnfiledSummaryTests(unittest.TestCase):
         ))
         self.db.commit()
 
-        self.assertEqual(self.summary(), {"items": 1, "copies": 2})
+        self.assertEqual(self.summary(), {"items": 2, "copies": 3})
 
     def allocate(self, binder=None, item=None, quantity=1):
         item = item or self.filed_item
@@ -125,14 +125,14 @@ class CollectionUnfiledSummaryTests(unittest.TestCase):
         self.binder.binder_type = None
         self.db.commit()
         self.allocate()
-        self.assertEqual(self.summary(), {"items": 1, "copies": 2})
+        self.assertEqual(self.summary(), {"items": 2, "copies": 4})
 
     def test_other_condition_or_finish_of_same_card_remains_unfiled(self):
         self.allocate()
         self.db.add(CollectionItem(user_id=self.user.id, card_id=self.card.id,
                                    quantity=4, condition="LP", variant="Holo", lang="en"))
         self.db.commit()
-        self.assertEqual(self.summary(), {"items": 2, "copies": 6})
+        self.assertEqual(self.summary(), {"items": 3, "copies": 8})
 
     def test_other_users_inventory_and_binders_do_not_change_owner_summary(self):
         other = User(username="misty", hashed_password="x", is_active=True)
@@ -183,12 +183,12 @@ class CollectionUnfiledSummaryTests(unittest.TestCase):
             response = client.get("/api/collection/", headers=headers)
             self.assertEqual(response.status_code, 200, response.text)
             items = response.json()
-            unfiled = [item for item in items if item["allocated_quantity"] == 0]
+            loose = [item for item in items if (item["available_quantity"] or 0) > 0]
             self.assertEqual([item["available_quantity"] for item in items if item["id"] == self.filed_item.id], [2])
             summary = client.get("/api/collection/unfiled-summary", headers=headers)
         self.assertEqual(summary.status_code, 200, summary.text)
-        self.assertEqual(summary.json(), {"items": len(unfiled), "copies": sum(item["quantity"] for item in unfiled)})
-        self.assertEqual(summary.json(), {"items": 1, "copies": 2})
+        self.assertEqual(summary.json(), {"items": len(loose), "copies": sum(item["available_quantity"] for item in loose)})
+        self.assertEqual(summary.json(), {"items": 2, "copies": 4})
         self.assertEqual(self.db.query(CollectionItem.id, CollectionItem.user_id, CollectionItem.card_id,
                                       CollectionItem.quantity, CollectionItem.condition, CollectionItem.variant).order_by(CollectionItem.id).all(), before)
         self.assertEqual(self.db.query(BinderCard.id, BinderCard.collection_item_id, BinderCard.required_quantity).all(), allocations)

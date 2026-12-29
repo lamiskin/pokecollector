@@ -4,13 +4,19 @@ import { isCancelled, usePlacedRelease } from './usePlacedRelease'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { getApiErrorMessage, releaseCollectionAssignments, unlinkProductCard, bulkUnlinkProductCards } from '../api/client'
 import { invalidateCardState, invalidateCollectionPhotoState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
+import { collectionItemLooseCopies } from '../utils/collectionLoose'
 
 export const removalEntryId = item => item.binder_card_id ?? item.id
-const copiesFor = (item, kind) => Number(kind === 'collection' ? item.quantity : item.required_quantity ?? item.quantity ?? 1)
-const signature = (items, kind) => items.map(item => `${removalEntryId(item)}:${copiesFor(item, kind)}`).sort().join('|')
+const copiesFor = (item, kind, looseOnly = false) => Number(
+  looseOnly && kind === 'collection'
+    ? collectionItemLooseCopies(item)
+    : (kind === 'collection' ? item.quantity : item.required_quantity ?? item.quantity ?? 1),
+)
+const signature = (items, kind, looseOnly = false) => items
+  .map(item => `${removalEntryId(item)}:${copiesFor(item, kind, looseOnly)}`).sort().join('|')
 
 /** Selection and confirmation shared by three separate, explicitly scoped views. */
-export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = false }) {
+export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = false, looseOnly = false, offerCollectionRemoval = false }) {
   const confirm = useConfirmDialog()
   const withRelease = usePlacedRelease()
   const queryClient = useQueryClient()
@@ -21,7 +27,7 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
   const pending = useRef(false)
   const mounted = useRef(true)
   const latest = useRef(null)
-  latest.current = { scopeKey, items, blocked }
+  latest.current = { scopeKey, items, blocked, looseOnly }
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const visibleKey = items.map(removalEntryId).join(',')
   useEffect(() => {
@@ -36,7 +42,18 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
   const active = selection.scopeKey === scopeKey && selection.active
   const selected = active ? items.filter(item => selection.ids.has(removalEntryId(item))) : []
   const selectedIds = new Set(selected.map(removalEntryId))
-  const label = (key, values = {}) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), t(`bulkRemoval.${key}`))
+  const looseCollection = looseOnly && kind === 'collection'
+  const labelKey = key => {
+    if (!looseCollection) return key
+    if (key === 'selected') return 'selectedLoose'
+    if (key === 'removeSelected') return 'deleteFromCollection'
+    if (key === 'titleCollection') return 'titleCollectionLoose'
+    return key
+  }
+  const label = (key, values = {}) => Object.entries(values).reduce(
+    (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),
+    t(`bulkRemoval.${labelKey(key)}`),
+  )
   const locked = busy || blocked
   const cancel = () => {
     if (pending.current || blocked) return
@@ -61,20 +78,42 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
   const submit = async () => {
     if (pending.current || blocked || !selected.length) return
     pending.current = true; setBusy(true); setError('')
-    const snapshot = signature(selected, kind)
+    const selectedSnapshot = selected
+    const snapshot = signature(selectedSnapshot, kind, looseOnly)
     const ids = [...selectedIds].sort((a, b) => a - b)
+    const binderChoice = kind === 'binder' && offerCollectionRemoval
+      && selectedSnapshot.length > 0 && selectedSnapshot.every(item => item.collection_item_id != null)
+    const values = {
+      entries: selectedSnapshot.length,
+      copies: selectedSnapshot.reduce((sum, item) => sum + copiesFor(item, kind, looseOnly), 0),
+    }
+    const messageKey = looseCollection ? 'confirmCollectionLoose'
+      : kind === 'binder' && binderChoice ? 'confirmBinderChoice'
+      : `confirm${kind[0].toUpperCase()}${kind.slice(1)}`
+    if (looseCollection) {
+      values.deleted = selectedSnapshot.filter(item => collectionItemLooseCopies(item) >= (Number(item.quantity) || 0)).length
+      values.reduced = selectedSnapshot.length - values.deleted
+    }
     try {
       const approved = await confirm({
         title: label(`title${kind[0].toUpperCase()}${kind.slice(1)}`),
-        message: label(`confirm${kind[0].toUpperCase()}${kind.slice(1)}`, {
-          entries: selected.length, copies: selected.reduce((sum, item) => sum + copiesFor(item, kind), 0),
-        }),
-        confirmLabel: label('removeSelected'), destructive: true,
+        message: label(messageKey, values),
+        confirmLabel: label('removeSelected'),
+        destructive: true,
+        ...(binderChoice ? { optionLabel: label('alsoDeleteFromCollection'), optionChecked: false } : {}),
       })
       if (!approved || !mounted.current || latest.current.scopeKey !== scopeKey) return
       const current = latest.current.items.filter(item => selectedIds.has(removalEntryId(item)))
-      if (latest.current.blocked || signature(current, kind) !== snapshot) { setError(label('changed')); return }
-      await withRelease(token => remove(ids, token))
+      if (latest.current.blocked || signature(current, kind, latest.current.looseOnly) !== snapshot) { setError(label('changed')); return }
+      const requestOptions = {}
+      if (looseCollection) {
+        requestOptions.looseOnly = true
+        requestOptions.expectedLoose = Object.fromEntries(
+          selectedSnapshot.map(item => [item.id, collectionItemLooseCopies(item)]),
+        )
+      }
+      if (kind === 'binder') requestOptions.removeOwnedCopies = Boolean(binderChoice && approved?.option)
+      await withRelease(token => remove(ids, token, requestOptions))
       if (kind === 'collection') invalidateCollectionPhotoState(queryClient)
       else invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
@@ -154,7 +193,7 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
   const closeConflict = () => { if (!pending.current) { setConflict(null); setError('') } }
   const retryRemoval = () => { if (!pending.current) { setConflict(null); submit() } }
   return { active, selectedIds, locked, busy, error, conflict, closeConflict, releaseAssignments, unlinkProduct, unlinkProducts, retryRemoval, toggle, cancel, selectVisible, submit, label,
-    count: selected.length, copies: selected.reduce((sum, item) => sum + copiesFor(item, kind), 0),
+    count: selected.length, copies: selected.reduce((sum, item) => sum + copiesFor(item, kind, looseOnly), 0),
     enter: () => { if (!pending.current && !blocked) { setSelection({ scopeKey, active: true, ids: new Set() }); setError('') } },
   }
 }
