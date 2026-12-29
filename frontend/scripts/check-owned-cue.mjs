@@ -9,9 +9,10 @@ import {
   ownedAskMode,
   ownedCueEnabled,
   ownedCueText,
+  ownedQuantityForItem,
   ownedRequestBody,
-  splitOwnedScanItems,
 } from '../src/utils/ownedCue.js'
+import { groupScanItems } from '../src/utils/scanGroups.js'
 
 let failures = 0
 let checks = 0
@@ -99,15 +100,18 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
 // ── review's Already own group ───────────────────────────────────────────
 {
   const items = [
-    { id: 1, resolved: false, matches: [{ id: 'a' }, { id: 'b' }] },
-    { id: 2, resolved: false, matches: [{ id: 'c' }, { id: 'a' }] },
-    { id: 3, resolved: true, matches: [{ id: 'a' }] },
-    { id: 4, resolved: false, matches: [] },
+    { id: 1, status: 'done', resolved: false, matches: [{ id: 'a' }, { id: 'b' }], recognized: {} },
+    { id: 2, status: 'done', resolved: false, matches: [{ id: 'c' }, { id: 'a' }], recognized: {} },
+    { id: 3, status: 'done', resolved: true, matches: [{ id: 'a' }], recognized: {} },
+    { id: 4, status: 'done', resolved: false, matches: [], recognized: {} },
   ]
   const defaults = { a: { quantityOwned: 2 }, c: { quantityOwned: 0 } }
-  const { owned, rest } = splitOwnedScanItems(items, defaults)
-  equal('only an unreviewed scan whose best match is owned', owned.map(entry => [entry.item.id, entry.quantity]), [[1, 2]])
-  equal('everything else keeps its order', rest.map(item => item.id), [2, 3, 4])
+  equal('the owned quantity comes from the best match only',
+    items.map(item => ownedQuantityForItem(item, defaults)), [2, 0, 0, 0])
+  const grouped = groupScanItems(items, defaults)
+  equal('only an unreviewed scan whose best match is owned joins Already own',
+    grouped.owned.map(entry => [entry.item.id, entry.quantity]), [[1, 2]])
+  equal('everything else keeps its group', [grouped.failed.map(i => i.id), grouped.done.map(i => i.id), grouped.needsReview.map(i => i.id)], [[4], [3], [2]])
 }
 
 // ── wiring ───────────────────────────────────────────────────────────────
@@ -134,8 +138,7 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
   check('alerts are bells, not the capture blip', sound.includes('function playBell(') && !/playTone\(ctx, \{\s*at: (?:start \+ )?0\.05/.test(sound) && (sound.match(/\bplayBell\(ctx, \{\n/g) || []).length === 2)
   check('the sheet offers three levels and two scopes', sheet.includes("['exact', 'liveScan.ownedExact']") && sheet.includes("'liveScan.ownedLists'"))
   check('the cue follows the session only when on', live.includes('owned: ownedCueEnabled(session.owned) ? session.owned : null'))
-  check('review groups the owned scans', queue.includes('groupScanItems(items, collectionDefaults')
-    && read('../src/utils/scanGroups.js').includes('splitOwnedScanItems(open, collectionDefaults)'))
+  check('review groups the owned scans', queue.includes('groupScanItems(items, collectionDefaults'))
   check('skip all asks first', queue.includes("setConfirmation({ type: 'skipOwned'"))
   // Set aside rides the same question: facts on, own-it cue optional.
   const live2 = read('../src/pages/LiveScan.jsx')
@@ -152,10 +155,12 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
     && page.includes('...(facts.named ? { named: facts.named } : {})') && page.includes('...(facts.alerts ? { alerts: facts.alerts } : {})')
     && page.includes('ageMs: Number.isFinite(confident.at)'))
   check('set aside is diagnosed', page.includes("recordDiagEvent('set-aside'"))
-  check('a duplicate capture gets the set-aside cue and keeps it through later answers',
+  check('a duplicate capture gets the set-aside cue through the shared reason helpers',
     page.includes("duplicateOf ? { duplicateOf } : {}") && page.includes("recordDiagEvent('duplicate-flagged'")
     && page.includes('announceDuplicateCapture(created[0], record)')
-    && page.includes("const itemSetAsideText = [setAsideText, duplicateText].filter(Boolean).join(' · ')"))
+    && page.includes('const duplicate = duplicateCaptureReason(item)')
+    && page.includes('const duplicate = duplicateCaptureReason(pendingRef.current.find(entry => entry.id === itemId))')
+    && page.includes('setAsideCueText(itemReasons, formatAmount, valueReason, duplicateReason)'))
   check('the session carries set aside to the capture', live2.includes('setAside: setAsideEnabled(session.setAside) ? session.setAside : null'))
   check('the sheet remembers set aside', live2.includes('setAside: values.setAside') && sheet.includes('setSetAside'))
   check('the set-aside chip sits with the own-it chip', live2.includes("t('liveScan.setAsideChip')"))

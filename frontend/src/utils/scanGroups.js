@@ -13,14 +13,14 @@
 //   owned         already in the collection (utils/ownedCue.js), agreed or not:
 //                 "Add all" never adds a card the collector already has —
 //                 unless the collector lets owned cards through for this batch
-//                 (`includeOwned`, the review switch) or marks one card as an
-//                 extra (`extraOwnedIds`, its "Add as extra" action).
+//                 (`includeOwned`, the review switch) or allows an extra copy
+//                 of one card (`extraOwnedIds`, its "Allow extra copy" action).
 //   needsReview   recognised, with candidates, not agreed
 //   processing    still being recognised
 //   failed        recognition failed, or found no candidates
 //   done          already reviewed
-import { splitOwnedScanItems } from './ownedCue.js'
-import { splitSetAsideScanItems } from './setAside.js'
+import { ownedQuantityForItem } from './ownedCue.js'
+import { duplicateCaptureReason, setAsideReasons } from './setAside.js'
 
 const ACTIVE = new Set(['pending', 'processing', 'retrying'])
 
@@ -70,30 +70,48 @@ export function groupScanItems(items = [], collectionDefaults = {}, {
   extraOwnedIds = new Set(),
 } = {}) {
   const groups = { autoApproved: [], setAside: [], owned: [], needsReview: [], processing: [], failed: [], done: [] }
-  const open = []
+  const itemGroups = new Map()
+  const extras = extraOwnedIds instanceof Set ? extraOwnedIds : new Set(extraOwnedIds || [])
+  const add = (group, item, entry = item) => {
+    groups[group].push(entry)
+    itemGroups.set(item.id, group)
+  }
   for (const item of Array.isArray(items) ? items : []) {
     if (!item) continue
-    if (item.resolved) groups.done.push(item)
-    else if (ACTIVE.has(item.status)) groups.processing.push(item)
-    else if (!isAddableScanItem(item)) groups.failed.push(item)
-    else open.push(item)
+    if (item.resolved) {
+      add('done', item)
+      continue
+    }
+    if (ACTIVE.has(item.status)) {
+      add('processing', item)
+      continue
+    }
+    if (!isAddableScanItem(item)) {
+      add('failed', item)
+      continue
+    }
+    const top = item.matches[0]
+    const reasons = top?.id != null
+      ? setAsideReasons(factsById?.[String(top.id)], setAside, priceSettings)
+      : []
+    const duplicate = duplicateCaptureReason(item)
+    if (duplicate) reasons.push(duplicate)
+    if (reasons.length) {
+      add('setAside', item, { item, reasons })
+      continue
+    }
+    const quantity = ownedQuantityForItem(item, collectionDefaults)
+    if (quantity > 0 && !(includeOwned || extras.has(item.id))) {
+      add('owned', item, { item, quantity })
+      continue
+    }
+    if (isAutoApproved(item) && !excluded.has(item.id)) {
+      add('autoApproved', item)
+      continue
+    }
+    add('needsReview', item)
   }
-  const { owned, rest } = splitOwnedScanItems(open, collectionDefaults)
-  const { setAside: matched } = splitSetAsideScanItems(open, factsById, setAside, priceSettings)
-  const setAsideItems = new Set(matched.map(entry => entry.item))
-  const extras = extraOwnedIds instanceof Set ? extraOwnedIds : new Set(extraOwnedIds || [])
-  const allowed = entry => includeOwned || extras.has(entry.item.id)
-  const held = owned.filter(entry => !allowed(entry))
-  const pool = rest.concat(owned.filter(allowed).map(entry => entry.item))
-  const autoItems = new Set(pool.filter(item => isAutoApproved(item) && !excluded.has(item.id) && !setAsideItems.has(item)))
-
-  groups.setAside = matched
-  groups.owned = held.filter(entry => !setAsideItems.has(entry.item))
-  for (const item of pool) {
-    if (setAsideItems.has(item)) continue
-    if (autoItems.has(item)) groups.autoApproved.push(item)
-    else groups.needsReview.push(item)
-  }
+  groups.itemGroups = itemGroups
   return groups
 }
 

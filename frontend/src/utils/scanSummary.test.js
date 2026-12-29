@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildScanSummary, duplicateScanCards, scanSummaryCardLabel, scanSummaryEntry } from './scanSummary'
+import { buildScanSummary, duplicateScanCards, scanSummaryEntry } from './scanSummary'
 
 const capture = (id, cardId, overrides = {}) => ({
   id,
@@ -48,7 +48,8 @@ describe('buildScanSummary', () => {
     const [hydreigon] = summary.duplicates
     expect(hydreigon.copies).toHaveLength(2)
     expect(hydreigon.extra).toBe(1)
-    expect(hydreigon.flagged).toBe(1)
+    expect(hydreigon).not.toHaveProperty('flagged')
+    expect(summary.counts).not.toHaveProperty('addedCopies')
     expect(summary.counts.duplicateExtra).toBe(1)
     expect(summary.counts.dismissed).toBe(1)
     expect(summary.counts.setAside).toBe(1)
@@ -157,15 +158,5 @@ describe('duplicateScanCards', () => {
     expect(duplicates[0].copies.map(entry => entry.copyNumber)).toEqual([1, 2, 3])
     expect(duplicates[0].copies.map(entry => entry.copyCount)).toEqual([3, 3, 3])
     expect(duplicates[0].extra).toBe(2)
-  })
-})
-
-describe('scanSummaryCardLabel', () => {
-  it('names the card with its number and set', () => {
-    expect(scanSummaryCardLabel(scanSummaryEntry(capture(1, 'a')))).toBe('Hydreigon · #099 · 30th Celebration')
-  })
-
-  it('omits missing parts instead of leaving separators', () => {
-    expect(scanSummaryCardLabel({ name: 'Palafin' })).toBe('Palafin')
   })
 })

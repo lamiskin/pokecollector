@@ -198,9 +198,12 @@ export function useScanItemPhoto(jobId, item) {
 // the same choice review shows by default, with its colour matched to the card's
 // catalogue image where the server could match the crop to it. The straightened, upright crop when
 // CollectorVision derived one with the whole card inside the photo, otherwise
-// the raw upload. Null when the scan has no photo or neither could be fetched.
-// Resolving a scan deletes its photo, so callers fetch this before resolving.
-export async function fetchScanPhotoToKeep(jobId, item) {
+// the raw upload. The scan photo stays with the record until the scan is
+// deleted, so callers fetch it whenever they need it.
+// Null when the scan has no photo or the server reports it absent (404).
+// With `throwOnError`, any other fetch failure rejects so a queued upload can
+// offer Retry instead of quietly dropping the photo.
+export async function fetchScanPhotoToKeep(jobId, item, { throwOnError = false } = {}) {
   if (!item?.has_image) return null
   const stem = item.imageStem || null
   if (stem) {
@@ -208,5 +211,10 @@ export async function fetchScanPhotoToKeep(jobId, item) {
     const crop = await fetchScanCrop(stem, { tone: 'catalogue' }).catch(() => null)
     if (crop && cropSourceFromHeaders(crop) === SCAN_PHOTO_COLLECTORVISION && crop.blob) return crop.blob
   }
-  return fetchScanJobItemImageBlob(jobId, item.id).catch(() => null)
+  try {
+    return await fetchScanJobItemImageBlob(jobId, item.id)
+  } catch (error) {
+    if (throwOnError && error?.response?.status !== 404) throw error
+    return null
+  }
 }

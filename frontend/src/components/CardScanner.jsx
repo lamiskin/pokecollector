@@ -23,8 +23,11 @@ export async function uploadScanFallbackPhoto({ created, getPhoto, uploadPhoto =
   let photo = null
   try {
     photo = await getPhoto()
-  } catch {
-    return false
+  } catch (error) {
+    // A genuinely absent photo is not a failure; anything else stays visible
+    // to a queued upload so it can offer Retry.
+    if (error?.response?.status === 404) return false
+    throw error
   }
   if (!photo) return false
   await uploadPhoto(created.id, photo)
@@ -45,8 +48,8 @@ export { ScanDestinationField, ScanDestinationSummary } from './ScanDestinationF
 // ─── Add-to-Collection Modal für Scan-Ergebnis ──────────────────────────────
 // `getPhoto`, when given, resolves to the Blob/File the user actually scanned.
 // Callers decide how to source it: UnifiedCardScanner has the raw File in hand,
-// ScanQueue fetches it from the job's stored bytes. Called only after the
-// collection item exists. Always saves the scan photo as this card's own
+// ScanQueue fetches it from the job's retained scan photo. Called only after
+// the collection item exists. Always saves the scan photo as this card's own
 // photo, catalogue artwork or not — a scan is the physical card, and a
 // catalogue's reference image is a different printing/copy. Skipped only
 // when the card already has a saved own photo (never overwritten).
@@ -56,7 +59,7 @@ export function ScanAddModal(props) {
   return <ScanAddForm key={`${props.match.id}:${initialLang}`} {...props} initialLang={initialLang} />
 }
 
-function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, preservePhotoBeforeAdd = false, deferPhotoAttach = null, binderName = null }) {
+function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, deferPhotoAttach = null, binderName = null }) {
   const { t, exchangeRate, exchangeRateReady } = useSettings()
   const [quantity, setQuantity] = useState(1)
   const [condition, setCondition] = useState('NM')
@@ -100,12 +103,6 @@ function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, 
         lang,
         purchase_price: parseMoneyInputValue(purchasePrice, exchangeRate),
       }
-      // Resolving a queued scan deletes its private source photo. Retain the
-      // Blob before an atomic add+resolve so missing catalogue artwork can
-      // still receive the same best-effort fallback photo as direct scans.
-      const retainedPhoto = preservePhotoBeforeAdd && getPhoto
-        ? await getPhoto().catch(() => null)
-        : null
       const created = addCard
         ? await addCard(payload)
         : (await addToCollection(payload)).data
@@ -113,10 +110,10 @@ function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, 
       // existing row (same card/variant/condition/lang) is common, and a
       // second scan of the same card is not necessarily a better photo.
       // ScanQueue hands this to its background upload queue so the dialog
-      // closes immediately; direct scanners still await the best-effort attach.
-      const photoForAttach = retainedPhoto ? () => Promise.resolve(retainedPhoto) : getPhoto
-      if (deferPhotoAttach) deferPhotoAttach({ created, match, getPhoto: photoForAttach })
-      else await attachScanFallbackPhoto({ created, match, getPhoto: photoForAttach })
+      // closes immediately; the queue fetches the stored scan photo then.
+      // Direct scanners still await the best-effort attach.
+      if (deferPhotoAttach) deferPhotoAttach({ created, match, getPhoto })
+      else await attachScanFallbackPhoto({ created, match, getPhoto })
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
       toast.success(`${match.name} ${t('scanner.addedToCollection')}!`)

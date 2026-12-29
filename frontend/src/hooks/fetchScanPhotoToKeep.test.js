@@ -53,4 +53,14 @@ describe('fetchScanPhotoToKeep', () => {
     client.fetchScanJobItemImageBlob.mockRejectedValue(new Error('gone'))
     await expect(fetchScanPhotoToKeep(3, item)).resolves.toBe(null)
   })
+
+  it('surfaces a failed photo fetch when asked, but keeps 404 and no image absent', async () => {
+    client.fetchScanCrop.mockRejectedValue(new Error('404'))
+    const failure = { response: { status: 500 } }
+    client.fetchScanJobItemImageBlob.mockRejectedValue(failure)
+    await expect(fetchScanPhotoToKeep(3, item, { throwOnError: true })).rejects.toEqual(failure)
+    client.fetchScanJobItemImageBlob.mockRejectedValue({ response: { status: 404 } })
+    await expect(fetchScanPhotoToKeep(3, item, { throwOnError: true })).resolves.toBe(null)
+    await expect(fetchScanPhotoToKeep(3, { id: 7, has_image: false }, { throwOnError: true })).resolves.toBe(null)
+  })
 })

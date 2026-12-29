@@ -114,19 +114,13 @@ export function ownedCueText(cue) {
 }
 
 /**
- * The review page's "Already own" group: unreviewed scans whose best match is a
- * printing the collector already owns (`quantityOwned` from the collection
- * defaults the page already loads). Order is kept within each group. The
+ * How many copies of an unreviewed scan's best match (`matches[0]`) the
+ * collection already holds, from the collection defaults the page loads. The
  * looser levels are live-only for now: review knows ownership per printing.
+ * Other candidates do not count.
  */
-export function splitOwnedScanItems(items = [], collectionDefaults = {}) {
-  const owned = []
-  const rest = []
-  for (const item of Array.isArray(items) ? items : []) {
-    const top = !item?.resolved && Array.isArray(item?.matches) ? item.matches[0] : null
-    const quantity = top?.id != null ? Number(collectionDefaults?.[String(top.id)]?.quantityOwned) || 0 : 0
-    if (quantity > 0) owned.push({ item, quantity })
-    else rest.push(item)
-  }
-  return { owned, rest }
+export function ownedQuantityForItem(item, collectionDefaults = {}) {
+  const top = !item?.resolved && Array.isArray(item?.matches) ? item.matches[0] : null
+  if (top?.id == null) return 0
+  return Number(collectionDefaults?.[String(top.id)]?.quantityOwned) || 0
 }

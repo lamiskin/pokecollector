@@ -83,7 +83,7 @@ const job = {
   error_message: null, binder: null, items,
 }
 
-async function mockApi(page) {
+async function mockApi(page, jobData = job) {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'synthetic-scan-summary-test')
     localStorage.setItem('user', JSON.stringify(user))
@@ -105,9 +105,9 @@ async function mockApi(page) {
     if (path === '/api/binders/') return fulfill([])
     if (path === '/api/cards/recognize/jobs') {
       const reviewed = new URL(request.url()).searchParams.get('reviewed') === 'true'
-      return fulfill({ jobs: reviewed ? [{ ...job, items: undefined }] : [] })
+      return fulfill({ jobs: reviewed ? [{ ...jobData, items: undefined }] : [] })
     }
-    if (path === '/api/cards/recognize/jobs/7') return fulfill(job)
+    if (path === '/api/cards/recognize/jobs/7') return fulfill(jobData)
     return fulfill({})
   })
 }
@@ -134,8 +134,8 @@ test('a reviewed scan keeps its summary, duplicates and reasons', async ({ page 
   }
   await expect(summary.getByText(/No match or failed\s*0/)).toBeVisible()
 
-  // Duplicate cards call out each copy side by side.
-  const duplicates = summary.getByRole('region', { name: 'Duplicate cards' })
+  // Multiple captures of the same card call out each copy side by side.
+  const duplicates = summary.getByRole('region', { name: 'Multiple copies' })
   await expect(duplicates).toBeVisible()
   await expect(duplicates.getByText('1 extra capture beyond the first copy')).toBeVisible()
   await expect(duplicates.getByText('Hydreigon')).toBeVisible()
@@ -144,9 +144,10 @@ test('a reviewed scan keeps its summary, duplicates and reasons', async ({ page 
   await expect(duplicates.getByText('Copy 2', { exact: true })).toBeVisible()
   await expect(duplicates.getByText('Holo · NM')).toBeVisible()
   await expect(duplicates.getByText('Not filed')).toBeVisible()
-  // The reason survives the review: the second Hydreigon stays a duplicate of
-  // the queue even though both are resolved now.
-  await expect(duplicates.getByText('Duplicate').first()).toBeVisible()
+  // The card is labelled Multiple copies; only the capture flagged duplicateOf
+  // keeps the Duplicate label.
+  await expect(duplicates.getByText('Multiple copies').first()).toBeVisible()
+  await expect(duplicates.getByText('Duplicate', { exact: true })).toHaveCount(1)
 
   // Every capture appears once, numbered, under the reason it was handled by.
   const reasons = summary.getByRole('region', { name: 'Captures by reason' })
@@ -194,6 +195,31 @@ test('a reviewed scan keeps its summary, duplicates and reasons', async ({ page 
   })
   await summary.scrollIntoViewIfNeeded()
   await summary.screenshot({ path: testInfo.outputPath('reviewed-scan-summary.png'), animations: 'disabled' })
+})
+
+test('a repeated card without a duplicateOf flag says Multiple copies, not Duplicate', async ({ page }) => {
+  const repeated = (id, result) => ({
+    id, position: id - 20, status: 'done', resolved: true,
+    matches: [match('30th-103_en', 'Dialga', '103')],
+    reviewOutcome: outcome(result, 'autoApproved', {
+      cardId: '30th-103_en', name: 'Dialga', number: '103',
+      quantity: result === 'added' ? 1 : 0,
+    }),
+  })
+  const repeatedJob = {
+    ...job, total: 2, processed: 2, pending: 0, processing: 0, failed: 0, active: 0,
+    items: [repeated(21, 'added'), repeated(22, 'dismissed')],
+  }
+  await mockApi(page, repeatedJob)
+  await page.goto('/scans/7', { waitUntil: 'domcontentloaded' })
+  const summary = page.getByRole('region', { name: 'Scan summary' })
+  await expect(summary).toBeVisible({ timeout: 15_000 })
+  const duplicates = summary.getByRole('region', { name: 'Multiple copies' })
+  await expect(duplicates).toBeVisible()
+  await expect(duplicates.getByText('Multiple copies').first()).toBeVisible()
+  await expect(duplicates.getByText('Copy 1', { exact: true })).toBeVisible()
+  await expect(duplicates.getByText('Copy 2', { exact: true })).toBeVisible()
+  await expect(summary.getByText('Duplicate', { exact: true })).toHaveCount(0)
 })
 
 test('the scans inbox lists reviewed scans separately', async ({ page }) => {

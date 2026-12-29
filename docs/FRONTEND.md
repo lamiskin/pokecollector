@@ -557,11 +557,10 @@ recognized photo shows a ⚠ badge. Resolved items collapse to a compact
 green-check row and can be re-expanded read-only, without a second add action.
 
 Rate-limit countdowns distinguish daily quota from ordinary throttling. Queued
-photos remain available only while their item needs review and are deleted on
-confirmation/dismissal; jobs expire after 14 days. Before an atomic
-add-and-resolve request, the frontend retains the source Blob in memory. When
-the confirmed card has no catalogue or custom fallback artwork, it then makes a
-best-effort upload into the user's private collection-card photo storage.
+photos stay with their scan until it is deleted; unreviewed jobs expire after
+14 days. After an atomic add-and-resolve request, a background upload fetches
+the stored photo and makes a best-effort copy into the user's private
+collection-card photo storage.
 Failure to retain that optional copy never rolls back the collection add.
 
 The AI/Card Scanner section in `pages/Settings.jsx` shows **Share scanner diagnostics** as an available control only when the server configured writable `SCAN_TRACE_DIR` storage. The toggle is off by default. Turning it off stops future tracing without deleting existing data; the adjacent confirmed delete button removes all stored diagnostics for the current user and remains available through the stable cleanup path when new collection is disabled.

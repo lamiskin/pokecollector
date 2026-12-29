@@ -266,7 +266,7 @@ export const appendScanJobItems = async (jobId, files = [], { onProgress, rotati
 export const withdrawScanJobItem = (jobId, itemId) =>
   api.delete(`/cards/recognize/jobs/${jobId}/items/${itemId}`).then(r => r.data)
 export const getScanJobs = () => api.get('/cards/recognize/jobs').then(r => r.data)
-// Reviewed scans are kept as a record after their photos are gone.
+// Reviewed scans are kept as a record, photos included, until deleted.
 export const getReviewedScanJobs = () => api.get('/cards/recognize/jobs', { params: { reviewed: true } }).then(r => r.data)
 export const getScanJob = jobId => api.get(`/cards/recognize/jobs/${jobId}`).then(r => r.data)
 // "Not one of these? Find the card": catalogue cards by set and number for a
@@ -333,8 +333,8 @@ export const fetchCollectionItemPhoto = (itemId) =>
   api.get(`/collection/${itemId}/photo`, { responseType: 'blob' }).then(r => r.data)
 
 // For cards collected before the scanner kept photos, added by hand, or scanned
-// and resolved earlier — resolve discards the photo, so there is otherwise no
-// way to give those a picture. The backend strips EXIF and bounds the size;
+// on a build that did not keep the source photo — there is otherwise no way to
+// give those a picture. The backend strips EXIF and bounds the size;
 // downscaling large photos here avoids uploading megabytes it will discard.
 export const uploadCollectionItemPhoto = async (itemId, file) => {
   const form = new FormData()

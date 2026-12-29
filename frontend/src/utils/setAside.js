@@ -201,26 +201,3 @@ export function duplicateCaptureReason(item) {
   const where = item?.captureDefaults?.duplicateOf
   return DUPLICATE_SOURCES.has(where) ? { kind: 'duplicate', where } : null
 }
-
-/**
- * The review page's "Set aside" group: unreviewed scans whose best match (its
- * `matches[0]`) meets the rules, and unreviewed Live scan captures flagged as a
- * duplicate of a card already in the tray or the scan queue (whatever the rules,
- * even with none on). Resolved items are never grouped. Order is kept within
- * each group.
- */
-export function splitSetAsideScanItems(items = [], factsById = {}, setAside, priceSettings) {
-  const matched = []
-  const rest = []
-  for (const item of Array.isArray(items) ? items : []) {
-    const top = !item?.resolved && Array.isArray(item?.matches) ? item.matches[0] : null
-    const reasons = top?.id != null
-      ? setAsideReasons(factsById?.[String(top.id)], setAside, priceSettings)
-      : []
-    const duplicate = item?.resolved ? null : duplicateCaptureReason(item)
-    if (duplicate) reasons.push(duplicate)
-    if (reasons.length) matched.push({ item, reasons })
-    else rest.push(item)
-  }
-  return { setAside: matched, rest }
-}

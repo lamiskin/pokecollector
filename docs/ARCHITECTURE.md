@@ -241,12 +241,10 @@ Current flow:
 4. Candidates are searched against the locally synced `cards` table in the detected language with English fallback. Substring results from either the local catalogue or live TCGdex must still match the complete recognized name after accent, case, and whitespace normalization, preventing collisions such as `Mew`/`Mewtwo` or differing card suffixes from becoming confident number matches. A search pair falls back to a live TCGdex call when it finds no name-compatible local rows, or when a collector number was recognized but none of those rows has that number. This covers both entirely new card names and new printings of existing names while the local sync is behind or still in progress. The fallback result is used for that scan only and is not written back to the catalogue. If every required fallback is unavailable and there is no local candidate, the scan reports a catalogue outage rather than completing with no matches. Candidates from either source are then ranked deterministically by local number, language, printed total, set code, regulation mark, artist, and HP. Missing fields are neutral; contradictions reduce rank.
 5. When metadata remains inconclusive, conservative pHash compares the original photo with a bounded candidate set. It accepts only a close, clearly separated winner with no metadata contradiction.
 6. Individual scans may use a second provider visual comparison if pHash abstains. Composite scans instead return to the individual queue path. OpenAI-compatible selections must prove their configured endpoint/model before scanning. Models that pass only the single-image probe may be saved by an administrator in acknowledged limited mode, which disables the second visual-comparison step.
-7. Results are persisted in the `/scans` review inbox. Before an atomic
-   add-and-resolve request, the frontend retains the source bytes in memory.
-   When the confirmed card has no reference artwork, it then makes a
-   best-effort private owner-photo upload. Confirming or dismissing an item
-   deletes its queued photo.
-   Unresolved jobs expire after 14 days. Resolved items stay in the review
+7. Results are persisted in the `/scans` review inbox. After an atomic
+   add-and-resolve request, the frontend fetches the stored scan photo and
+   makes a best-effort private owner-photo upload. Queued photos stay until the
+   scan is deleted. Unresolved jobs expire after 14 days. Resolved items stay in the review
    payload (collapsed to a compact row) rather than disappearing, so a reviewer
    working through a batch can still see what they just confirmed; the separate
    inbox-list endpoint still excludes fully-resolved jobs. The review UI lets a

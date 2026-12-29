@@ -976,10 +976,10 @@ Dev photos saved earlier were re-cropped this way (backups under
   energy. Corpus: unmapped answers 50 → 9 of 474, none that mapped before
   changed; 38 more name the confirmed card, 3 name a reprint of it (review).
   The "already own it" cue maps the same way, so it answers for these too.
-- **Add all fetches ahead.** The photo kept on each card (whose crop takes most
-  of an add to build) and its catalogue entry are fetched up to three cards
-  ahead (`utils/prefetchInOrder.js`); the adds stay in order, one at a time,
-  and stop at the first failure.
+- **Add all fetches ahead.** Each card's catalogue entry is fetched up to three
+  cards ahead (`utils/prefetchInOrder.js`); the adds stay in order, one at a
+  time, and stop at the first failure. The photo kept on each card is fetched
+  and uploaded in the background after its add.
 
 ## Matching from the corpus replay (2026-12-06)
 
@@ -1078,7 +1078,7 @@ flagged as a duplicate to put aside:
 - The capture shows the teal set-aside cue with "Duplicate", plays its chime,
   marks the tray item, and records a `duplicate-flagged` diag event. A later
   set-aside answer for the same capture keeps "Duplicate" in its text.
-- Review: `splitSetAsideScanItems` (`utils/setAside.js`) puts every unreviewed
+- Review: `groupScanItems` (`utils/scanGroups.js`) puts every unreviewed
   flagged scan in the "Set aside" group, even with no set-aside rule on, so
   "Add all" never adds it and Already own's "Skip all" can't reach it. The
   reason reads "Duplicate" (`liveScan.setAsideReasonDuplicate`) after any rule

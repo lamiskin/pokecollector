@@ -244,3 +244,37 @@ describe('PhotoThumb photo provenance', () => {
     expect(markup).not.toContain('scanner.downloadProcessedCropForSearch')
   })
 })
+
+describe('ScanItemPanel owned quantity and hold back', () => {
+  const openItem = {
+    ...failedItem,
+    status: 'done',
+    matches: [
+      { id: 'first_en', name: 'First', image: 'https://example.test/first.webp', lang: 'en' },
+      { id: 'second_en', name: 'Second', image: 'https://example.test/second.webp', lang: 'en' },
+    ],
+  }
+
+  it('shows no owned badge from a second candidate suggestion when the best match is not owned', () => {
+    const markup = renderPanel(openItem, {
+      suggestion: { condition: 'NM', quantityOwned: 2 },
+      suggestionSummary: 'NM',
+      ownedQuantity: 0,
+    })
+    expect(markup).not.toContain('scanner.ownedCopies')
+  })
+
+  it('shows the best match owned quantity once per row', () => {
+    const markup = renderPanel(openItem, {
+      suggestion: { condition: 'NM', quantityOwned: 9 },
+      suggestionSummary: 'NM',
+      ownedQuantity: 2,
+    })
+    expect((markup.match(/scanner\.ownedCopies/g) || []).length).toBe(1)
+  })
+
+  it('offers Hold back only when the item is let through as an extra copy', () => {
+    expect(renderPanel(openItem)).not.toContain('scanner.ownedHoldBackExtra')
+    expect(renderPanel(openItem, { onHoldBackExtra: () => {} })).toContain('scanner.ownedHoldBackExtra')
+  })
+})

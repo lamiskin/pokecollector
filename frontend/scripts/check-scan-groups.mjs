@@ -1,6 +1,7 @@
 // Checks the review groups and quick selections (src/utils/scanGroups.js).
 // Run with: node scripts/check-scan-groups.mjs
 import { readFileSync } from 'node:fs'
+import { ownedQuantityForItem } from '../src/utils/ownedCue.js'
 import {
   DESTINATION_JOB,
   DESTINATION_NONE,
@@ -59,6 +60,8 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   equal('failed and no candidates', groups.failed.map(i => i.id), [4, 5])
   equal('done', groups.done.map(i => i.id), [6])
   equal('display order follows the groups', displayOrder(groups).map(i => i.id), [1, 7, 2, 8, 3, 4, 5, 6])
+  equal('each item reports its group', [1, 2, 3, 4, 5, 6, 7, 8].map(id => groups.itemGroups.get(id)),
+    ['autoApproved', 'needsReview', 'processing', 'failed', 'failed', 'done', 'owned', 'needsReview'])
 }
 
 {
@@ -149,16 +152,45 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   const base = groupScanItems(items, owned)
   equal('by default owned cards are held', [base.owned.map(e => e.item.id), base.autoApproved.map(i => i.id), base.setAside.map(e => e.item.id)], [[1, 2], [3], [4]])
   const all = groupScanItems(items, owned, { includeOwned: true })
-  equal('the switch lets agreed owned cards into Auto-approved', all.autoApproved.map(i => i.id), [3, 1])
+  equal('the switch lets agreed owned cards into Auto-approved in capture order', all.autoApproved.map(i => i.id), [1, 3])
   equal('... leaves non-agreed owned cards in Needs review', [all.owned.map(e => e.item.id), all.needsReview.map(i => i.id)], [[], [2]])
   equal('... set aside still beats the switch', all.setAside.map(e => e.item.id), [4])
   const one = groupScanItems(items, owned, { extraOwnedIds: new Set([2]) })
-  equal('one card marked as an extra moves alone', [one.owned.map(e => e.item.id), one.needsReview.map(i => i.id), one.autoApproved.map(i => i.id)], [[1], [2], [3]])
+  equal('one card allowed as an extra moves alone', [one.owned.map(e => e.item.id), one.needsReview.map(i => i.id), one.autoApproved.map(i => i.id)], [[1], [2], [3]])
   const extraAgreed = groupScanItems(items, owned, { extraOwnedIds: new Set([1]) })
-  equal('an agreed extra joins Auto-approved after the new cards', [extraAgreed.autoApproved.map(i => i.id), extraAgreed.owned.map(e => e.item.id)], [[3, 1], [2]])
+  equal('an agreed extra joins Auto-approved in capture order', [extraAgreed.autoApproved.map(i => i.id), extraAgreed.owned.map(e => e.item.id)], [[1, 3], [2]])
   const excluded = groupScanItems(items, owned, { includeOwned: true, excluded: new Set([1]) })
   equal('"Not this one" still removes one from Auto-approved', excluded.needsReview.map(i => i.id), [1, 2])
-  equal('an allowed owned card is in the display order as auto-approved', displayOrder(all).map(i => i.id).slice(0, 3), [3, 1, 4])
+  const excludedExtra = groupScanItems(items, owned, { extraOwnedIds: new Set([1]), excluded: new Set([1]) })
+  equal('"Not this one" still wins over an allowed extra',
+    [excludedExtra.needsReview.map(i => i.id), excludedExtra.owned.map(e => e.item.id)], [[1], [2]])
+  equal('an allowed owned card is in the display order as auto-approved', displayOrder(all).map(i => i.id).slice(0, 3), [1, 3, 4])
+}
+
+// ── capture order and best-match ownership ────────────────────────────────
+{
+  const items = [
+    agreed(1, 'z_en'),
+    agreed(2, 'a_en'),
+    open(3, { matches: [card('a_en'), card('z_en')] }),
+    agreed(4, 'z_en'),
+  ]
+  const owned = { a_en: { quantityOwned: 1 } }
+  const groups = groupScanItems(items, owned, { includeOwned: true })
+  equal('owned cards let through keep capture order within a group',
+    groups.autoApproved.map(i => i.id), [1, 2, 4])
+  equal('a non-agreed owned card let through stays in Needs review',
+    groups.needsReview.map(i => i.id), [3])
+  equal('owned quantity comes from the best match only',
+    ownedQuantityForItem(open(5, { matches: [card('new_en'), card('a_en')] }), owned), 0)
+  equal('... and matches the best match when it is owned',
+    ownedQuantityForItem(agreed(6, 'a_en'), owned), 1)
+  const secondCandidateOwned = groupScanItems(
+    [open(7, { matches: [card('new_en'), card('a_en')] })],
+    owned,
+  )
+  equal('an owned second candidate does not move a card to Already own',
+    [secondCandidateOwned.owned.length, secondCandidateOwned.needsReview.map(i => i.id)], [0, [7]])
 }
 
 // ── combined grouping readiness ───────────────────────────────────────────
@@ -213,7 +245,8 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   check('a shift-click reaches the page', panel.includes('onToggleSelect?.(item, { range: Boolean(event.nativeEvent?.shiftKey) })'))
   check('the review switch and per-card extra reach the grouping',
     queue.includes('includeOwned,') && queue.includes('extraOwnedIds: ownedExtras')
-    && queue.includes("t('scanner.includeOwnedToggle')") && queue.includes("t('scanner.ownedAddExtra')"))
+    && queue.includes("t('scanner.includeOwnedToggle')") && queue.includes("t('scanner.ownedAllowExtra')")
+    && queue.includes("t('scanner.ownedHoldBackExtra')"))
   check('an owned card let into Auto-approved keeps its Owned badge', queue.includes("t('scanner.ownedCount')"))
 }
 

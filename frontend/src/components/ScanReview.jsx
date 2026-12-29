@@ -1514,7 +1514,8 @@ export function PhotoThumb({
 export function ScanItemPanel({
   jobId, item, onAdd, onRetry, onDismiss, onReview, onCustomCard, onFindCard, customCardHandled = false, onModalChange, retryNow, t,
   selectMode = false, selected = false, onToggleSelect,
-  provenance = null, suggestion = null, suggestionSummary = '', suggestionDiffers = false, onUseSuggestion,
+  provenance = null, ownedQuantity = 0, onHoldBackExtra = null,
+  suggestion = null, suggestionSummary = '', suggestionDiffers = false, onUseSuggestion,
   // "Move to list": where this card will be filed when it is not the job's list
   // (a list name, or the collection only). Empty: the job's list.
   destinationLabel = '',
@@ -1548,14 +1549,13 @@ export function ScanItemPanel({
   }
 
   // A resolved item is finished business. Left expanded it takes as much
-  // room as one still needing a decision, and worse: resolving drops the
-  // stored photo, so what remains is a large empty frame beside an empty
-  // grid. Collapsed to a line, the list stays a list of things still to do.
+  // room as one still needing a decision. Collapsed to a line, the list stays
+  // a list of things still to do; the stored photo stays with the scan until
+  // the scan is deleted.
   //
-  // The confirmed candidate is not persisted once resolved (only the photo
-  // is dropped), so the label falls back to what recognition itself read
-  // off the card — usually the same name, just without the guarantee that
-  // it is the exact printing the reviewer picked among several candidates.
+  // The label uses what recognition itself read off the card — usually the
+  // same name, without the guarantee that it is the exact printing the
+  // reviewer picked among several candidates.
   if (item.resolved && !expanded) {
     const label = item.recognized?.name || item.recognized?.name_en
       || `${t('scanner.photoNumber')} ${item.position + 1}`
@@ -1671,9 +1671,9 @@ export function ScanItemPanel({
                   <span className="text-[10px] leading-snug text-text-muted">
                     {t('scanner.previouslyRecorded').replace('{values}', suggestionSummary)}
                   </span>
-                  {suggestion?.quantityOwned > 0 && (
+                  {ownedQuantity > 0 && (
                     <span className="rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-text-secondary">
-                      {t('scanner.ownedCopies').replace('{count}', String(suggestion.quantityOwned))}
+                      {t('scanner.ownedCopies').replace('{count}', String(ownedQuantity))}
                     </span>
                   )}
                   {suggestionDiffers && onUseSuggestion && (
@@ -1688,9 +1688,9 @@ export function ScanItemPanel({
                   )}
                 </div>
               )}
-              {!item.resolved && !suggestionSummary && suggestion?.quantityOwned > 0 && (
+              {!item.resolved && !suggestionSummary && ownedQuantity > 0 && (
                 <span className="mt-2 inline-flex rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-text-secondary">
-                  {t('scanner.ownedCopies').replace('{count}', String(suggestion.quantityOwned))}
+                  {t('scanner.ownedCopies').replace('{count}', String(ownedQuantity))}
                 </span>
               )}
             </div>
@@ -1700,6 +1700,12 @@ export function ScanItemPanel({
                   title={t('scanner.hideDetails')} aria-label={t('scanner.hideDetails')}
                   className="btn-ghost px-2 py-1 text-xs text-text-muted hover:text-white">
                   <ChevronUp size={14} />
+                </button>
+              )}
+              {!active && !item.resolved && onHoldBackExtra && (
+                <button type="button" onClick={onHoldBackExtra}
+                  className="btn-ghost px-2 py-1 text-xs text-text-secondary hover:text-white">
+                  {t('scanner.ownedHoldBackExtra')}
                 </button>
               )}
               {!active && !item.resolved && (

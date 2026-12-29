@@ -67,7 +67,7 @@ import {
   undoScanBulkValues,
 } from '../utils/scanSelection'
 import { normalizeTcgdexLanguage } from '../utils/tcgdexLanguages'
-import { OWNED_VIOLET } from '../utils/ownedCue'
+import { OWNED_VIOLET, ownedQuantityForItem } from '../utils/ownedCue'
 import { SET_ASIDE_TEAL, cardFactsChunks, setAsideCueText, setAsideEnabled, setAsideMissingExchangeRate } from '../utils/setAside'
 import { readLiveScanSetup } from '../utils/liveScanSetup'
 import { useLiveScanSetup } from '../hooks/useLiveScanSetup'
@@ -182,9 +182,8 @@ const SELECT_DRAG_SCROLL_PX = 24
 // Why a scan was dismissed; asked only with Debug Mode on, for the scan corpus.
 const DISMISS_REASONS = ['bad_photo', 'duplicate', 'not_wanted', 'other']
 
-// Add all fetches this many cards' photos ahead of the add in progress. Each
-// crop is built on the server's thread pool, so a few at once overlap without
-// crowding out the review that is still open.
+// Add all fetches this many cards' catalogue entries ahead of the add in
+// progress, so the adds follow each other instead of each waiting for metadata.
 const ADD_PREFETCH_AHEAD = 3
 
 async function fetchSetAsideFacts(cardIds) {
@@ -243,8 +242,8 @@ function JobDetail({ jobId, onObscuredChange }) {
   // Auto-approved scans the collector took out of the group ("Not this one").
   const [autoExcluded, setAutoExcluded] = useState(() => new Set())
   // Cards already in the collection that this review lets through anyway: the
-  // "Include cards I already own" switch (whole group) and per-card ids marked
-  // "Add as extra". Never persisted; they last for this scan only.
+  // "Include cards I already own" switch (whole group) and per-card ids whose
+  // extra copy is allowed. Never persisted; they last for this scan only.
   const [includeOwned, setIncludeOwned] = useState(false)
   const [ownedExtras, setOwnedExtras] = useState(() => new Set())
   useEffect(() => {
@@ -266,6 +265,17 @@ function JobDetail({ jobId, onObscuredChange }) {
   if (!uploadQueueRef.current) uploadQueueRef.current = createPhotoUploadQueue()
   const [photoUploads, setPhotoUploads] = useState(() => uploadQueueRef.current.snapshot())
   useEffect(() => uploadQueueRef.current.subscribe(setPhotoUploads), [jobId])
+  // Discarding a scan deletes its stored photos, so it waits for uploads still
+  // reading them. A failed one does not block it: it may never succeed.
+  const photoUploadsBlocking = photoUploads.pending > 0
+  const holdBackOwnedExtra = itemId => {
+    setOwnedExtras(previous => {
+      if (!previous.has(itemId)) return previous
+      const next = new Set(previous)
+      next.delete(itemId)
+      return next
+    })
+  }
   const queuePhotoUpload = ({ created, getPhoto }) => {
     if (!getPhoto || !created?.card || created.has_scan_photo) return
     uploadQueueRef.current.enqueue(() => uploadScanFallbackPhoto({ created, getPhoto }))
@@ -447,8 +457,9 @@ function JobDetail({ jobId, onObscuredChange }) {
         fromReview: confirmation.fromReview,
         reason: debugMode && dismissReason ? dismissReason : null,
       })
-    } else if (confirmation?.type === 'discard') deleteMutation.mutate()
-    else if (confirmation?.type === 'bulk') applyBulk(confirmation.patch, confirmation.targetIds)
+    } else if (confirmation?.type === 'discard') {
+      if (!photoUploadsBlocking) deleteMutation.mutate()
+    } else if (confirmation?.type === 'bulk') applyBulk(confirmation.patch, confirmation.targetIds)
     else if (confirmation?.type === 'applyDefaults') applyDefaultsToSelected(confirmation.targetIds)
   }
 
@@ -568,11 +579,7 @@ function JobDetail({ jobId, onObscuredChange }) {
   // the resolve so the summary keeps the reason the collector actually saw.
   function reviewGroupFor(item) {
     if (!item) return null
-    if (groups.setAside.some(entry => entry.item.id === item.id)) return 'setAside'
-    if (groups.owned.some(entry => entry.item.id === item.id)) return 'owned'
-    if (groups.autoApproved.some(entry => entry.id === item.id)) return 'autoApproved'
-    if (groups.needsReview.some(entry => entry.id === item.id)) return 'needsReview'
-    return 'failed'
+    return groups.itemGroups.get(item.id) || 'failed'
   }
 
   // The suggestion for one item: the chosen card first, then the other
@@ -620,7 +627,12 @@ function JobDetail({ jobId, onObscuredChange }) {
       snapshot,
       apiDefault: {},
     })
-    return { ...resolution, suggestion: suggestionFor(item), snapshot }
+    return {
+      ...resolution,
+      suggestion: suggestionFor(item),
+      ownedQuantity: ownedQuantityForItem(item, collectionDefaults),
+      snapshot,
+    }
   }
 
   const recordItemProvenance = (itemId, resolution) => {
@@ -825,20 +837,23 @@ function JobDetail({ jobId, onObscuredChange }) {
   // Add one scan as `card` without the add form: the atomic resolve-and-add
   // with the scan's staged defaults, its own per-field decisions and its list
   // ("move to list"). `variant` and `lang` are the catalogue's defaults for the
-  // card. The photo's bytes are fetched first and attached to the new
-  // collection item afterwards (best effort, never undoing the add). Throws on
-  // failure. Quick add, Add all and Add selected all go through here.
-  const addScanAs = async (item, card, { catalogueId, variant, lang, photo: prefetched }) => {
+  // card. The card and scan are saved first; the photo stays with the scan
+  // until it is deleted, so the background upload fetches and attaches it
+  // afterwards (best effort, never undoing the add). Throws on failure. Quick
+  // add, Add all and Add selected all go through here.
+  const scanPhotoSource = item => ({
+    id: item.id,
+    has_image: item.has_image,
+    imageStem: item.imageStem,
+  })
+  const addScanAs = async (item, card, { catalogueId, variant, lang }) => {
     const reviewGroup = reviewGroupFor(item)
+    const photoSource = scanPhotoSource(item)
     const resolution = resolveScanItemDefaults({
       overrides: itemDecisions[item.id],
       snapshot: stagedSnapshots[String(item.id)],
       apiDefault: { condition: DEFAULT_SCAN_CONDITION, variant, printingDetails: [], lang },
     })
-    // The straightened crop review shows, else the raw upload. Add all fetches
-    // it ahead (`prefetched`, null when there was none); anyone else fetches it
-    // here.
-    const photo = prefetched !== undefined ? prefetched : await fetchScanPhotoToKeep(jobId, item)
     const result = await resolveAndAddScanJobItem(jobId, item.id, {
       card_id: catalogueId,
       confirmed_card_id: card.tcg_card_id,
@@ -853,10 +868,11 @@ function JobDetail({ jobId, onObscuredChange }) {
     noteAdded(result.collection_item, card, 1)
     recordItemProvenance(item.id, resolution)
     // The card and scan are already saved; the own-photo upload drains in the
-    // background so the next add (or the row leaving) never waits for it.
+    // background so the next add (or the row leaving) never waits for it. The
+    // photo is fetched from the item captured before the add.
     queuePhotoUpload({
       created: result.collection_item,
-      getPhoto: photo ? () => Promise.resolve(photo) : undefined,
+      getPhoto: () => fetchScanPhotoToKeep(jobId, photoSource, { throwOnError: true }),
     })
     return result
   }
@@ -894,9 +910,8 @@ function JobDetail({ jobId, onObscuredChange }) {
   // "Add selected" (after asking). Each is the same atomic resolve-and-add a
   // quick add makes, with the scan's staged defaults, its own decisions and its
   // list. Added one at a time, in order; a failure stops the run and says how
-  // far it got. What each add needs first (the photo to keep, whose crop takes
-  // most of an add to build, and the catalogue entry) is fetched a few cards
-  // ahead, so the adds follow each other instead of each waiting for its crop.
+  // far it got. The catalogue entry each add needs is fetched a few cards
+  // ahead, so the adds follow each other instead of each waiting for metadata.
   const addItems = async targets => {
     if (addingRef.current) return
     const list = targets.filter(isAddableScanItem)
@@ -911,20 +926,17 @@ function JobDetail({ jobId, onObscuredChange }) {
       // The finish default comes from the catalogue, never the scanner's
       // match (same lookup as useScanCatalogue).
       const catalogueId = getScanCatalogueId(String(card.id), lang)
-      const [catalogue, photo] = await Promise.all([
-        getCard(catalogueId)
-          .then(({ data }) => (data?.id === catalogueId && normalizeTcgdexLanguage(data.lang, '') === lang
-            ? getScanCatalogueEvidence(data, lang)
-            : null))
-          .catch(() => null),
-        fetchScanPhotoToKeep(jobId, item).catch(() => null),
-      ])
-      return { card, lang, catalogueId, catalogue, photo }
+      const catalogue = await getCard(catalogueId)
+        .then(({ data }) => (data?.id === catalogueId && normalizeTcgdexLanguage(data.lang, '') === lang
+          ? getScanCatalogueEvidence(data, lang)
+          : null))
+        .catch(() => null)
+      return { card, lang, catalogueId, catalogue }
     }, ADD_PREFETCH_AHEAD)
     for (const [index, item] of list.entries()) {
       try {
-        const { card, lang, catalogueId, catalogue, photo } = await prepared[index]
-        await addScanAs(item, card, { catalogueId, variant: getDefaultVariant(catalogue), lang, photo })
+        const { card, lang, catalogueId, catalogue } = await prepared[index]
+        await addScanAs(item, card, { catalogueId, variant: getDefaultVariant(catalogue), lang })
         recordDecision(item, REVIEW_DECISION.ADD, card)
         added += 1
         setAdding({ done: added, count: list.length })
@@ -1019,6 +1031,7 @@ function JobDetail({ jobId, onObscuredChange }) {
         onAdd={(scanItem, match) => setAddSelection({
           item: scanItem,
           match,
+          photoSource: scanPhotoSource(scanItem),
           binderName: job.binder?.name || null,
         })}
         onRetry={itemToRetry => retryMutation.mutate(itemToRetry)}
@@ -1033,6 +1046,8 @@ function JobDetail({ jobId, onObscuredChange }) {
         selected={effectiveSelected.has(item.id)}
         onToggleSelect={toggleSelectItem}
         provenance={provenance}
+        ownedQuantity={preview.ownedQuantity}
+        onHoldBackExtra={ownedExtras.has(item.id) ? () => holdBackOwnedExtra(item.id) : null}
         suggestion={preview.suggestion}
         suggestionSummary={suggestionSummary}
         suggestionDiffers={suggestionDiffers}
@@ -1065,9 +1080,10 @@ function JobDetail({ jobId, onObscuredChange }) {
               <span className="hidden sm:inline">{t('scanner.downloadReviewLog')}</span>
             </button>
           )}
-          <button type="button" onClick={discardJob} disabled={deleteMutation.isPending}
-            className="btn-ghost h-9 w-9 border-brand-red/30 p-0 text-brand-red hover:bg-brand-red/10"
-            aria-label={t('scanner.discardJob')} title={t('scanner.discardJob')}>
+          <button type="button" onClick={discardJob} disabled={deleteMutation.isPending || photoUploadsBlocking}
+            className="btn-ghost h-9 w-9 border-brand-red/30 p-0 text-brand-red hover:bg-brand-red/10 disabled:cursor-default disabled:opacity-60"
+            aria-label={t('scanner.discardJob')}
+            title={photoUploadsBlocking ? t('scanner.discardBlockedPendingPhotos') : t('scanner.discardJob')}>
             <Trash2 size={17} />
           </button>
         </div>
@@ -1370,7 +1386,7 @@ function JobDetail({ jobId, onObscuredChange }) {
             {groups.autoApproved.map(item => {
               const top = item.matches[0]
               const destination = destinationLabelFor(item)
-              const ownedQuantity = Number(collectionDefaults[String(top.id)]?.quantityOwned) || 0
+              const ownedQuantity = ownedQuantityForItem(item, collectionDefaults)
               return (
                 <div key={item.id} className="relative w-24 flex-shrink-0">
                   <button
@@ -1393,6 +1409,17 @@ function JobDetail({ jobId, onObscuredChange }) {
                     >
                       {t('scanner.ownedCount').replace('{count}', String(ownedQuantity))}
                     </span>
+                  ) : null}
+                  {ownedExtras.has(item.id) ? (
+                    <button
+                      type="button"
+                      onClick={() => holdBackOwnedExtra(item.id)}
+                      aria-label={`${t('scanner.ownedHoldBackExtra')}: ${top.name}`}
+                      title={t('scanner.ownedHoldBackExtra')}
+                      className="mt-1 w-full rounded-lg border border-border px-1.5 py-0.5 text-[10px] font-semibold text-text-secondary hover:border-brand-red/40"
+                    >
+                      {t('scanner.ownedHoldBackExtra')}
+                    </button>
                   ) : null}
                   <button
                     type="button"
@@ -1479,7 +1506,7 @@ function JobDetail({ jobId, onObscuredChange }) {
                   className="btn-ghost-sm"
                   onClick={() => setOwnedExtras(previous => new Set([...previous, item.id]))}
                 >
-                  <Plus size={13} aria-hidden /> {t('scanner.ownedAddExtra')}
+                  <Plus size={13} aria-hidden /> {t('scanner.ownedAllowExtra')}
                 </button>
               </div>
               {renderScanItem(item)}
@@ -1536,6 +1563,7 @@ function JobDetail({ jobId, onObscuredChange }) {
               setAddSelection({
                 item: reviewItem,
                 match: card,
+                photoSource: scanPhotoSource(reviewItem),
                 fromReview: true,
                 binderName: job.binder?.name || null,
               })
@@ -1618,8 +1646,7 @@ function JobDetail({ jobId, onObscuredChange }) {
         <ScanAddModal
           match={addSelection.match}
           defaultLang={addSelection.item.recognized?.language || addSelection.match.lang || 'en'}
-          getPhoto={() => fetchScanPhotoToKeep(job.id, addSelection.item)}
-          preservePhotoBeforeAdd
+          getPhoto={() => fetchScanPhotoToKeep(job.id, addSelection.photoSource, { throwOnError: true })}
           addCard={async payload => {
             // Apply the item's per-field decisions to the submitted payload, so
             // a bulk-applied or adopted-suggestion value is what actually gets
@@ -1728,7 +1755,12 @@ function JobDetail({ jobId, onObscuredChange }) {
             setFindCardItem(null)
             invalidate()
             // Straight on to the ordinary add, with the picked card.
-            setAddSelection({ item: updatedItem, match, binderName: job.binder?.name || null })
+            setAddSelection({
+              item: updatedItem,
+              match,
+              photoSource: scanPhotoSource(updatedItem),
+              binderName: job.binder?.name || null,
+            })
           }}
         />
       )}

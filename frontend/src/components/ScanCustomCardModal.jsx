@@ -109,9 +109,9 @@ export function ScanCustomCardModal({ jobId, item, reviewGroup = null, onClose, 
     if (!formReady || submitting) return
     setSubmitting(true)
     try {
-      // Handling a scan may remove its stored photo, so keep the bytes before
-      // the request — the same retention the resolve-and-add flow performs.
-      const photo = await fetchScanPhotoToKeep(jobId, item)
+      // The scan photo stays with the record; keep the bytes for the new
+      // card's best-effort own photo.
+      const photo = await fetchScanPhotoToKeep(jobId, item).catch(() => null)
       const result = await createCustomCardFromScanItem(jobId, item.id, {
         name: name.trim(),
         number: number.trim() || null,

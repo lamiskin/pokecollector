@@ -5,14 +5,15 @@ import {
   SET_ASIDE_TEAL,
   cardFactsChunks,
   cardValue,
+  duplicateCaptureReason,
   normalizeSetAside,
   setAsideCueText,
   setAsideEnabled,
   setAsideMissingExchangeRate,
   setAsideNeedsConversion,
   setAsideReasons,
-  splitSetAsideScanItems,
 } from '../src/utils/setAside.js'
+import { groupScanItems } from '../src/utils/scanGroups.js'
 
 let failures = 0
 let checks = 0
@@ -143,39 +144,54 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
     c2: { id: 'c2', lang: 'en', artist: 'Ken Sugimori', price_trend: 1 },
     c3: { id: 'c3', lang: 'en', artist: 'Someone Else', price_trend: 5 },
   }
+  const card = id => ({ id, name: id, set: 'Set', number: '1', lang: 'en' })
+  const scan = (id, cardId, extra = {}) => ({
+    id, status: 'done', resolved: false, matches: cardId ? [card(cardId)] : [], recognized: {}, ...extra,
+  })
   const items = [
-    { id: 1, matches: [{ id: 'c1' }] },
-    { id: 2, matches: [{ id: 'c2' }] },
-    { id: 3, resolved: true, matches: [{ id: 'c1' }] },
-    { id: 4, matches: [] },
-    { id: 5, matches: [{ id: 'c1' }] },
-    { id: 6, matches: [{ id: 'c3' }, { id: 'c1' }] },
-    { id: 7, matches: [{ id: 'missing' }] },
+    scan(1, 'c1'),
+    scan(2, 'c2'),
+    { ...scan(3, 'c1'), resolved: true },
+    scan(4, null),
+    scan(5, 'c1'),
+    scan(6, 'c3', { matches: [card('c3'), card('c1')] }),
+    scan(7, 'missing'),
   ]
-  const split = splitSetAsideScanItems(items, factsById, { minValue: 20, artists: ['Mitsuhiro Arita'] }, EUR)
+  const groups = groupScanItems(items, {}, { factsById, setAside: { minValue: 20, artists: ['Mitsuhiro Arita'] }, priceSettings: EUR })
   equal('set-aside items keep their order, by the top match only',
-    split.setAside.map(entry => entry.item.id), [1, 5])
-  equal('each carries its reasons', split.setAside[0].reasons, [{ kind: 'artist', name: 'Mitsuhiro Arita' }])
-  equal('the rest keep their order; resolved, unmatched and empty ones stay there',
-    split.rest.map(item => item.id), [2, 3, 4, 6, 7])
-  const off = splitSetAsideScanItems(items, factsById, OFF, EUR)
-  equal('rules off: everything is rest', off.setAside.length + off.rest.length, items.length)
+    groups.setAside.map(entry => entry.item.id), [1, 5])
+  equal('each carries its reasons', groups.setAside[0].reasons, [{ kind: 'artist', name: 'Mitsuhiro Arita' }])
+  equal('unmatched items keep their order in Needs review',
+    groups.needsReview.map(item => item.id), [2, 6, 7])
+  equal('resolved and empty scans keep their own groups',
+    [groups.done.map(item => item.id), groups.failed.map(item => item.id)], [[3], [4]])
+  const off = groupScanItems(items, {}, { factsById, setAside: OFF, priceSettings: EUR })
   equal('rules off: nothing set aside', off.setAside, [])
-  equal('no items is fine', splitSetAsideScanItems(undefined, undefined, OFF, EUR), { setAside: [], rest: [] })
+  equal('rules off: every addable item still has a group', off.needsReview.length, 5)
+
+  equal('a duplicate captures its reason only for tray or queue',
+    [duplicateCaptureReason({ captureDefaults: { duplicateOf: 'tray' } }),
+      duplicateCaptureReason({ captureDefaults: { duplicateOf: 'queue' } }),
+      duplicateCaptureReason({ captureDefaults: { duplicateOf: 'elsewhere' } }),
+      duplicateCaptureReason({})],
+    [{ kind: 'duplicate', where: 'tray' }, { kind: 'duplicate', where: 'queue' }, null, null])
   const dupes = [
-    { id: 21, matches: [{ id: 'c2' }], captureDefaults: { duplicateOf: 'tray' } },
-    { id: 22, matches: [], captureDefaults: { duplicateOf: 'queue' } },
-    { id: 23, resolved: true, matches: [{ id: 'c2' }], captureDefaults: { duplicateOf: 'tray' } },
-    { id: 24, matches: [{ id: 'c2' }], captureDefaults: { duplicateOf: 'elsewhere' } },
-    { id: 25, matches: [{ id: 'c1' }], captureDefaults: { duplicateOf: 'queue' } },
+    scan(21, 'c2', { captureDefaults: { duplicateOf: 'tray' } }),
+    scan(22, null, { captureDefaults: { duplicateOf: 'queue' } }),
+    scan(23, 'c2', { resolved: true, captureDefaults: { duplicateOf: 'tray' } }),
+    scan(24, 'c2', { captureDefaults: { duplicateOf: 'elsewhere' } }),
+    scan(25, 'c1', { captureDefaults: { duplicateOf: 'queue' } }),
   ]
-  const flagged = splitSetAsideScanItems(dupes, factsById, OFF, EUR)
+  const flagged = groupScanItems(dupes, {}, { factsById, setAside: OFF, priceSettings: EUR })
   equal('rules off: an unresolved duplicate capture is set aside, matched or not',
     flagged.setAside.map(entry => [entry.item.id, entry.reasons]),
-    [[21, [{ kind: 'duplicate', where: 'tray' }]], [22, [{ kind: 'duplicate', where: 'queue' }]], [25, [{ kind: 'duplicate', where: 'queue' }]]])
-  equal('resolved or unknown flags stay in the rest', flagged.rest.map(item => item.id), [23, 24])
+    [[21, [{ kind: 'duplicate', where: 'tray' }]], [25, [{ kind: 'duplicate', where: 'queue' }]]])
+  equal('resolved or unknown flags keep their own groups',
+    [flagged.done.map(item => item.id), flagged.needsReview.map(item => item.id), flagged.failed.map(item => item.id)],
+    [[23], [24], [22]])
   equal('rules on: the rule reason comes first',
-    splitSetAsideScanItems(dupes, factsById, { minValue: null, artists: ['Mitsuhiro Arita'] }, EUR).setAside.find(entry => entry.item.id === 25).reasons,
+    groupScanItems(dupes, {}, { factsById, setAside: { minValue: null, artists: ['Mitsuhiro Arita'] }, priceSettings: EUR })
+      .setAside.find(entry => entry.item.id === 25).reasons,
     [{ kind: 'artist', name: 'Mitsuhiro Arita' }, { kind: 'duplicate', where: 'queue' }])
 }
 
