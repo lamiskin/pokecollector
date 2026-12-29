@@ -41,7 +41,7 @@ class SurugaYaHistoryTests(unittest.TestCase):
         with patch.object(suruga_ya_pricing, "fetch_candidates", return_value=[found]), \
                 patch.object(suruga_ya_pricing, "select_best_match", return_value=found), \
                 patch.object(suruga_ya_pricing, "fetch_jpy_to_eur_rate", return_value=0.005), \
-                patch.object(suruga_ya_pricing.time, "sleep"):
+                patch.object(suruga_ya_pricing, "wait_for_stop", return_value=False):
             return suruga_ya_pricing.sync_jp_prices_for_collection(self.db)
 
     def quotes(self):

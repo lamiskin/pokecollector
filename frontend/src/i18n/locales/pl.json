@@ -983,7 +983,6 @@
     "compareCandidate": "Porównaj z Twoim zdjęciem",
     "photoNumber": "Zdjęcie",
     "dismissScan": "Odrzuć skanowanie",
-    "dismissScanConfirm": "Odrzucić to skanowanie i trwale usunąć jego zapisane zdjęcie?",
     "itemProcessing": "Oczekiwanie na rozpoznanie…",
     "itemRetrying": "Oczekiwanie na ponowną próbę…",
     "retryingInSeconds": "Ponowna próba za {seconds} s",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "Live scan przechwycił te karty, gdy ta sama karta była już na tacy lub w kolejce skanów.",
     "setAsideBadge": "Odłożona",
     "ownedSkipAll": "Pomiń wszystkie",
-    "ownedSkipConfirm": "Pominąć wszystkie {count} skanowania, które już posiadasz? Nie zostaną dodane, a ich zapisane zdjęcia zostaną trwale usunięte.",
     "ownedSkipped": "Pominięto {count} skanowań, które już posiadasz.",
     "findCard": "Znajdź kartę",
     "findCardNotListed": "Żadna z nich? Znajdź kartę",
@@ -1135,13 +1133,11 @@
     "fileInto": "Dodaj do: {name}",
     "fileIntoNone": "Tylko kolekcja",
     "bulkAddSelected": "Dodaj wybrane ({count})",
-    "bulkAddConfirmTitle": "Dodaj wybrane karty",
     "dismissWhy": "Dlaczego? (Tryb debugowania: zachowane z korpusem skanowań)",
     "dismissReason_bad_photo": "Słabe zdjęcie",
     "dismissReason_duplicate": "Duplikat",
     "dismissReason_not_wanted": "Niepotrzebne",
-    "dismissReason_other": "Inne",
-    "bulkAddConfirmMessage": "Dodać {count} kart do Twojej kolekcji, każdą jako pierwszego kandydata, z bieżącym stanem i wykończeniem?"
+    "dismissReason_other": "Inne"
   },
   "lang": {
     "de": "DE",

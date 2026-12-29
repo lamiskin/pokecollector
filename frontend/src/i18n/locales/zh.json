@@ -983,7 +983,6 @@
     "compareCandidate": "与你的照片对比",
     "photoNumber": "照片",
     "dismissScan": "忽略扫描",
-    "dismissScanConfirm": "忽略此扫描并永久删除其已保存的照片？",
     "itemProcessing": "等待识别…",
     "itemRetrying": "等待重试…",
     "retryingInSeconds": "{seconds} 秒后重试",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "这些卡是在同一张卡已在托盘或扫描队列中时，由 Live scan 拍下的。",
     "setAsideBadge": "单独放置",
     "ownedSkipAll": "全部跳过",
-    "ownedSkipConfirm": "跳过你已拥有的全部 {count} 次扫描？它们不会被添加，其已保存的照片将被永久删除。",
     "ownedSkipped": "已跳过 {count} 次你已拥有的扫描。",
     "findCard": "查找卡牌",
     "findCardNotListed": "都不是？查找卡牌",
@@ -1135,13 +1133,11 @@
     "fileInto": "归入 {name}",
     "fileIntoNone": "仅收藏",
     "bulkAddSelected": "添加所选的 {count} 项",
-    "bulkAddConfirmTitle": "添加所选卡牌",
     "dismissWhy": "为什么？（调试模式：与扫描语料一起保留）",
     "dismissReason_bad_photo": "照片不佳",
     "dismissReason_duplicate": "重复",
     "dismissReason_not_wanted": "不需要",
-    "dismissReason_other": "其他",
-    "bulkAddConfirmMessage": "以当前的状况和表面处理，将 {count} 张卡牌各自作为第一候选添加到你的收藏？"
+    "dismissReason_other": "其他"
   },
   "lang": {
     "de": "DE",

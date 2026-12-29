@@ -65,6 +65,39 @@ def update_existing_card(
     return existing
 
 
+TCGPLAYER_USD_TO_EUR_CACHE_KEY = "tcgplayer_usd_to_eur"
+
+
+def _has_tcgplayer_price(card_data: dict) -> bool:
+    return any(
+        is_valid_price(card_data.get(field))
+        for field in PRICE_FIELDS
+        if field.startswith("price_tcg_")
+    )
+
+
+def ensure_tcgplayer_usd_eur_rate(db: Session, card_data: dict) -> None:
+    """Populate the per-session USD/EUR rate cache before card rows are locked.
+
+    The lookup may call the network on first use. Price syncs warm it before
+    their write phase so no card row lock is held across the request.
+    """
+    if not _has_tcgplayer_price(card_data):
+        return
+    if TCGPLAYER_USD_TO_EUR_CACHE_KEY in db.info:
+        return
+    from services.exchange_rates import ExchangeRateUnavailable, get_exchange_rate
+
+    # Share one lookup (including an unavailable result) across this sync
+    # session. The canonical service handles refresh and saved-rate fallback.
+    try:
+        db.info[TCGPLAYER_USD_TO_EUR_CACHE_KEY] = get_exchange_rate(
+            "USD", "EUR", session_factory=sessionmaker(bind=db.get_bind())
+        )["rate"]
+    except ExchangeRateUnavailable:
+        db.info[TCGPLAYER_USD_TO_EUR_CACHE_KEY] = None
+
+
 def upsert_card(
     db: Session,
     card_data: dict,
@@ -79,19 +112,9 @@ def upsert_card(
     _apply_set_digital_flag(db, card_data)
     if not metadata_only:
         preserve_existing_prices_for_invalid_update(card_data, existing)
-        if any(is_valid_price(card_data.get(field)) for field in PRICE_FIELDS if field.startswith("price_tcg_")):
-            from services.exchange_rates import ExchangeRateUnavailable, get_exchange_rate
-            # Share one lookup (including an unavailable result) across this sync
-            # session. The canonical service handles refresh and saved-rate fallback.
-            cache_key = "tcgplayer_usd_to_eur"
-            if cache_key not in db.info:
-                try:
-                    db.info[cache_key] = get_exchange_rate(
-                        "USD", "EUR", session_factory=sessionmaker(bind=db.get_bind())
-                    )["rate"]
-                except ExchangeRateUnavailable:
-                    db.info[cache_key] = None
-            rate = db.info[cache_key]
+        if _has_tcgplayer_price(card_data):
+            ensure_tcgplayer_usd_eur_rate(db, card_data)
+            rate = db.info.get(TCGPLAYER_USD_TO_EUR_CACHE_KEY)
             if is_valid_price(rate):
                 card_data["price_tcg_usd_to_eur"] = float(rate)
     has_api_image = bool(card_data.get("images_small") or card_data.get("images_large"))

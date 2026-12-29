@@ -22,7 +22,6 @@ import datetime
 import logging
 import os
 import re
-import time
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -31,6 +30,7 @@ from bs4 import BeautifulSoup
 from sqlalchemy.orm import Session
 
 from services.price_history_sources import HistoryQuote, PriceHistorySource
+from services.stop_signal import is_stop_requested, wait_for_stop
 
 logger = logging.getLogger(__name__)
 
@@ -343,14 +343,21 @@ def sync_jp_prices_for_collection(db: Session) -> dict:
     updated = 0
     no_match = 0
     failed = 0
+    interrupted = False
 
     if not cards:
-        return {"attempted": 0, "updated": 0, "no_match": 0, "failed": 0}
+        return {"attempted": 0, "updated": 0, "no_match": 0, "failed": 0, "interrupted": False}
+
+    if is_stop_requested():
+        return {"attempted": 0, "updated": 0, "no_match": 0, "failed": 0, "interrupted": True}
 
     jpy_to_eur_rate = fetch_jpy_to_eur_rate()
 
     with httpx.Client() as client:
         for card in cards:
+            if is_stop_requested():
+                interrupted = True
+                break
             attempted += 1
             try:
                 set_row = (
@@ -369,6 +376,9 @@ def sync_jp_prices_for_collection(db: Session) -> dict:
                 )
 
                 candidates = fetch_candidates(f"{card.name}{VINTAGE_SUFFIX}", client=client)
+                if is_stop_requested():
+                    interrupted = True
+                    break
                 if not candidates:
                     candidates = fetch_candidates(card.name, client=client)
 
@@ -382,7 +392,9 @@ def sync_jp_prices_for_collection(db: Session) -> dict:
 
                 if best is None:
                     no_match += 1
-                    time.sleep(REQUEST_DELAY_SECONDS)
+                    if wait_for_stop(REQUEST_DELAY_SECONDS):
+                        interrupted = True
+                        break
                     continue
 
                 card.price_jpy_low = best.price_low
@@ -405,6 +417,14 @@ def sync_jp_prices_for_collection(db: Session) -> dict:
                 logger.exception("Suruga-ya price fetch failed for card %s", card.id)
                 db.rollback()
                 failed += 1
-            time.sleep(REQUEST_DELAY_SECONDS)
+            if wait_for_stop(REQUEST_DELAY_SECONDS):
+                interrupted = True
+                break
 
-    return {"attempted": attempted, "updated": updated, "no_match": no_match, "failed": failed}
+    return {
+        "attempted": attempted,
+        "updated": updated,
+        "no_match": no_match,
+        "failed": failed,
+        "interrupted": interrupted,
+    }

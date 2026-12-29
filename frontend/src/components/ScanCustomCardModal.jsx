@@ -29,7 +29,7 @@ const CUSTOM_SET = '__custom__'
 // same `['sets', language]` query, a native select of existing sets (here with
 // a filter box above it, because the list is long), and the same freetext
 // escape hatch for a set that does not exist yet.
-export function ScanCustomCardModal({ jobId, item, reviewGroup = null, onClose, onCreated }) {
+export function ScanCustomCardModal({ jobId, item, reviewGroup = null, onClose, onCreated, beginAction = null, endAction = null, blocked = false }) {
   const { t, settings } = useSettings()
   const queryClient = useQueryClient()
   const recognized = item?.recognized || {}
@@ -106,7 +106,8 @@ export function ScanCustomCardModal({ jobId, item, reviewGroup = null, onClose, 
 
   const handleSubmit = async event => {
     event.preventDefault()
-    if (!formReady || submitting) return
+    if (!formReady || submitting || blocked) return
+    if (beginAction && !beginAction()) return
     setSubmitting(true)
     try {
       // The scan photo stays with the record; keep the bytes for the new
@@ -140,6 +141,7 @@ export function ScanCustomCardModal({ jobId, item, reviewGroup = null, onClose, 
       toast.error(getApiErrorMessage(error, t('scanner.actionFailed')))
     } finally {
       setSubmitting(false)
+      endAction?.()
     }
   }
 
@@ -152,7 +154,7 @@ export function ScanCustomCardModal({ jobId, item, reviewGroup = null, onClose, 
       tabIndex={-1}
       onKeyDown={onDialogKeyDown}
       className="fixed inset-0 z-[500] flex items-end justify-center bg-black/80 p-2 backdrop-blur-xs sm:items-center sm:p-3"
-      onClick={() => { if (!submitting) onClose?.() }}
+      onClick={() => { if (!submitting && !blocked) onClose?.() }}
     >
       <div
         className="relative max-h-[calc(100dvh-1rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-bg-surface shadow-2xl sm:max-h-[calc(100dvh-1.5rem)]"
@@ -162,7 +164,7 @@ export function ScanCustomCardModal({ jobId, item, reviewGroup = null, onClose, 
         <button
           type="button"
           onClick={onClose}
-          disabled={submitting}
+          disabled={submitting || blocked}
           className="absolute right-3 top-3 z-50 grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-black/70 text-white shadow-lg hover:bg-black focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-red disabled:opacity-60"
           aria-label={t('common.close')}
         >
@@ -278,7 +280,7 @@ export function ScanCustomCardModal({ jobId, item, reviewGroup = null, onClose, 
             <button type="button" onClick={onClose} disabled={submitting} className="btn-ghost sm:px-4">
               {t('common.cancel')}
             </button>
-            <button type="submit" disabled={!formReady || submitting} className="btn-primary flex-1">
+            <button type="submit" disabled={!formReady || submitting || blocked} className="btn-primary flex-1 disabled:cursor-default disabled:opacity-60">
               {submitting
                 ? <Loader2 size={16} className="animate-spin" aria-hidden />
                 : <Plus size={16} aria-hidden />}

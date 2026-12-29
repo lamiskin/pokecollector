@@ -983,7 +983,6 @@
     "compareCandidate": "เปรียบเทียบกับรูปของคุณ",
     "photoNumber": "รูป",
     "dismissScan": "ปิดการสแกน",
-    "dismissScanConfirm": "ปิดการสแกนนี้และลบรูปที่บันทึกไว้อย่างถาวรใช่ไหม",
     "itemProcessing": "กำลังรอการจดจำ…",
     "itemRetrying": "กำลังรอลองใหม่…",
     "retryingInSeconds": "จะลองใหม่ใน {seconds} วินาที",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "Live scan ถ่ายการ์ดเหล่านี้ขณะที่การ์ดใบเดียวกันอยู่ในถาดหรือคิวสแกนของคุณแล้ว",
     "setAsideBadge": "แยกไว้",
     "ownedSkipAll": "ข้ามทั้งหมด",
-    "ownedSkipConfirm": "ข้ามการสแกนทั้ง {count} รายการที่คุณมีอยู่แล้วใช่ไหม จะไม่มีการเพิ่มและรูปที่บันทึกไว้จะถูกลบถาวร",
     "ownedSkipped": "ข้ามการสแกนที่คุณมีอยู่แล้ว {count} รายการ",
     "findCard": "ค้นหาการ์ด",
     "findCardNotListed": "ไม่ใช่ใบใดในนี้ใช่ไหม ค้นหาการ์ด",
@@ -1135,13 +1133,11 @@
     "fileInto": "จัดเก็บไปยัง {name}",
     "fileIntoNone": "เฉพาะคอลเลกชัน",
     "bulkAddSelected": "เพิ่ม {count} รายการที่เลือก",
-    "bulkAddConfirmTitle": "เพิ่มการ์ดที่เลือก",
     "dismissWhy": "ทำไม (โหมดดีบัก: เก็บไว้พร้อมชุดข้อมูลการสแกน)",
     "dismissReason_bad_photo": "รูปไม่ดี",
     "dismissReason_duplicate": "ซ้ำ",
     "dismissReason_not_wanted": "ไม่ต้องการ",
-    "dismissReason_other": "อื่น ๆ",
-    "bulkAddConfirmMessage": "เพิ่มการ์ด {count} ใบลงในคอลเลกชันของคุณ โดยแต่ละใบเป็นตัวเลือกแรก พร้อมสภาพและการตกแต่งผิวปัจจุบันของคุณใช่ไหม"
+    "dismissReason_other": "อื่น ๆ"
   },
   "lang": {
     "de": "DE",

@@ -80,7 +80,7 @@ async function installSitting(page, {
     localStorage.setItem('app_language', 'en')
   }, USER)
   const items = adjust(sitting())
-  const evidence = { adds: [], resolves: [], events: [], adding: false, photoPosts: [], jobsRequests: 0, reviewedRequests: 0, deleteRequests: 0 }
+  const evidence = { adds: [], resolves: [], dismissReasons: [], events: [], adding: false, photoPosts: [], jobsRequests: 0, reviewedRequests: 0, deleteRequests: 0 }
   const photoAttempts = new Map()
   const photoFetches = new Map()
   let deleted = false
@@ -171,6 +171,7 @@ async function installSitting(page, {
       const item = items.find(entry => entry.id === Number(add[1]))
       item.resolved = true
       item.has_image = false
+      item.can_reopen = true
       // The server freezes what the capture became with the add.
       item.confirmedCardId = body.card_id
       item.reviewOutcome = {
@@ -214,6 +215,21 @@ async function installSitting(page, {
       evidence.resolves.push({ item: Number(resolve[1]), body: request.postDataJSON() })
       const item = items.find(entry => entry.id === Number(resolve[1]))
       item.resolved = true
+      item.can_reopen = true
+      item.reviewOutcome = {
+        result: 'dismissed', group: request.postDataJSON().review_group || 'reviewed', cardId: null,
+        name: item.matches?.[0]?.name, set: item.matches?.[0]?.set, number: item.matches?.[0]?.number,
+        quantity: 0, condition: null, variant: null, duplicateOf: null, ownedBefore: null,
+        dismissReason: request.postDataJSON().dismiss_reason || null,
+      }
+      return route.fulfill({ json: item })
+    }
+    const dismissReason = path.match(/\/api\/cards\/recognize\/jobs\/377\/items\/(\d+)\/dismiss-reason$/)
+    if (dismissReason && request.method() === 'POST') {
+      const body = request.postDataJSON()
+      evidence.dismissReasons.push({ item: Number(dismissReason[1]), body })
+      const item = items.find(entry => entry.id === Number(dismissReason[1]))
+      item.reviewOutcome = { ...(item.reviewOutcome || {}), dismissReason: body.dismiss_reason }
       return route.fulfill({ json: item })
     }
     const catalogue = path.match(/^\/api\/cards\/([^/]+_en)$/)
@@ -276,25 +292,21 @@ test('select mode picks a group or a set, moves cards to a list and adds them af
   await page.screenshot({ path: testInfo.outputPath(`select-${testInfo.project.name}.png`), fullPage: false })
 
   await page.getByRole('button', { name: 'Add 2 selected' }).click()
-  const dialog = page.getByRole('dialog').filter({ hasText: 'Add selected cards' })
-  await expect(dialog).toBeVisible()
-  expect(evidence.adds).toHaveLength(0)
-  await dialog.getByRole('button', { name: 'Add 2 selected' }).click()
   await expect.poll(() => evidence.adds.length).toBe(2)
   expect(evidence.adds.map(add => add.body.binder_id)).toEqual([9, 9])
 })
 
-test('with Debug Mode on, a dismissal says why', async ({ page }) => {
+test('with Debug Mode on, a dismissal says why through the undo bar', async ({ page }) => {
   test.setTimeout(90_000)
   const evidence = await installSitting(page, { debug: true })
   await page.goto('/scans/377')
   const gumshoos = page.locator('article').filter({ hasText: 'Gumshoos' })
   await gumshoos.getByRole('button', { name: 'Dismiss' }).click({ timeout: 20_000 })
-  const dialog = page.getByRole('dialog').filter({ hasText: 'Why?' })
-  await dialog.getByLabel('Bad photo').check()
-  await dialog.getByRole('button', { name: 'Dismiss' }).click()
   await expect.poll(() => evidence.resolves.length).toBe(1)
-  expect(evidence.resolves[0]).toEqual({ item: 1532, body: { card_id: null, dismiss_reason: 'bad_photo', review_group: 'needsReview' } })
+  expect(evidence.resolves[0]).toEqual({ item: 1532, body: { card_id: null, review_group: 'needsReview' } })
+  await page.getByLabel('Why? (Debug Mode: kept with the scan corpus)').selectOption('bad_photo')
+  await expect.poll(() => evidence.dismissReasons.length).toBe(1)
+  expect(evidence.dismissReasons[0]).toEqual({ item: 1532, body: { dismiss_reason: 'bad_photo' } })
 })
 
 test('without Debug Mode, no reason is asked or sent', async ({ page }) => {
@@ -302,11 +314,9 @@ test('without Debug Mode, no reason is asked or sent', async ({ page }) => {
   const evidence = await installSitting(page)
   await page.goto('/scans/377')
   await page.locator('article').filter({ hasText: 'Gumshoos' }).getByRole('button', { name: 'Dismiss' }).click({ timeout: 20_000 })
-  const dialog = page.getByRole('dialog').filter({ hasText: 'Dismiss' }).last()
-  await expect(dialog.getByText('Why?')).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Dismiss' }).click()
   await expect.poll(() => evidence.resolves.length).toBe(1)
   expect(evidence.resolves[0].body).toEqual({ card_id: null, review_group: 'needsReview' })
+  await expect(page.getByLabel('Why? (Debug Mode: kept with the scan corpus)')).toHaveCount(0)
 })
 
 test('in select mode, a press on a box can slide over other scans to select them all', async ({ page }, testInfo) => {
@@ -653,8 +663,6 @@ test('ownership refreshes after resolving a card when candidate ids stay the sam
   await expect(auto.getByRole('button', { name: 'Add all 1' })).toBeEnabled()
   const callsBefore = defaultCalls
   await page.locator('article[data-scan-item-id="1602"]').getByRole('button', { name: 'Dismiss' }).click()
-  const dialog = page.getByRole('dialog').filter({ hasText: 'Dismiss this scan?' })
-  await dialog.getByRole('button', { name: 'Dismiss scan' }).click()
   await expect.poll(() => evidence.resolves.length).toBe(1)
   // Both items shared the same candidate id, so the ownership query key did
   // not change; an explicit refresh still moves the remaining card to owned.
@@ -711,8 +719,6 @@ test('finishing by dismissing the last card stays on its summary and refreshes b
   const reviewedBefore = evidence.reviewedRequests
   const jobsBefore = evidence.jobsRequests
   await row.getByRole('button', { name: 'Dismiss' }).click()
-  const dialog = page.getByRole('dialog').filter({ hasText: 'Dismiss this scan?' })
-  await dialog.getByRole('button', { name: 'Dismiss scan' }).click()
   await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible({ timeout: 20_000 })
   await expect(page).toHaveURL(/\/scans\/377$/)
   await expect.poll(() => evidence.reviewedRequests).toBeGreaterThan(reviewedBefore)

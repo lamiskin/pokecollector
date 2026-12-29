@@ -37,7 +37,10 @@ test('deleting a list refreshes the count without a reload or stale-time wait', 
     deleted = true
     return route.fulfill({ json: { ok: true } })
   })
-  await page.getByRole('button', { name: 'Delete: Physical binder', exact: true }).click()
+  // The tile's actions ignore the pointer until the tile is hovered.
+  const tile = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Physical binder', exact: true }) })
+  await tile.hover()
+  await tile.getByRole('button', { name: 'Delete: Physical binder', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
   await expect.poll(() => summaryRequests).toBeGreaterThan(0)
   await expect(shortcut(page)).toBeVisible()

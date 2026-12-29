@@ -3,7 +3,7 @@ import { useState } from 'react'
 import BinderIcon from '../components/card-lists/BinderIcon'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
-import { Plus, Trash2, Edit2, BookOpen, Star, Package, PackageCheck, Check, X, Library, Heart, Globe, Lock, Copy, Layers3, Inbox } from 'lucide-react'
+import { Plus, Trash2, Edit2, BookOpen, Star, Package, PackageCheck, Check, X, Library, Heart, Globe, Lock, Copy, Layers3, Inbox, RefreshCw } from 'lucide-react'
 import { getBinders, createBinder, updateBinder, updateDeck, deleteBinder, getProfile, getCollectionUnfiledSummary, getApiErrorMessage } from '../api/client'
 import { useWishlistEntries } from '../hooks/useWishlistEntries'
 import { isCancelled, usePlacedRelease } from '../hooks/usePlacedRelease'
@@ -21,6 +21,21 @@ const BINDER_COLORS = [
   '#ec4899', '#06b6d4', '#84cc16',
 ]
 const FORMAT_OPTIONS = ['Standard', 'Expanded', 'Unlimited', 'Casual']
+
+// What deleting each kind of Card List actually removes: owned collection rows
+// always stay; only the binder has a layout and wanted slots, while planned
+// lists and decks lose their planned cards (and a Real Deck its allocations).
+function deleteConfirmMessage(t, binder) {
+  const type = binder?.binder_type || 'collection'
+  const key = type === 'wishlist'
+    ? 'binders.deleteConfirmPlanned'
+    : type === 'deck'
+      ? 'binders.deleteConfirmDeck'
+      : type === 'physical_deck'
+        ? 'binders.deleteConfirmRealDeck'
+        : 'binders.deleteConfirmBinder'
+  return t(key).replace('{name}', binder.name)
+}
 
 function BinderForm({ initial = {}, onSubmit, onCancel, loading }) {
   const { t } = useSettings()
@@ -205,7 +220,7 @@ export default function Binders() {
   const queryClient = useQueryClient()
   const [creating, setCreating] = useState(false)
   const [editingId, setEditingId] = useState(null)
-  const { data: binderData = [], isLoading } = useQuery({
+  const { data: binderData, isLoading, isError, refetch } = useQuery({
     queryKey: ['binders'],
     queryFn: () => getBinders().then(r => r.data),
   })
@@ -228,6 +243,7 @@ export default function Binders() {
   const publicHandle = profileData?.public_handle
   const publicProfilesEnabled = !!profileData?.feature_enabled
   const binders = Array.isArray(binderData) ? binderData : []
+  const bindersLoadFailed = isError && binders.length === 0
 
   const COLLECTION_TABS = [
     { to: '/collection', label: t('nav.collection'), icon: Library },
@@ -324,6 +340,14 @@ export default function Binders() {
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
           {[...Array(4)].map((_, i) => <div key={i} className="skeleton h-40 rounded-xl" />)}
         </div>
+      ) : bindersLoadFailed ? (
+        <div role="alert" className="card space-y-3 py-12 text-center">
+          <BookOpen size={48} className="mx-auto text-text-muted" />
+          <p className="text-sm text-text-secondary">{t('binders.loadFailed')}</p>
+          <button type="button" onClick={() => refetch()} className="btn-primary mx-auto w-fit justify-center">
+            <RefreshCw size={16} /> {t('common.retry')}
+          </button>
+        </div>
       ) : binders.length === 0 && !creating && !(unfiledSummary?.copies > 0) ? (
         <div className="card text-center py-20">
           <BookOpen size={48} className="mx-auto mb-4 text-text-muted" />
@@ -384,7 +408,7 @@ export default function Binders() {
                       ) : (
                         <TypeIcon size={32} className="mb-3" style={{ color: binder.color }} />
                       )}
-                      <h3 className="mb-1 truncate pr-10 text-sm font-semibold text-text-primary">{binder.name}</h3>
+                      <h3 className="mb-1 line-clamp-2 break-words text-sm font-semibold text-text-primary">{binder.name}</h3>
                       <div className="mt-1.5">
                         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                           isRealDeck ? 'bg-green/20 text-green' : isPlannedDeck ? 'bg-purple-500/20 text-purple-300' : isWishlist ? 'bg-yellow/20 text-yellow' : 'bg-blue/20 text-blue'
@@ -450,21 +474,23 @@ export default function Binders() {
                       )}
                     </div>
 
-                    <div className="absolute top-3 right-3 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button onClick={(e) => { e.stopPropagation(); setEditingId(binder.id) }}
-                        className="text-text-muted hover:text-text-primary bg-bg/80 rounded p-1 transition-colors">
+                    <div className="absolute top-3 right-3 flex gap-1 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto [@media(pointer:coarse)]:top-1 [@media(pointer:coarse)]:right-1 [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:pointer-events-auto">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); setEditingId(binder.id) }}
+                        aria-label={t('binders.renameNamed').replace('{name}', binder.name)}
+                        title={t('binders.rename')}
+                        className="inline-flex items-center justify-center rounded bg-bg/80 p-1 text-text-muted transition-colors hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">
                         <Edit2 size={12} />
                       </button>
-                      <button onClick={async (e) => {
+                      <button type="button" onClick={async (e) => {
                         e.stopPropagation()
                         const confirmed = await confirmDialog({
                           title: t('common.delete'),
-                          message: t('binders.deleteConfirm').replace('{name}', binder.name),
+                          message: deleteConfirmMessage(t, binder),
                           confirmLabel: t('common.delete'),
                           destructive: true,
                         })
                         if (confirmed) deleteMutation.mutate(binder.id)
-                      }} className="text-text-muted hover:text-brand-red bg-bg/80 rounded p-1 transition-colors"
+                      }} className="inline-flex items-center justify-center rounded bg-bg/80 p-1 text-text-muted transition-colors hover:text-brand-red focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-red [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
                         aria-label={`${t('common.delete')}: ${binder.name}`}>
                         <Trash2 size={12} />
                       </button>

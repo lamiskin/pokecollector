@@ -983,7 +983,6 @@
     "compareCandidate": "Сравнить с вашим фото",
     "photoNumber": "Фото",
     "dismissScan": "Отклонить сканирование",
-    "dismissScanConfirm": "Отклонить это сканирование и окончательно удалить сохранённое фото?",
     "itemProcessing": "Ожидание распознавания…",
     "itemRetrying": "Ожидание повторной попытки…",
     "retryingInSeconds": "Повторная попытка через {seconds} с",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "Live scan снял эти карты, когда такая же карта уже была в лотке или в очереди сканирования.",
     "setAsideBadge": "Отложена",
     "ownedSkipAll": "Пропустить все",
-    "ownedSkipConfirm": "Пропустить все {count} сканирований, которые у вас уже есть? Они не будут добавлены, а их сохранённые фото будут окончательно удалены.",
     "ownedSkipped": "Пропущено сканирований, которые у вас уже есть: {count}.",
     "findCard": "Найти карту",
     "findCardNotListed": "Ни одна из них? Найти карту",
@@ -1135,13 +1133,11 @@
     "fileInto": "Раскладывается в {name}",
     "fileIntoNone": "Только коллекция",
     "bulkAddSelected": "Добавить выбранные ({count})",
-    "bulkAddConfirmTitle": "Добавить выбранные карты",
     "dismissWhy": "Почему? (Режим отладки: сохранено в корпусе сканирований)",
     "dismissReason_bad_photo": "Плохое фото",
     "dismissReason_duplicate": "Дубликат",
     "dismissReason_not_wanted": "Не нужна",
-    "dismissReason_other": "Другое",
-    "bulkAddConfirmMessage": "Добавить {count} карт в коллекцию, каждую как первого кандидата, с текущим состоянием и отделкой?"
+    "dismissReason_other": "Другое"
   },
   "lang": {
     "de": "DE",

@@ -983,7 +983,6 @@
     "compareCandidate": "Comparar con tu foto",
     "photoNumber": "Foto",
     "dismissScan": "Descartar escaneo",
-    "dismissScanConfirm": "¿Descartar este escaneo y eliminar definitivamente su foto guardada?",
     "itemProcessing": "Esperando el reconocimiento…",
     "itemRetrying": "Esperando para reintentar…",
     "retryingInSeconds": "Reintentando en {seconds} s",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "Live scan las capturó cuando la misma carta ya estaba en la bandeja o en tu cola de escaneo.",
     "setAsideBadge": "Apartada",
     "ownedSkipAll": "Omitir todos",
-    "ownedSkipConfirm": "¿Omitir los {count} escaneos que ya tienes? No se añadirán y sus fotos guardadas se eliminarán definitivamente.",
     "ownedSkipped": "Se omitieron {count} escaneos que ya tienes.",
     "findCard": "Buscar la carta",
     "findCardNotListed": "¿Ninguna de estas? Buscar la carta",
@@ -1135,13 +1133,11 @@
     "fileInto": "Archivar en {name}",
     "fileIntoNone": "Solo colección",
     "bulkAddSelected": "Añadir {count} seleccionadas",
-    "bulkAddConfirmTitle": "Añadir cartas seleccionadas",
     "dismissWhy": "¿Por qué? (Modo de depuración: se guarda con el corpus de escaneos)",
     "dismissReason_bad_photo": "Foto mala",
     "dismissReason_duplicate": "Duplicada",
     "dismissReason_not_wanted": "No la quiero",
-    "dismissReason_other": "Otra",
-    "bulkAddConfirmMessage": "¿Añadir {count} cartas a tu colección, cada una como primera candidata, con tu estado y acabado actuales?"
+    "dismissReason_other": "Otra"
   },
   "lang": {
     "de": "DE",

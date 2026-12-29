@@ -984,7 +984,6 @@
     "compareCandidate": "Bandingkan dengan foto Anda",
     "photoNumber": "Foto",
     "dismissScan": "Tutup pindaian",
-    "dismissScanConfirm": "Tutup pindaian ini dan hapus permanen foto yang tersimpan?",
     "itemProcessing": "Menunggu pengenalan…",
     "itemRetrying": "Menunggu untuk mencoba lagi…",
     "retryingInSeconds": "Mencoba lagi dalam {seconds} dtk",
@@ -1097,7 +1096,6 @@
     "setAsideGroupDuplicateHint": "Live scan mengambil kartu ini saat kartu yang sama sudah ada di baki atau antrean pindaian Anda.",
     "setAsideBadge": "Disisihkan",
     "ownedSkipAll": "Lewati semua",
-    "ownedSkipConfirm": "Lewati semua {count} pindaian yang sudah Anda miliki? Pindaian ini tidak akan ditambahkan dan foto tersimpannya akan dihapus permanen.",
     "ownedSkipped": "{count} pindaian yang sudah Anda miliki dilewati.",
     "findCard": "Cari kartu",
     "findCardNotListed": "Bukan salah satu ini? Cari kartu",
@@ -1136,13 +1134,11 @@
     "fileInto": "Simpan ke {name}",
     "fileIntoNone": "Hanya koleksi",
     "bulkAddSelected": "Tambahkan {count} yang dipilih",
-    "bulkAddConfirmTitle": "Tambahkan kartu yang dipilih",
     "dismissWhy": "Mengapa? (Mode Debug: disimpan bersama korpus pindaian)",
     "dismissReason_bad_photo": "Foto buruk",
     "dismissReason_duplicate": "Duplikat",
     "dismissReason_not_wanted": "Tidak diinginkan",
-    "dismissReason_other": "Lainnya",
-    "bulkAddConfirmMessage": "Tambahkan {count} kartu ke koleksi Anda, masing-masing sebagai kandidat pertama, dengan kondisi dan finish Anda saat ini?"
+    "dismissReason_other": "Lainnya"
   },
   "lang": {
     "de": "DE",

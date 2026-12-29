@@ -983,7 +983,6 @@
     "compareCandidate": "あなたの写真と比較",
     "photoNumber": "写真",
     "dismissScan": "スキャンを閉じる",
-    "dismissScanConfirm": "このスキャンを閉じて、保存済みの写真を完全に削除しますか？",
     "itemProcessing": "認識を待機中…",
     "itemRetrying": "再試行を待機中…",
     "retryingInSeconds": "{seconds}秒後に再試行",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "同じカードがすでにトレイかスキャンキューにある間に、Live scan が撮影したカードです。",
     "setAsideBadge": "取り分け",
     "ownedSkipAll": "すべてスキップ",
-    "ownedSkipConfirm": "所持済みの {count} 件のスキャンをすべてスキップしますか？ 追加されず、保存済みの写真は完全に削除されます。",
     "ownedSkipped": "所持済みの {count} 件のスキャンをスキップしました。",
     "findCard": "カードを探す",
     "findCardNotListed": "これ以外？ カードを探す",
@@ -1135,13 +1133,11 @@
     "fileInto": "{name} に収納",
     "fileIntoNone": "コレクションのみ",
     "bulkAddSelected": "選択した {count} 件を追加",
-    "bulkAddConfirmTitle": "選択したカードを追加",
     "dismissWhy": "理由は？（デバッグモード：スキャンデータセットに保持されます）",
     "dismissReason_bad_photo": "写真が不良",
     "dismissReason_duplicate": "重複",
     "dismissReason_not_wanted": "不要",
-    "dismissReason_other": "その他",
-    "bulkAddConfirmMessage": "{count}枚のカードを、それぞれ第1候補としてコレクションに追加しますか？ 現在のコンディションと仕上げが使われます。"
+    "dismissReason_other": "その他"
   },
   "lang": {
     "de": "DE",

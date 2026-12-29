@@ -1,5 +1,7 @@
 import { Camera, Check, Clock3, Copy, Flag, PackageCheck, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import CardImage from './CardImage'
+import ScanReopenButton from './ScanReopenButton'
 import { parseUtcTimestamp } from '../utils/localDate'
 import { buildScanSummary } from '../utils/scanSummary'
 
@@ -172,6 +174,14 @@ function MultipleCopiesFlag({ t }) {
   )
 }
 
+function PossibleMatchFlag({ t }) {
+  return (
+    <span className="inline-flex items-center whitespace-nowrap rounded-full border border-yellow/[0.35] bg-yellow/[0.1] px-1.5 py-0.5 text-[10px] font-bold leading-[1.4] text-yellow">
+      {t('scanner.summaryPossibleMatch')}
+    </span>
+  )
+}
+
 function MiniReason({ entry, t }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold leading-[1.4] text-text-secondary">
@@ -217,7 +227,7 @@ function TallyPill({ group, count, t }) {
   )
 }
 
-function DuplicateCard({ group, t }) {
+function DuplicateCard({ group, t, onReopen, reopening }) {
   const name = group.name || t('scanner.summaryUnknownCard')
   const firstCopy = group.copies[0]
   return (
@@ -236,6 +246,7 @@ function DuplicateCard({ group, t }) {
                 </span>
               )}
               <MultipleCopiesFlag t={t} />
+              {group.copies.every(copy => copy.possibleMatch) && <PossibleMatchFlag t={t} />}
             </div>
             {group.set && (
               <p className="mt-0.5 text-[11px] leading-[1.4] text-text-secondary">{group.set}</p>
@@ -281,16 +292,30 @@ function DuplicateCard({ group, t }) {
                   <>
                     <FiledPill entry={copy} t={t} />
                     <MiniReason entry={copy} t={t} />
+                    {copy.possibleMatch && <PossibleMatchFlag t={t} />}
                     {copy.duplicateOf && <DuplicateFlag t={t} />}
                   </>
                 ) : (
                   <>
                     <MiniReason entry={copy} t={t} />
+                    {copy.possibleMatch && <PossibleMatchFlag t={t} />}
                     {copy.duplicateOf && <DuplicateFlag t={t} />}
                     <FiledPill entry={copy} t={t} />
                   </>
                 )}
               </div>
+              {onReopen && copy.canReopen && (
+                <div className="mt-2 flex justify-end">
+                  <ScanReopenButton
+                    result={copy.result}
+                    name={copy.name || name}
+                    canReopen={copy.canReopen}
+                    onReopen={() => onReopen(copy)}
+                    disabled={reopening}
+                    t={t}
+                  />
+                </div>
+              )}
             </li>
           )
         })}
@@ -299,7 +324,7 @@ function DuplicateCard({ group, t }) {
   )
 }
 
-function CaptureRow({ entry, t }) {
+function CaptureRow({ entry, t, onReopen, reopening }) {
   const { name, number, set } = scanSummaryCardLine(entry, t)
   const meta = []
   if (set) meta.push(<span key="set">{set}</span>)
@@ -334,6 +359,7 @@ function CaptureRow({ entry, t }) {
               {number}
             </span>
           )}
+          {entry.possibleMatch && <PossibleMatchFlag t={t} />}
           {entry.duplicateOf && <DuplicateFlag t={t} />}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-[7px] gap-y-1 text-[11px] leading-[1.45] text-text-secondary max-[420px]:mt-[3px] max-[420px]:gap-x-1.5 max-[420px]:text-[10px]">
@@ -344,15 +370,31 @@ function CaptureRow({ entry, t }) {
           ))}
         </div>
       </div>
-      <div className="justify-self-end max-[420px]:col-start-2 max-[420px]:mt-0.5 max-[420px]:justify-self-start">
+      <div className="flex flex-col items-end gap-1 justify-self-end max-[420px]:col-start-2 max-[420px]:mt-0.5 max-[420px]:justify-self-start">
         <OutcomeBadge result={entry.result} t={t} />
+        <ScanReopenButton
+          result={entry.result}
+          name={name}
+          canReopen={entry.canReopen}
+          onReopen={onReopen ? () => onReopen(entry) : null}
+          disabled={reopening}
+          t={t}
+        />
       </div>
     </li>
   )
 }
 
-export default function ScanSummary({ items, t, reviewedAt = null }) {
+export default function ScanSummary({ items, t, reviewedAt = null, destination = null, onReopen = null, reopening = false }) {
   const summary = buildScanSummary(items)
+  const destinationPath = destination?.id == null
+    ? '/collection'
+    : destination.binder_type === 'physical_deck'
+      ? `/decks/${destination.id}`
+      : `/binders/${destination.id}`
+  const destinationLink = destination?.id == null
+    ? t('scanner.summaryOpenCollection')
+    : t('scanner.summaryOpenDestination').replace('{name}', destination.name)
   const reviewedDate = reviewedAt ? parseUtcTimestamp(reviewedAt) : Number.NaN
   const reviewedLabel = Number.isFinite(reviewedDate)
     ? `${new Date(reviewedDate).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ${new Date(reviewedDate).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
@@ -451,6 +493,22 @@ export default function ScanSummary({ items, t, reviewedAt = null }) {
           <p className="border-t border-border bg-white/[0.012] px-3.5 py-2.5 text-[11px] leading-normal text-text-secondary max-[420px]:px-3 max-[420px]:py-2 max-[420px]:text-[10px]">
             {t('scanner.summaryOutcomeNote')}
           </p>
+
+          {summary.counts.added > 0 && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border bg-white/[0.025] px-3.5 py-2.5 max-[420px]:px-3 max-[420px]:py-2">
+              <Link
+                to={destinationPath}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-brand-red-light hover:text-text-primary max-[420px]:text-[10px]"
+              >
+                {destinationLink}
+              </Link>
+              {destination?.id != null && (
+                <span className="text-[10px] leading-snug text-text-secondary">
+                  {t('scanner.summaryDestinationNote')}
+                </span>
+              )}
+            </div>
+          )}
         </section>
 
         {summary.duplicates.length > 0 && (
@@ -469,7 +527,7 @@ export default function ScanSummary({ items, t, reviewedAt = null }) {
             </div>
             <div className="space-y-2.5">
               {summary.duplicates.map(group => (
-                <DuplicateCard key={group.key} group={group} t={t} />
+                <DuplicateCard key={group.key} group={group} t={t} onReopen={onReopen} reopening={reopening} />
               ))}
             </div>
           </section>
@@ -516,7 +574,7 @@ export default function ScanSummary({ items, t, reviewedAt = null }) {
                   </header>
                   <ul className="flex flex-col gap-1.5">
                     {entries.map(entry => (
-                      <CaptureRow key={entry.id} entry={entry} t={t} />
+                      <CaptureRow key={entry.id} entry={entry} t={t} onReopen={onReopen} reopening={reopening} />
                     ))}
                   </ul>
                 </section>
