@@ -147,7 +147,8 @@ test('scanner photo grids use the dialog scroller and retain staged files while 
 
 
 test('scan review candidates recycle rows without losing their original match index', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+  // The long candidate list is the desktop review; phones compare in a sheet.
+  await page.setViewportSize({ width: 1100, height: 844 })
   await collectionFixture(page, { routePath: '/scans/1', readySelector: 'article', extraResponses: items => ({
     '/api/cards/recognize/jobs': { jobs: [] },
     '/api/cards/recognize/jobs/1': { id: 1, total: 1, processed: 1, attention: 1, active: 0, items: [{ id: 1, position: 0, status: 'done', resolved: false, has_image: false, recognized: { name: 'Candidate fixture' }, matches: items.slice(0, 200).map(item => ({ ...item.card, image: '/cardback.jpg' })) }] },
