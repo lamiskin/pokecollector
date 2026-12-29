@@ -998,7 +998,7 @@
     "previousMatch": "Corrispondenza precedente",
     "nextMatch": "Corrispondenza successiva",
     "acceptMatch": "Accetta corrispondenza",
-    "quickAdd": "Aggiungi come NM · {variant}",
+    "quickAdd": "Aggiungi come {condition} · {variant}",
     "quickAddHint": "Aggiungi subito questa carta come una copia Near Mint nella sua finitura predefinita — nessun dettaglio da compilare.",
     "arrowKeyHint": "Frecce per sfogliare",
     "zoomHint": "Scorri o clicca per ingrandire",

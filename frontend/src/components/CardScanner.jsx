@@ -6,7 +6,7 @@ import { addToCollection, uploadCollectionItemPhoto } from '../api/client'
 import { useQueryClient } from '@tanstack/react-query'
 import { useSettings } from '../contexts/SettingsContext'
 import toast from 'react-hot-toast'
-import { CARD_VARIANTS, getSelectableVariants, getDefaultVariant } from '../utils/cardVariants'
+import { CARD_VARIANTS, getEditableVariants, getDefaultVariant } from '../utils/cardVariants'
 import TcgdexLanguageSelect from './TcgdexLanguageSelect'
 import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import MoneyInput from './MoneyInput'
@@ -59,12 +59,14 @@ export function ScanAddModal(props) {
   return <ScanAddForm key={`${props.match.id}:${initialLang}`} {...props} initialLang={initialLang} />
 }
 
-function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, deferPhotoAttach = null, binderName = null }) {
+// `initialValues` are the condition, finish and printing details already chosen
+// for this scan; without them the form starts on NM and the catalogue's finish.
+function ScanAddForm({ match, initialLang, initialValues = {}, getPhoto, onClose, onAdded, addCard, deferPhotoAttach = null, binderName = null }) {
   const { t, exchangeRate, exchangeRateReady } = useSettings()
   const [quantity, setQuantity] = useState(1)
-  const [condition, setCondition] = useState('NM')
-  const [variantChoice, setVariantChoice] = useState(null)
-  const [printingDetails, setPrintingDetails] = useState([])
+  const [condition, setCondition] = useState(initialValues.condition ?? 'NM')
+  const [variantChoice, setVariantChoice] = useState(initialValues.variant ?? null)
+  const [printingDetails, setPrintingDetails] = useState(initialValues.printingDetails ?? [])
   const [lang, setLang] = useState(initialLang)
   const { id: catalogueId, loading: catalogueLoading, card: catalogueCard } = useScanCatalogue(match.id, lang)
   const [purchasePrice, setPurchasePrice] = useState('')
@@ -79,7 +81,9 @@ function ScanAddForm({ match, initialLang, getPhoto, onClose, onAdded, addCard, 
   }, [])
 
   // Scanner flags, prices and finish guesses are deliberately never consulted.
-  const selectableVariants = getSelectableVariants(catalogueCard)
+  // The finish the collector chose for the scan stays selectable even when the
+  // catalogue does not list it, as it does for the quick add.
+  const selectableVariants = getEditableVariants(catalogueCard, initialValues.variant)
   const selectableVariantKey = selectableVariants.join('|')
   const validChoice = selectableVariants.includes(variantChoice)
   const variant = validChoice ? variantChoice : (catalogueLoading ? '' : getDefaultVariant(catalogueCard))

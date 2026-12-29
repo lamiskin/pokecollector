@@ -998,7 +998,7 @@
     "previousMatch": "Poprzednie dopasowanie",
     "nextMatch": "Następne dopasowanie",
     "acceptMatch": "Akceptuj dopasowanie",
-    "quickAdd": "Dodaj jako NM · {variant}",
+    "quickAdd": "Dodaj jako {condition} · {variant}",
     "quickAddHint": "Dodaj teraz tę kartę jako jedną kopię Near Mint w domyślnym wykończeniu — bez szczegółów do wypełnienia.",
     "arrowKeyHint": "Strzałki do przeglądania",
     "zoomHint": "Przewiń lub kliknij, aby powiększyć",

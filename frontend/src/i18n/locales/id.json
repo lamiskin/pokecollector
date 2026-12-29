@@ -999,7 +999,7 @@
     "previousMatch": "Kecocokan sebelumnya",
     "nextMatch": "Kecocokan berikutnya",
     "acceptMatch": "Terima kecocokan",
-    "quickAdd": "Tambah sebagai NM · {variant}",
+    "quickAdd": "Tambah sebagai {condition} · {variant}",
     "quickAddHint": "Tambahkan kartu ini sekarang sebagai satu salinan Near Mint dalam finish default-nya — tidak ada detail yang perlu diisi.",
     "arrowKeyHint": "Tombol panah untuk menelusuri",
     "zoomHint": "Gulir atau klik untuk memperbesar",

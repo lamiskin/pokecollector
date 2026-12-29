@@ -782,3 +782,41 @@ test('Add all finishing keeps pending photo uploads, offers wanted cards and sta
   await expect(page.getByText(/Saving \d+ card photo\(s\)…/)).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible()
 })
+
+const chosenFinish = () => [{
+  id: 1601, position: 0, status: 'done', resolved: false, has_image: true,
+  captureDefaults: { variant: 'Holo', condition: 'LP' },
+  recognized: { name: 'Solo', number: '001', language: 'en' },
+  matches: [card('me06-039', 'Solo', 'Delta Ring', '001')],
+}]
+
+test('quick add names and files the finish and condition chosen for the scan', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, { adjust: chosenFinish })
+  await page.goto('/scans/377')
+  await page.getByRole('button', { name: 'Compare with your photo' }).first().click({ timeout: 20_000 })
+  const compare = page.getByRole('dialog', { name: 'Compare with your photo' })
+  // The catalogue's default for this card is Normal.
+  const quickAdd = compare.getByRole('button', { name: 'Add as LP · Holo' })
+  await expect(quickAdd).toHaveAttribute('title', /condition and finish shown/)
+  await quickAdd.click()
+  await expect.poll(() => evidence.adds.length).toBe(1)
+  expect(evidence.adds[0].body).toMatchObject({ variant: 'Holo', condition: 'LP' })
+})
+
+test('the add form starts on the chosen finish and condition, and files what it shows', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, { adjust: chosenFinish })
+  await page.goto('/scans/377')
+  await page.getByRole('button', { name: 'Compare with your photo' }).first().click({ timeout: 20_000 })
+  await page.getByRole('dialog', { name: 'Compare with your photo' }).getByRole('button', { name: 'Accept match' }).click()
+  const form = page.getByRole('dialog', { name: 'Add to collection' })
+  const finish = form.locator('select').filter({ has: page.locator('option[value="Reverse Holo"]') })
+  const condition = form.locator('select').filter({ has: page.locator('option[value="LP"]') })
+  await expect(finish).toHaveValue('Holo')
+  await expect(condition).toHaveValue('LP')
+  await finish.selectOption('Reverse Holo')
+  await form.getByRole('button', { name: 'Add to collection' }).click()
+  await expect.poll(() => evidence.adds.length).toBe(1)
+  expect(evidence.adds[0].body).toMatchObject({ variant: 'Reverse Holo', condition: 'LP' })
+})
