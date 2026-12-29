@@ -518,6 +518,78 @@ const replayKeys = name => {
     equal('... nor for a new card', namedCaptureDuplicate({ ...named, otherKeys: new Map() }), null)
   }
 
+  {
+    // Loose duplicate levels (reprint/species) before the shutter: mapped
+    // card facts compare with the other cards, flag but never hold.
+    const run = createIdentityShadow()
+    const namedMatch = {
+      id: 'sv04-90_en', name: 'Inkay', number: '090/182', set: 'Paradox Rift', score: 0.91,
+      card: { id: 'sv04-90_en', playable_fingerprint: 'fp-inkay', dex_ids: [686] },
+    }
+    run.observe({ status: 'ok', matches: [namedMatch] }, 1000)
+    run.observe({ status: 'ok', matches: [namedMatch] }, 1400)
+    const status = run.status
+    equal('the mapped card is carried on the accepted identity', status.accepted?.card, namedMatch.card)
+    equal('... and on the last confident answer', status.lastConfident?.card, namedMatch.card)
+    const reprintCard = { id: 'sv03-137_en', playable_fingerprint: 'fp-inkay', dex_ids: [686] }
+    const speciesCard = { id: 'sv04-91_en', playable_fingerprint: 'fp-other', dex_ids: [686] }
+    const otherCard = { id: 'swsh7-26_en', playable_fingerprint: 'fp-tentacool', dex_ids: [72] }
+    const decide = (others, duplicateLevel, extra = {}) => alreadyCapturedDecision({
+      accepted: status.accepted,
+      lastConfident: status.lastConfident,
+      latestKey: status.last?.key ?? null,
+      recentKeys: [],
+      otherKeys: new Map(),
+      card: status.lastConfident?.card,
+      otherCards: others,
+      duplicateLevel,
+      armedAt: 500,
+      ...extra,
+    })
+    const reprint = decide([{ ...reprintCard, where: 'queue' }], 'reprint')
+    check('a reprint match before the shutter is flagged as a duplicate, not held',
+      reprint.hold === false && reprint.duplicate === true && reprint.reason === 'duplicate'
+        && reprint.level === 'reprint' && reprint.where === 'queue', JSON.stringify(reprint))
+    const species = decide([{ ...speciesCard, where: 'tray' }], 'species')
+    check('a same-Pokemon match is flagged at species',
+      species.duplicate === true && species.level === 'species' && species.where === 'tray', JSON.stringify(species))
+    equal('the tighter match wins when both are present',
+      decide([{ ...speciesCard, where: 'tray' }, { ...reprintCard, where: 'queue' }], 'species').level, 'reprint')
+    equal('exact setting ignores a reprint match', decide([{ ...reprintCard, where: 'queue' }], 'exact').reason, 'new-card')
+    equal('off setting ignores every loose match', decide([{ ...reprintCard, where: 'queue' }], 'off').reason, 'new-card')
+    equal('a negative control: an unrelated card is not flagged',
+      decide([{ ...otherCard, where: 'queue' }], 'species').reason, 'new-card')
+    equal('Next card override still skips the loose flag',
+      decide([{ ...reprintCard, where: 'queue' }], 'reprint', { override: true }).reason, 'override')
+    equal('a close, unaccepted answer is still not flagged',
+      alreadyCapturedDecision({
+        accepted: null,
+        lastConfident: { ...status.lastConfident, score: 0.8, margin: 0.001 },
+        latestKey: status.last?.key ?? null,
+        recentKeys: [],
+        card: namedMatch.card,
+        otherCards: [{ ...reprintCard, where: 'queue' }],
+        duplicateLevel: 'reprint',
+        armedAt: 500,
+      }), { hold: false, reason: 'not-accepted' })
+    equal('a recent same-name card still holds, loose card facts or not',
+      alreadyCapturedDecision({
+        accepted: status.accepted,
+        lastConfident: status.lastConfident,
+        latestKey: status.last?.key ?? null,
+        recentKeys: ['inkay|90'],
+        card: namedMatch.card,
+        otherCards: [{ ...reprintCard, where: 'queue' }],
+        duplicateLevel: 'reprint',
+        armedAt: 500,
+      }).hold, true)
+    equal('a loose duplicate is reported with its where and level',
+      namedCaptureDuplicate({ duplicate: { level: 'reprint', where: 'tray' }, auto: true }),
+      { level: 'reprint', where: 'tray' })
+    equal('a loose duplicate is skipped when already flagged (no double cue)',
+      namedCaptureDuplicate({ duplicate: { level: 'reprint', where: 'tray' }, auto: true, flagged: true }), null)
+  }
+
   const page = readFileSync(new URL('../src/pages/LiveScanCapture.jsx', import.meta.url), 'utf8')
   check('a named capture is checked again, against every card but itself',
     page.includes('otherKeys: takenCardKeys({ exceptId: itemId })') && page.includes('announceDuplicateCapture({ ...item, ...patch }, record)'))
@@ -527,8 +599,14 @@ const replayKeys = name => {
   check('the page asks before an automatic capture fires', page.includes('const duplicate = alreadyCapturedDecision({'))
   check('... with the latest answer of any score', page.includes('latestKey: status.last?.key ?? null'))
   check('... and the unsent tray and scan queue', page.includes('otherKeys: takenCardKeys(),'))
-  check('each capture remembers its card, saved with the tray', page.includes('const patch = { cardKey: key }')
+  check('each capture remembers its card, saved with the tray', page.includes('const patch = { cardKey: key, ...(matchCard ? { cardFacts: matchCard } : {}) }')
     && page.includes("cardKey: typeof record.cardKey === 'string' ? record.cardKey : null,"))
+  check('the pre-shutter check compares the mapped card at the loose levels',
+    page.includes('card: cardDuplicateInfo(status.lastConfident?.card),')
+      && page.includes('otherCards: otherCardFacts(),')
+      && page.includes('duplicateLevel: normalizeDuplicateLevel(liveSessionRef.current?.duplicates),'))
+  check('the loose flag is set only when the level allows it and is not off',
+    page.includes('const namedDuplicate = duplicateLevel !== \'off\' && duplicate.duplicate'))
   check('the queue is re-read while the camera runs', page.includes('window.setInterval(refreshQueueKeys, QUEUE_KEYS_REFRESH_MS)'))
   check('a refused attempt re-arms as a retry, keeping Next card\'s override',
     (page.match(/rearmAutoCapture\(\{ retry: true \}\)/g) || []).length >= 10

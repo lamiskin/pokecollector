@@ -89,7 +89,12 @@ import {
   ownedRequestBody,
 } from '../utils/ownedCue'
 import {
+  cardDuplicateInfo,
   duplicateCaptureReason,
+  duplicateLevelIsLoose,
+  duplicateReasonKey,
+  findDuplicateMatch,
+  normalizeDuplicateLevel,
   setAsideCueText,
   setAsideReasons,
 } from '../utils/setAside'
@@ -695,10 +700,15 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     // same arming, and the card identity still names.
     const duplicate = duplicateCaptureRef.current
     duplicateCaptureRef.current = null
+    const level = normalizeDuplicateLevel(session?.duplicates)
     const duplicateOf = duplicate
+      && level !== 'off'
       && duplicate.armedAt === armedAtRef.current
       && identityShadow().status.lastConfident?.key === duplicate.key
       ? duplicate.where
+      : null
+    const duplicateLevel = duplicateOf && duplicate.level && duplicate.level !== 'exact'
+      ? duplicate.level
       : null
     if (!session) return null
     return {
@@ -706,6 +716,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       ...(session.finish ? { variant: session.finish } : {}),
       ...(session.setHint ? { setId: session.setHint } : {}),
       ...(duplicateOf ? { duplicateOf } : {}),
+      ...(duplicateOf && duplicateLevel ? { duplicateLevel } : {}),
     }
   }
   const navigate = useNavigate()
@@ -2032,10 +2043,10 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       [duplicate],
       undefined,
       undefined,
-      () => t('liveScan.setAsideReasonDuplicate'),
+      level => t(duplicateReasonKey(level)),
     )
     updatePending(item.id, { setAside: { text, card: null, source: 'duplicate' } })
-    recordDiagEvent('duplicate-flagged', { attemptId: record?.attemptId ?? null, where: duplicate.where })
+    recordDiagEvent('duplicate-flagged', { attemptId: record?.attemptId ?? null, where: duplicate.where, level: duplicate.level })
     showSetAsideNotice({ token: record?.attemptId ?? item.id, title: t('liveScan.setAsideCue'), detail: text })
     playSetAsideCue()
   }
@@ -2216,30 +2227,57 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         })
       }
     }
+    const matchCard = cardDuplicateInfo(match?.card)
+    const duplicateLevel = normalizeDuplicateLevel(liveSessionRef.current?.duplicates)
+    const looseDuplicates = duplicateLevelIsLoose(duplicateLevel)
     for (const [itemId, record] of attemptByItemIdRef.current) {
       if (record?.attemptId !== attemptId) continue
       const item = pendingRef.current.find(entry => entry.id === itemId)
-      if (!item || item.cardKey === key) continue
-      const patch = { cardKey: key }
-      // The check before the shutter may not have had a sure name yet.
-      const where = item.captureDefaults ? namedCaptureDuplicate({
-        key,
-        otherKeys: takenCardKeys({ exceptId: itemId }),
-        auto: record.trigger === 'auto',
-        override: record.duplicateOverride === true,
-        sent: item.scanStatus === 'uploading' || item.scanStatus === 'done',
-        flagged: Boolean(duplicateCaptureReason(item)),
-      }) : null
-      if (where) patch.captureDefaults = { ...item.captureDefaults, duplicateOf: where }
+      if (!item) continue
+      if (item.cardKey === key) {
+        if (matchCard && !item.cardFacts) updatePending(itemId, { cardFacts: matchCard })
+        continue
+      }
+      const patch = { cardKey: key, ...(matchCard ? { cardFacts: matchCard } : {}) }
+      let duplicate = null
+      if (item.captureDefaults) {
+        // The check before the shutter may not have had a sure name yet.
+        const flagged = Boolean(duplicateCaptureReason(item))
+        const auto = record.trigger === 'auto'
+        const override = record.duplicateOverride === true
+        const sent = item.scanStatus === 'uploading' || item.scanStatus === 'done'
+        const exactWhere = duplicateLevel !== 'off' ? namedCaptureDuplicate({
+          key,
+          otherKeys: takenCardKeys({ exceptId: itemId }),
+          auto,
+          override,
+          sent,
+          flagged,
+        }) : null
+        if (exactWhere) {
+          duplicate = { where: exactWhere, level: 'exact' }
+        } else if (looseDuplicates && matchCard) {
+          const found = findDuplicateMatch(matchCard, otherCardFacts({ exceptId: itemId }), duplicateLevel)
+          duplicate = namedCaptureDuplicate({ duplicate: found, auto, override, sent, flagged })
+        }
+      }
+      if (duplicate) {
+        patch.captureDefaults = {
+          ...item.captureDefaults,
+          duplicateOf: duplicate.where,
+          ...(duplicate.level && duplicate.level !== 'exact' ? { duplicateLevel: duplicate.level } : {}),
+        }
+      }
       updatePending(itemId, patch)
-      if (where) announceDuplicateCapture({ ...item, ...patch }, record)
+      if (duplicate) announceDuplicateCapture({ ...item, ...patch }, record)
     }
   }
 
   // Cards already in the scan queue, waiting for review (the scanner's top
   // pick for each), refreshed while the camera runs. Keyed like identity's
-  // answers.
+  // answers; the mapped fields let the loose duplicate levels compare them.
   const queueKeysRef = useRef(new Map())
+  const queueFactsRef = useRef([])
   // This sitting's batches already sent (full trays), and their cards.
   const sittingJobsRef = useRef([])
   // Live scan: the sitting's one scan job. The first capture sent creates it;
@@ -2251,15 +2289,24 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   const scanAllPendingRef = useRef(null)
   const withdrawSentRef = useRef(null)
   const sentKeysRef = useRef(new Map())
+  const sentFactsRef = useRef(new Map())
   const refreshQueueKeys = () => {
     getLiveScanQueueCards()
       .then(data => {
         const keys = new Map()
+        const facts = []
         for (const card of Array.isArray(data?.cards) ? data.cards : []) {
           const key = cardKey(card)
           if (key) keys.set(key, 'queue')
+          const info = cardDuplicateInfo({
+            id: card.card ?? card.id ?? null,
+            playable_fingerprint: card.playable_fingerprint,
+            dex_ids: card.dex_ids,
+          })
+          if (info) facts.push({ ...info, key, where: 'queue' })
         }
         queueKeysRef.current = keys
+        queueFactsRef.current = facts
       })
       .catch(() => {
         // A missing queue list only narrows the check to the tray.
@@ -2276,6 +2323,23 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       if (item.cardKey) keys.set(item.cardKey, item.scanStatus === 'done' ? 'queue' : 'tray')
     }
     return keys
+  }
+
+  // The mapped fields of the other cards a capture could repeat: the rest of
+  // the tray, sent cards that left it, and the scan queue.
+  const otherCardFacts = ({ exceptId = null } = {}) => {
+    const cards = []
+    for (const item of pendingRef.current) {
+      if (item.id === exceptId || !item.cardFacts) continue
+      cards.push({ ...item.cardFacts, where: item.scanStatus === 'done' ? 'queue' : 'tray' })
+    }
+    for (const facts of sentFactsRef.current.values()) {
+      if (facts) cards.push({ ...facts, where: 'queue' })
+    }
+    for (const facts of queueFactsRef.current) {
+      if (facts) cards.push({ ...facts, where: 'queue' })
+    }
+    return cards
   }
 
   // "Already own it" (utils/ownedCue.js): once a capture is named, ask whether
@@ -2296,9 +2360,16 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     const session = liveSessionRef.current
     const owned = session?.owned ?? null
     const setAside = session?.setAside ?? null
-    if (!owned && !setAside) return
+    const duplicateLevel = normalizeDuplicateLevel(session?.duplicates)
+    const looseDuplicates = duplicateLevelIsLoose(duplicateLevel)
+    if (!owned && !setAside && !looseDuplicates) return
     const match = scannerMatch ?? capturedMatchFor(attemptId)
     if (!match) return
+    // The identity answer may already carry the mapped card; only a match
+    // without it needs the server's facts to answer the loose levels.
+    const identityCard = cardDuplicateInfo(capturedMatchFor(attemptId)?.card)
+    const needsDuplicateFacts = looseDuplicates && !identityCard
+    if (!owned && !setAside && !needsDuplicateFacts) return
     const mode = ownedAskMode({
       attemptId,
       capturedAt: captureTimesRef.current.get(attemptId),
@@ -2308,7 +2379,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     })
     if (!mode) return
     const body = ownedRequestBody(match, owned, {
-      facts: Boolean(setAside),
+      facts: Boolean(setAside) || needsDuplicateFacts,
       cardId: scannerMatch ? scannerMatch.id : null,
     })
     if (!body) return
@@ -2321,6 +2392,13 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         if (!mountedRef.current) return
         const cue = owned ? ownedCue(result) : null
         const reasons = setAside ? setAsideReasons(result?.facts, setAside, priceSettingsRef.current) : []
+        const mappedInfo = cardDuplicateInfo(result?.facts && result?.card
+          ? {
+            id: result.card.id ?? result.facts.id,
+            playable_fingerprint: result.facts.playable_fingerprint,
+            dex_ids: result.facts.dex_ids,
+          }
+          : identityCard)
         const ms = Math.round(performance.now() - askedAt)
         if (owned) {
           recordDiagEvent('already-owned', {
@@ -2365,7 +2443,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           : null
         const formatAmount = (amount, code) => formatSelectedCurrency(amount, code, 1, language)
         const valueReason = value => t('liveScan.setAsideReasonValue').replace('{amount}', value)
-        const duplicateReason = () => t('liveScan.setAsideReasonDuplicate')
+        const duplicateReason = level => t(duplicateReasonKey(level))
         const setAsideText = reasons.length
           ? setAsideCueText(reasons, formatAmount, valueReason, duplicateReason)
           : null
@@ -2374,18 +2452,40 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         const replacing = source === 'scanner'
         for (const [itemId, record] of attemptByItemIdRef.current) {
           if (record?.attemptId !== attemptId) continue
+          const currentItem = pendingRef.current.find(entry => entry.id === itemId)
           const patch = {}
           if (cue) patch.owned = { level: cue.level, text: ownedCueText(cue), card: matchedCard, source }
           else if (replacing && owned) patch.owned = null
+          if (mappedInfo) patch.cardFacts = mappedInfo
           // A duplicate flag is the capture's own and survives any answer.
-          const duplicate = duplicateCaptureReason(pendingRef.current.find(entry => entry.id === itemId))
+          const duplicate = duplicateCaptureReason(currentItem)
           const itemReasons = duplicate ? [...reasons, duplicate] : reasons
           const itemSetAsideText = itemReasons.length
             ? setAsideCueText(itemReasons, formatAmount, valueReason, duplicateReason)
             : null
           if (itemSetAsideText) patch.setAside = { text: itemSetAsideText, card: matchedCard, source }
           else if (replacing && setAside) patch.setAside = null
+          let flagged = null
+          if (needsDuplicateFacts && mappedInfo && currentItem && !duplicate) {
+            const found = findDuplicateMatch(mappedInfo, otherCardFacts({ exceptId: itemId }), duplicateLevel)
+            const allowed = namedCaptureDuplicate({
+              duplicate: found,
+              auto: record?.trigger === 'auto',
+              override: record?.duplicateOverride === true,
+              sent: currentItem.scanStatus === 'uploading' || currentItem.scanStatus === 'done',
+              flagged: false,
+            })
+            if (allowed) {
+              patch.captureDefaults = {
+                ...currentItem.captureDefaults,
+                duplicateOf: allowed.where,
+                ...(allowed.level && allowed.level !== 'exact' ? { duplicateLevel: allowed.level } : {}),
+              }
+              flagged = { ...currentItem, ...patch }
+            }
+          }
           if (Object.keys(patch).length) updatePending(itemId, patch)
+          if (flagged) announceDuplicateCapture(flagged, record)
         }
         if (quiet) return
         if (cue) showOwnedNotice({ ...cue, token: attemptId })
@@ -2473,7 +2573,10 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         encodeMs: Math.round(encoded.encodeMs),
         encodeVia: encoded.via,
       }
-      identifyLiveScanCrop(blob, { lang: liveSessionRef.current?.lang })
+      identifyLiveScanCrop(blob, {
+        lang: liveSessionRef.current?.lang,
+        cards: duplicateLevelIsLoose(liveSessionRef.current?.duplicates),
+      })
         .then(rawResponse => {
           if (seq !== request.seq) return
           request.failures = 0
@@ -5112,6 +5215,9 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         latestKey: status.last?.key ?? null,
         recentKeys: status.recentCaptured,
         otherKeys: takenCardKeys(),
+        card: cardDuplicateInfo(status.lastConfident?.card),
+        otherCards: otherCardFacts(),
+        duplicateLevel: normalizeDuplicateLevel(liveSessionRef.current?.duplicates),
         armedAt: armedAtRef.current,
         override: duplicateOverrideRef.current,
       })
@@ -5125,8 +5231,19 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       }
       showDuplicateNotice(null)
       // Already in the tray or the scan queue: capture it, flagged to set aside.
-      duplicateCaptureRef.current = duplicate.duplicate
-        ? { key: duplicate.key, where: duplicate.where, by: duplicate.by, armedAt: armedAtRef.current }
+      // The loose levels may have matched the mapped card without the key.
+      const duplicateLevel = normalizeDuplicateLevel(liveSessionRef.current?.duplicates)
+      const namedDuplicate = duplicateLevel !== 'off' && duplicate.duplicate
+        ? { where: duplicate.where, level: duplicate.level ?? 'exact' }
+        : null
+      duplicateCaptureRef.current = namedDuplicate
+        ? {
+          key: status.lastConfident?.key ?? duplicate.key ?? null,
+          where: namedDuplicate.where,
+          by: duplicate.by,
+          armedAt: armedAtRef.current,
+          level: namedDuplicate.level ?? 'exact',
+        }
         : null
     }
     stopAutoFireTimer()
@@ -6834,10 +6951,13 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
       await withdrawScanJobItem(item.scanJobId, itemId)
       if (!mountedRef.current) return true
       forgetCapturedItem(item)
+      const factKey = item.cardKey ?? item.id
       if (item.cardKey) {
         sentKeysRef.current.delete(item.cardKey)
         queueKeysRef.current.delete(item.cardKey)
+        queueFactsRef.current = queueFactsRef.current.filter(entry => entry.key !== item.cardKey)
       }
+      sentFactsRef.current.delete(factKey)
       removePending(item.id)
       setDockAnnouncement(`Removed #${item.sequence} from your scans`)
       return true
@@ -6874,6 +6994,7 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
     if (inspectedId != null || !online) return undefined
     for (const old of sentOverflow(pending)) {
       if (old.cardKey) sentKeysRef.current.set(old.cardKey, 'queue')
+      if (old.cardFacts) sentFactsRef.current.set(old.cardKey ?? old.id, old.cardFacts)
       removePending(old.id)
     }
     const wait = autoSendDelay(pending, Date.now())

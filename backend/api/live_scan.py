@@ -23,6 +23,7 @@ import asyncio
 import importlib.util
 import io
 import json
+import logging
 import math
 import threading
 import time
@@ -37,7 +38,7 @@ from sqlalchemy.orm import Session
 
 from api.auth import get_current_user
 from api.live_scan_common import _read_bounded_body, _require_enabled, current_user_released
-from database import get_db
+from database import SessionLocal, get_db
 from models import Card, User, UserSetting
 from services import cv_crop, owned_cards
 from services.card_facts import card_facts
@@ -45,6 +46,7 @@ from services.card_visibility import visible_any_card_filter
 from services.rate_limit import limiter
 
 router = APIRouter(dependencies=[Depends(_require_enabled)])
+logger = logging.getLogger(__name__)
 
 MAX_IDENTIFY_BYTES = 2 * 1024 * 1024
 # A crop around one card is a few hundred pixels; anything far larger is not
@@ -227,6 +229,8 @@ LIVE_SCAN_SETUP_KEY = "live_scan_setup"
 SETUP_LANGUAGES = ("en", "ja", "mixed")
 OWNED_LEVELS = ("exact", "reprint", "species")
 OWNED_SCOPES = ("collection", "lists")
+DUPLICATE_LEVELS = ("off", "exact", "reprint", "species")
+DEFAULT_DUPLICATE_LEVEL = "exact"
 SET_ASIDE_MAX_ARTISTS = 20
 SET_ASIDE_MAX_ARTIST_LENGTH = 100
 SET_ASIDE_MAX_VALUE = 10_000_000
@@ -268,6 +272,7 @@ def normalize_live_scan_setup(raw) -> dict:
         if len(artists) >= SET_ASIDE_MAX_ARTISTS:
             break
     lang = source.get("lang")
+    duplicates = source.get("duplicates")
     return {
         "binderId": _list_id(source.get("binderId")),
         "lang": lang if lang in SETUP_LANGUAGES else "en",
@@ -277,6 +282,7 @@ def normalize_live_scan_setup(raw) -> dict:
             "binderIds": binder_ids,
         },
         "setAside": {"minValue": min_value, "artists": artists},
+        "duplicates": duplicates if duplicates in DUPLICATE_LEVELS else DEFAULT_DUPLICATE_LEVEL,
     }
 
 
@@ -423,20 +429,63 @@ def queue_cards(user: User = Depends(get_current_user), db: Session = Depends(ge
         .limit(QUEUE_CARDS_LIMIT)
         .all()
     )
-    cards = []
+    picks = []
     for item_id, job_id, matches in rows:
         top = matches[0] if isinstance(matches, list) and matches and isinstance(matches[0], dict) else None
         if not top or not top.get("name"):
             continue
+        picks.append((item_id, job_id, top))
+    card_ids = sorted({str(top["id"]) for _item, _job, top in picks if top.get("id") is not None})
+    card_fields = {}
+    if card_ids:
+        for card_id, fingerprint, dex_ids in (
+            db.query(Card.id, Card.playable_fingerprint, Card.dex_ids)
+            .filter(Card.id.in_(card_ids), visible_any_card_filter(db, user.id, "all"))
+            .all()
+        ):
+            card_fields[card_id] = (fingerprint, dex_ids)
+    cards = []
+    for item_id, job_id, top in picks:
+        raw_card_id = top.get("id")
+        lookup = str(raw_card_id) if raw_card_id is not None else None
+        fingerprint, dex_ids = card_fields.get(lookup, (None, None))
         cards.append({
             "item": item_id,
             "job": job_id,
+            "card": raw_card_id,
             "name": top.get("name"),
             "number": top.get("number"),
             "set": top.get("set"),
             "lang": top.get("lang") or top.get("_lang"),
+            "playable_fingerprint": fingerprint,
+            "dex_ids": dex_ids,
         })
     return JSONResponse({"cards": cards}, headers=NO_STORE)
+
+
+IDENTIFY_CARD_MATCHES = 2
+
+
+def _identify_card_fields(card) -> dict:
+    dex_ids = card.dex_ids
+    return {
+        "id": card.id,
+        "playable_fingerprint": card.playable_fingerprint,
+        "dex_ids": list(dex_ids) if isinstance(dex_ids, (list, tuple)) else [],
+    }
+
+
+def _map_identify_cards(match_dicts: list[dict]) -> list[dict | None]:
+    """Map matched records to app cards on a short-lived session."""
+    db = SessionLocal()
+    try:
+        mapped = []
+        for match in match_dicts:
+            card = owned_cards.map_match(db, match)
+            mapped.append(None if card is None else _identify_card_fields(card))
+        return mapped
+    finally:
+        db.close()
 
 
 @limiter.exempt
@@ -481,12 +530,34 @@ async def identify_live_crop(request: Request, user: User = Depends(current_user
             {"status": "no-card", "matches": [], "ms": total_ms, "size": list(image.size)},
             headers=NO_STORE,
         )
+    matches = [match.as_dict() for match in result.matches]
+    by_language = (
+        {lang: [match.as_dict() for match in found] for lang, found in result.by_language.items()}
+        if result.by_language else None
+    )
+    wants_cards = (request.query_params.get("cards") or "").strip().lower() in {"1", "true"}
+    if wants_cards:
+        targets = [matches[:IDENTIFY_CARD_MATCHES]]
+        if by_language:
+            targets.extend(found[:IDENTIFY_CARD_MATCHES] for found in by_language.values())
+        flat = [match for group in targets for match in group]
+        try:
+            mapped = await asyncio.to_thread(_map_identify_cards, flat)
+        except Exception as exc:  # noqa: BLE001 - mapping must never fail a live probe
+            logger.warning("live scan card mapping failed: %s", type(exc).__name__)
+        else:
+            cursor = 0
+            for group in targets:
+                for match in group:
+                    card = mapped[cursor]
+                    cursor += 1
+                    if card is not None:
+                        match["card"] = card
     return JSONResponse(
         {
             "status": "ok",
-            "matches": [match.as_dict() for match in result.matches],
-            **({"byLanguage": {lang: [match.as_dict() for match in matches] for lang, matches in result.by_language.items()}}
-               if result.by_language else {}),
+            "matches": matches,
+            **({"byLanguage": by_language} if by_language else {}),
             "turned": result.turned_cw,
             "detection": result.detection,
             "ms": total_ms,

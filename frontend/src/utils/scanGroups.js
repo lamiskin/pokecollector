@@ -20,7 +20,13 @@
 //   failed        recognition failed, or found no candidates
 //   done          already reviewed
 import { ownedQuantityForItem } from './ownedCue.js'
-import { duplicateCaptureReason, setAsideReasons } from './setAside.js'
+import {
+  DEFAULT_DUPLICATE_LEVEL,
+  duplicateCaptureReason,
+  duplicateLevelAccepts,
+  duplicateLevelBetween,
+  setAsideReasons,
+} from './setAside.js'
 
 const ACTIVE = new Set(['pending', 'processing', 'retrying'])
 
@@ -48,28 +54,60 @@ const cardIdOf = item => {
   return item.reviewOutcome?.cardId ?? item.confirmedCardId ?? null
 }
 
+/** The card an item stands for (its top match, or the card it was filed as). */
+export const scanItemCardId = item => cardIdOf(item)
+
+const cardDescription = (cardId, facts) => ({
+  id: cardId,
+  playable_fingerprint: facts && typeof facts === 'object' ? facts.playable_fingerprint ?? null : null,
+  dex_ids: facts && Array.isArray(facts.dex_ids) ? facts.dex_ids : [],
+})
+
 /**
  * The unreviewed scans that repeat a card of the same scan job: one already
- * added, or one captured earlier. The camera flags most of these itself, but
- * only when it had a sure name before the shutter.
+ * added, or one captured earlier, as a Map of item id -> matched level
+ * ('exact', 'reprint' or 'species'). The tightest level between two cards that
+ * the chosen setting accepts; without facts for a card only exact matching
+ * applies to it. The camera flags most of these itself, but only when it had a
+ * sure name before the shutter. The earliest capture by position keeps its
+ * normal group, an already-added copy makes the others repeats, and a
+ * dismissed one does not.
  */
-export function repeatedScanItemIds(items = []) {
+export function repeatedScanItemIds(items = [], {
+  duplicateLevel = DEFAULT_DUPLICATE_LEVEL,
+  factsById = {},
+} = {}) {
   const list = (Array.isArray(items) ? items : []).filter(Boolean)
-  const seen = new Set()
+  const seen = new Map()
   for (const item of list) {
     const cardId = item.resolved ? cardIdOf(item) : null
-    if (cardId != null) seen.add(String(cardId))
+    if (cardId != null) {
+      const key = String(cardId)
+      if (!seen.has(key)) seen.set(key, cardDescription(cardId, factsById?.[key]))
+    }
   }
-  const repeated = new Set()
+  const repeated = new Map()
   const open = list
     .map((item, index) => ({ item, order: Number.isFinite(item.position) ? item.position : index }))
     .filter(({ item }) => !item.resolved)
     .sort((a, b) => a.order - b.order)
+  const rank = { exact: 3, reprint: 2, species: 1 }
   for (const { item } of open) {
     const cardId = cardIdOf(item)
     if (cardId == null) continue
-    if (seen.has(String(cardId))) repeated.add(item.id)
-    seen.add(String(cardId))
+    const card = cardDescription(cardId, factsById?.[String(cardId)])
+    let best = null
+    let bestRank = 0
+    for (const other of seen.values()) {
+      const level = duplicateLevelBetween(card, other)
+      if (!duplicateLevelAccepts(duplicateLevel, level)) continue
+      if (rank[level] > bestRank) {
+        bestRank = rank[level]
+        best = level
+      }
+    }
+    if (best) repeated.set(item.id, best)
+    if (!seen.has(String(cardId))) seen.set(String(cardId), card)
   }
   return repeated
 }
@@ -103,11 +141,12 @@ export function groupScanItems(items = [], collectionDefaults = {}, {
   priceSettings = {},
   includeOwned = false,
   extraOwnedIds = new Set(),
+  duplicateLevel = DEFAULT_DUPLICATE_LEVEL,
 } = {}) {
   const groups = { autoApproved: [], setAside: [], owned: [], needsReview: [], processing: [], failed: [], done: [] }
   const itemGroups = new Map()
   const extras = extraOwnedIds instanceof Set ? extraOwnedIds : new Set(extraOwnedIds || [])
-  const repeated = repeatedScanItemIds(items)
+  const repeated = repeatedScanItemIds(items, { duplicateLevel, factsById })
   const add = (group, item, entry = item) => {
     groups[group].push(entry)
     itemGroups.set(item.id, group)
@@ -130,8 +169,9 @@ export function groupScanItems(items = [], collectionDefaults = {}, {
     const reasons = top?.id != null
       ? setAsideReasons(factsById?.[String(top.id)], setAside, priceSettings)
       : []
-    const duplicate = duplicateCaptureReason(item)
-      ?? (repeated.has(item.id) ? { kind: 'duplicate', where: 'scan' } : null)
+    const cameraDuplicate = duplicateCaptureReason(item)
+    const duplicate = (cameraDuplicate && duplicateLevelAccepts(duplicateLevel, cameraDuplicate.level) ? cameraDuplicate : null)
+      ?? (repeated.has(item.id) ? { kind: 'duplicate', where: 'scan', level: repeated.get(item.id) } : null)
     if (duplicate) reasons.push(duplicate)
     if (reasons.length) {
       add('setAside', item, { item, reasons })

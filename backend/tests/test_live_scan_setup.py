@@ -33,6 +33,7 @@ SETUP = {
     "lang": "en",
     "owned": {"levels": ["species", "exact"], "scope": "lists", "binderIds": ["4", 9, "4"]},
     "setAside": {"minValue": 20, "artists": ["Mitsuhiro  Arita", "mitsuhiro arita", "Ken Sugimori"]},
+    "duplicates": "species",
 }
 
 
@@ -76,6 +77,7 @@ class LiveScanSetupRouteTests(unittest.TestCase):
             "lang": "en",
             "owned": {"levels": ["exact", "species"], "scope": "lists", "binderIds": ["4", "9"]},
             "setAside": {"minValue": 20, "artists": ["Mitsuhiro Arita", "Ken Sugimori"]},
+            "duplicates": "species",
         }
         self.assertEqual(saved, expected)
         self.assertEqual(self.client.get("/api/live-scan/setup").json(), {"setup": expected})
@@ -86,6 +88,7 @@ class LiveScanSetupRouteTests(unittest.TestCase):
         setup = self.client.get("/api/live-scan/setup").json()["setup"]
         self.assertEqual(setup["lang"], "ja")
         self.assertEqual(setup["setAside"], {"minValue": None, "artists": []})
+        self.assertEqual(setup["duplicates"], "exact")
         with self.Session() as db:
             self.assertEqual(db.query(UserSetting).filter(UserSetting.key == "live_scan_setup").count(), 1)
 
@@ -103,12 +106,22 @@ class LiveScanSetupRouteTests(unittest.TestCase):
         setup = self.client.put("/api/live-scan/setup", json={"setup": bad}).json()["setup"]
         self.assertEqual(setup["binderId"], "")
         self.assertEqual(setup["lang"], "en")
+        self.assertEqual(setup["duplicates"], "exact")
         self.assertEqual(setup["owned"], {"levels": ["exact"], "scope": "collection", "binderIds": []})
         self.assertIsNone(setup["setAside"]["minValue"])
         self.assertEqual(len(setup["setAside"]["artists"]), 20)
         self.assertNotIn("extra", setup)
         for value in (True, "20", float("inf"), 1e9):
             self.assertIsNone(live_scan.normalize_live_scan_setup({"setAside": {"minValue": value}})["setAside"]["minValue"])
+
+    def test_duplicate_level_defaults_and_keeps_each_known_value(self):
+        self.assertEqual(live_scan.normalize_live_scan_setup({})["duplicates"], "exact")
+        for level in ("off", "exact", "reprint", "species"):
+            saved = self.client.put("/api/live-scan/setup", json={"setup": {"duplicates": level}}).json()["setup"]
+            self.assertEqual(saved["duplicates"], level)
+            self.assertEqual(self.client.get("/api/live-scan/setup").json()["setup"]["duplicates"], level)
+        for junk in (None, "exact-ish", "", 7, True, ["species"], {"level": "species"}):
+            self.assertEqual(live_scan.normalize_live_scan_setup({"duplicates": junk})["duplicates"], "exact")
 
     def test_a_corrupt_stored_value_reads_as_null(self):
         with self.Session() as db:

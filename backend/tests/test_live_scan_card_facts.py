@@ -106,6 +106,8 @@ class CardFactsRouteTests(unittest.TestCase):
         self.assertEqual(facts["price_tcg_normal_market"], 0.9)
         self.assertEqual(facts["price_tcg_usd_to_eur"], 0.92)
         self.assertEqual(facts["variants_normal"], True)
+        self.assertEqual(facts["playable_fingerprint"], "fp-inkay")
+        self.assertEqual(facts["dex_ids"], [686])
         self.assertIsNone(facts["price_source"])
         self.assertEqual(response.headers.get("cache-control"), "no-store")
 
@@ -154,6 +156,8 @@ class CardFactsRouteTests(unittest.TestCase):
         facts = response.json()["facts"]
         self.assertEqual(set(facts), {"sv03-137_en", "custom-mine", "custom-shared"})
         self.assertEqual(facts["sv03-137_en"]["price_market"], 0.5)
+        self.assertEqual(facts["sv03-137_en"]["playable_fingerprint"], "fp-inkay")
+        self.assertEqual(facts["sv03-137_en"]["dex_ids"], [686])
         self.assertEqual(facts["custom-shared"]["price_market"], 5.0)
 
     def test_card_facts_with_no_ids_is_empty(self):

@@ -2,10 +2,19 @@
 // Run with: node scripts/check-set-aside.mjs
 import {
   CARD_FACTS_CHUNK_SIZE,
+  DEFAULT_DUPLICATE_LEVEL,
+  DUPLICATE_LEVELS,
   SET_ASIDE_TEAL,
+  cardDuplicateInfo,
   cardFactsChunks,
   cardValue,
   duplicateCaptureReason,
+  duplicateLevelAccepts,
+  duplicateLevelBetween,
+  duplicateLevelIsLoose,
+  duplicateReasonKey,
+  findDuplicateMatch,
+  normalizeDuplicateLevel,
   normalizeSetAside,
   setAsideCueText,
   setAsideEnabled,
@@ -131,9 +140,17 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
   equal('a translated value reason is passed in', setAsideCueText([{ kind: 'value', amount: 5, currency: 'EUR', value: 6 }], money, text => `Mehr als ${text}`), 'Mehr als 5 EUR')
   equal('no reasons, no text', setAsideCueText([], money), '')
   equal('a duplicate has an English default', setAsideCueText([{ kind: 'duplicate', where: 'tray' }], money), 'Duplicate')
-  equal('a translated duplicate reason is passed in, after a rule',
-    setAsideCueText([{ kind: 'artist', name: 'Ken Sugimori' }, { kind: 'duplicate', where: 'queue' }], money, undefined, () => 'Doublon'),
-    'Ken Sugimori · Doublon')
+  equal('the loose duplicate levels have their own labels',
+    [
+      setAsideCueText([{ kind: 'duplicate', where: 'tray', level: 'reprint' }], money),
+      setAsideCueText([{ kind: 'duplicate', where: 'scan', level: 'species' }], money),
+    ],
+    ['Another printing', 'Same Pokémon'])
+  equal('a translated duplicate reason is passed the level, after a rule',
+    setAsideCueText(
+      [{ kind: 'artist', name: 'Ken Sugimori' }, { kind: 'duplicate', where: 'queue', level: 'reprint' }],
+      money, undefined, level => `Doublon:${level}`),
+    'Ken Sugimori · Doublon:reprint')
   check('the teal colour is set', SET_ASIDE_TEAL === '#14b8a6')
 }
 
@@ -170,12 +187,17 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
   equal('rules off: nothing set aside', off.setAside, [])
   equal('rules off: every addable item still has a group', off.needsReview.length, 5)
 
-  equal('a duplicate captures its reason only for tray or queue',
+  equal('a duplicate captures its reason only for tray or queue, with its level',
     [duplicateCaptureReason({ captureDefaults: { duplicateOf: 'tray' } }),
-      duplicateCaptureReason({ captureDefaults: { duplicateOf: 'queue' } }),
+      duplicateCaptureReason({ captureDefaults: { duplicateOf: 'queue', duplicateLevel: 'species' } }),
       duplicateCaptureReason({ captureDefaults: { duplicateOf: 'elsewhere' } }),
       duplicateCaptureReason({})],
-    [{ kind: 'duplicate', where: 'tray' }, { kind: 'duplicate', where: 'queue' }, null, null])
+    [
+      { kind: 'duplicate', where: 'tray', level: 'exact' },
+      { kind: 'duplicate', where: 'queue', level: 'species' },
+      null,
+      null,
+    ])
   const dupes = [
     scan(21, 'c2', { captureDefaults: { duplicateOf: 'tray' } }),
     scan(22, null, { captureDefaults: { duplicateOf: 'queue' } }),
@@ -186,14 +208,20 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
   const flagged = groupScanItems(dupes, {}, { factsById, setAside: OFF, priceSettings: EUR })
   equal('rules off: an unresolved duplicate capture is set aside, matched or not',
     flagged.setAside.map(entry => [entry.item.id, entry.reasons]),
-    [[21, [{ kind: 'duplicate', where: 'tray' }]], [25, [{ kind: 'duplicate', where: 'queue' }]]])
+    [
+      [21, [{ kind: 'duplicate', where: 'tray', level: 'exact' }]],
+      [25, [{ kind: 'duplicate', where: 'queue', level: 'exact' }]],
+    ])
   equal('resolved or unknown flags keep their own groups',
     [flagged.done.map(item => item.id), flagged.needsReview.map(item => item.id), flagged.failed.map(item => item.id)],
     [[23], [24], [22]])
   equal('rules on: the rule reason comes first',
     groupScanItems(dupes, {}, { factsById, setAside: { minValue: null, artists: ['Mitsuhiro Arita'] }, priceSettings: EUR })
       .setAside.find(entry => entry.item.id === 25).reasons,
-    [{ kind: 'artist', name: 'Mitsuhiro Arita' }, { kind: 'duplicate', where: 'queue' }])
+    [
+      { kind: 'artist', name: 'Mitsuhiro Arita' },
+      { kind: 'duplicate', where: 'queue', level: 'exact' },
+    ])
 }
 
 // ── chunking and exchange-rate readiness ─────────────────────────────────
@@ -219,6 +247,68 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
     && !setAsideMissingExchangeRate(valueRule, EUR)
     && !setAsideMissingExchangeRate(artistRule, { currency: 'USD', exchangeRate: null })
     && !setAsideMissingExchangeRate(valueRule, USD))
+}
+
+// ── duplicate levels and matching ────────────────────────────────────────
+{
+  equal('the four levels are known, exact is the default',
+    [DUPLICATE_LEVELS, DEFAULT_DUPLICATE_LEVEL, normalizeDuplicateLevel('junk'), normalizeDuplicateLevel('species')],
+    [['off', 'exact', 'reprint', 'species'], 'exact', 'exact', 'species'])
+  equal('only reprint and species are loose',
+    ['off', 'exact', 'reprint', 'species', undefined].map(duplicateLevelIsLoose),
+    [false, false, true, true, false])
+  equal('labels match the levels',
+    ['exact', 'reprint', 'species', 'junk'].map(duplicateReasonKey),
+    ['liveScan.setAsideReasonDuplicate', 'liveScan.setAsideReasonReprint', 'liveScan.setAsideReasonSpecies', 'liveScan.setAsideReasonDuplicate'])
+  const inkay = { id: 'sv03-137_en', playable_fingerprint: 'fp-inkay', dex_ids: [686] }
+  const reprint = { id: 'sv04-90_en', playable_fingerprint: 'fp-inkay', dex_ids: [686] }
+  const species = { id: 'sv04-91_en', playable_fingerprint: 'fp-other', dex_ids: [686] }
+  const other = { id: 'swsh7-26_en', playable_fingerprint: 'fp-tentacool', dex_ids: [72] }
+  equal('the tightest level between two cards',
+    [
+      duplicateLevelBetween(inkay, { ...inkay }),
+      duplicateLevelBetween(inkay, reprint),
+      duplicateLevelBetween(inkay, species),
+      duplicateLevelBetween(inkay, other),
+      duplicateLevelBetween(inkay, null),
+    ],
+    ['exact', 'reprint', 'species', null, null])
+  equal('an empty fingerprint or dex list never matches',
+    [
+      duplicateLevelBetween({ id: 'a', playable_fingerprint: '' }, { id: 'b', playable_fingerprint: '' }),
+      duplicateLevelBetween({ id: 'a', dex_ids: [] }, { id: 'b', dex_ids: [] }),
+    ],
+    [null, null])
+  equal('levels nest: species accepts all, reprint accepts exact, exact only exact, off none',
+    ['off', 'exact', 'reprint', 'species'].map(setting => (
+      ['exact', 'reprint', 'species'].map(level => duplicateLevelAccepts(setting, level))
+    )),
+    [[false, false, false], [true, false, false], [true, true, false], [true, true, true]])
+  equal('the tightest allowed match among others reports where it is',
+    findDuplicateMatch(inkay, [
+      { ...species, where: 'tray' },
+      { ...reprint, where: 'queue' },
+      { ...other, where: 'tray' },
+    ], 'species'),
+    { level: 'reprint', where: 'queue' })
+  equal('... and a tighter match in another place beats a looser one',
+    findDuplicateMatch(inkay, [
+      { ...reprint, where: 'tray' },
+      { ...inkay, where: 'queue' },
+    ], 'species'),
+    { level: 'exact', where: 'queue' })
+  equal('... a setting ignores looser matches and off ignores all',
+    [
+      findDuplicateMatch(inkay, [{ ...species, where: 'tray' }], 'reprint'),
+      findDuplicateMatch(inkay, [{ ...inkay, where: 'tray' }], 'off'),
+    ],
+    [null, null])
+  equal('card facts are copied to only the matching fields',
+    cardDuplicateInfo({ id: 'c1', name: 'Inkay', price_trend: 2, playable_fingerprint: 'fp', dex_ids: [686], extra: true }),
+    { id: 'c1', playable_fingerprint: 'fp', dex_ids: [686] })
+  equal('a card with nothing to match on gives no facts',
+    [cardDuplicateInfo(null), cardDuplicateInfo({}), cardDuplicateInfo({ name: 'Inkay' })],
+    [null, null, null])
 }
 
 if (failures) {

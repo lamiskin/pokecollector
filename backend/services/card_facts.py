@@ -58,6 +58,8 @@ def card_facts(card: Any) -> dict[str, Any]:
         "lang": card.lang or "en",
         "price_source": getattr(card, "price_source", None),
         "tcgplayer_fallback_allowed": bool(card.tcgplayer_fallback_allowed),
+        "playable_fingerprint": card.playable_fingerprint,
+        "dex_ids": card.dex_ids,
     }
     for field in PRICE_FIELDS:
         facts[field] = getattr(card, field, None)

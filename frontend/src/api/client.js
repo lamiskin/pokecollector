@@ -661,12 +661,16 @@ export const fetchLiveScanSetup = () =>
 export const saveLiveScanSetup = setup =>
   api.put('/live-scan/setup', { setup }, { timeout: 10 * 1000 }).then(r => r.data)
 
-export const identifyLiveScanCrop = (blob, { lang } = {}) =>
-  api.post('/live-scan/identify', blob, {
+export const identifyLiveScanCrop = (blob, { lang, cards = false } = {}) => {
+  const params = {}
+  if (lang === 'en' || lang === 'ja') params.lang = lang
+  if (cards) params.cards = 1
+  return api.post('/live-scan/identify', blob, {
     headers: { 'Content-Type': blob?.type || 'image/jpeg' },
-    params: lang === 'en' || lang === 'ja' ? { lang } : undefined,
+    params: Object.keys(params).length ? params : undefined,
     timeout: 5 * 1000,
   }).then(r => r.data)
+}
 
 // The rectified crop CollectorVision derives for one stored scan image.
 // Dev-only: a deployment without the lab answers 404, and an abstention is
