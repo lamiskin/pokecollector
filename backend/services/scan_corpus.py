@@ -333,6 +333,70 @@ def archive_items(db, items: Iterable, outcome: str) -> int:
     return archived
 
 
+def _existing_label_path(user_id: int, item_id: int) -> tuple[Path, Path] | None:
+    """The corpus entry and its label when one was already archived.
+
+    Deliberately independent of Debug Mode: an entry written while Debug Mode
+    was on still needs its label corrected if the scan is later reopened or a
+    dismissal reason is set. Best effort, never raises.
+    """
+    root = corpus_root()
+    if root is None:
+        return None
+    entry = root / f"u{int(user_id)}" / str(int(item_id))
+    label_path = entry / "label.json"
+    if not label_path.is_file():
+        return None
+    return root, label_path
+
+
+def _rewrite_label(root: Path, label_path: Path, label: dict) -> None:
+    label_path.write_text(json.dumps(label, indent=2, default=_json_default))
+    rebuild_index(root)
+
+
+def reopen_label(user_id: int, item_id: int) -> bool:
+    """A reopened scan is no longer confirmed in the corpus.
+
+    Best effort after the reopen commits: a problem is logged and returns
+    False, never failing the request.
+    """
+    try:
+        found = _existing_label_path(user_id, item_id)
+        if found is None:
+            return False
+        root, label_path = found
+        label = json.loads(label_path.read_text())
+        label["outcome"] = "reopened"
+        label["confirmed"] = None
+        label["confirmedAt"] = None
+        label["dismissReason"] = None
+        label["collection"] = None
+        _rewrite_label(root, label_path, label)
+        return True
+    except Exception:  # noqa: BLE001 - the corpus must never block a reopen
+        logger.warning("scan corpus: item %s not reopened", item_id, exc_info=True)
+        return False
+
+
+def set_dismiss_reason_label(user_id: int, item_id: int, dismiss_reason: str | None) -> bool:
+    """Update the stored reason on an already dismissed scan's corpus label."""
+    try:
+        found = _existing_label_path(user_id, item_id)
+        if found is None:
+            return False
+        root, label_path = found
+        label = json.loads(label_path.read_text())
+        if label.get("outcome") != "dismissed":
+            return False
+        label["dismissReason"] = dismiss_reason
+        _rewrite_label(root, label_path, label)
+        return True
+    except Exception:  # noqa: BLE001 - the corpus must never block a request
+        logger.warning("scan corpus: item %s dismiss reason not updated", item_id, exc_info=True)
+        return False
+
+
 def _trace_files(user_id: int, job_id: int, item_id: int) -> list[Path]:
     """The scanner's own trace of this scan (prompt, raw answer, ranking), where
     the user has scan diagnostics on; empty otherwise."""

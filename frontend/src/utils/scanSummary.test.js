@@ -163,6 +163,11 @@ describe('scanSummaryEntry image', () => {
     expect(scanSummaryEntry({ id: 1, matches: [{ id: 'a_en', name: 'A' }] }).image).toBeNull()
     expect(scanSummaryEntry({ id: 2, resolved: true, matches: [] }).image).toBeNull()
   })
+
+  it('keeps the server\'s reopen flag without inventing one', () => {
+    expect(scanSummaryEntry({ id: 1, resolved: true, can_reopen: true }).canReopen).toBe(true)
+    expect(scanSummaryEntry({ id: 2, resolved: true }).canReopen).toBe(false)
+  })
 })
 
 describe('duplicateScanCards', () => {

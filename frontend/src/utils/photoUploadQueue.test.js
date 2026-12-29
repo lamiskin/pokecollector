@@ -57,4 +57,57 @@ describe('createPhotoUploadQueue', () => {
     expect(seen.at(-1)).toEqual({ pending: 1, failed: 0 })
     expect(queue.snapshot()).toEqual({ pending: 0, failed: 0 })
   })
+
+  it('cancels a waiting upload for one key without touching others', async () => {
+    const queue = createPhotoUploadQueue({ concurrency: 1 })
+    const started = []
+    let release
+    queue.enqueue(() => new Promise(resolve => { started.push(1); release = resolve }), { key: 1 })
+    queue.enqueue(() => { started.push(2); return Promise.resolve() }, { key: 2 })
+    queue.enqueue(() => { started.push(3); return Promise.resolve() }, { key: 3 })
+    await tick()
+    expect(started).toEqual([1])
+
+    await queue.cancel(2)
+    expect(queue.snapshot()).toEqual({ pending: 2, failed: 0 })
+    release()
+    await tick()
+    expect(started).toEqual([1, 3])
+    expect(queue.snapshot()).toEqual({ pending: 0, failed: 0 })
+  })
+
+  it('cancels a failed upload so retryFailed never reruns it', async () => {
+    const queue = createPhotoUploadQueue({ concurrency: 1 })
+    let attempts = 0
+    queue.enqueue(() => {
+      attempts += 1
+      return Promise.reject(new Error('offline'))
+    }, { key: 7 })
+    await tick()
+    expect(queue.snapshot()).toEqual({ pending: 0, failed: 1 })
+
+    await queue.cancel(7)
+    expect(queue.snapshot()).toEqual({ pending: 0, failed: 0 })
+    queue.retryFailed()
+    await tick()
+    expect(attempts).toBe(1)
+  })
+
+  it('waits for an active upload and suppresses its failure when cancelled', async () => {
+    const queue = createPhotoUploadQueue({ concurrency: 1 })
+    let reject
+    let settled = false
+    queue.enqueue(() => new Promise((_resolve, fail) => { reject = fail }), { key: 5 })
+    await tick()
+
+    const cancelling = queue.cancel(5).then(() => { settled = true })
+    await tick()
+    expect(settled).toBe(false)
+    reject(new Error('photo failed while undoing'))
+    await cancelling
+    expect(settled).toBe(true)
+    expect(queue.snapshot()).toEqual({ pending: 0, failed: 0 })
+    queue.retryFailed()
+    expect(queue.snapshot()).toEqual({ pending: 0, failed: 0 })
+  })
 })

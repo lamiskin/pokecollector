@@ -61,7 +61,7 @@ export function ScanAddModal(props) {
 
 // `initialValues` are the condition, finish and printing details already chosen
 // for this scan; without them the form starts on NM and the catalogue's finish.
-function ScanAddForm({ match, initialLang, initialValues = {}, getPhoto, onClose, onAdded, addCard, deferPhotoAttach = null, binderName = null }) {
+function ScanAddForm({ match, initialLang, initialValues = {}, getPhoto, onClose, onAdded, addCard, deferPhotoAttach = null, binderName = null, busy = false }) {
   const { t, exchangeRate, exchangeRateReady } = useSettings()
   const [quantity, setQuantity] = useState(1)
   const [condition, setCondition] = useState(initialValues.condition ?? 'NM')
@@ -95,7 +95,7 @@ function ScanAddForm({ match, initialLang, initialValues = {}, getPhoto, onClose
   }, [catalogueLoading, selectableVariantKey, variantChoice, validChoice])
 
   const handleAdd = async () => {
-    if (adding || catalogueLoading || !exchangeRateReady) return
+    if (adding || catalogueLoading || !exchangeRateReady || busy) return
     setAdding(true)
     try {
       const payload = {
@@ -231,7 +231,7 @@ function ScanAddForm({ match, initialLang, initialValues = {}, getPhoto, onClose
           <div className="flex gap-2 mt-5">
             <button
               onClick={handleAdd}
-              disabled={adding || catalogueLoading || !exchangeRateReady}
+              disabled={adding || catalogueLoading || !exchangeRateReady || busy}
               className="flex-1 py-3 rounded-xl font-black text-white flex items-center justify-center gap-2 transition-all"
               style={{ background: adding ? '#555' : '#e3000b', boxShadow: adding ? 'none' : '0 0 16px rgba(227,0,11,0.3)' }}
             >

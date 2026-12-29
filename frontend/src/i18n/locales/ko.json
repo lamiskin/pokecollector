@@ -983,7 +983,6 @@
     "compareCandidate": "내 사진과 비교",
     "photoNumber": "사진",
     "dismissScan": "스캔 닫기",
-    "dismissScanConfirm": "이 스캔을 닫고 저장된 사진을 영구적으로 삭제할까요?",
     "itemProcessing": "인식 대기 중…",
     "itemRetrying": "재시도 대기 중…",
     "retryingInSeconds": "{seconds}초 후 재시도",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "같은 카드가 이미 트레이나 스캔 대기열에 있을 때 Live scan이 촬영한 카드입니다.",
     "setAsideBadge": "따로 보관",
     "ownedSkipAll": "모두 건너뛰기",
-    "ownedSkipConfirm": "이미 보유한 스캔 {count}개를 모두 건너뛸까요? 추가되지 않으며 저장된 사진도 영구적으로 삭제됩니다.",
     "ownedSkipped": "이미 보유한 스캔 {count}개를 건너뛰었습니다.",
     "findCard": "카드 찾기",
     "findCardNotListed": "이 중에 없나요? 카드 찾기",
@@ -1135,13 +1133,11 @@
     "fileInto": "{name}에 보관",
     "fileIntoNone": "컬렉션만",
     "bulkAddSelected": "선택한 {count}개 추가",
-    "bulkAddConfirmTitle": "선택한 카드 추가",
     "dismissWhy": "이유는? (디버그 모드: 스캔 코퍼스와 함께 보관됨)",
     "dismissReason_bad_photo": "나쁜 사진",
     "dismissReason_duplicate": "중복",
     "dismissReason_not_wanted": "원하지 않음",
-    "dismissReason_other": "기타",
-    "bulkAddConfirmMessage": "카드 {count}장을 각각 첫 번째 후보로 현재 상태와 마감을 적용해 컬렉션에 추가할까요?"
+    "dismissReason_other": "기타"
   },
   "lang": {
     "de": "DE",

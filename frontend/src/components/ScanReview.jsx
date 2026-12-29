@@ -5,6 +5,7 @@ import { AlertTriangle, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, C
 import toast from 'react-hot-toast'
 import { fetchScanCandidateImage } from '../api/client'
 import CardImage from './CardImage'
+import ScanReopenButton from './ScanReopenButton'
 import { useDialogBehavior } from './ui/dialogBehavior'
 import { useScanItemPhoto } from '../hooks/useScanItemPhoto'
 import { formatRetryCountdown } from '../utils/retryCountdown'
@@ -241,7 +242,7 @@ export function CardZoomModal({
   card, photoUrl, photoSource = null, photoStatus = null, photoCutOff = false, onClose, t, matches, index = 0, onIndex, onAccept, onQuickAdd, quickAddPending = false,
   quickAddVariant = getDefaultVariant(card), quickAddCondition = 'NM', quickAddChosen = false, quickAddLoading = false,
   photoOriginalUrl = null, photoOriginalStatus = 'idle', onLoadOriginal = null,
-  jobId, itemId, itemPosition = null, nameEn, footer,
+  jobId, itemId, itemPosition = null, nameEn, footer, undoBar = null, busy = false,
   // Only the decision surfaces (the matched comparison and the no-match
   // review) opt in. The photo-only zoom opened from a thumbnail uses the same
   // modal but is not a presentation of an item to decide on, so it stays out
@@ -249,12 +250,13 @@ export function CardZoomModal({
   reviewLogging = false,
 }) {
   const canNavigate = Array.isArray(matches) && matches.length > 1 && onIndex
+  const blocked = quickAddPending || busy
   const step = useCallback(delta => {
     // Stepping away mid-add would show a different card than the one being filed.
-    if (!canNavigate || quickAddPending) return
+    if (!canNavigate || blocked) return
     // Wrap, so holding an arrow cycles rather than dead-ending on the last card.
     onIndex((index + delta + matches.length) % matches.length)
-  }, [canNavigate, quickAddPending, index, matches, onIndex])
+  }, [canNavigate, blocked, index, matches, onIndex])
 
   const { zoom, zoomAt, focusOn, panBy, pinchTo, reset } = useLinkedZoom()
   // Which picture the comparison is showing, and its display-only rotation.
@@ -360,8 +362,8 @@ export function CardZoomModal({
   }, [clearPendingTap, closeReview, reset, zoomed])
   const { dialogRef, onDialogKeyDown } = useDialogBehavior(true, closeOrReset, { restoreFocus: false })
   const onModalKeyDown = e => {
-    if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); return }
-    if (e.key === 'ArrowRight') { e.preventDefault(); step(1); return }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); if (!blocked) step(-1); return }
+    if (e.key === 'ArrowRight') { e.preventDefault(); if (!blocked) step(1); return }
     onDialogKeyDown(e)
   }
 
@@ -1117,7 +1119,7 @@ export function CardZoomModal({
           <div className="flex items-center justify-center gap-3">
             {canNavigate && (
               <button type="button" onClick={() => step(-1)} aria-label={t('scanner.previousMatch')}
-                disabled={quickAddPending}
+                disabled={blocked}
                 className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20 disabled:cursor-default disabled:opacity-60">
                 <ChevronLeft size={20} className="text-white" />
               </button>
@@ -1126,7 +1128,7 @@ export function CardZoomModal({
               <button
                 type="button"
                 onClick={() => onAccept(card)}
-                disabled={quickAddPending}
+                disabled={blocked}
                 className="flex cursor-pointer items-center gap-2 rounded-xl px-6 py-3 font-black text-white transition-all disabled:cursor-default disabled:opacity-60"
                 style={{ background: '#e3000b', boxShadow: '0 0 16px rgba(227,0,11,0.35)' }}
               >
@@ -1135,7 +1137,7 @@ export function CardZoomModal({
             )}
             {canNavigate && (
               <button type="button" onClick={() => step(1)} aria-label={t('scanner.nextMatch')}
-                disabled={quickAddPending}
+                disabled={blocked}
                 className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-white/10 transition-colors hover:bg-white/20 disabled:cursor-default disabled:opacity-60">
                 <ChevronRight size={20} className="text-white" />
               </button>
@@ -1152,8 +1154,8 @@ export function CardZoomModal({
             <button
               type="button"
               onClick={() => onQuickAdd(card)}
-              disabled={quickAddPending || quickAddLoading || !quickAddVariant}
-              aria-busy={quickAddPending || quickAddLoading || undefined}
+              disabled={blocked || quickAddLoading || !quickAddVariant}
+              aria-busy={blocked || quickAddLoading || undefined}
               title={t(quickAddChosen ? 'scanner.quickAddChosenHint' : 'scanner.quickAddHint')}
               className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/25 bg-white/[0.06] px-3.5 py-2 text-sm font-semibold text-white/90 transition-colors hover:border-white/40 hover:bg-white/15 disabled:cursor-default disabled:opacity-60"
             >
@@ -1176,6 +1178,11 @@ export function CardZoomModal({
         <div className="flex flex-shrink-0 cursor-default flex-col pt-3"
           onClick={e => e.stopPropagation()}>
           {footer}
+        </div>
+      )}
+      {undoBar && (
+        <div className="flex w-full flex-shrink-0 cursor-default pt-2" onClick={e => e.stopPropagation()}>
+          {undoBar}
         </div>
       )}
     </div>,
@@ -1516,6 +1523,7 @@ export function ScanItemPanel({
   selectMode = false, selected = false, onToggleSelect,
   provenance = null, ownedQuantity = 0, onHoldBackExtra = null,
   suggestion = null, suggestionSummary = '', suggestionDiffers = false, onUseSuggestion,
+  onReopen = null, reopening = false, busy = false,
   // "Move to list": where this card will be filed when it is not the job's list
   // (a list name, or the collection only). Empty: the job's list.
   destinationLabel = '',
@@ -1557,28 +1565,39 @@ export function ScanItemPanel({
   // same name, without the guarantee that it is the exact printing the
   // reviewer picked among several candidates.
   if (item.resolved && !expanded) {
-    const label = item.recognized?.name || item.recognized?.name_en
+    const label = item.reviewOutcome?.name || item.recognized?.name || item.recognized?.name_en
       || `${t('scanner.photoNumber')} ${item.position + 1}`
     const numberLabel = item.recognized?.number ? `Nr. ${item.recognized.number}` : ''
     return (
-      <button
-        type="button"
-        onClick={() => setExpanded(true)}
-        title={t('scanner.showDetails')}
-        className="flex w-full items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-left transition-colors hover:bg-white/[0.06]"
-      >
-        <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border border-green/40 bg-green/20">
-          <Check size={13} className="text-green" />
-        </span>
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="truncate text-sm font-bold text-white">{label}</span>
-          {numberLabel && <span className="font-mono text-[11px] text-brand-red/80">{numberLabel}</span>}
-          {provenance?.length > 0 && (
-            <span className="flex-shrink-0"><ProvenanceFields provenance={provenance} t={t} /></span>
-          )}
-        </span>
-        <ChevronDown size={15} className="flex-shrink-0 text-text-muted" />
-      </button>
+      <div className="flex items-center gap-1.5 rounded-2xl border border-white/[0.06] bg-white/[0.02] transition-colors hover:bg-white/[0.06]">
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          title={t('scanner.showDetails')}
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left"
+        >
+          <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border border-green/40 bg-green/20">
+            <Check size={13} className="text-green" />
+          </span>
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+            <span className="truncate text-sm font-bold text-white">{label}</span>
+            {numberLabel && <span className="font-mono text-[11px] text-brand-red/80">{numberLabel}</span>}
+            {provenance?.length > 0 && (
+              <span className="flex-shrink-0"><ProvenanceFields provenance={provenance} t={t} /></span>
+            )}
+          </span>
+          <ChevronDown size={15} className="flex-shrink-0 text-text-muted" />
+        </button>
+        <ScanReopenButton
+          result={item.reviewOutcome?.result || (item.confirmedCardId ? 'added' : 'dismissed')}
+          name={label}
+          canReopen={item.can_reopen}
+          onReopen={onReopen ? () => onReopen(item) : null}
+          disabled={reopening}
+          t={t}
+          className="mr-1.5 flex-shrink-0"
+        />
+      </div>
     )
   }
 
@@ -1695,6 +1714,16 @@ export function ScanItemPanel({
               )}
             </div>
             <div className="flex flex-shrink-0 items-center gap-1.5">
+              {item.resolved && onReopen && (
+                <ScanReopenButton
+                  result={item.reviewOutcome?.result || (item.confirmedCardId ? 'added' : 'dismissed')}
+                  name={item.reviewOutcome?.name || item.recognized?.name || item.recognized?.name_en || `${t('scanner.photoNumber')} ${item.position + 1}`}
+                  canReopen={item.can_reopen}
+                  onReopen={() => onReopen(item)}
+                  disabled={reopening}
+                  t={t}
+                />
+              )}
               {item.resolved && (
                 <button type="button" onClick={() => setExpanded(false)}
                   title={t('scanner.hideDetails')} aria-label={t('scanner.hideDetails')}
@@ -1709,8 +1738,8 @@ export function ScanItemPanel({
                 </button>
               )}
               {!active && !item.resolved && (
-                <button type="button" onClick={() => onDismiss(item)}
-                  className="btn-ghost border-brand-red/30 px-2 py-1 text-xs text-brand-red hover:bg-brand-red/10">
+                <button type="button" onClick={() => onDismiss(item)} disabled={busy}
+                  className="btn-ghost border-brand-red/30 px-2 py-1 text-xs text-brand-red hover:bg-brand-red/10 disabled:cursor-default disabled:opacity-60">
                   <Trash2 size={14} /> {t('scanner.dismissScan')}
                 </button>
               )}
@@ -1747,8 +1776,8 @@ export function ScanItemPanel({
                         card, rather than retrying a recognition that can only
                         fail again. */}
                     {onCustomCard && (
-                      <button type="button" onClick={() => onCustomCard(item)}
-                        className="btn-primary justify-center">
+                      <button type="button" onClick={() => onCustomCard(item)} disabled={busy}
+                        className="btn-primary justify-center disabled:cursor-default disabled:opacity-60">
                         <Plus size={14} aria-hidden /> {t('scanner.addCardManually')}
                       </button>
                     )}
@@ -1757,8 +1786,8 @@ export function ScanItemPanel({
                         <Search size={14} aria-hidden /> {t('scanner.findCard')}
                       </button>
                     )}
-                    <button type="button" onClick={() => onRetry(item)} disabled={!item.has_image}
-                      className="btn-secondary justify-center">
+                    <button type="button" onClick={() => onRetry(item)} disabled={!item.has_image || busy}
+                      className="btn-secondary justify-center disabled:cursor-default disabled:opacity-60">
                     {/* Retrying always drops the item out of a composite grid onto
                         its own request — "individually" only describes something
                         actually changing when the item was composited to begin
@@ -1786,7 +1815,7 @@ export function ScanItemPanel({
           <CandidateGrid
             matches={item.matches}
             nameEn={item.recognized?.name_en}
-            onSelect={item.resolved ? undefined : match => onAdd(item, match)}
+            onSelect={item.resolved || busy ? undefined : match => onAdd(item, match)}
             onZoom={(match, matchIndex) => onReview(item, matchIndex)}
             t={t}
           />

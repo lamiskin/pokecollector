@@ -983,7 +983,6 @@
     "compareCandidate": "Comparar com a sua foto",
     "photoNumber": "Foto",
     "dismissScan": "Descartar digitalização",
-    "dismissScanConfirm": "Descartar esta digitalização e eliminar permanentemente a foto guardada?",
     "itemProcessing": "A aguardar reconhecimento…",
     "itemRetrying": "A aguardar nova tentativa…",
     "retryingInSeconds": "A tentar novamente em {seconds} s",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "O Live scan capturou estas quando a mesma carta já estava no tabuleiro ou na sua fila de digitalização.",
     "setAsideBadge": "De parte",
     "ownedSkipAll": "Ignorar todas",
-    "ownedSkipConfirm": "Ignorar as {count} digitalizações que já possui? Não serão adicionadas e as suas fotos guardadas serão eliminadas permanentemente.",
     "ownedSkipped": "{count} digitalizações já possuídas ignoradas.",
     "findCard": "Encontrar a carta",
     "findCardNotListed": "Nenhuma destas? Encontrar a carta",
@@ -1135,13 +1133,11 @@
     "fileInto": "Arquivar em {name}",
     "fileIntoNone": "Apenas coleção",
     "bulkAddSelected": "Adicionar {count} selecionadas",
-    "bulkAddConfirmTitle": "Adicionar cartas selecionadas",
     "dismissWhy": "Porquê? (Modo de depuração: guardado com o corpus de digitalizações)",
     "dismissReason_bad_photo": "Foto má",
     "dismissReason_duplicate": "Duplicada",
     "dismissReason_not_wanted": "Não a quero",
-    "dismissReason_other": "Outro",
-    "bulkAddConfirmMessage": "Adicionar {count} cartas à sua coleção, cada uma como primeiro candidato, com o seu estado e acabamento atuais?"
+    "dismissReason_other": "Outro"
   },
   "lang": {
     "de": "DE",

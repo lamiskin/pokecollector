@@ -1,6 +1,7 @@
 import { Camera, Check, Clock3, Copy, Flag, PackageCheck, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import CardImage from './CardImage'
+import ScanReopenButton from './ScanReopenButton'
 import { parseUtcTimestamp } from '../utils/localDate'
 import { buildScanSummary } from '../utils/scanSummary'
 
@@ -226,7 +227,7 @@ function TallyPill({ group, count, t }) {
   )
 }
 
-function DuplicateCard({ group, t }) {
+function DuplicateCard({ group, t, onReopen, reopening }) {
   const name = group.name || t('scanner.summaryUnknownCard')
   const firstCopy = group.copies[0]
   return (
@@ -303,6 +304,18 @@ function DuplicateCard({ group, t }) {
                   </>
                 )}
               </div>
+              {onReopen && copy.canReopen && (
+                <div className="mt-2 flex justify-end">
+                  <ScanReopenButton
+                    result={copy.result}
+                    name={copy.name || name}
+                    canReopen={copy.canReopen}
+                    onReopen={() => onReopen(copy)}
+                    disabled={reopening}
+                    t={t}
+                  />
+                </div>
+              )}
             </li>
           )
         })}
@@ -311,7 +324,7 @@ function DuplicateCard({ group, t }) {
   )
 }
 
-function CaptureRow({ entry, t }) {
+function CaptureRow({ entry, t, onReopen, reopening }) {
   const { name, number, set } = scanSummaryCardLine(entry, t)
   const meta = []
   if (set) meta.push(<span key="set">{set}</span>)
@@ -357,14 +370,22 @@ function CaptureRow({ entry, t }) {
           ))}
         </div>
       </div>
-      <div className="justify-self-end max-[420px]:col-start-2 max-[420px]:mt-0.5 max-[420px]:justify-self-start">
+      <div className="flex flex-col items-end gap-1 justify-self-end max-[420px]:col-start-2 max-[420px]:mt-0.5 max-[420px]:justify-self-start">
         <OutcomeBadge result={entry.result} t={t} />
+        <ScanReopenButton
+          result={entry.result}
+          name={name}
+          canReopen={entry.canReopen}
+          onReopen={onReopen ? () => onReopen(entry) : null}
+          disabled={reopening}
+          t={t}
+        />
       </div>
     </li>
   )
 }
 
-export default function ScanSummary({ items, t, reviewedAt = null, destination = null }) {
+export default function ScanSummary({ items, t, reviewedAt = null, destination = null, onReopen = null, reopening = false }) {
   const summary = buildScanSummary(items)
   const destinationPath = destination?.id == null
     ? '/collection'
@@ -506,7 +527,7 @@ export default function ScanSummary({ items, t, reviewedAt = null, destination =
             </div>
             <div className="space-y-2.5">
               {summary.duplicates.map(group => (
-                <DuplicateCard key={group.key} group={group} t={t} />
+                <DuplicateCard key={group.key} group={group} t={t} onReopen={onReopen} reopening={reopening} />
               ))}
             </div>
           </section>
@@ -553,7 +574,7 @@ export default function ScanSummary({ items, t, reviewedAt = null, destination =
                   </header>
                   <ul className="flex flex-col gap-1.5">
                     {entries.map(entry => (
-                      <CaptureRow key={entry.id} entry={entry} t={t} />
+                      <CaptureRow key={entry.id} entry={entry} t={t} onReopen={onReopen} reopening={reopening} />
                     ))}
                   </ul>
                 </section>

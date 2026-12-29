@@ -57,6 +57,7 @@ export function scanSummaryEntry(item, index = null) {
     variant: outcome?.variant || null,
     duplicateOf: outcome?.duplicateOf || item?.captureDefaults?.duplicateOf || null,
     ownedBefore: outcome?.ownedBefore ?? null,
+    canReopen: Boolean(item?.can_reopen),
   }
 }
 

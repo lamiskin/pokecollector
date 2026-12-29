@@ -15,18 +15,31 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.auth import get_current_user
 from database import get_db
-from models import Binder, BinderCard, Card, CollectionItem, ScanJob, ScanJobItem, User
+from models import (
+    Binder,
+    BinderCard,
+    BinderPlacement,
+    Card,
+    CollectionCardPhoto,
+    CollectionItem,
+    ScanJob,
+    ScanJobItem,
+    User,
+)
 from schemas import CollectionItemCreate, CollectionItemResponse
 from services.binder_allocations import (
+    collection_binder_allocation_counts,
     collection_item_allocated_quantity,
     lock_user_card_allocations,
     stored_binder_quantity,
 )
+from services.printing_detail_tags import printing_detail_keys
 from services.idempotency import (
     SCOPE_SCAN_ENQUEUE,
     begin_idempotent,
@@ -48,6 +61,7 @@ from services.scan_queue import (
 )
 from services.scan_corpus import archive_item, archive_items
 from services.scan_storage import (
+    SCAN_RETENTION_DAYS,
     ScanUploadError,
     append_scan_items,
     create_scan_job,
@@ -204,6 +218,10 @@ def _scan_time(item: ScanJobItem) -> datetime.datetime | None:
     return item.created_at + datetime.timedelta(microseconds=int(item.position or 0))
 
 
+def _iso_datetime(value: datetime.datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
 def _allocate_scan_item_to_binder(
     db: Session,
     user: User,
@@ -211,6 +229,7 @@ def _allocate_scan_item_to_binder(
     collection_item: CollectionItem,
     requested: int,
     scanned_at: datetime.datetime | None = None,
+    undo: dict | None = None,
 ) -> dict | None:
     """Best-effort allocation of the copies just added into the job's list.
 
@@ -222,6 +241,9 @@ def _allocate_scan_item_to_binder(
     cards are scanned in binder order, often over several sessions, but
     approved out of order (Auto-approved first, the rest after review), and
     the binder's unplaced tray lists entries by this date.
+
+    When ``undo`` is supplied it receives the exact list change under its
+    ``binder`` key, for a later reopen to reverse.
     """
     if binder_id is None:
         return None
@@ -263,21 +285,23 @@ def _allocate_scan_item_to_binder(
     allocated = max(min(requested, available, capacity), 0)
 
     if allocated > 0:
+        added_at_before = existing.added_at if existing is not None else None
         if existing is not None:
             existing.required_quantity = current_quantity + allocated
             # An earlier scan of the same card moves the entry to its place.
             if scanned_at and (existing.added_at is None or scanned_at < existing.added_at):
                 existing.added_at = scanned_at
+            entry = existing
         else:
-            db.add(
-                BinderCard(
-                    binder_id=binder.id,
-                    card_id=collection_item.card_id,
-                    collection_item_id=collection_item.id,
-                    required_quantity=allocated,
-                    added_at=scanned_at or datetime.datetime.utcnow(),
-                )
+            entry = BinderCard(
+                binder_id=binder.id,
+                card_id=collection_item.card_id,
+                collection_item_id=collection_item.id,
+                required_quantity=allocated,
+                added_at=scanned_at or datetime.datetime.utcnow(),
             )
+            db.add(entry)
+        plan_undo = None
         # A Real Deck keeps its planned requirement in step with the exact
         # copies it now owns, so it never reports unallocated demand.
         if _binder_type(binder) == "physical_deck":
@@ -287,20 +311,59 @@ def _allocate_scan_item_to_binder(
                 BinderCard.collection_item_id.is_(None),
             ).first()
             if plan_entry is not None:
-                plan_entry.required_quantity = max(
-                    stored_binder_quantity(plan_entry.required_quantity),
+                plan_before = stored_binder_quantity(plan_entry.required_quantity)
+                plan_after = max(
+                    plan_before,
                     min(deck_allocated + allocated, 99),
                 )
+                plan_entry.required_quantity = plan_after
+                if plan_after != plan_before:
+                    plan_undo = {
+                        "row": plan_entry,
+                        "created": False,
+                        "before": plan_before,
+                        "after": plan_after,
+                    }
             else:
-                db.add(
-                    BinderCard(
-                        binder_id=binder.id,
-                        card_id=collection_item.card_id,
-                        collection_item_id=None,
-                        required_quantity=min(allocated, 99),
-                        added_at=datetime.datetime.utcnow(),
-                    )
+                plan_after = min(allocated, 99)
+                plan_entry = BinderCard(
+                    binder_id=binder.id,
+                    card_id=collection_item.card_id,
+                    collection_item_id=None,
+                    required_quantity=plan_after,
+                    added_at=datetime.datetime.utcnow(),
                 )
+                db.add(plan_entry)
+                plan_undo = {
+                    "row": plan_entry,
+                    "created": True,
+                    "before": None,
+                    "after": plan_after,
+                }
+        # Flush so newly created rows carry the ids the undo record names.
+        db.flush()
+        if undo is not None:
+            undo["binder"] = {
+                "binder_id": binder.id,
+                "binder_card_id": entry.id,
+                "allocated": allocated,
+                "created": existing is None,
+                "required_before": current_quantity,
+                "required_after": current_quantity + allocated,
+                "added_at_before": _iso_datetime(added_at_before),
+                "added_at_after": _iso_datetime(entry.added_at),
+                "added_at_changed": added_at_before != entry.added_at,
+                "plan": (
+                    {
+                        "row_id": plan_undo["row"].id,
+                        "created": plan_undo["created"],
+                        "before": plan_undo["before"],
+                        "after": plan_undo["after"],
+                    }
+                    if plan_undo is not None
+                    else None
+                ),
+            }
 
     allocation["allocated"] = allocated
     if allocated >= requested:
@@ -347,6 +410,40 @@ def _get_own_item(
     return item
 
 
+def _review_outcome_result(item: ScanJobItem) -> str | None:
+    outcome = item.review_outcome if isinstance(item.review_outcome, dict) else {}
+    if outcome.get("result"):
+        return str(outcome["result"])
+    if item.resolved:
+        return "added" if item.confirmed_card_id else "dismissed"
+    return None
+
+
+def _undo_record(item: ScanJobItem) -> dict | None:
+    outcome = item.review_outcome if isinstance(item.review_outcome, dict) else {}
+    undo = outcome.get("undo")
+    if not isinstance(undo, dict):
+        return None
+    collection = undo.get("collection")
+    return undo if isinstance(collection, dict) else None
+
+
+def _can_reopen(item: ScanJobItem) -> bool:
+    """Whether the reopen endpoint can act on this item right now."""
+    if not item.resolved:
+        return False
+    if _review_outcome_result(item) == "added":
+        return _undo_record(item) is not None
+    return True
+
+
+def _public_review_outcome(outcome) -> dict | None:
+    """The stored outcome without the server-internal undo record."""
+    if not isinstance(outcome, dict):
+        return outcome
+    return {key: value for key, value in outcome.items() if key != "undo"}
+
+
 def _item_payload(item: ScanJobItem) -> dict:
     return {
         "id": item.id,
@@ -354,7 +451,8 @@ def _item_payload(item: ScanJobItem) -> dict:
         "batch_mode": item.batch_mode,
         "status": item.status,
         "resolved": item.resolved,
-        "reviewOutcome": item.review_outcome,
+        "can_reopen": _can_reopen(item),
+        "reviewOutcome": _public_review_outcome(item.review_outcome),
         "attempts": item.attempts,
         "transient_failures": item.transient_failures,
         "recognized": item.recognized,
@@ -399,6 +497,7 @@ def _review_outcome(
     collection: CollectionItemCreate | None = None,
     owned_before: bool | None = None,
     dismiss_reason: str | None = None,
+    undo: dict | None = None,
 ) -> dict:
     """Freeze what one capture became for the reviewed-scan summary.
 
@@ -453,7 +552,7 @@ def _review_outcome(
             group = "failed"
         else:
             group = "needsReview"
-    return {
+    outcome = {
         "result": result,
         "group": group,
         "cardId": card.id if card else (match.get("id") or card_id),
@@ -467,6 +566,9 @@ def _review_outcome(
         "ownedBefore": owned_before,
         "dismissReason": dismiss_reason,
     }
+    if undo is not None:
+        outcome["undo"] = undo
+    return outcome
 
 
 def _confirmed_card_db_id(
@@ -1397,7 +1499,8 @@ def resolve_and_add_scan_job_item(
     # Asked before the add: afterwards every confirmed card is owned, and the
     # reviewed summary would call every card "already own".
     owned_before = _owned_before(db, current_user.id, collection_data.card_id)
-    _status, collection_item = _upsert_collection_item(
+    added_quantity = int(collection_data.quantity or 1)
+    add_status, collection_item = _upsert_collection_item(
         db,
         current_user,
         collection_data,
@@ -1420,13 +1523,25 @@ def resolve_and_add_scan_job_item(
         .populate_existing()
         .one()
     )
+    undo = {"collection": {
+        "item_id": collection_item.id,
+        "quantity": added_quantity,
+        "created": add_status == "added",
+        "card_id": collection_item.card_id,
+        "variant": collection_item.variant,
+        "condition": collection_item.condition,
+        "lang": collection_item.lang,
+        "purchase_price": collection_item.purchase_price,
+        "printing_details": sorted(printing_detail_keys(collection_item.printing_detail_tags)),
+    }, "binder": None}
     binder_allocation = _allocate_scan_item_to_binder(
         db,
         current_user,
         data.binder_id if destination_override else item.job.binder_id,
         collection_item,
-        int(collection_data.quantity or 1),
+        added_quantity,
         scanned_at=_scan_time(item),
+        undo=undo,
     )
     # The photo is retained with the record until the scan is deleted.
     item.resolved = True
@@ -1441,6 +1556,7 @@ def resolve_and_add_scan_job_item(
         card_id=collection_item.card_id,
         collection=collection_data,
         owned_before=owned_before,
+        undo=undo,
     )
     item.confirmed_at = datetime.datetime.utcnow()
     item.updated_at = datetime.datetime.utcnow()
@@ -1575,6 +1691,374 @@ def create_custom_card_from_scan_item(
         "card": _card_to_dict(card, current_user.id),
         "collection_item": _annotate_collection_item(db, current_user, collection_item),
     }
+
+
+class DismissScanReasonRequest(BaseModel):
+    dismiss_reason: Literal[DISMISS_REASONS]
+
+
+def _reopen_conflict(code: str, message: str) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"code": code, "message": message},
+    )
+
+
+def _parse_undo_datetime(value: str | None) -> datetime.datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _undo_identity_matches(collection: CollectionItem, recorded: dict) -> bool:
+    if str(collection.card_id or "") != str(recorded.get("card_id") or ""):
+        return False
+    if str(collection.variant or "") != str(recorded.get("variant") or ""):
+        return False
+    if str(collection.condition or "") != str(recorded.get("condition") or ""):
+        return False
+    if str(collection.lang or "") != str(recorded.get("lang") or ""):
+        return False
+    if collection.purchase_price != recorded.get("purchase_price"):
+        return False
+    recorded_tags = recorded.get("printing_details")
+    if not isinstance(recorded_tags, list):
+        return False
+    return printing_detail_keys(collection.printing_detail_tags) == printing_detail_keys(recorded_tags)
+
+
+def _restore_deck_plan_after_undo(
+    db: Session,
+    binder_id: int,
+    card_id: str,
+    plan_undo: dict | None,
+) -> bool:
+    """Undo a Real Deck plan change only while it is still our change and safe."""
+    if not isinstance(plan_undo, dict):
+        return False
+    plan_id = plan_undo.get("row_id")
+    if plan_id is None:
+        return False
+    plan = (
+        db.query(BinderCard)
+        .filter(
+            BinderCard.id == plan_id,
+            BinderCard.binder_id == binder_id,
+            BinderCard.card_id == card_id,
+            BinderCard.collection_item_id.is_(None),
+        )
+        .with_for_update(of=BinderCard)
+        .populate_existing()
+        .first()
+    )
+    if plan is None:
+        # A later user edit removed or replaced the plan: never undo it.
+        return False
+    current = stored_binder_quantity(plan.required_quantity)
+    after = plan_undo.get("after")
+    if after is None or current != int(after):
+        # The plan changed after the add, so restoring would undo a later edit.
+        return False
+    deck_allocated = sum(
+        stored_binder_quantity(row.required_quantity)
+        for row in db.query(BinderCard).filter(
+            BinderCard.binder_id == binder_id,
+            BinderCard.card_id == card_id,
+            BinderCard.collection_item_id.isnot(None),
+        ).all()
+    )
+    if plan_undo.get("created"):
+        # Before the add there was no plan row; only remove it when the deck
+        # no longer holds any allocated copies of this card.
+        if deck_allocated == 0:
+            db.delete(plan)
+            return True
+        return False
+    before = plan_undo.get("before")
+    if before is None:
+        return False
+    if deck_allocated <= int(before):
+        plan.required_quantity = int(before)
+        return True
+    # Otherwise leave the plan: never lower it below what the deck still holds.
+    return False
+
+
+@router.post("/recognize/jobs/{job_id}/items/{item_id}/reopen")
+def reopen_scan_job_item(
+    job_id: int,
+    item_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return a handled scan to review, reversing a scan add exactly.
+
+    Lock order matches resolve-and-add: the user's allocation lock, then the
+    scan row, then collection rows. Everything is re-read under the locks so
+    two concurrent reopens reverse the add only once, and every refusal leaves
+    the database untouched.
+    """
+    from api.collection import _active_product_link_quantity
+
+    try:
+        with db.no_autoflush:
+            lock_user_card_allocations(db, current_user.id)
+        item = _get_own_item(db, job_id, item_id, current_user, for_update=True)
+        if not item.resolved:
+            raise _reopen_conflict("scan_not_resolved", "This scan has not been handled yet.")
+
+        result = _review_outcome_result(item)
+        if result == "added":
+            undo = _undo_record(item)
+            if item.confirmed_card_id and str(item.confirmed_card_id).startswith("custom-") and undo is None:
+                raise _reopen_conflict(
+                    "custom_card_undo_unavailable",
+                    "This scan created a custom card, so its add cannot be undone automatically. "
+                    "Remove the copy from your collection if you need to.",
+                )
+            if undo is None:
+                raise _reopen_conflict(
+                    "undo_unavailable",
+                    "This scan was added before undo was available, so its add cannot be undone "
+                    "automatically. Remove the copy from your collection if you need to.",
+                )
+            recorded = undo["collection"]
+            recorded_item_id = recorded.get("item_id")
+            added_quantity = int(recorded.get("quantity") or 0)
+            if not recorded_item_id or added_quantity <= 0:
+                raise _reopen_conflict(
+                    "undo_unavailable",
+                    "This scan has no complete undo record, so its add cannot be undone. Nothing was changed.",
+                )
+            collection = (
+                db.query(CollectionItem)
+                .filter(
+                    CollectionItem.id == recorded_item_id,
+                    CollectionItem.user_id == current_user.id,
+                )
+                .with_for_update(of=CollectionItem)
+                .populate_existing()
+                .first()
+            )
+            if collection is None:
+                raise _reopen_conflict(
+                    "collection_row_missing",
+                    "The collection row this scan added is no longer there, so the add cannot be undone. Nothing was changed.",
+                )
+            if not _undo_identity_matches(collection, recorded):
+                raise _reopen_conflict(
+                    "collection_row_changed",
+                    "The collection row this scan added was changed since, so it cannot be undone safely. Nothing was changed.",
+                )
+            current_quantity = int(collection.quantity or 0)
+            if current_quantity < added_quantity:
+                raise _reopen_conflict(
+                    "not_enough_copies",
+                    "The collection row has fewer copies left than this scan added. Nothing was changed.",
+                )
+            remaining = current_quantity - added_quantity
+
+            binder_undo = undo.get("binder") if isinstance(undo.get("binder"), dict) else None
+            binder_card = None
+            target_binder = None
+            binder_changed = False
+            new_list_quantity = 0
+            removed_from_list = 0
+            if binder_undo and int(binder_undo.get("allocated") or 0) > 0 and binder_undo.get("binder_id") is not None:
+                binder = (
+                    db.query(Binder)
+                    .filter(
+                        Binder.id == binder_undo["binder_id"],
+                        Binder.user_id == current_user.id,
+                    )
+                    .first()
+                )
+                if binder is not None:
+                    target_binder = binder
+                    binder_card = (
+                        db.query(BinderCard)
+                        .filter(
+                            BinderCard.id == binder_undo.get("binder_card_id"),
+                            BinderCard.binder_id == binder.id,
+                            BinderCard.collection_item_id == collection.id,
+                        )
+                        .with_for_update(of=BinderCard)
+                        .populate_existing()
+                        .first()
+                    )
+                    if binder_card is None:
+                        raise _reopen_conflict(
+                            "list_copies_moved",
+                            "The copies this scan added were moved out of that Card List, so the add "
+                            "cannot be undone safely. Nothing was changed.",
+                        )
+                    allocated = int(binder_undo.get("allocated") or 0)
+                    current_list_quantity = stored_binder_quantity(binder_card.required_quantity)
+                    if current_list_quantity < allocated:
+                        raise _reopen_conflict(
+                            "list_copies_moved",
+                            "The copies this scan added were moved out of that Card List, so the add "
+                            "cannot be undone safely. Nothing was changed.",
+                        )
+                    new_list_quantity = current_list_quantity - allocated
+                    placed = int(
+                        db.query(func.count(BinderPlacement.id))
+                        .filter(BinderPlacement.binder_card_id == binder_card.id)
+                        .scalar()
+                        or 0
+                    )
+                    if new_list_quantity < placed:
+                        raise _reopen_conflict(
+                            "copies_in_pockets",
+                            "Some of these copies are in binder slots. Return them to Not placed in the "
+                            "binder workspace first. Nothing was changed.",
+                        )
+                    removed_from_list = allocated
+                # else: the destination list was deleted, so its allocation is gone.
+
+            total_allocations = collection_binder_allocation_counts(
+                db, current_user.id, [collection.id]
+            ).get(collection.id, 0)
+            if remaining < total_allocations - removed_from_list:
+                raise _reopen_conflict(
+                    "remaining_below_list_allocations",
+                    "Other Card Lists still reserve more copies than would remain. Reduce those lists "
+                    "first. Nothing was changed.",
+                )
+            active_links = _active_product_link_quantity(db, current_user, collection.id)
+            if remaining < active_links:
+                raise _reopen_conflict(
+                    "product_links_need_copies",
+                    "A product is still linked to these copies. Sell or unlink it first. Nothing was changed.",
+                )
+
+            # All refusals are behind us: apply the exact reversal.
+            if binder_card is not None:
+                binder_changed = True
+                if new_list_quantity <= 0:
+                    db.delete(binder_card)
+                else:
+                    binder_card.required_quantity = new_list_quantity
+                    if binder_undo.get("added_at_changed"):
+                        before = _parse_undo_datetime(binder_undo.get("added_at_before"))
+                        after = _parse_undo_datetime(binder_undo.get("added_at_after"))
+                        if before is not None and after is not None and binder_card.added_at == after:
+                            binder_card.added_at = before
+                db.flush()
+                plan_changed = _restore_deck_plan_after_undo(
+                    db,
+                    binder_undo["binder_id"],
+                    collection.card_id,
+                    binder_undo.get("plan"),
+                )
+                if plan_changed:
+                    binder_changed = True
+                if binder_changed and target_binder is not None and (
+                    target_binder.layout_pages is not None or target_binder.layout_undo is not None
+                ):
+                    # A changed or deleted entry invalidates any pending physical
+                    # layout undo, which could otherwise replay a placement onto
+                    # this deleted binder_cards row. PostgreSQL triggers do this
+                    # for direct writes; do it explicitly for every backend.
+                    target_binder.layout_undo = None
+                    target_binder.layout_revision = int(target_binder.layout_revision or 0) + 1
+                    target_binder.updated_at = datetime.datetime.utcnow()
+
+            if remaining <= 0:
+                card_id = collection.card_id
+                db.delete(collection)
+                db.flush()
+                still_owned = db.query(CollectionItem.id).filter(
+                    CollectionItem.user_id == current_user.id,
+                    CollectionItem.card_id == card_id,
+                ).first()
+                if still_owned is None:
+                    db.query(CollectionCardPhoto).filter(
+                        CollectionCardPhoto.user_id == current_user.id,
+                        CollectionCardPhoto.card_id == card_id,
+                    ).delete(synchronize_session=False)
+            else:
+                collection.quantity = remaining
+                db.flush()
+
+        now = datetime.datetime.utcnow()
+        item.resolved = False
+        item.confirmed_card_id = None
+        item.confirmed_at = None
+        item.review_outcome = None
+        item.updated_at = now
+        job = item.job
+        sync_job_reviewed(db, job)
+        # A reopened job must not be purged straight away: renew its window
+        # when it had already expired or never had one, like append does.
+        if job.expires_at is None or job.expires_at <= now:
+            job.expires_at = now + datetime.timedelta(days=SCAN_RETENTION_DAYS)
+        job.updated_at = now
+        db.commit()
+        db.refresh(item)
+    except Exception:
+        db.rollback()
+        raise
+
+    # Labels are best effort, after commit, and never fail the reopen.
+    try:
+        from services.scan_trace import clear_ground_truth
+
+        clear_ground_truth(current_user.id, job_id, item_id)
+    except Exception:
+        logger.warning("Could not clear scan diagnostics label for item %s", item_id, exc_info=True)
+    try:
+        from services.scan_corpus import reopen_label
+
+        reopen_label(current_user.id, item_id)
+    except Exception:
+        logger.warning("Could not update scan corpus label for item %s", item_id, exc_info=True)
+    return _item_payload(item)
+
+
+@router.post("/recognize/jobs/{job_id}/items/{item_id}/dismiss-reason")
+def set_dismiss_scan_job_item_reason(
+    job_id: int,
+    item_id: int,
+    data: DismissScanReasonRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Attach or change the optional Debug Mode reason on a dismissed scan."""
+    item = _get_own_item(db, job_id, item_id, current_user, for_update=True)
+    if not item.resolved:
+        raise _reopen_conflict("scan_not_resolved", "This scan has not been handled yet.")
+    if _review_outcome_result(item) == "added":
+        raise _reopen_conflict(
+            "scan_not_dismissed",
+            "Only a dismissed scan can be given a dismiss reason.",
+        )
+    outcome = item.review_outcome if isinstance(item.review_outcome, dict) else None
+    if outcome is not None:
+        new_outcome = {**outcome, "dismissReason": data.dismiss_reason}
+    else:
+        new_outcome = _review_outcome(
+            db,
+            item,
+            result="dismissed",
+            card_id=item.confirmed_card_id,
+            owned_before=_owned_before(db, current_user.id, item.confirmed_card_id),
+            dismiss_reason=data.dismiss_reason,
+        )
+    item.review_outcome = new_outcome
+    item.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    db.refresh(item)
+    try:
+        from services.scan_corpus import set_dismiss_reason_label
+
+        set_dismiss_reason_label(current_user.id, item_id, data.dismiss_reason)
+    except Exception:
+        logger.warning("Could not update scan corpus dismiss reason for item %s", item_id, exc_info=True)
+    return _item_payload(item)
 
 
 class AddScanCandidateRequest(BaseModel):

@@ -1573,7 +1573,6 @@
     "compareCandidate": "Sammenlign med dit foto",
     "photoNumber": "Foto",
     "dismissScan": "Afvis scanning",
-    "dismissScanConfirm": "Afvis denne scanning og slet dens gemte foto permanent?",
     "itemProcessing": "Venter på genkendelse…",
     "itemRetrying": "Venter på at prøve igen…",
     "retryingInSeconds": "Prøver igen om {seconds}s",
@@ -1718,7 +1717,6 @@
     "setAsideGroupDuplicateHint": "Live scan tog disse, mens det samme kort allerede lå i bakken eller i din scanningskø.",
     "setAsideBadge": "Lagt til side",
     "ownedSkipAll": "Spring alle over",
-    "ownedSkipConfirm": "Spring alle {count} scanninger over, du allerede ejer? De tilføjes ikke, og deres gemte fotos slettes permanent.",
     "ownedSkipped": "Sprang {count} scanninger over, du allerede ejer.",
     "findCard": "Find kortet",
     "findCardNotListed": "Ingen af disse? Find kortet",
@@ -1757,13 +1755,11 @@
     "fileInto": "Lægges i {name}",
     "fileIntoNone": "Kun samling",
     "bulkAddSelected": "Tilføj {count} valgte",
-    "bulkAddConfirmTitle": "Tilføj valgte kort",
     "dismissWhy": "Hvorfor? (Debug Mode: gemmes sammen med scanningskorpus)",
     "dismissReason_bad_photo": "Dårligt foto",
     "dismissReason_duplicate": "Dublet",
     "dismissReason_not_wanted": "Ønsker det ikke",
-    "dismissReason_other": "Andet",
-    "bulkAddConfirmMessage": "Tilføj {count} kort til din samling, hvert som første kandidat, med din aktuelle stand og finish?"
+    "dismissReason_other": "Andet"
   },
   "lang": {
     "de": "DE",

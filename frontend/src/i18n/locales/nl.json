@@ -983,7 +983,6 @@
     "compareCandidate": "Vergelijken met je foto",
     "photoNumber": "Foto",
     "dismissScan": "Scan negeren",
-    "dismissScanConfirm": "Deze scan negeren en de opgeslagen foto definitief verwijderen?",
     "itemProcessing": "Wachten op herkenning…",
     "itemRetrying": "Wachten om opnieuw te proberen…",
     "retryingInSeconds": "Opnieuw proberen over {seconds} s",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "Live scan heeft deze vastgelegd terwijl dezelfde kaart al in de lade of je scanwachtrij lag.",
     "setAsideBadge": "Apart gezet",
     "ownedSkipAll": "Alles overslaan",
-    "ownedSkipConfirm": "Alle {count} scans die je al bezit overslaan? Ze worden niet toegevoegd en hun opgeslagen foto's worden definitief verwijderd.",
     "ownedSkipped": "{count} scans die je al bezit overgeslagen.",
     "findCard": "Kaart zoeken",
     "findCardNotListed": "Geen van deze? Kaart zoeken",
@@ -1135,13 +1133,11 @@
     "fileInto": "Opslaan in {name}",
     "fileIntoNone": "Alleen collectie",
     "bulkAddSelected": "{count} geselecteerde toevoegen",
-    "bulkAddConfirmTitle": "Geselecteerde kaarten toevoegen",
     "dismissWhy": "Waarom? (Debugmodus: bewaard bij het scancorpus)",
     "dismissReason_bad_photo": "Slechte foto",
     "dismissReason_duplicate": "Duplicaat",
     "dismissReason_not_wanted": "Niet gewenst",
-    "dismissReason_other": "Overig",
-    "bulkAddConfirmMessage": "{count} kaarten aan je collectie toevoegen, elk als eerste kandidaat, met je huidige conditie en afwerking?"
+    "dismissReason_other": "Overig"
   },
   "lang": {
     "de": "DE",

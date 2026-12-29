@@ -4,6 +4,7 @@ import { X } from 'lucide-react'
 import Sheet from './Sheet'
 import { useSettings } from '../../contexts/SettingsContext'
 import { useDialogBehavior } from './dialogBehavior'
+import { ModalFooterContext } from './modalFooterContext'
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)'
 
@@ -133,6 +134,7 @@ export default function Modal({
 
 function DesktopModal({ isOpen, onClose, title, children, sizeClass, className = '', overlayClassName = 'z-50', closeLabel = 'Close', dialogLabel = 'Dialog', isObscured = false }) {
   const titleId = useId()
+  const [footerHost, setFooterHost] = useState(null)
   const { dialogRef, onDialogKeyDown } = useDialogBehavior(isOpen, onClose, { restoreFocus: false })
   if (!isOpen) return null
 
@@ -179,8 +181,14 @@ function DesktopModal({ isOpen, onClose, title, children, sizeClass, className =
 
           {/* Scrollable content */}
           <div className="flex-1 overflow-y-auto">
-            {children}
+            <ModalFooterContext.Provider value={footerHost}>
+              {children}
+            </ModalFooterContext.Provider>
           </div>
+          <div
+            ref={setFooterHost}
+            className="flex-shrink-0 empty:hidden px-4 pb-4"
+          />
         </div>
       </div>
     </>,

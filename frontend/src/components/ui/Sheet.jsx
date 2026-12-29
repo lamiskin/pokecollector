@@ -1,8 +1,9 @@
-import { useEffect, useId } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { useSettings } from '../../contexts/SettingsContext'
 import { useDialogBehavior } from './dialogBehavior'
+import { ModalFooterContext } from './modalFooterContext'
 
 /**
  * Sheet — Bottom sheet that slides up from the bottom on mobile.
@@ -17,6 +18,7 @@ import { useDialogBehavior } from './dialogBehavior'
 export default function Sheet({ isOpen, onClose, title, children, className = '', manageBodyScroll = true, restoreFocus = true, isObscured = false }) {
   const { t } = useSettings()
   const titleId = useId()
+  const [footerHost, setFooterHost] = useState(null)
   const { dialogRef, onDialogKeyDown } = useDialogBehavior(isOpen, onClose, { restoreFocus })
 
   // Lock body scroll while sheet is open
@@ -78,8 +80,14 @@ export default function Sheet({ isOpen, onClose, title, children, className = ''
 
         {/* Scrollable content */}
         <div className="flex-1 overflow-y-auto safe-area-bottom">
-          {children}
+          <ModalFooterContext.Provider value={footerHost}>
+            {children}
+          </ModalFooterContext.Provider>
         </div>
+        <div
+          ref={setFooterHost}
+          className="flex-shrink-0 empty:hidden px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        />
       </div>
     </>,
     document.body

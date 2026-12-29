@@ -365,11 +365,11 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   check('the set-aside group names a duplicate and says why', queue.includes('level => t(duplicateReasonKey(level))')
     && queue.includes("t('scanner.setAsideGroupDuplicateHint')") && queue.includes("t('scanner.setAsideGroupRepeatHint')"))
   check('the set-aside group has its heading, hint and no bulk add', queue.includes("t('scanner.setAsideGroup')") && queue.includes("t('scanner.setAsideGroupHint')"))
-  check('Add all adds exactly the auto-approved group, on one tap', queue.includes('onClick={() => addItems(groups.autoApproved'))
-  check('Add all waits for combined grouping readiness', queue.includes('disabled={Boolean(adding) || !grouping.ready}'))
+  check('Add all adds exactly the auto-approved group, on one tap', queue.includes('onClick={() => { void addItems(groups.autoApproved) }}'))
+  check('Add all waits for combined grouping readiness', queue.includes('disabled={Boolean(adding) || actionBusy || !grouping.ready}'))
   check('a failed grouping check explains itself and can be retried',
     queue.includes('scanner.groupingChecksFailed') && queue.includes('onClick={retryGrouping}'))
-  check('Skip all waits for the same readiness', queue.includes('disabled={skippingOwned || !grouping.ready}'))
+  check('Skip all waits for the same readiness', queue.includes('disabled={skippingOwned || actionBusy || !grouping.ready}'))
   check('previous grouping data is kept only for the same scan',
     queue.split('previousQuery?.queryKey?.[1] === jobId ? previousData : undefined').length - 1 === 2)
   check('a scan change clears any pending confirmation',
@@ -378,7 +378,7 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
     (queue.match(/\.\.\.destinationPayload\(itemDestinations, /g) || []).length === 2
       && (queue.match(/await addScanAs\(item, card, /g) || []).length === 2
       && queue.includes('const result = await addScanAs(item, card, { catalogueId: reviewCatalogue.id'))
-  check('adding selected cards asks first', queue.includes("type: 'bulkAdd'"))
+  check('adding selected cards is one tap and undoable', queue.includes('void addItems(targets)') && queue.includes('showAddUndo(addedEntries)'))
   check('the panel shows the agreement badge', panel.includes("t('scanner.agreesBadge')"))
   check('a shift-click reaches the page', panel.includes('onToggleSelect?.(item, { range: Boolean(event.nativeEvent?.shiftKey) })'))
   check('the review switch and per-card extra reach the grouping',
