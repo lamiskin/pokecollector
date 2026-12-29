@@ -437,7 +437,9 @@ Rules:
   daily (`personal/debug-frame-limits`, #127).
   Auto-capture holds back a
   card among the last three captured; a card already in the tray or the scan
-  queue is captured and set aside as a duplicate. Review's Set aside group beats
+  queue is captured and set aside as a duplicate, checked again once the
+  capture has a name. Review also sets aside any repeat of a card within one
+  scan (`repeatedScanItemIds`). Review's Set aside group beats
   Already own and Auto-approved, so "Add all" never adds those. The scan
   corpus (`SCAN_CORPUS_DIR`) and straightening shadow (`SCAN_STRAIGHTEN`) are
   opt-in diagnostics that keep private photos. Dev may run both; since
