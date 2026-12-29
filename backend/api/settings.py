@@ -142,6 +142,10 @@ DEDICATED_ENDPOINT_KEYS = {
         "label": "Live scan setup",
         "endpoint": "/api/live-scan/setup",
     },
+    "sort_cards_setup": {
+        "label": "Sort new cards setup",
+        "endpoint": "/api/sort/setup",
+    },
 }
 
 

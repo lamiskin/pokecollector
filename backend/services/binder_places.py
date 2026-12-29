@@ -183,6 +183,7 @@ def _single_task(task_id, unit, card):
         "position": unit.get("position", 0),
         "section": unit.get("section"),
         "lang": unit.get("lang"),
+        "line_id": str(unit.get("line_id")) if unit.get("line_id") is not None else None,
         "shape": 1,
         "members": [(str(member_key), card)],
         "member_keys": [str(member_key)],
@@ -247,6 +248,7 @@ def _unit_tasks(unit: dict) -> list[dict]:
             "position": unit.get("position", 0),
             "section": section,
             "lang": lang,
+            "line_id": str(line.get("id")) if line.get("id") is not None else None,
             "shape": max(1, len(selected)),
             "members": [(key, pocket_cards.get(key)) for key in selected],
             "member_keys": selected,
@@ -355,11 +357,36 @@ def _wish_matches(wish: dict, task: dict, member_key: str) -> bool:
     if wish.get("section") is not None and task.get("section") is not None:
         if str(wish["section"]) != str(task["section"]):
             return False
+    family_line = wish.get("family_line")
+    if family_line is not None:
+        # A wish for a species (no card) is language-neutral in the app.
+        return bool(task.get("family_unit_key")) and (
+            task.get("line_id") is not None
+            and str(family_line) == str(task.get("line_id"))
+        )
     wish_unit = wish.get("unit_key")
     if wish_unit:
         if task.get("family_unit_key"):
             return str(wish_unit) == str(task["family_unit_key"])
         return str(wish_unit) == str(task["id"])
+    return True
+
+
+def _placement_matches_location(placement: dict, location) -> bool:
+    """Whether a world placement is the exact physical copy a card names."""
+    if not isinstance(location, dict) or _location_kind(location) != "pocket":
+        return False
+    for key in ("binder_id", "page", "slot"):
+        try:
+            if int(placement.get(key, -1)) != int(location.get(key, -1)):
+                return False
+        except (TypeError, ValueError):
+            return False
+    for key in ("placement_id", "binder_card_id"):
+        placed = placement.get(key)
+        named = location.get(key)
+        if placed is not None and named is not None and str(placed) != str(named):
+            return False
     return True
 
 
@@ -397,7 +424,6 @@ def _candidate_groups(task, state):
     shape = task["shape"]
     category = shape_category(shape)
     members = task["members"]
-    unit_card_ids = {str(card.get("id")) for card in task["blocking_cards"] if card}
     promised = state["promised_slots"]
     for binder_id, binder in binders_by_id.items():
         parts = _layout_parts(binder.get("layout"))
@@ -441,7 +467,22 @@ def _candidate_groups(task, state):
                 for (member_key, card), slot in zip(members, group):
                     placement = placements.get(slot)
                     if placement is not None:
-                        if str(placement.get("card_id")) not in unit_card_ids:
+                        # An occupied pocket is only usable when it already
+                        # holds this member's own copy; a different physical
+                        # copy of the same catalogue card is not free.
+                        if card is None or card.get("is_new"):
+                            valid = False
+                            break
+                        location = card.get("location")
+                        if not _placement_matches_location(placement, location):
+                            valid = False
+                            break
+                        if str(placement.get("card_id")) != str(card.get("id")):
+                            valid = False
+                            break
+                        if (placement.get("member_key") is not None
+                                and task.get("is_family")
+                                and str(placement.get("member_key")) != str(member_key)):
                             valid = False
                             break
                     wish = wishes.get(slot)
@@ -569,13 +610,17 @@ def room(world: dict, section: str) -> int:
                 continue
             occupied = set(state["placements_by_page"].get((binder_id, page), {}))
             occupied.update(state["wishes_by_page"].get((binder_id, page), {}))
-            for column_slots in pocket_groups(3, columns, rows):
-                if not any(slot in occupied for slot in column_slots):
+            size = state["page_size"](binder_id, page)
+            if size == SINGLE:
+                # A page of single cards gives no whole-family place.
+                continue
+            if size == PAIR:
+                groups = pocket_groups(2, columns, rows)
+            else:
+                groups = pocket_groups(3, columns, rows)
+            for group in groups:
+                if not any(slot in occupied for slot in group):
                     total += 1
-            if state["page_size"](binder_id, page) == PAIR:
-                for pair_slots in pocket_groups(2, columns, rows):
-                    if not any(slot in occupied for slot in pair_slots):
-                        total += 1
     return total
 
 
@@ -622,6 +667,7 @@ def load_binder_world(db, user_id: int) -> dict:
     if binder_ids:
         placement_rows = (
             db.query(
+                BinderPlacement.id, BinderPlacement.binder_card_id,
                 BinderPlacement.binder_id, BinderPlacement.page, BinderPlacement.slot,
                 BinderCard.card_id,
                 Card.name, Card.supertype, Card.trainer_type, Card.types,
@@ -694,13 +740,14 @@ def load_binder_world(db, user_id: int) -> dict:
 
     placements = []
     for row in placement_rows:
-        binder_id, page, slot, card_id = row[:4]
-        card = _Fields(row[4:])
+        placement_id, binder_card_id, binder_id, page, slot, card_id = row[:6]
+        card = _Fields(row[6:])
         card.id = card_id
         facts = classify(card)
         unit, shape = shape_and_unit(facts, card.lang, facts.member_key, card_id)
         placements.append({
             "binder_id": binder_id, "page": page, "slot": slot,
+            "placement_id": placement_id, "binder_card_id": binder_card_id,
             "card_id": card_id, "section": facts.section, "shape": shape,
             "unit_key": unit, "member_key": facts.member_key,
             "name": card.name, "lang": card.lang,
@@ -710,6 +757,7 @@ def load_binder_world(db, user_id: int) -> dict:
     for row in wish_rows:
         binder_id, page, slot, card_id, dex_id = row[:5]
         card_fields = row[5:]
+        neutral_family = card_id is None
         if card_id is not None and card_fields[0] is not None:
             card = _Fields(card_fields)
             card.id = card_id
@@ -729,8 +777,18 @@ def load_binder_world(db, user_id: int) -> dict:
                 if line:
                     section = line["section"]
             facts = None
+        family_line = None
         if line:
-            owned = owned_by_unit.get((str(line["id"]), lang), set())
+            if neutral_family:
+                # A species wish accepts any language, so count the family's
+                # owned members whichever language they are in.
+                family_line = str(line["id"])
+                owned = set()
+                for (owned_line, _lang), members in owned_by_unit.items():
+                    if str(owned_line) == family_line:
+                        owned.update(members)
+            else:
+                owned = owned_by_unit.get((str(line["id"]), lang), set())
             selected = pockets_for_line(
                 line, owned=owned, new=set(),
                 wanted={str(member_key)} if member_key else set(),
@@ -740,11 +798,15 @@ def load_binder_world(db, user_id: int) -> dict:
         else:
             shape = 1
             unit = unit_key(None, lang, member_key or card_id)
-        wishes.append({
+        wish = {
             "binder_id": binder_id, "page": page, "slot": slot,
             "section": section, "shape": shape, "unit_key": unit,
             "member_key": member_key,
-        })
+        }
+        if family_line is not None:
+            wish["family_line"] = family_line
+            wish["lang"] = None
+        wishes.append(wish)
 
     return {
         "binders": world_binders,

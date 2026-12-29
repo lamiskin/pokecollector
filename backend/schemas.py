@@ -499,6 +499,11 @@ class SortBinderPatch(BaseModel):
     protected: Optional[bool] = None
 
 
+class SortChoicesUpdate(BaseModel):
+    rev: int = Field(ge=0)
+    choices: Dict[str, Any] = Field(default_factory=dict)
+
+
 class BinderResponse(BaseModel):
     id: int
     name: str
