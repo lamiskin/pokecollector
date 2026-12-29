@@ -65,10 +65,12 @@ function sitting() {
 
 // Prices in EUR (price_trend) and artists, for the top matches of the sitting.
 const FACTS = {
-  'me06-039_en': { id: 'me06-039_en', lang: 'en', name: 'Pawmot', artist: 'Ken Sugimori', price_trend: 40 },
-  'me05-026_en': { id: 'me05-026_en', lang: 'en', name: 'Vikavolt', artist: 'Mitsuhiro Arita', price_trend: 10 },
-  'sm1-110_en': { id: 'sm1-110_en', lang: 'en', name: 'Gumshoos GX', artist: 'Mitsuhiro Arita', price_trend: 25 },
-  'me05-044_en': { id: 'me05-044_en', lang: 'en', name: 'Cranidos', artist: 'Ken Sugimori', price_trend: 3 },
+  'me06-039_en': { id: 'me06-039_en', lang: 'en', name: 'Pawmot', artist: 'Ken Sugimori', price_trend: 40, playable_fingerprint: 'fp-pawmot-1', dex_ids: [922] },
+  'me06-040_en': { id: 'me06-040_en', lang: 'en', name: 'Pawmot', artist: 'Ken Sugimori', price_trend: 5, playable_fingerprint: 'fp-pawmot-2', dex_ids: [922] },
+  'me06-041_en': { id: 'me06-041_en', lang: 'en', name: 'Pawmot', artist: 'Ken Sugimori', price_trend: 5, playable_fingerprint: 'fp-pawmot-3', dex_ids: [922] },
+  'me05-026_en': { id: 'me05-026_en', lang: 'en', name: 'Vikavolt', artist: 'Mitsuhiro Arita', price_trend: 10, playable_fingerprint: 'fp-vikavolt', dex_ids: [738] },
+  'sm1-110_en': { id: 'sm1-110_en', lang: 'en', name: 'Gumshoos GX', artist: 'Mitsuhiro Arita', price_trend: 25, playable_fingerprint: 'fp-gumshoos', dex_ids: [735] },
+  'me05-044_en': { id: 'me05-044_en', lang: 'en', name: 'Cranidos', artist: 'Ken Sugimori', price_trend: 3, playable_fingerprint: 'fp-cranidos', dex_ids: [408] },
 }
 
 async function installSitting(page, { setup = null, serverSetup = null, factsStatus = 200, adjust = items => items } = {}) {
@@ -316,4 +318,63 @@ test('an unflagged second copy in the same scan is set aside, not added by Add a
   await page.getByRole('button', { name: /Add all 2/ }).click()
   await expect.poll(() => evidence.adds.length).toBe(2)
   await expect(section.locator('article').filter({ hasText: 'Pawmot' })).toHaveCount(1)
+})
+
+test('species level sets aside two other printings and blocks Add all while their facts fail', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  const printings = [
+    ['me06-039', 'Pawmot', 'Delta Reign', '039'],
+    ['me06-040', 'Pawmot', 'Delta Reign', '040'],
+    ['me06-041', 'Pawmot', 'Pitch Black', '026'],
+  ]
+  const evidence = await installSitting(page, {
+    setup: { duplicates: 'species' },
+    adjust: () => printings.map(([id, name, set, number], position) => ({
+      id: 2100 + position, position, status: 'done', resolved: false, has_image: true,
+      recognized: { name, number, language: 'en', _agreement: agreed(`${id}_en`, 0.9) },
+      matches: [card(id, name, set, number)],
+    })),
+  })
+  let fail = true
+  await page.route('**/api/live-scan/card-facts', async route => {
+    if (fail) return route.fulfill({ status: 500, json: { detail: 'Card facts failed' } })
+    return route.fallback()
+  })
+  await page.goto('/scans/377')
+  const alert = page.getByRole('alert').filter({ hasText: 'Add all is paused' })
+  await expect(alert).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('button', { name: /Add all/ })).toBeDisabled()
+  fail = false
+  await alert.getByRole('button', { name: 'Retry' }).click()
+  const section = setAsideSection(page)
+  await expect(section.getByRole('heading', { name: 'Set aside (2)' })).toBeVisible()
+  await expect(section.getByText('Same Pokémon', { exact: true })).toHaveCount(2)
+  await expect(section.getByText(/same Pokémon is already in this scan/)).toBeVisible()
+  await expect(section.getByText(/already in its tray/)).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Add all 1/ })).toBeEnabled()
+  await expect.poll(() => evidence.facts.length).toBe(1)
+  expect(evidence.facts[0].card_ids).toEqual(['me06-039_en', 'me06-040_en', 'me06-041_en'])
+  await section.screenshot({ path: testInfo.outputPath(`species-${testInfo.project.name}.png`) })
+  await page.getByRole('button', { name: /Add all 1/ }).click()
+  await expect.poll(() => evidence.adds.length).toBe(1)
+  expect(evidence.adds[0].item).toBe(2100)
+  await expect(section.locator('article')).toHaveCount(2)
+})
+
+test('off leaves an exact repeat in Auto-approved and asks for no facts', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, {
+    setup: { duplicates: 'off' },
+    adjust: items => {
+      const first = items.find(item => item.id === 1530)
+      return items.map(item => (item.id === 1531 ? { ...item, recognized: first.recognized, matches: first.matches } : item))
+    },
+  })
+  await page.goto('/scans/377')
+  await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
+  await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Add all 3/ })).toBeEnabled()
+  expect(evidence.facts).toHaveLength(0)
 })

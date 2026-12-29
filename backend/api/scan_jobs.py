@@ -556,6 +556,7 @@ def _requested_rotations(raw: str | None, file_count: int) -> list[int | None]:
 
 CAPTURE_CONDITIONS = frozenset({"Mint", "NM", "LP", "MP", "HP"})
 CAPTURE_DUPLICATE_SOURCES = {"tray", "queue"}
+CAPTURE_DUPLICATE_LEVELS = {"exact", "reprint", "species"}
 _SET_HINT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
@@ -595,9 +596,11 @@ def _requested_capture_defaults(raw: str | None, file_count: int) -> list[dict |
         if isinstance(set_id, str) and _SET_HINT_PATTERN.fullmatch(set_id):
             kept["setId"] = set_id
         # Live scan captured a card it already had in its tray or the scan
-        # queue: review sets it aside as a duplicate.
+        # queue: review sets it aside as a duplicate at the matched level.
         if entry.get("duplicateOf") in CAPTURE_DUPLICATE_SOURCES:
             kept["duplicateOf"] = entry["duplicateOf"]
+            if entry.get("duplicateLevel") in CAPTURE_DUPLICATE_LEVELS:
+                kept["duplicateLevel"] = entry["duplicateLevel"]
         normalised.append(kept)
     return normalised
 

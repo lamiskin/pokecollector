@@ -438,8 +438,14 @@ Rules:
   Auto-capture holds back a
   card among the last three captured; a card already in the tray or the scan
   queue is captured and set aside as a duplicate, checked again once the
-  capture has a name. Review also sets aside any repeat of a card within one
-  scan (`repeatedScanItemIds`). Review's Set aside group beats
+  capture has a name. "Set aside duplicates" chooses the level — Off, Exact
+  printing (default), Same card, any printing (shared `playable_fingerprint`),
+  or Any card of the same Pokémon (shared `dex_ids`) — and both the camera and
+  review apply it: when `/live-scan/identify` is asked for `cards=1`, loose
+  matches are known before the shutter and the camera flags them at once,
+  falling back to `/owned` facts only when the identity match was unmapped.
+  Review also sets aside any repeat of a card within one scan
+  (`repeatedScanItemIds`), at the same level. Review's Set aside group beats
   Already own and Auto-approved, so "Add all" never adds those. The scan
   corpus (`SCAN_CORPUS_DIR`) and straightening shadow (`SCAN_STRAIGHTEN`) are
   opt-in diagnostics that keep private photos. Dev may run both; since

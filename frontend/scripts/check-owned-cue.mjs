@@ -142,7 +142,7 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
   check('skip all asks first', queue.includes("setConfirmation({ type: 'skipOwned'"))
   // Set aside rides the same question: facts on, own-it cue optional.
   const live2 = read('../src/pages/LiveScan.jsx')
-  check('set aside asks with facts, own-it cue or not', page.includes('ownedRequestBody(match, owned, {\n      facts: Boolean(setAside),')
+  check('set aside asks with facts, own-it cue or not', page.includes('ownedRequestBody(match, owned, {\n      facts: Boolean(setAside) || needsDuplicateFacts,')
     && page.includes('const setAside = session?.setAside ?? null'))
   check('set aside gets its own cue, chime and tray badge', page.includes('showSetAsideNotice({') && page.includes('if (setAsideText) playSetAsideCue({ after: cue ? SET_ASIDE_AFTER_OWNED : 0 })')
     && page.includes('patch.setAside = { text: itemSetAsideText, card: matchedCard, source }') && overlay.includes('capture-set-aside-pill')
@@ -159,7 +159,7 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
     page.includes("duplicateOf ? { duplicateOf } : {}") && page.includes("recordDiagEvent('duplicate-flagged'")
     && page.includes('announceDuplicateCapture(created[0], record)')
     && page.includes('const duplicate = duplicateCaptureReason(item)')
-    && page.includes('const duplicate = duplicateCaptureReason(pendingRef.current.find(entry => entry.id === itemId))')
+    && page.includes('const duplicate = duplicateCaptureReason(currentItem)')
     && page.includes('setAsideCueText(itemReasons, formatAmount, valueReason, duplicateReason)'))
   check('the session carries set aside to the capture', live2.includes('setAside: setAsideEnabled(session.setAside) ? session.setAside : null'))
   check('the sheet remembers set aside', live2.includes('setAside: values.setAside') && sheet.includes('setSetAside'))

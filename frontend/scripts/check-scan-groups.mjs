@@ -198,14 +198,14 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
 
 // ── repeats of a card within one scan ─────────────────────────────────────
 {
-  const ids = items => [...repeatedScanItemIds(items)]
+  const ids = items => [...repeatedScanItemIds(items).keys()]
   const at = (position, item) => ({ ...item, position })
   const pair = [at(5, agreed(1, 'a_en')), at(2, agreed(2, 'a_en')), at(3, agreed(3, 'b_en'))]
   equal('the later capture is the repeat, whatever the list order', ids(pair), [1])
   const groups = groupScanItems(pair, { a_en: { quantityOwned: 1 } }, { includeOwned: true })
   equal('an unflagged repeat is set aside, not auto-approved',
     [groups.autoApproved.map(i => i.id), groups.setAside.map(e => [e.item.id, e.reasons])],
-    [[2, 3], [[1, [{ kind: 'duplicate', where: 'scan' }]]]])
+    [[2, 3], [[1, [{ kind: 'duplicate', where: 'scan', level: 'exact' }]]]])
   const added = { ...agreed(1, 'x_en'), resolved: true, confirmedCardId: 'a_en', reviewOutcome: { result: 'added', cardId: 'a_en' } }
   equal('a copy stays a repeat once the other is added, also when captured first', ids([agreed(2, 'a_en'), added]), [2])
   equal('... and an added scan counts as the card it was filed as', ids([added, agreed(2, 'x_en')]), [])
@@ -213,8 +213,123 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
     ids([{ ...agreed(1, 'a_en'), resolved: true, reviewOutcome: { result: 'dismissed', cardId: 'a_en' } }, agreed(2, 'a_en')]), [])
   equal('another printing or language is no repeat', ids([agreed(1, 'a_en'), agreed(2, 'a_ja'), agreed(3, 'b_en')]), [])
   const flagged = groupScanItems([agreed(1, 'a_en'), agreed(2, 'a_en', { captureDefaults: { duplicateOf: 'queue' } })])
-  equal('a flagged repeat has one duplicate reason', flagged.setAside[0].reasons, [{ kind: 'duplicate', where: 'queue' }])
+  equal('a flagged repeat has one duplicate reason', flagged.setAside[0].reasons, [{ kind: 'duplicate', where: 'queue', level: 'exact' }])
 }
+
+// ── duplicate levels (exact, reprint, species, off) ───────────────────────
+{
+  const facts = {
+    e1: { id: 'e1', playable_fingerprint: 'fp-e1', dex_ids: [25] },
+    r1: { id: 'r1', playable_fingerprint: 'fp-e1', dex_ids: [25] },
+    s1: { id: 's1', playable_fingerprint: 'fp-s1', dex_ids: [25] },
+    x1: { id: 'x1', playable_fingerprint: 'fp-x1', dex_ids: [99] },
+  }
+  const at = (position, item) => ({ ...item, position })
+  const items = [
+    at(4, agreed(4, 'x1')),
+    at(2, agreed(2, 'r1')),
+    at(1, agreed(1, 'e1')),
+    at(3, agreed(3, 's1')),
+  ]
+  const repeated = level => [...repeatedScanItemIds(items, { duplicateLevel: level, factsById: facts })]
+  equal('exact setting: different printings are not repeats', repeated('exact'), [])
+  equal('reprint setting: same playable text repeats at reprint', repeated('reprint'), [[2, 'reprint']])
+  equal('species setting: same Pokemon repeats at each tightest level',
+    repeated('species'), [[2, 'reprint'], [3, 'species']])
+  equal('off setting: nothing repeats', repeated('off'), [])
+  equal('a repeat is found out of list order, earliest by position keeps its group',
+    [...repeatedScanItemIds([at(5, agreed(5, 'r1')), at(1, agreed(1, 'e1'))], {
+      duplicateLevel: 'reprint', factsById: facts,
+    })],
+    [[5, 'reprint']])
+  const reprintGroups = groupScanItems(items, {}, { factsById: facts, duplicateLevel: 'reprint' })
+  equal('reprint grouping: the later printing is set aside, earlier ones stay auto-approved',
+    [reprintGroups.autoApproved.map(i => i.id), reprintGroups.setAside.map(e => [e.item.id, e.reasons])],
+    [[4, 1, 3], [[2, [{ kind: 'duplicate', where: 'scan', level: 'reprint' }]]]])
+  const speciesGroups = groupScanItems(items, {}, { factsById: facts, duplicateLevel: 'species' })
+  equal('species grouping: both loose matches are set aside with their levels',
+    speciesGroups.setAside.map(e => [e.item.id, e.reasons]),
+    [
+      [2, [{ kind: 'duplicate', where: 'scan', level: 'reprint' }]],
+      [3, [{ kind: 'duplicate', where: 'scan', level: 'species' }]],
+    ])
+  equal('off grouping: no set-aside group for repeats',
+    groupScanItems(items, {}, { factsById: facts, duplicateLevel: 'off' }).setAside, [])
+  equal('without facts only exact matching applies to a card',
+    [
+      [...repeatedScanItemIds(items, { duplicateLevel: 'species', factsById: {} })],
+      [...repeatedScanItemIds([at(1, agreed(1, 'e1')), at(2, agreed(2, 'e1'))], {
+        duplicateLevel: 'species', factsById: {},
+      })],
+    ],
+    [[], [[2, 'exact']]])
+  const partialFacts = { r1: facts.r1 }
+  equal('a missing side never produces a loose match',
+    [...repeatedScanItemIds(items, { duplicateLevel: 'species', factsById: partialFacts })], [])
+  const addedReprint = {
+    ...agreed(10, 'r1'), position: 0, resolved: true, confirmedCardId: 'r1',
+    reviewOutcome: { result: 'added', cardId: 'r1' },
+  }
+  equal('a resolved added copy makes the open card a repeat at the loose level',
+    [...repeatedScanItemIds([at(1, addedReprint), at(2, agreed(11, 'e1'))], {
+      duplicateLevel: 'reprint', factsById: facts,
+    })],
+    [[11, 'reprint']])
+  equal('... and a dismissed copy does not',
+    [...repeatedScanItemIds([{ ...addedReprint, reviewOutcome: { result: 'dismissed', cardId: 'r1' } }, at(2, agreed(11, 'e1'))], {
+      duplicateLevel: 'reprint', factsById: facts,
+    })], [])
+
+  // Camera flags: honoured only when their level is allowed by the setting.
+  const flagged = level => groupScanItems([
+    agreed(20, 'fl1', { captureDefaults: { duplicateOf: 'queue', duplicateLevel: 'reprint' } }),
+    agreed(21, 'fl2', { captureDefaults: { duplicateOf: 'tray', duplicateLevel: 'species' } }),
+    agreed(22, 'fl3', { captureDefaults: { duplicateOf: 'queue' } }),
+  ], {}, { factsById: facts, duplicateLevel: level })
+  equal('camera flags: exact setting ignores loose flags but keeps an exact one',
+    flagged('exact').setAside.map(e => [e.item.id, e.reasons]),
+    [[22, [{ kind: 'duplicate', where: 'queue', level: 'exact' }]]])
+  equal('camera flags: reprint accepts reprint and exact, ignores species',
+    flagged('reprint').setAside.map(e => [e.item.id, e.reasons]),
+    [
+      [20, [{ kind: 'duplicate', where: 'queue', level: 'reprint' }]],
+      [22, [{ kind: 'duplicate', where: 'queue', level: 'exact' }]],
+    ])
+  equal('camera flags: species accepts all', flagged('species').setAside.map(e => e.item.id), [20, 21, 22])
+  equal('camera flags: off ignores every flag', flagged('off').setAside, [])
+}
+
+// ── wiring for levels, loose facts and pre-shutter checks ─────────────────
+{
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const queue = read('../src/pages/ScanQueue.jsx')
+  const capture = read('../src/pages/LiveScanCapture.jsx')
+  const cardIdentity = read('../src/utils/cardIdentity.js')
+  const live = read('../src/pages/LiveScan.jsx')
+  check('review passes the remembered duplicate level into grouping',
+    queue.includes('normalizeDuplicateLevel((rememberedSetup.setup || readLiveScanSetup()).duplicates)') && queue.includes('duplicateLevel,'))
+  check('review requests facts for loose levels and includes resolved added cards',
+    queue.includes('const factsNeeded = setAsideOn || looseDuplicates')
+      && queue.includes('} else if (looseDuplicates) {') && queue.includes('const cardId = scanItemCardId(item)'))
+  check('review falls back to exact when Live scan is not offered',
+    queue.includes("? normalizeDuplicateLevel((rememberedSetup.setup || readLiveScanSetup()).duplicates)\n      : 'exact'") )
+  check('review badges and hints use the matched level',
+    queue.includes('level => t(duplicateReasonKey(level))')
+      && queue.includes('scanner.setAsideGroupRepeatLooseHint')
+      && queue.includes("reason.level === 'exact'"))
+  check('the capture asks for mapped cards only for loose levels',
+    capture.includes('cards: duplicateLevelIsLoose(liveSessionRef.current?.duplicates),'))
+  check('the pre-shutter check passes the mapped card and other cards to the shared decision',
+    cardIdentity.includes('findDuplicateMatch(card, otherCards, duplicateLevel)')
+      && capture.includes('card: cardDuplicateInfo(status.lastConfident?.card),')
+      && capture.includes('otherCards: otherCardFacts(),'))
+  check('the camera never compares a capture with itself',
+    (capture.match(/otherCardFacts\(\{ exceptId: itemId \}\)/g) || []).length >= 2
+      && capture.includes('if (item.id === exceptId || !item.cardFacts) continue'))
+  check('the live session carries the duplicate level to the capture',
+    live.includes('duplicates: session.duplicates,'))
+}
+
 
 // ── combined grouping readiness ───────────────────────────────────────────
 {
@@ -247,8 +362,8 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
     queue.includes('cardFactsChunks(cardIds)')
     && queue.includes("error?.response?.status === 404) return {}")
     && !queue.includes('.slice(0, 200)'))
-  check('the set-aside group names a duplicate and says why', queue.includes("t('liveScan.setAsideReasonDuplicate')")
-    && queue.includes("t('scanner.setAsideGroupDuplicateHint')"))
+  check('the set-aside group names a duplicate and says why', queue.includes('level => t(duplicateReasonKey(level))')
+    && queue.includes("t('scanner.setAsideGroupDuplicateHint')") && queue.includes("t('scanner.setAsideGroupRepeatHint')"))
   check('the set-aside group has its heading, hint and no bulk add', queue.includes("t('scanner.setAsideGroup')") && queue.includes("t('scanner.setAsideGroupHint')"))
   check('Add all adds exactly the auto-approved group, on one tap', queue.includes('onClick={() => addItems(groups.autoApproved'))
   check('Add all waits for combined grouping readiness', queue.includes('disabled={Boolean(adding) || !grouping.ready}'))

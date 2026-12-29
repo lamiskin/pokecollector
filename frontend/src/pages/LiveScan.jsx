@@ -46,7 +46,7 @@ export default function LiveScan() {
 
   const initial = useMemo(() => (
     session
-      ? { binderId: session.binderId, lang: session.lang, condition: session.condition, variant: session.variant, owned: session.owned, setAside: session.setAside, setHint: session.setHint, setHintName: session.setHintName }
+      ? { binderId: session.binderId, lang: session.lang, condition: session.condition, variant: session.variant, owned: session.owned, setAside: session.setAside, duplicates: session.duplicates, setHint: session.setHint, setHintName: session.setHintName }
       : initialSheetValues({
         setup: remembered.setup || readLiveScanSetup(),
         scanDefaults: readScanDefaults(),
@@ -64,7 +64,7 @@ export default function LiveScan() {
   }
 
   const apply = values => {
-    const saved = writeLiveScanSetup({ binderId: values.binderId, lang: values.lang, owned: values.owned, setAside: values.setAside })
+    const saved = writeLiveScanSetup({ binderId: values.binderId, lang: values.lang, owned: values.owned, setAside: values.setAside, duplicates: values.duplicates })
     // Kept per user, so review on another device applies the same rules.
     queryClient.setQueryData(LIVE_SCAN_SETUP_QUERY_KEY, saved)
     saveLiveScanSetup(saved).catch(() => {
@@ -73,7 +73,7 @@ export default function LiveScan() {
     // The finish and condition become the review page's defaults for this
     // session's cards; "mixed" leaves them to review.
     writeScanDefaults(scanDefaultsForSession(readScanDefaults(), values))
-    setSession({ ...values, owned: saved.owned, setAside: saved.setAside })
+    setSession({ ...values, owned: saved.owned, setAside: saved.setAside, duplicates: saved.duplicates })
     setEditing(false)
   }
 
@@ -149,6 +149,7 @@ export default function LiveScan() {
               owned: ownedCueEnabled(session.owned) ? session.owned : null,
               // Set-aside rules: judged on the same live name, with their own facts request.
               setAside: setAsideEnabled(session.setAside) ? session.setAside : null,
+              duplicates: session.duplicates,
               onChange: () => setEditing(true),
             }}
           />

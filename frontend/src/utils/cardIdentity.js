@@ -24,6 +24,8 @@
 // Potion 139 at 0.90), and those come with a margin of about 0.00 because the
 // other printing is the runner-up; real cards led by 0.07 or more.
 
+import { findDuplicateMatch } from './setAside.js'
+
 export const IDENTITY_RULE = 'identity-v2'
 export const IDENTITY_MIN_SCORE = 0.7
 export const IDENTITY_CONFIRM = 2
@@ -199,6 +201,12 @@ export function alreadyCapturedDecision({
   // Other cards already taken, keyed by cardKey: where each one is ('tray' for
   // an unsent capture of this sitting, 'queue' for a scan waiting in review).
   otherKeys = null,
+  // The named card's mapped fields and the other copies' fields, for the
+  // looser levels when name|number finds nothing. A loose match only flags;
+  // the recent-capture hold stays name|number only.
+  card = null,
+  otherCards = null,
+  duplicateLevel = 'exact',
   armedAt = 0,
   override = false,
   minMargin = IDENTITY_FAST_MARGIN,
@@ -214,10 +222,29 @@ export function alreadyCapturedDecision({
   const where = recentKeys.includes(key)
     ? 'recent'
     : (otherKeys && typeof otherKeys.get === 'function' ? otherKeys.get(key) : otherKeys?.[key]) ?? null
-  if (!where) return { hold: false, reason: 'new-card' }
+  const by = accepted?.key === key ? 'accepted' : 'clear-answer'
+  if (!where) {
+    const loose = card && otherCards
+      ? findDuplicateMatch(card, otherCards, duplicateLevel)
+      : null
+    if (loose) {
+      return {
+        hold: false,
+        reason: 'duplicate',
+        duplicate: true,
+        level: loose.level,
+        where: loose.where,
+        by,
+        key,
+        name: lastConfident.name ?? null,
+        number: lastConfident.number ?? null,
+      }
+    }
+    return { hold: false, reason: 'new-card' }
+  }
   const found = {
     where,
-    by: accepted?.key === key ? 'accepted' : 'clear-answer',
+    by,
     key,
     name: lastConfident.name ?? null,
     number: lastConfident.number ?? null,
@@ -226,7 +253,7 @@ export function alreadyCapturedDecision({
   // A card already in the tray or the scan queue is captured and flagged as a
   // duplicate to set aside (2026-12-06): it is most often a real second copy,
   // and the collector sorts the pile in review instead of losing the capture.
-  if (where !== 'recent') return { hold: false, reason: 'duplicate', duplicate: true, ...found }
+  if (where !== 'recent') return { hold: false, reason: 'duplicate', duplicate: true, level: 'exact', ...found }
   return { hold: true, reason: 'already-captured', ...found }
 }
 
@@ -239,8 +266,11 @@ export function alreadyCapturedDecision({
  */
 export function namedCaptureDuplicate({
   key = null, otherKeys = null, auto = false, override = false, sent = false, flagged = false,
+  duplicate = undefined,
 } = {}) {
-  if (!key || !auto || override || sent || flagged) return null
+  if (!auto || override || sent || flagged) return null
+  if (duplicate !== undefined) return duplicate ?? null
+  if (!key) return null
   return otherKeys?.get(key) ?? null
 }
 
@@ -304,6 +334,8 @@ export function createIdentityShadow({
       score,
       // Without a runner-up the lead is unknown, so it never counts as clear.
       margin: score != null && Number.isFinite(runnerUp?.score) ? score - runnerUp.score : null,
+      // The mapped app card when /identify asked for it (duplicate levels).
+      card: match?.card ?? null,
     }
   }
 
