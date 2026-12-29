@@ -862,11 +862,11 @@ Environment controls:
 6. Individual scans may use the same provider's visual comparison when pHash abstains; composite scans fall back to individual recognition instead.
 7. Queue results remain reviewable after restarts. Confirming and adding a
    candidate uses one row-locked database transaction so concurrent tabs cannot
-   increment the collection twice. The frontend retains the source Blob before
-   that request; when no catalogue/custom artwork exists, it uploads the Blob
-   afterward as a best-effort authenticated collection-card photo. Failure does
-   not undo the collection add. Confirming/dismissing deletes the queued photo.
-   Unreviewed jobs expire after 14 days.
+   increment the collection twice. After that
+   request the frontend fetches the stored scan photo and uploads it as a
+   best-effort authenticated collection-card photo. Failure does not undo the
+   collection add. Queued photos stay until the scan is deleted. Unreviewed
+   jobs expire after 14 days; reviewed ones are kept.
 
 Provider error handling:
 

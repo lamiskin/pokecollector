@@ -9,25 +9,21 @@ import { buildScanSummary } from '../utils/scanSummary'
 // which reads the outcome frozen at review time.
 
 const GROUP_LABELS = {
-  added: 'scanner.summaryGroupLabelAdded',
   autoApproved: 'scanner.summaryGroupLabelAutoApproved',
   owned: 'scanner.summaryGroupLabelOwned',
   setAside: 'scanner.summaryGroupLabelSetAside',
   needsReview: 'scanner.summaryGroupLabelNeedsReview',
   failed: 'scanner.summaryGroupLabelFailed',
-  dismissed: 'scanner.summaryGroupLabelDismissed',
   pending: 'scanner.summaryGroupLabelPending',
   reviewed: 'scanner.summaryGroupLabelReviewed',
 }
 
 const GROUP_HINTS = {
-  added: 'scanner.summaryHintAdded',
   autoApproved: 'scanner.summaryHintAutoApproved',
   owned: 'scanner.summaryHintOwned',
   setAside: 'scanner.summaryHintSetAside',
   needsReview: 'scanner.summaryHintNeedsReview',
   failed: 'scanner.summaryHintFailed',
-  dismissed: 'scanner.summaryHintDismissed',
   pending: 'scanner.summaryHintPending',
   reviewed: 'scanner.summaryHintReviewed',
 }
@@ -167,6 +163,15 @@ function DuplicateFlag({ t }) {
   )
 }
 
+function MultipleCopiesFlag({ t }) {
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-brand-red/[0.38] bg-brand-red/[0.14] px-1.5 py-0.5 text-[10px] font-extrabold leading-[1.4] text-brand-red-light">
+      <Copy size={10} aria-hidden="true" />
+      {t('scanner.summaryMultipleCopiesBadge')}
+    </span>
+  )
+}
+
 function MiniReason({ entry, t }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold leading-[1.4] text-text-secondary">
@@ -230,7 +235,7 @@ function DuplicateCard({ group, t }) {
                   #{group.number}
                 </span>
               )}
-              <DuplicateFlag t={t} />
+              <MultipleCopiesFlag t={t} />
             </div>
             {group.set && (
               <p className="mt-0.5 text-[11px] leading-[1.4] text-text-secondary">{group.set}</p>

@@ -121,6 +121,17 @@ test.describe('capture overlay set-aside pill', () => {
     await expect(page.locator('.capture-set-aside-pill')).toContainText('Over $20')
   })
 
+  test('a duplicate capture shows the Duplicate reason on the set-aside pill', async ({ page }) => {
+    await mountOverlay(page, {
+      phase: 'captured',
+      setAsideNotice: { token: 'dup', title: 'Set aside', detail: 'Over $20 · Duplicate' },
+    })
+    const cue = page.locator('.capture-set-aside-pill')
+    await expect(cue).toContainText('Set aside')
+    await expect(cue).toContainText('Duplicate')
+    await expect(page.locator('[role="status"][aria-live="assertive"]')).toHaveText('Set aside, Over $20 · Duplicate.')
+  })
+
   test('no set-aside pill when nothing matched', async ({ page }) => {
     await mountOverlay(page, { phase: 'captured', setAsideNotice: null })
     await expect(page.locator('.capture-set-aside-pill')).toHaveCount(0)

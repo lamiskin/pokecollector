@@ -88,6 +88,7 @@ import {
   ownedRequestBody,
 } from '../utils/ownedCue'
 import {
+  duplicateCaptureReason,
   setAsideCueText,
   setAsideReasons,
 } from '../utils/setAside'
@@ -2024,11 +2025,16 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
   // the teal set-aside cue says so, with its chime, and the tray marks it.
   // Review lists it under Set aside from its capture defaults.
   const announceDuplicateCapture = (item, record) => {
-    const where = item?.captureDefaults?.duplicateOf
-    if (!where) return
-    const text = t('liveScan.setAsideReasonDuplicate')
+    const duplicate = duplicateCaptureReason(item)
+    if (!duplicate) return
+    const text = setAsideCueText(
+      [duplicate],
+      undefined,
+      undefined,
+      () => t('liveScan.setAsideReasonDuplicate'),
+    )
     updatePending(item.id, { setAside: { text, card: null, source: 'duplicate' } })
-    recordDiagEvent('duplicate-flagged', { attemptId: record?.attemptId ?? null, where })
+    recordDiagEvent('duplicate-flagged', { attemptId: record?.attemptId ?? null, where: duplicate.where })
     showSetAsideNotice({ token: record?.attemptId ?? item.id, title: t('liveScan.setAsideCue'), detail: text })
     playSetAsideCue()
   }
@@ -2342,12 +2348,11 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
         const matchedCard = result?.card
           ? [result.card.name, [result.card.set, result.card.number].filter(Boolean).join(' ')].filter(Boolean).join(' · ')
           : null
+        const formatAmount = (amount, code) => formatSelectedCurrency(amount, code, 1, language)
+        const valueReason = value => t('liveScan.setAsideReasonValue').replace('{amount}', value)
+        const duplicateReason = () => t('liveScan.setAsideReasonDuplicate')
         const setAsideText = reasons.length
-          ? setAsideCueText(
-            reasons,
-            (amount, code) => formatSelectedCurrency(amount, code, 1, language),
-            value => t('liveScan.setAsideReasonValue').replace('{amount}', value),
-          )
+          ? setAsideCueText(reasons, formatAmount, valueReason, duplicateReason)
           : null
         // A later answer (another card) replaces the tray marks of an earlier
         // one; the first answer only adds marks.
@@ -2358,10 +2363,11 @@ export default function LiveScanCapture({ liveSession = null } = {}) {
           if (cue) patch.owned = { level: cue.level, text: ownedCueText(cue), card: matchedCard, source }
           else if (replacing && owned) patch.owned = null
           // A duplicate flag is the capture's own and survives any answer.
-          const duplicateText = pendingRef.current.find(entry => entry.id === itemId)?.captureDefaults?.duplicateOf
-            ? t('liveScan.setAsideReasonDuplicate')
+          const duplicate = duplicateCaptureReason(pendingRef.current.find(entry => entry.id === itemId))
+          const itemReasons = duplicate ? [...reasons, duplicate] : reasons
+          const itemSetAsideText = itemReasons.length
+            ? setAsideCueText(itemReasons, formatAmount, valueReason, duplicateReason)
             : null
-          const itemSetAsideText = [setAsideText, duplicateText].filter(Boolean).join(' · ')
           if (itemSetAsideText) patch.setAside = { text: itemSetAsideText, card: matchedCard, source }
           else if (replacing && setAside) patch.setAside = null
           if (Object.keys(patch).length) updatePending(itemId, patch)

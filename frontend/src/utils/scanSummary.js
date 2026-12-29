@@ -81,7 +81,6 @@ export function duplicateScanCards(entries = []) {
       })),
       // Extra captures beyond the first one of this card.
       extra: copies.length - 1,
-      flagged: copies.filter(entry => entry.duplicateOf).length,
     }))
     .sort((a, b) => b.copies.length - a.copies.length || String(a.name).localeCompare(String(b.name)))
 }
@@ -98,7 +97,8 @@ export const SCAN_SUMMARY_GROUPS = ['added', 'autoApproved', 'owned', 'setAside'
  */
 export function buildScanSummary(items = []) {
   const baseEntries = (Array.isArray(items) ? items : []).map((item, index) => scanSummaryEntry(item, index))
-  const duplicateTotals = new Map(duplicateScanCards(baseEntries).map(group => [group.key, group.copies.length]))
+  const duplicates = duplicateScanCards(baseEntries)
+  const duplicateTotals = new Map(duplicates.map(group => [group.key, group.copies.length]))
   const seenCopies = new Map()
   const entries = baseEntries.map(entry => {
     const key = scanSummaryCardKey(entry)
@@ -114,7 +114,6 @@ export function buildScanSummary(items = []) {
     if (entry.result === 'pending') groups.pending.push(entry)
     else if (groups[entry.group] && entry.group !== 'added') groups[entry.group].push(entry)
   }
-  const duplicates = duplicateScanCards(entries)
   return {
     entries,
     groups,
@@ -125,7 +124,6 @@ export function buildScanSummary(items = []) {
     counts: {
       total: entries.length,
       added: groups.added.length,
-      addedCopies: groups.added.reduce((sum, entry) => sum + (entry.quantity || 1), 0),
       dismissed: groups.dismissed.length,
       pending: groups.pending.length,
       autoApproved: groups.autoApproved.length,
@@ -138,11 +136,4 @@ export function buildScanSummary(items = []) {
       duplicateExtra: duplicates.reduce((sum, card) => sum + card.extra, 0),
     },
   }
-}
-
-/** "Hydreigon · 099/128 · 30th Celebration", without empty separators. */
-export function scanSummaryCardLabel(entry) {
-  return [entry.name, entry.number ? `#${entry.number}` : null, entry.set]
-    .filter(Boolean)
-    .join(' · ')
 }

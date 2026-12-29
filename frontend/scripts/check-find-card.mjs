@@ -56,7 +56,7 @@ check('... labelled so reprints are told apart', setOptions(sets, 'en')[0].label
     && /\.cv-sparkle \{\s*animation: cv-sparkle-glow [^;]*infinite/.test(css))
   check('... but not for reduced motion', /prefers-reduced-motion: reduce\)[^}]*\.cv-sparkle,[^{]*\{\s*animation: none/.test(css))
   check('the pick joins the candidates, then the ordinary add', dialog.includes('await addScanCandidate(jobId, item.id, card.id)')
-    && queue.includes('setAddSelection({ item: updatedItem, match, binderName: job.binder?.name || null })'))
+    && /onPicked=\{\(updatedItem, match\) => \{[\s\S]{0,300}?setAddSelection\(\{\s*item: updatedItem,\s*match,/.test(queue))
 }
 
 if (failures) {

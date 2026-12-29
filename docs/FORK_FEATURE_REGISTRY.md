@@ -511,13 +511,15 @@ Rules:
   without blocking review.
 - **Upstream status:** `fork-only` — a performance change on the fork's scan
   queue.
-- **Fork source:** `personal/scan-add-flow`.
+- **Fork source:** `personal/scan-add-flow`, `personal/scan-review-simplify`.
 - **Scope:** `frontend/src/utils/photoUploadQueue.js` (concurrency 2, ordered,
   retry), `pages/ScanQueue.jsx` (pending/failed status lines and queue wiring),
   `components/CardScanner.jsx` (`deferPhotoAttach`), English strings.
-- **Intentional behavior:** The scan photo is still fetched before the add
-  (resolve removes it). Adds stay sequential; only photo uploads overlap. A
-  pending indicator shows uploads still draining after the adds finish.
+- **Intentional behavior:** The scan photo is fetched after the add, by the
+  background upload, because it stays until the scan is deleted. Adds stay
+  sequential; only photo uploads overlap. A pending indicator shows uploads
+  still draining after the adds finish, and the scan cannot be discarded until
+  they do. A failed fetch or upload offers a retry; a missing photo does not.
 - **Upstream overlap:** none.
 - **Evidence:** `frontend/src/utils/photoUploadQueue.test.js`,
   `frontend/tests/visual/scan-review-groups.spec.js`.
@@ -533,7 +535,7 @@ a status; promote one to a full entry if it grows beyond a fix.
 | Unpriced cards do not trigger price alerts | `services/sync_service.py` (`check_wishlist_alerts`) | `upstream-candidate` | Propose upstream; retire when merged | The shared valuation reports a card without a price as 0, which satisfied every "below" alert. `test_push` covers it. Fork source: `personal/unpriced-alerts`, #104 |
 | New physical sets announced to Telegram once per sync | `services/telegram.py` (`send_new_sets_notification`), `services/sync_service.py` (`_notify_new_sets`) | `fork-only` | none | Upstream #502 (bot tokens out of logs and settings, `v1.66.5`) does not add it: both functions exist only in the fork (checked against `v1.67.1`). Announces newly discovered physical sets after catalogue sync, excluding the initial empty-catalogue sync and digital sets. Recipients come from complete per-user bot configurations, falling back to the global target; a notification failure does not fail the sync |
 | Standard own photo badge in list rows | `components/CollectionCardImage.jsx` (`OwnPhotoOverlayBadge`), `components/CardListItem.jsx` | `upstream-candidate` | Propose upstream; retire when merged | List rows marked an own photo with a camera emoji in the text; they now show a compact version of the standard badge on the thumbnail. `custom-card-photo.spec.js` covers it. Fork source: `personal/own-photo-badge`, #133 |
-| Owned cards can be let into Auto-approved on request | `utils/scanGroups.js` (`includeOwned`, `extraOwnedIds`), `pages/ScanQueue.jsx` (review switch, "Add as extra" button, Own×N badge) | `upstream-candidate` | Propose upstream with the review groups; retire when merged | Review always held a card already in the collection out of Auto-approved, so scanning duplicates meant opening each card. A switch for this scan (off by default, resets per scan) and a per-card "Add as extra" let agreed owned cards join Auto-approved with an Own×N badge; Set aside and "Not this one" still win. `check-scan-groups.mjs` and `scan-review-groups.spec.js` cover it. Fork source: `personal/scan-owned-copies` |
+| Owned cards can be let into Auto-approved on request | `utils/scanGroups.js` (`includeOwned`, `extraOwnedIds`), `pages/ScanQueue.jsx` (review switch, "Allow extra copy" / "Hold back" buttons, Own×N badge) | `upstream-candidate` | Propose upstream with the review groups; retire when merged | Review always held a card already in the collection out of Auto-approved, so scanning duplicates meant opening each card. A switch for this scan (off by default, resets per scan) and a per-card "Allow extra copy" (undone with "Hold back") let agreed owned cards join Auto-approved with an Own×N badge; Set aside and "Not this one" still win. `check-scan-groups.mjs` and `scan-review-groups.spec.js` cover it. Fork source: `personal/scan-owned-copies`, `personal/scan-review-simplify` |
 | Matching switches on public binders | `frontend/src/pages/Binders.jsx` (`CardSwitch`) | `fork-only` | Retire with the wanted cards feature | Show wanted cards was a checkbox beside the Share publicly switch; both now use one switch. `card-pages.spec.js` covers it. Fork source: `personal/wanted-cards-switch`, #132 |
 | A custom card in a binder can be deleted | `api/cards.py` (`delete_custom_card`) | `upstream-candidate` | Propose upstream; retire when merged | Binder entries point at collection rows, so PostgreSQL refused the delete while they were removed last. They now go first, and a failure no longer returns the database error. `test_custom_card_ownership` covers it. Fork source: `personal/custom-card-delete`, #112 |
 | Artwork TCGdex leaves out of its card list | `services/artwork_backfill.py` (`_recover_brief_images`), `services/pokemon_api.py` (`verify_tcgdex_artwork_pair`) | `upstream-candidate` | Propose upstream; retire when merged | Some cards have artwork on TCGdex's asset host but no image address in its card list, so the upstream sweep (#515) skipped them and they kept showing the owner's photo. The sweep now looks up to 10 such cards per set and stores the pair only when both sizes answer as images. `test_artwork_backfill` covers it. Fork source: `personal/artwork-missing-brief-images` |

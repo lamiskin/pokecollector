@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { attachScanFallbackPhoto } from './CardScanner'
+import { attachScanFallbackPhoto, uploadScanFallbackPhoto } from './CardScanner'
 
 describe('attachScanFallbackPhoto', () => {
   it('retains an individual scan when catalogue artwork and a saved fallback are missing', async () => {
@@ -93,5 +93,27 @@ describe('attachScanFallbackPhoto', () => {
       uploadPhoto: vi.fn().mockRejectedValue(new Error('storage unavailable')),
     })
     expect(attached).toBe(false)
+    expect(await attachScanFallbackPhoto({
+      created: { id: 18, has_scan_photo: false, card: { id: 'missing-art-card' } },
+      match: { id: 'missing-art-card' },
+      getPhoto: () => Promise.reject(new Error('offline')),
+      uploadPhoto: vi.fn(),
+    })).toBe(false)
+  })
+
+  it('surfaces a failed photo fetch to a queued upload, treating 404 as absent', async () => {
+    const failure = { response: { status: 500 } }
+    const uploadPhoto = vi.fn()
+    await expect(uploadScanFallbackPhoto({
+      created: { id: 19, has_scan_photo: false, card: { id: 'missing-art-card' } },
+      getPhoto: () => Promise.reject(failure),
+      uploadPhoto,
+    })).rejects.toEqual(failure)
+    await expect(uploadScanFallbackPhoto({
+      created: { id: 20, has_scan_photo: false, card: { id: 'missing-art-card' } },
+      getPhoto: () => Promise.reject({ response: { status: 404 } }),
+      uploadPhoto,
+    })).resolves.toBe(false)
+    expect(uploadPhoto).not.toHaveBeenCalled()
   })
 })
