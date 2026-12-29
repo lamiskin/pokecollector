@@ -484,6 +484,22 @@ def _unit_tasks(records, unit_key_value, context, world_state):
         member_key = str(records[0].get("member_key") or records[0].get("card_id"))
         member_slots = {member_key: slots[0]} if slots else {}
     moves = list(place.get("moves") or [])
+    present_members = sorted({
+        str(card.get("member_key"))
+        for card in (unit.get("cards") or [])
+        if card.get("member_key") is not None
+    })
+    unit_meta = {
+        "line_id": str(line.get("id")) if line and line.get("id") is not None else unit.get("line_id"),
+        "lang": unit.get("lang"),
+        "is_family": bool(line),
+        "member_slots": {str(key): int(value) for key, value in member_slots.items()},
+        "slots": list(slots),
+        "binder_id": int(place["binder_id"]),
+        "page": int(place["page"]),
+        "shape": int(shape),
+        "present_members": present_members,
+    }
     tasks = []
     new_slot_for_member = {}
     for record in records:
@@ -511,6 +527,7 @@ def _unit_tasks(records, unit_key_value, context, world_state):
             "section": unit.get("section"),
             "shape": shape,
             "reason": None,
+            "unit": unit_meta,
         })
     selected_by_member = {
         str(facts.member_key): (copy_item, facts)

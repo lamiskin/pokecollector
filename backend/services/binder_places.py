@@ -727,7 +727,6 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None) -> 
         )
         .join(CollectionItem, CollectionItem.card_id == Card.id)
         .filter(CollectionItem.user_id == user_id, CollectionItem.quantity > 0)
-        .distinct()
         .all()
     )
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from api.auth import get_current_user
 from database import get_db
 from models import Binder, BinderPlacement, BinderWish, Card, ScanJob, ScanJobItem, User
-from schemas import SortBinderPatch, SortChoicesUpdate, SortPlanRequest
+from schemas import SortBinderPatch, SortChoicesUpdate, SortPlanRequest, SortTickUpdate
 from services.binder_allocations import lock_user_card_allocations
 from services.binder_places import find_places, load_binder_world, unit_key
 from services.binder_wishes import CONDITION_ORDER
@@ -24,6 +24,7 @@ from services.sort_compare import (
     verdict_for_copies,
 )
 from services.sort_copies import copies_for_card, find_copy, load_owned_copies
+from services.sort_moves import SortMoveError, apply_tick
 from services.sort_plan import (
     annotate_plan,
     build_plan,
@@ -872,6 +873,17 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             "spare": unit_result.get("spare"),
         })
 
+    plan_payload = (
+        annotate_plan(db, user, setup, state.get("plan"), job_id=job.id)
+        if isinstance(state.get("plan"), dict)
+        else None
+    )
+    if isinstance(plan_payload, dict) and isinstance(plan_payload.get("tasks"), list):
+        ticked_ids = {str(key) for key in (state.get("ticks") or {})}
+        for task in plan_payload["tasks"]:
+            if str(task.get("id")) in ticked_ids:
+                task["changed"] = False
+                task["changed_reason"] = None
     return {
         "job_id": job.id,
         "status": state["status"],
@@ -881,11 +893,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         "verdicts": verdicts,
         "questions": questions,
         "places": places,
-        "plan": (
-            annotate_plan(db, user, setup, state.get("plan"), job_id=job.id)
-            if isinstance(state.get("plan"), dict)
-            else None
-        ),
+        "plan": plan_payload,
         "ticks": copy.deepcopy(state.get("ticks") or {}),
     }
 
@@ -985,6 +993,27 @@ def get_sort_job(
     return _sort_view(db, current_user, job, state, setup)
 
 
+@router.post("/jobs/{job_id}/close")
+def close_sort_job(
+    job_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    job = _own_job(db, job_id, current_user, for_update=True)
+    state = _sort_job_state(job)
+    setup = require_valid_sort_setup(db, current_user.id)
+    if state["status"] == "closed":
+        return _sort_view(db, current_user, job, state, setup)
+    updated = copy.deepcopy(state)
+    updated["status"] = "closed"
+    updated["rev"] = int(state.get("rev", 0)) + 1
+    job.sort_state = updated
+    job.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    db.refresh(job)
+    return _sort_view(db, current_user, job, updated, setup)
+
+
 @router.put("/jobs/{job_id}/choices")
 def put_sort_choices(
     job_id: int,
@@ -1012,6 +1041,67 @@ def put_sort_choices(
     db.commit()
     db.refresh(job)
     return _sort_view(db, current_user, job, updated, setup)
+
+
+@router.post("/jobs/{job_id}/ticks")
+def tick_sort_job(
+    job_id: int,
+    body: SortTickUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    with db.no_autoflush:
+        lock_user_card_allocations(db, current_user.id)
+    job = _own_job(db, job_id, current_user, for_update=True)
+    state = _sort_job_state(job)
+    if state["status"] != "open":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "sort_job_closed", "message": "This sort has been finished."},
+        )
+    if body.rev != state["rev"]:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "stale_rev", "rev": state["rev"], "message": "The sort changed. Refresh and try again."},
+        )
+    setup = require_valid_sort_setup(db, current_user.id)
+    plan = state.get("plan")
+    if not isinstance(plan, dict) or not isinstance(plan.get("tasks"), list):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "sort_plan_missing", "message": "Make the plan before moving cards."},
+        )
+    task = next(
+        (entry for entry in plan["tasks"] if str(entry.get("id")) == str(body.task_id)),
+        None,
+    )
+    if task is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "sort_task_missing", "message": "That task is not in this sort."},
+        )
+    try:
+        updated, changed = apply_tick(
+            db, current_user.id, job.id, state, setup, task, body.on,
+        )
+        if changed:
+            updated["rev"] = int(state.get("rev", 0)) + 1
+            job.sort_state = updated
+            job.updated_at = datetime.datetime.utcnow()
+            db.commit()
+            db.refresh(job)
+        else:
+            db.rollback()
+        return _sort_view(db, current_user, job, updated if changed else state, setup)
+    except SortMoveError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": error.code, "message": error.message},
+        ) from error
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.post("/jobs/{job_id}/plan")

@@ -508,6 +508,12 @@ class SortPlanRequest(BaseModel):
     unit_key: Optional[str] = None
 
 
+class SortTickUpdate(BaseModel):
+    task_id: str
+    on: bool
+    rev: int = Field(ge=0)
+
+
 class BinderResponse(BaseModel):
     id: int
     name: str

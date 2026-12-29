@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
-const SHOTS = '/tmp/opencode/sort-new-cards/shots-step4'
+const SHOTS = '/tmp/opencode/sort-new-cards/shots-step5'
 mkdirSync(SHOTS, { recursive: true })
 const FAKE_CAMERA = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']
 test.use({ permissions: ['camera'], launchOptions: { args: FAKE_CAMERA } })
@@ -46,6 +46,8 @@ function installSortApi(page) {
   const choices = {}
   const api = { resolvedAdds: [], planCalls: [] }
   let plan = null
+  let ticks = {}
+  let jobStatus = 'open'
   let rev = 1
   let holdBinderId = SETUP.holdBinderId
   let boxBinderId = SETUP.boxBinderId
@@ -187,8 +189,8 @@ function installSortApi(page) {
       })
     }
     return {
-      job_id: 42, status: 'open', rev, choices: { ...choices },
-      items, verdicts, questions, places: {}, plan: withPlan ? plan : null, ticks: {},
+      job_id: 42, status: jobStatus, rev, choices: { ...choices },
+      items, verdicts, questions, places: {}, plan: withPlan ? plan : null, ticks: { ...ticks },
     }
   }
 
@@ -316,6 +318,29 @@ function installSortApi(page) {
       const body = request.postDataJSON()
       if (body.rev !== rev) return json({ detail: { code: 'stale_rev', rev } }, 409)
       mergeChoices(body.choices)
+      rev += 1
+      return json(buildView())
+    }
+    if (path === '/api/sort/jobs/42/ticks' && method === 'POST') {
+      const body = request.postDataJSON() || {}
+      if (body.task_id === 'put:104' && body.on) {
+        return json({ detail: { code: 'pocket_taken', message: 'That pocket is no longer empty. Nothing was changed.' } }, 409)
+      }
+      if (!body.on && body.task_id === 'swap:103') {
+        return json({ detail: { code: 'old_location_taken', message: 'The old place for a card is no longer free. Nothing was changed.' } }, 409)
+      }
+      if (body.on) {
+        ticks = { ...ticks, [body.task_id]: { task_id: body.task_id, on: true, at: '2026-12-30T08:00:00' } }
+      } else if (ticks[body.task_id]) {
+        const next = { ...ticks }
+        delete next[body.task_id]
+        ticks = next
+      }
+      rev += 1
+      return json(buildView())
+    }
+    if (path === '/api/sort/jobs/42/close' && method === 'POST') {
+      jobStatus = 'closed'
       rev += 1
       return json(buildView())
     }
@@ -477,10 +502,10 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
 
   await putAway.click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
-  await expect(page.getByText('This list is frozen. Ticking each card is the next step.')).toBeVisible()
+  await expect(page.getByText('Tap a card after putting it away. Tap again to undo.')).toBeVisible()
+  await expect(page.getByText('0 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
   await expect(page.getByText('This changed')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Find another place' })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Ticking|Tick/ })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: `${SHOTS}/07-plan-list-390.png`, fullPage: true })
 
@@ -488,6 +513,35 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByText('This changed')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Find another place' })).toHaveCount(0)
   await page.screenshot({ path: `${SHOTS}/08-plan-replanned-390.png`, fullPage: true })
+
+  const emberTask = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
+  await emberTask.click()
+  await expect(page.getByText('1 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await expect(emberTask).toHaveAttribute('aria-pressed', 'true')
+  await page.screenshot({ path: `${SHOTS}/09-plan-ticked-390.png`, fullPage: true })
+
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+  const emberAfterReload = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
+  await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'true')
+
+  const trainerTask = page.locator('article', { hasText: 'Mystery Trainer' }).getByRole('button').first()
+  await trainerTask.click()
+  await expect(page.getByRole('alert')).toContainText('That pocket is no longer empty. Nothing was changed.')
+  await page.screenshot({ path: `${SHOTS}/10-plan-error-390.png`, fullPage: true })
+
+  await emberAfterReload.click()
+  await expect(page.getByText('0 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'false')
+  await emberAfterReload.focus()
+  await page.keyboard.press('Space')
+  await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page.getByText('This sort is finished. Cards you did not tick stayed in the starting binder, and ticks can no longer be undone from this list.').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+  await expect(emberAfterReload).toBeDisabled()
+  await page.screenshot({ path: `${SHOTS}/11-plan-finished-390.png`, fullPage: true })
 })
 
 test.describe('sort-mode Live scan', () => {

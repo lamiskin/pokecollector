@@ -9,11 +9,13 @@ import { uploadScanFallbackPhoto } from '../components/CardScanner'
 import { CopyArtwork, NewCardArtwork, SortThumbnail } from '../components/SortArtwork'
 import {
   beginSortJob,
+  closeSortJob,
   createSortPlan,
   getApiErrorMessage,
   getSortBinders,
   getSortJob,
   getSortSetup,
+  postSortTick,
   putSortChoices,
   resolveAndAddScanJobItem,
   resolveScanJobItem,
@@ -312,6 +314,9 @@ export default function SortGuide() {
   const [filing, setFiling] = useState(false)
   const [filingProgress, setFilingProgress] = useState(null)
   const [filingError, setFilingError] = useState('')
+  const [tickError, setTickError] = useState('')
+  const [ticking, setTicking] = useState(null)
+  const [closing, setClosing] = useState(false)
   const [replanning, setReplanning] = useState(null)
 
   useEffect(() => {
@@ -522,6 +527,48 @@ export default function SortGuide() {
       await viewQuery.refetch()
     } finally {
       setReplanning(null)
+    }
+  }
+
+  async function toggleTick(task) {
+    if (ticking || closing || saving || !view || view.status === 'closed') return
+    const taskId = String(task?.id ?? '')
+    if (!taskId) return
+    const ticks = view.ticks && typeof view.ticks === 'object' ? view.ticks : {}
+    const currentlyTicked = Object.prototype.hasOwnProperty.call(ticks, taskId)
+    setTicking(taskId)
+    setTickError('')
+    try {
+      const updated = await postSortTick(jobId, taskId, !currentlyTicked, view.rev)
+      queryClient.setQueryData(['sort-job', jobId], updated)
+      invalidateBinderState(queryClient)
+    } catch (error) {
+      setTickError(getApiErrorMessage(
+        error,
+        tRef.current(currentlyTicked ? 'sortCards.plan.untickFailed' : 'sortCards.plan.tickFailed'),
+      ))
+      try {
+        await viewQuery.refetch()
+      } catch {
+        // Keep the plain error visible even if the refresh also fails.
+      }
+    } finally {
+      setTicking(null)
+    }
+  }
+
+  async function finishSort() {
+    if (closing || !view || view.status === 'closed') return
+    setClosing(true)
+    setTickError('')
+    try {
+      const updated = await closeSortJob(jobId)
+      queryClient.setQueryData(['sort-job', jobId], updated)
+      invalidateBinderState(queryClient)
+    } catch (error) {
+      setTickError(getApiErrorMessage(error, tRef.current('sortCards.plan.finishFailed')))
+    } finally {
+      setClosing(false)
     }
   }
 
@@ -1303,8 +1350,13 @@ export default function SortGuide() {
 
   if (currentStage === 'list') {
     const plan = view.plan && typeof view.plan === 'object' ? view.plan : null
+    const tasks = Array.isArray(plan?.tasks) ? plan.tasks : []
     const groups = groupPlanTasks(view, Array.from(bindersById.values()))
-    const taskCount = Array.isArray(plan?.tasks) ? plan.tasks.length : 0
+    const taskCount = tasks.length
+    const ticks = view.ticks && typeof view.ticks === 'object' ? view.ticks : {}
+    const tickedCount = tasks.filter(task => Object.prototype.hasOwnProperty.call(ticks, String(task.id))).length
+    const closed = view.status === 'closed'
+    const busy = Boolean(ticking) || closing
     return (
       <div className="mx-auto max-w-xl space-y-4 pb-6">
         {backToSort}
@@ -1314,11 +1366,16 @@ export default function SortGuide() {
           subtitle={fill(t('sortCards.plan.subtitle'), { count: taskCount })}
         />
         <p className="rounded-xl border border-border bg-bg-card px-3 py-2 text-xs text-text-secondary">
-          {t('sortCards.plan.readOnly')}
+          {closed
+            ? t('sortCards.plan.finishedNote')
+            : fill(t('sortCards.plan.tickProgress'), { done: tickedCount, total: taskCount })}
         </p>
-        {filingError ? (
+        {!closed ? (
+          <p className="text-xs text-text-muted">{t('sortCards.plan.tickHint')}</p>
+        ) : null}
+        {tickError || filingError ? (
           <p role="alert" className="rounded-xl border border-brand-red/40 bg-brand-red/10 px-3 py-2 text-sm text-brand-red-light">
-            {filingError}
+            {tickError || filingError}
           </p>
         ) : null}
         {groups.length === 0 ? (
@@ -1335,28 +1392,59 @@ export default function SortGuide() {
                 : (group.binderName || t('sortCards.plan.other'))}
             </h2>
             <div className="space-y-2">
-              {group.tasks.map(task => (
-                <article key={task.id} className="flex gap-3 rounded-2xl border border-border bg-bg-card p-3">
-                  <SortThumbnail
-                    jobId={jobId}
-                    item={itemsById.get(task.item_id)}
-                    record={task.card || task.copy}
-                  />
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="text-sm font-semibold text-text-primary">
-                      {task.card?.name || task.copy?.name || t('sortCards.guide.newCard')}
-                    </p>
-                    <p className="text-xs text-text-secondary">
-                      {planTaskText(t, bindersById, task, { holdName, boxName })}
-                    </p>
-                    {task.changed ? (
-                      <div className="space-y-1.5 pt-1">
+              {group.tasks.map(task => {
+                const taskId = String(task.id)
+                const ticked = Object.prototype.hasOwnProperty.call(ticks, taskId)
+                const taskBusy = ticking === taskId
+                return (
+                  <article
+                    key={task.id}
+                    className={`rounded-2xl border p-3 transition-colors ${
+                      ticked ? 'border-green bg-green/10' : 'border-border bg-bg-card'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={ticked}
+                      disabled={closed || Boolean(ticking) || closing || saving}
+                      onClick={() => void toggleTick(task)}
+                      className="flex min-h-11 w-full items-start gap-3 text-left disabled:cursor-default disabled:opacity-60"
+                    >
+                      <SortThumbnail
+                        jobId={jobId}
+                        item={itemsById.get(task.item_id)}
+                        record={task.card || task.copy}
+                      />
+                      <span className="min-w-0 flex-1 space-y-1">
+                        <span className="block text-sm font-semibold text-text-primary">
+                          {task.card?.name || task.copy?.name || t('sortCards.guide.newCard')}
+                        </span>
+                        <span className="block text-xs text-text-secondary">
+                          {planTaskText(t, bindersById, task, { holdName, boxName })}
+                        </span>
+                        {ticked ? (
+                          <span className="block text-[11px] font-semibold text-green">
+                            {t('sortCards.plan.ticked')}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span
+                        className={`grid h-7 w-7 flex-shrink-0 place-items-center rounded-md border-2 transition-colors ${
+                          ticked ? 'border-green bg-green text-white' : 'border-border'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {ticked ? <Check size={16} /> : taskBusy ? <Loader2 size={14} className="animate-spin" /> : null}
+                      </span>
+                    </button>
+                    {task.changed && !ticked && !closed ? (
+                      <div className="space-y-1.5 px-3 pb-1 pt-2">
                         <span className="inline-flex rounded-full border border-yellow/50 bg-yellow/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-yellow">
                           {t('sortCards.plan.changed')}
                         </span>
                         <button
                           type="button"
-                          disabled={Boolean(replanning) || filing}
+                          disabled={Boolean(replanning) || Boolean(ticking) || closing || filing}
                           onClick={() => void findAnotherPlace(task)}
                           className="btn-secondary min-h-11 w-full justify-center text-xs disabled:opacity-50"
                         >
@@ -1366,21 +1454,25 @@ export default function SortGuide() {
                         </button>
                       </div>
                     ) : null}
-                  </div>
-                  <span
-                    className="h-6 w-6 flex-shrink-0 rounded-md border-2 border-border"
-                    aria-hidden="true"
-                  />
-                </article>
-              ))}
+                  </article>
+                )
+              })}
             </div>
           </section>
         ))}
         <GuideFooter
           back={{
             onClick: () => setStage('check'),
-            disabled: filing,
+            disabled: closed || busy || Boolean(replanning),
           }}
+          next={() => void finishSort()}
+          nextDisabled={closed || busy || Boolean(replanning)}
+          nextLabel={closed
+            ? t('sortCards.plan.finished')
+            : closing
+              ? t('sortCards.plan.finishing')
+              : t('sortCards.plan.finish')}
+          note={closed ? t('sortCards.plan.finishedNote') : t('sortCards.plan.finishNote')}
         />
       </div>
     )
