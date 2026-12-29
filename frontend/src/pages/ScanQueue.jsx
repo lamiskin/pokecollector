@@ -43,6 +43,7 @@ import { allocationNotice } from '../utils/scanAllocationNotice'
 import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { getScanCatalogueEvidence, getScanCatalogueId, useScanCatalogue } from '../hooks/useScanCatalogue'
 import { CARD_VARIANTS, getDefaultVariant } from '../utils/cardVariants'
+import { formatScanAddSummary, scanAddSummary } from '../utils/scanAddSummary'
 import {
   DEFAULT_SCAN_CONDITION,
   SCAN_CONDITIONS,
@@ -51,6 +52,7 @@ import {
   fetchCollectionDefaults,
   readScanDefaults,
   recordItemSnapshot,
+  resolveScanItemAddValues,
   resolveScanItemDefaults,
   scanDefaultSummary,
   scanFieldProvenance,
@@ -129,18 +131,34 @@ function DestinationChip({ binder, t }) {
   )
 }
 
+function scanCreatedLabel(job) {
+  const created = parseUtcTimestamp(job?.created_at)
+  if (!Number.isFinite(created)) return ''
+  return new Date(created).toLocaleString(undefined, {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
+}
+
 // Auto-filing is best effort: see utils/scanAllocationNotice.js for the
 // message rules. The chosen destination is copied onto the selection so it
 // stays known while the add form is open, even if a poll clears job.binder.
 function JobRow({ job, onOpen, retryNow, t }) {
   const waitingOnly = Number(job.retrying || 0) > 0 && Number(job.active || 0) === Number(job.retrying || 0)
   const DestinationIcon = destinationIcon(job.binder)
+  const createdLabel = scanCreatedLabel(job)
+  const cardCount = job.total === 1
+    ? t('scanner.scanCardsOne')
+    : t('scanner.scanCardsMany').replace('{count}', String(job.total))
   return (
     <button type="button" onClick={() => onOpen(job.id)}
       className="w-full rounded-2xl border border-border bg-bg-surface p-4 text-left transition-colors hover:border-brand-red/40">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-sm font-bold text-text-primary">
+          {createdLabel && (
+            <p className="text-sm font-bold text-text-primary">{createdLabel}</p>
+          )}
+          <p className={`${createdLabel ? 'mt-0.5 ' : ''}text-xs font-semibold text-text-secondary`}>{cardCount}</p>
+          <p className="mt-0.5 text-xs text-text-muted">
             {job.processed}/{job.total} {t('scanner.processed')}
           </p>
           <p className="mt-1 text-xs text-text-muted">
@@ -868,10 +886,11 @@ function JobDetail({ jobId, onObscuredChange }) {
   const addScanAs = async (item, card, { catalogueId, variant, lang }) => {
     const reviewGroup = reviewGroupFor(item)
     const photoSource = scanPhotoSource(item)
-    const resolution = resolveScanItemDefaults({
+    const resolution = resolveScanItemAddValues({
       overrides: itemDecisions[item.id],
       snapshot: stagedSnapshots[String(item.id)],
-      apiDefault: { condition: DEFAULT_SCAN_CONDITION, variant, printingDetails: [], lang },
+      catalogueVariant: variant,
+      lang,
     })
     const result = await resolveAndAddScanJobItem(jobId, item.id, {
       card_id: catalogueId,
@@ -1032,6 +1051,23 @@ function JobDetail({ jobId, onObscuredChange }) {
       </div>
     )
   }
+
+  const autoAddSummaryText = formatScanAddSummary(
+    scanAddSummary({
+      items: groups.autoApproved,
+      itemDecisions,
+      stagedSnapshots,
+      itemDestinations,
+      jobBinder: job.binder || null,
+    }),
+    {
+      t,
+      destinationName: id => {
+        if (job.binder?.id === id) return job.binder.name
+        return fileableLists.find(list => list.id === id)?.name || `#${id}`
+      },
+    },
+  )
 
   // One scan in the list; the Already own group and the rest share it.
   const renderScanItem = item => {
@@ -1368,7 +1404,14 @@ function JobDetail({ jobId, onObscuredChange }) {
         </div>
       ) : null}
 
-      {summaryVisible && <ScanSummary items={items} t={t} reviewedAt={job?.reviewed_at || null} />}
+      {summaryVisible && (
+        <ScanSummary
+          items={items}
+          t={t}
+          reviewedAt={job?.reviewed_at || null}
+          destination={job.binder || null}
+        />
+      )}
 
       {groups.owned.length > 0 || includeOwned ? (
         <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary">
@@ -1395,11 +1438,15 @@ function JobDetail({ jobId, onObscuredChange }) {
               type="button"
               className="btn-primary justify-center disabled:cursor-default disabled:opacity-60"
               disabled={Boolean(adding) || !grouping.ready}
+              aria-describedby={autoAddSummaryText ? 'scan-auto-summary' : undefined}
               onClick={() => addItems(groups.autoApproved)}
             >
               <Check size={14} aria-hidden /> {t('scanner.autoAddAll').replace('{count}', String(groups.autoApproved.length))}
             </button>
           </div>
+          {autoAddSummaryText ? (
+            <p id="scan-auto-summary" className="text-[11px] leading-snug text-text-secondary">{autoAddSummaryText}</p>
+          ) : null}
           <p className="text-xs text-text-secondary">{t('scanner.autoGroupHint')}</p>
           <div className="flex gap-3 overflow-x-auto pb-1">
             {groups.autoApproved.map(item => {
@@ -1869,13 +1916,13 @@ export default function ScanQueue() {
   const { jobId } = useParams()
   const [isNestedOpen, setIsNestedOpen] = useState(false)
 
-  const { data: reviewedData } = useQuery({
+  const { data: reviewedData, isError: reviewedError, refetch: refetchReviewed } = useQuery({
     queryKey: ['scan-jobs-reviewed'],
     queryFn: getReviewedScanJobs,
   })
   const reviewedJobs = reviewedData?.jobs || []
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError: jobsError, refetch: refetchJobs } = useQuery({
     queryKey: SCAN_JOBS_QUERY_KEY,
     queryFn: getScanJobs,
     refetchInterval: query => hasActiveScanJobs(query.state.data?.jobs || []) ? 3000 : false,
@@ -1883,6 +1930,8 @@ export default function ScanQueue() {
 
   const closeScans = () => navigate('/search')
   const jobs = data?.jobs || []
+  const jobsLoadFailed = jobsError && jobs.length === 0
+  const reviewedLoadFailed = reviewedError && reviewedJobs.length === 0
   const retryNow = useRetryClock(jobs.some(job => Number(job.retrying || 0) > 0))
   return (
     <Modal isOpen onClose={closeScans} title={t('scanner.queueTitle')} size="xl" isObscured={isNestedOpen}>
@@ -1895,6 +1944,13 @@ export default function ScanQueue() {
 
             {isLoading ? (
               <div className="flex justify-center py-16"><Loader2 size={28} className="animate-spin text-brand-red" /></div>
+            ) : jobsLoadFailed ? (
+              <div role="alert" className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-brand-red/20 bg-brand-red/10 px-3 py-3 text-sm text-brand-red">
+                <span>{t('scanner.queueLoadFailed')}</span>
+                <button type="button" onClick={() => refetchJobs()} className="btn-ghost px-2 py-1 text-xs">
+                  <RefreshCw size={12} aria-hidden /> {t('common.retry')}
+                </button>
+              </div>
             ) : jobs.length === 0 ? (
               <div className="card space-y-3 py-12 text-center">
                 <ScanLine size={28} className="mx-auto text-text-muted opacity-50" />
@@ -1909,7 +1965,14 @@ export default function ScanQueue() {
               </div>
             )}
 
-            {reviewedJobs.length > 0 && (
+            {reviewedLoadFailed ? (
+              <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-red/20 bg-brand-red/10 px-3 py-2 text-sm text-brand-red">
+                <span>{t('scanner.reviewedScansLoadFailed')}</span>
+                <button type="button" onClick={() => refetchReviewed()} className="btn-ghost px-2 py-1 text-xs">
+                  <RefreshCw size={12} aria-hidden /> {t('common.retry')}
+                </button>
+              </div>
+            ) : reviewedJobs.length > 0 && (
               <section className="space-y-2 pt-2">
                 <h2 className="text-sm font-bold text-text-primary">
                   {t('scanner.reviewedScans').replace('{count}', String(reviewedJobs.length))}

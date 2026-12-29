@@ -23,6 +23,11 @@ export function scanSummaryEntry(item, index = null) {
   const image = confirmedMatch?.image || match.image || null
   const resolved = Boolean(item?.resolved)
   const result = outcome?.result || (resolved ? (item?.confirmedCardId ? 'added' : 'dismissed') : 'pending')
+  // A pending scan, or one dismissed before a card was confirmed, still shows
+  // the scanner's first candidate; it is a possible match, not an identity. A
+  // scan with no candidate at all has nothing to call a match.
+  const possibleMatch = Boolean(outcome?.name || match.name || match.id)
+    && !item?.confirmedCardId && outcome?.result !== 'added'
   const position = item?.position != null && Number.isFinite(Number(item.position))
     ? Number(item.position)
     : null
@@ -36,6 +41,7 @@ export function scanSummaryEntry(item, index = null) {
       : (index != null && Number.isFinite(index) ? index + 1 : null),
     resolved,
     result,
+    possibleMatch,
     // A filed capture has a finish/condition in the collection; a dismissed or
     // pending one was not filed.
     filed: result === 'added',
