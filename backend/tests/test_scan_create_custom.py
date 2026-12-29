@@ -247,6 +247,40 @@ class ScanCreateCustomCardTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
 
+    def test_records_the_review_group_sent_with_the_custom_card(self):
+        job = self._job()
+        item = self._matcher_miss_item(job)
+
+        response = self._create_custom(job.id, item.id, review_group="setAside")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        stored = self.db.get(ScanJobItem, item.id)
+        outcome = stored.review_outcome
+        self.assertEqual(outcome["group"], "setAside")
+        self.assertEqual(outcome["name"], "Misprint Pikachu")
+        self.assertEqual(outcome["set"], "mystery-set")
+        self.assertEqual(outcome["number"], "58")
+
+    def test_review_group_omitted_keeps_the_inferred_group(self):
+        job = self._job()
+        item = self._matcher_miss_item(job)
+
+        response = self._create_custom(job.id, item.id)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        stored = self.db.get(ScanJobItem, item.id)
+        self.assertEqual(stored.review_outcome["group"], "failed")
+
+    def test_rejects_an_unknown_review_group(self):
+        job = self._job()
+        item = self._matcher_miss_item(job)
+
+        response = self._create_custom(job.id, item.id, review_group="notAGroup")
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.db.query(Card).filter(Card.is_custom == True).count(), 0)
+        self.assertFalse(self.db.get(ScanJobItem, item.id).resolved)
+
     def test_rejects_an_unsafe_image_url(self):
         job = self._job()
         item = self._matcher_miss_item(job)

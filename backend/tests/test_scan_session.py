@@ -164,6 +164,75 @@ class ScanSessionTests(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertEqual(self.client.get(f"/api/cards/recognize/jobs/{job['id']}").json()["total"], 1)
 
+    def test_withdrawing_the_last_open_capture_reviews_a_job_with_resolved_siblings(self):
+        job = self._enqueue()
+        self._append(job["id"])
+        first, second = (
+            self.db.query(ScanJobItem)
+            .filter(ScanJobItem.job_id == job["id"])
+            .order_by(ScanJobItem.position)
+            .all()
+        )
+        first.status = "done"
+        self.db.commit()
+        resolved = self.client.post(
+            f"/api/cards/recognize/jobs/{job['id']}/items/{first.id}/resolve",
+            json={},
+        )
+        self.assertEqual(resolved.status_code, 200, resolved.text)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(ScanJob, job["id"]).reviewed_at)
+
+        response = self.client.delete(
+            f"/api/cards/recognize/jobs/{job['id']}/items/{second.id}"
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.get(ScanJob, job["id"]).reviewed_at)
+
+    def test_withdrawing_the_only_capture_leaves_the_job_unreviewed(self):
+        job = self._enqueue()
+        item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == job["id"]).one()
+
+        response = self.client.delete(
+            f"/api/cards/recognize/jobs/{job['id']}/items/{item.id}"
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.db.expire_all()
+        stored = self.db.get(ScanJob, job["id"])
+        self.assertIsNotNone(stored)
+        self.assertIsNone(stored.reviewed_at)
+        reviewed = self.client.get(
+            "/api/cards/recognize/jobs", params={"reviewed": True}
+        ).json()["jobs"]
+        self.assertEqual(reviewed, [])
+
+    def test_appending_reopens_a_finished_sitting_and_renews_its_expiry(self):
+        job = self._enqueue()
+        item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == job["id"]).one()
+        item.status = "done"
+        self.db.commit()
+        resolved = self.client.post(
+            f"/api/cards/recognize/jobs/{job['id']}/items/{item.id}/resolve",
+            json={},
+        )
+        self.assertEqual(resolved.status_code, 200, resolved.text)
+        self.db.expire_all()
+        stored = self.db.get(ScanJob, job["id"])
+        self.assertIsNotNone(stored.reviewed_at)
+        stored.expires_at = datetime.datetime.utcnow() - datetime.timedelta(days=1)
+        self.db.commit()
+
+        response = self._append(job["id"])
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.db.expire_all()
+        stored = self.db.get(ScanJob, job["id"])
+        self.assertIsNone(stored.reviewed_at)
+        self.assertGreater(stored.expires_at, datetime.datetime.utcnow())
+
     def test_a_reviewed_capture_cannot_be_taken_back(self):
         job = self._enqueue()
         item = self.db.query(ScanJobItem).filter(ScanJobItem.job_id == job["id"]).one()

@@ -9,6 +9,7 @@ import {
   displayOrder,
   groupScanItems,
   isAutoApproved,
+  scanGroupingReadiness,
   scanSetOptions,
   selectScanItemsBySet,
   selectScanRange,
@@ -160,6 +161,23 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   equal('an allowed owned card is in the display order as auto-approved', displayOrder(all).map(i => i.id).slice(0, 3), [3, 1, 4])
 }
 
+// ── combined grouping readiness ───────────────────────────────────────────
+{
+  const ready = scanGroupingReadiness()
+  equal('complete data is ready', [ready.ready, ready.loading, ready.failed], [true, false, false])
+  const loading = scanGroupingReadiness({ ownershipLoading: true })
+  equal('ownership still loading is not ready', [loading.ready, loading.loading, loading.failed], [false, true, false])
+  const failed = scanGroupingReadiness({ ownershipFailed: true })
+  equal('failed ownership is not ready and reports failure', [failed.ready, failed.loading, failed.failed], [false, false, true])
+  const facts = scanGroupingReadiness({ setAsideFailed: true })
+  equal('failed card facts is not ready', [facts.ready, facts.failed], [false, true])
+  const rateLoading = scanGroupingReadiness({ exchangeRateMissing: true, exchangeRateLoading: true })
+  equal('a missing needed rate while loading is not ready but not a failure', [rateLoading.ready, rateLoading.loading, rateLoading.failed], [false, true, false])
+  const rateMissing = scanGroupingReadiness({ exchangeRateMissing: true, exchangeRateLoading: false })
+  equal('an unavailable needed rate is not ready and reports failure', [rateMissing.ready, rateMissing.loading, rateMissing.failed], [false, false, true])
+  equal('no missing rate requirement leaves ready', scanGroupingReadiness({ exchangeRateMissing: false }).ready, true)
+}
+
 // ── wiring ───────────────────────────────────────────────────────────────
 {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -169,13 +187,23 @@ const open = (id, extra = {}) => ({ id, status: 'done', resolved: false, matches
   check('set aside reads the remembered rules and asks for facts only when Live scan is offered',
     queue.includes('(rememberedSetup.setup || readLiveScanSetup()).setAside')
     && queue.includes('enabled: setAsideCardIds.length > 0 && liveScan.available')
-    && queue.includes('fetchCardFacts(setAsideCardIds)'))
-  check('a 404 from card-facts is no facts, not an error', queue.includes("error?.response?.status === 404) return {}"))
+    && queue.includes('queryFn: () => fetchSetAsideFacts(setAsideCardIds)'))
+  check('card facts are fetched in chunks and a 404 is no facts, not an error',
+    queue.includes('cardFactsChunks(cardIds)')
+    && queue.includes("error?.response?.status === 404) return {}")
+    && !queue.includes('.slice(0, 200)'))
   check('the set-aside group names a duplicate and says why', queue.includes("t('liveScan.setAsideReasonDuplicate')")
     && queue.includes("t('scanner.setAsideGroupDuplicateHint')"))
   check('the set-aside group has its heading, hint and no bulk add', queue.includes("t('scanner.setAsideGroup')") && queue.includes("t('scanner.setAsideGroupHint')"))
   check('Add all adds exactly the auto-approved group, on one tap', queue.includes('onClick={() => addItems(groups.autoApproved'))
-  check('Add all waits for the set-aside rules and facts', queue.includes('disabled={Boolean(adding) || setAsidePending}'))
+  check('Add all waits for combined grouping readiness', queue.includes('disabled={Boolean(adding) || !grouping.ready}'))
+  check('a failed grouping check explains itself and can be retried',
+    queue.includes('scanner.groupingChecksFailed') && queue.includes('onClick={retryGrouping}'))
+  check('Skip all waits for the same readiness', queue.includes('disabled={skippingOwned || !grouping.ready}'))
+  check('previous grouping data is kept only for the same scan',
+    queue.split('previousQuery?.queryKey?.[1] === jobId ? previousData : undefined').length - 1 === 2)
+  check('a scan change clears any pending confirmation',
+    queue.includes('setOwnedExtras(new Set())\n    setConfirmation(null)'))
   check('every add path sends the scan\'s list override: the shared add and the add form',
     (queue.match(/\.\.\.destinationPayload\(itemDestinations, /g) || []).length === 2
       && (queue.match(/await addScanAs\(item, card, /g) || []).length === 2

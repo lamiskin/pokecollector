@@ -1122,6 +1122,51 @@ class ScanQueueTests(unittest.TestCase):
         self.assertIsNone(dismissed.confirmed_card_id)
         self.assertIsNone(dismissed.confirmed_at)
 
+    def _upload(self):
+        from fastapi import UploadFile
+        from PIL import Image
+        import io
+
+        output = io.BytesIO()
+        Image.new("RGB", (64, 90), "red").save(output, format="JPEG")
+        return UploadFile(file=io.BytesIO(output.getvalue()), filename="capture.jpg")
+
+    def test_reviewing_appending_and_reviewing_again_reviews_the_job(self):
+        job = self._job(self.users[0])
+        item = self.db.query(ScanJobItem).one()
+        item.status = "done"
+        self.db.commit()
+        resolve_scan_item(self.db, item)
+        self.assertIsNotNone(job.reviewed_at)
+        job.expires_at = datetime.datetime.utcnow() - datetime.timedelta(days=1)
+        self.db.commit()
+
+        created = asyncio.run(scan_storage.append_scan_items(
+            self.db, self.users[0].id, job, [self._upload()],
+        ))
+        self.db.refresh(job)
+        self.assertIsNone(job.reviewed_at)
+        self.assertGreater(job.expires_at, datetime.datetime.utcnow())
+        self.assertEqual(purge_expired_scan_jobs(self.db), 0)
+        self.assertIsNotNone(self.db.get(ScanJob, job.id))
+
+        created[0].status = "done"
+        self.db.commit()
+        resolve_scan_item(self.db, created[0])
+        self.assertIsNotNone(job.reviewed_at)
+
+    def test_appending_to_an_unreviewed_job_leaves_its_expiry_unchanged(self):
+        job = self._job(self.users[0])
+        expiry = job.expires_at
+
+        asyncio.run(scan_storage.append_scan_items(
+            self.db, self.users[0].id, job, [self._upload()],
+        ))
+        self.db.refresh(job)
+
+        self.assertIsNone(job.reviewed_at)
+        self.assertEqual(job.expires_at, expiry)
+
     def test_expiry_removes_active_jobs_and_every_photo_after_fourteen_days(self):
         old = datetime.datetime.utcnow() - datetime.timedelta(days=15)
         job = self._job(self.users[0], created_at=old, expires_at=old + datetime.timedelta(days=14))

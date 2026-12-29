@@ -582,7 +582,9 @@ Captures sit in a tray kept on the device (`utils/captureTray.js`,
 scan job per sitting and are reviewed in `/scans`. Offline, the tray keeps
 captures until the connection returns. The review groups in `pages/ScanQueue.jsx`
 come from `utils/scanGroups.js`; **Add all** adds only the Auto-approved group,
-and an item the collector already owns is never added by it.
+and an item the collector already owns is added by it only when the reviewer
+allows it. Add all waits for ownership and set-aside data, with a retry when a
+check fails. Finishing the last card keeps the scan open on its summary.
 
 The set-aside rules (the setup sheet's "Tell me to set it aside" row, stored per
 device in `live-scan-setup-v1`) are judged by `utils/setAside.js` twice: on capture

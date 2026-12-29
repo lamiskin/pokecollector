@@ -327,6 +327,33 @@ const memoryStorage = (initial = null) => {
   check('the fallback still makes one request per chunk', notFoundCalls === 1)
   check('an empty id list makes no request',
     same(await fetchCollectionDefaults([], { fetchImpl: notFound }), {}) && notFoundCalls === 1)
+
+  let failedStatus = null
+  const serverError = async () => ({ ok: false, status: 500, json: async () => ({}) })
+  try {
+    await fetchCollectionDefaults(['a'], { fetchImpl: serverError })
+  } catch (error) {
+    failedStatus = error.message
+  }
+  check('a non-404 failure rejects instead of returning no ownership',
+    typeof failedStatus === 'string' && failedStatus.includes('500'), String(failedStatus))
+
+  let partialError = null
+  let mixedCalls = 0
+  const oneChunkFails = async (url, options) => {
+    mixedCalls += 1
+    const body = JSON.parse(options.body)
+    if (body.card_ids.includes('card-0')) return { ok: false, status: 503, json: async () => ({}) }
+    return { ok: true, status: 200, json: async () => ({ results: {} }) }
+  }
+  const splitIds = Array.from({ length: 60 }, (_, index) => `card-${index}`)
+  try {
+    await fetchCollectionDefaults(splitIds, { fetchImpl: oneChunkFails })
+  } catch (error) {
+    partialError = error.message
+  }
+  check('one failed chunk rejects the whole batch',
+    mixedCalls === 2 && typeof partialError === 'string' && partialError.includes('503'), String(partialError))
 }
 
 // ── a Live scan capture's own finish and condition ──────────────────────

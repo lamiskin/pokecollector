@@ -201,6 +201,12 @@ test('the scans inbox lists reviewed scans separately', async ({ page }) => {
   await page.goto('/scans', { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('heading', { name: 'Reviewed scans (1)' })).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText('No scans need your attention.')).toBeVisible()
-  await page.getByRole('button', { name: /4 cards · reviewed/ }).click()
+  const reviewed = page.getByRole('button', { name: /4 cards · reviewed/ })
+  const expectedReviewedAt = await page.evaluate(
+    () => new Date(Date.parse('2026-12-28T09:48:13Z')).toLocaleString(),
+  )
+  expect(expectedReviewedAt).not.toMatch(/^\d+$/)
+  await expect(reviewed).toContainText(expectedReviewedAt)
+  await reviewed.click()
   await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible()
 })

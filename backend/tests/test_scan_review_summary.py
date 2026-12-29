@@ -139,6 +139,108 @@ class ScanReviewSummaryTests(unittest.TestCase):
         payload = self.client.get(f"/api/cards/recognize/jobs/{job.id}").json()
         self.assertIsNone(payload["items"][0]["reviewOutcome"])
 
+    def test_outcome_uses_the_chosen_second_candidate_from_another_set(self):
+        job = self._job()
+        item = self._item(job)
+        item.matches = [
+            {
+                "id": "30th-099_en", "tcg_card_id": "30th-099", "name": "Hydreigon",
+                "set": "30th Celebration", "number": "099",
+            },
+            {
+                "id": "sv1-042_en", "tcg_card_id": "sv1-042", "name": "Hydreigon",
+                "set": "Scarlet & Violet", "number": "042",
+            },
+        ]
+        self.db.commit()
+        self.db.add(Card(
+            id="sv1-042_en", tcg_card_id="sv1-042", name="Hydreigon",
+            set_id="sv1", number="042", lang="en",
+        ))
+        self.db.commit()
+
+        outcome = self._resolve(item, {"card_id": "sv1-042"})["reviewOutcome"]
+
+        self.assertEqual(outcome["cardId"], "sv1-042_en")
+        self.assertEqual(outcome["name"], "Hydreigon")
+        self.assertEqual(outcome["set"], "Scarlet & Violet")
+        self.assertEqual(outcome["number"], "042")
+
+    def test_chosen_candidate_falls_back_to_the_language_stripped_tcg_id(self):
+        job = self._job()
+        item = self._item(job)
+        item.matches = [
+            {
+                "id": "legacy-top", "tcg_card_id": "30th-099", "name": "Hydreigon",
+                "set": "30th Celebration", "number": "099",
+            },
+            {
+                "id": "legacy-second", "tcg_card_id": "sv1-042", "name": "Hydreigon",
+                "set": "Scarlet & Violet", "number": "042",
+            },
+        ]
+        self.db.commit()
+        self.db.add(Card(
+            id="sv1-042_en", tcg_card_id="sv1-042", name="Hydreigon",
+            set_id="sv1", number="042", lang="en",
+        ))
+        self.db.commit()
+
+        outcome = self._resolve(item, {"card_id": "sv1-042"})["reviewOutcome"]
+
+        self.assertEqual(outcome["cardId"], "sv1-042_en")
+        self.assertEqual(outcome["set"], "Scarlet & Violet")
+        self.assertEqual(outcome["number"], "042")
+
+    def test_manually_chosen_card_outside_the_candidates_uses_its_card_row(self):
+        job = self._job()
+        item = self._item(job)
+        card = Card(
+            id="sv1-042_en", tcg_card_id="sv1-042", name="Pikachu",
+            set_id="sv1", number="042", lang="en",
+        )
+        self.db.add(card)
+        self.db.commit()
+
+        outcome = _review_outcome(self.db, item, result="added", card_id=card.id)
+
+        self.assertEqual(outcome["cardId"], card.id)
+        self.assertEqual(outcome["name"], "Pikachu")
+        self.assertEqual(outcome["set"], "sv1")
+        self.assertEqual(outcome["number"], "042")
+
+        unknown = _review_outcome(self.db, item, result="added", card_id="missing_en")
+        self.assertEqual(unknown["cardId"], "missing_en")
+        self.assertIsNone(unknown["name"])
+        self.assertIsNone(unknown["set"])
+        self.assertIsNone(unknown["number"])
+
+    def test_fallback_auto_approved_requires_the_agreed_card_first(self):
+        job = self._job()
+        not_first = self._item(job, position=0)
+        not_first.matches = [
+            {"id": "first_en", "tcg_card_id": "first", "name": "First", "set": "Set A", "number": "1"},
+            {"id": "agreed_en", "tcg_card_id": "agreed", "name": "Agreed", "set": "Set B", "number": "2"},
+        ]
+        not_first.recognized = {"_agreement": {"agrees": True, "cardId": "agreed_en"}}
+        self.db.commit()
+
+        outcome = self._resolve(not_first)["reviewOutcome"]
+        self.assertEqual(outcome["group"], "needsReview")
+
+        first = self._item(job, position=1)
+        first.recognized = {"_agreement": {"agrees": True, "cardId": "30th-099_en"}}
+        self.db.commit()
+        outcome = self._resolve(first)["reviewOutcome"]
+        self.assertEqual(outcome["group"], "autoApproved")
+
+        failed = self._item(job, position=2)
+        failed.status = "failed"
+        failed.recognized = {"_agreement": {"agrees": True, "cardId": "30th-099_en"}}
+        self.db.commit()
+        outcome = self._resolve(failed)["reviewOutcome"]
+        self.assertEqual(outcome["group"], "failed")
+
     def test_added_outcome_keeps_the_finish_and_the_owned_answer_before_adding(self):
         job = self._job()
         item = self._item(job, agrees=True)

@@ -480,7 +480,7 @@ Rules:
 - **Upstream status:** `upstream-candidate` — small, self-contained review
   record on top of the existing scan queue. Next: offer once the UI has had a
   little use.
-- **Fork source:** `personal/scan-review-summary`.
+- **Fork source:** `personal/scan-review-summary`, `personal/scan-review-safety`.
 - **Scope:** `models.py` (`ScanJob.reviewed_at`, `ScanJobItem.review_outcome`),
   `database.py` migrations, `services/scan_queue.py` (freeze and stamp on
   resolve, keep reviewed jobs at purge), `api/scan_jobs.py` (`review_group`,
@@ -491,9 +491,15 @@ Rules:
   duplicate stays a duplicate after the cards are added. Fully reviewed jobs
   are kept, photos included — a resolved card's photo stays until the scan is
   deleted (delete-scan removes the job's whole directory). Unfinished jobs
-  still expire, and deleting a reviewed scan remains available.
+  still expire, and deleting a reviewed scan remains available. Finishing the
+  last card keeps the scan open on its summary. Adding captures to a reviewed
+  scan reopens it with a new 14-day expiry; withdrawing its last open capture
+  marks it reviewed if others were handled. "Add all" and "Skip all" wait until
+  ownership, set-aside facts and any exchange rate a value rule needs have
+  loaded, and offer a retry when one fails.
 - **Upstream overlap:** none.
 - **Evidence:** `backend/tests/test_scan_review_summary.py`,
+  `test_scan_session.py`, `frontend/tests/visual/scan-review-groups.spec.js`,
   `frontend/src/utils/scanSummary.test.js`,
   `frontend/tests/visual/scan-review-summary.spec.js`.
 
