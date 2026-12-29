@@ -74,7 +74,7 @@ Rules:
 | 14 | Reviewed scan summary and retention | `upstream-candidate` | `fork-v1.67.1-9`, retention in `fork-v1.67.1-10` |
 | 15 | Non-blocking own-photo upload on scan add | `fork-only` | `fork-v1.67.1-10` |
 | 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
-| 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | next fork release |
+| 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | `fork-v1.67.1-12` |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
