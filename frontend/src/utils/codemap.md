@@ -115,6 +115,10 @@ transform for display:
   the stored finish stays selectable even when the catalogue now contradicts it.
   `getCardVariantEffectClass` maps a variant to a CSS animation
   class, with `EFFECT_PRIORITY` keeping grouped tiles to a single stable effect.
+- `collectionLoose.collectionItemLooseCopies` derives a row's unallocated copies
+  from `available_quantity`/`allocated_quantity`; `collectionPrintingQuantities`
+  totals copies per `card_id` for the Collection duplicates filter, matching the
+  Analytics printing-level duplicate definition.
 - `groupCardsByPrint` folds a public binder's flat one-entry-per-print list into
   one-tile-per-card (relying on the API's set→number→variant ordering for contiguity) and
   sums `total_value`.

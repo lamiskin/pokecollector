@@ -22,6 +22,8 @@ import { groupPlannedEntries } from '../components/card-lists/groupPlannedEntrie
 import { deckProgress, nextDeckCardIndex, previousDeckCardIndex, sortDeckEntries } from '../utils/deckProgress'
 
 function invalidateDeck(queryClient, deckId) {
+  queryClient.invalidateQueries({ queryKey: ['duplicates'] })
+  queryClient.invalidateQueries({ queryKey: ['collection-unfiled-summary'] })
   queryClient.invalidateQueries({ queryKey: ['decks'] })
   queryClient.invalidateQueries({ queryKey: ['deck', String(deckId)] })
 }

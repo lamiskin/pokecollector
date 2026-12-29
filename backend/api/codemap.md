@@ -70,6 +70,16 @@ Routers are registered centrally in `backend/main.py` via
   provides read-only layout/location routes behind all existing sharing gates.
   Membership mutations reject destructive changes to placed copies until the
   owner explicitly returns the chosen locations to the tray.
+- **Loose copies and collection deletion.** `POST /api/collection/bulk-delete`
+  accepts `loose_only` plus `expected_loose_copies`; it removes only unallocated
+  copies (deleting fully loose rows, reducing partly filed rows) under the user
+  allocation lock, rejecting stale counts, zero-loose rows and product links that
+  would drop below active links. `GET /api/collection/unfiled-summary` counts every
+  loose copy, including partly filed rows. Binder bulk deletion accepts
+  `remove_owned_copies` for collection binders only; card-locations responses add
+  `loose_copies` for the owner and omit it for public handles. `/api/analytics/duplicates`
+  groups split rows by printing with per-row finish valuation, physical-list
+  locations and loose counts.
 - **BackgroundTasks for post-response work.** Search/scan endpoints schedule
   deferred work (metadata enrichment, queue draining) via FastAPI
   `BackgroundTasks` so the response is not blocked.

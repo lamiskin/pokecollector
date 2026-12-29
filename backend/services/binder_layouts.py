@@ -8,7 +8,7 @@ import datetime
 import hashlib
 import json
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
 
 from fastapi import HTTPException
 from sqlalchemy import or_
@@ -377,6 +377,51 @@ def _has_free_copy(db, user_id, item):
     return used < int(item.quantity or 0)
 
 
+def remove_owned_collection_copies(db, user_id, removals, *, remaining_allocations, allocation_error):
+    """Reduce or delete owned collection rows for removed binder copies.
+
+    `removals` pairs a locked-or-fresh CollectionItem with the positive number of
+    owned copies leaving it. `remaining_allocations` maps item ids to the physical
+    list allocations that remain after the selected binder copies are gone.
+    Nothing is committed here; callers roll back on any refusal.
+    """
+    totals = defaultdict(int)
+    for item, quantity in removals:
+        totals[item.id] += int(quantity)
+    if not totals:
+        return
+    items = db.query(CollectionItem).filter(
+        CollectionItem.user_id == user_id, CollectionItem.id.in_(list(totals)),
+    ).order_by(CollectionItem.id).with_for_update(of=CollectionItem).all()
+    if len(items) != len(totals):
+        raise HTTPException(409, "A selected collection row is no longer available. Nothing was changed.")
+    user = db.get(User, user_id)
+    sources = product_sources_by_collection_item(db, user, list(totals))
+    for item in items:
+        remaining = int(item.quantity or 0) - totals[item.id]
+        if remaining < 0:
+            raise HTTPException(409, "This collection row has no copies left to remove. Nothing was changed.")
+        if remaining < int(remaining_allocations.get(item.id, 0) or 0):
+            raise HTTPException(409, allocation_error)
+        active_linked = sum(int(source.get("active_quantity") or 0)
+                            for source in sources.get(item.id, []))
+        if remaining < active_linked:
+            raise HTTPException(409, "This collection copy is linked to a product. Sell or unlink it in the collection first. Nothing was changed.")
+        if remaining == 0:
+            card_id = item.card_id
+            db.delete(item)
+            db.flush()
+            remaining_row = db.query(CollectionItem.id).filter(
+                CollectionItem.user_id == user_id, CollectionItem.card_id == card_id,
+            ).first()
+            if not remaining_row:
+                db.query(CollectionCardPhoto).filter(
+                    CollectionCardPhoto.user_id == user_id, CollectionCardPhoto.card_id == card_id,
+                ).delete(synchronize_session=False)
+        else:
+            item.quantity = remaining
+
+
 def remove_copy(db, user_id, binder_id, request):
     """Remove one explicitly chosen copy from the binder, optionally with its owned copy.
 
@@ -408,21 +453,8 @@ def remove_copy(db, user_id, binder_id, request):
     item = entry.collection_item
     resolved = bool(item and item.user_id == user_id and item.card_id == entry.card_id)
     quantity = stored_binder_quantity(entry.required_quantity)
-    next_owned = None
-    if request.remove_owned_copy:
-        if not resolved:
-            raise HTTPException(409, "Resolve this legacy entry: remove it from the binder, then add an exact owned collection item before placing it.")
-        next_owned = int(item.quantity or 0) - 1
-        if next_owned < 0:
-            raise HTTPException(409, "This collection row has no copies left to remove. Nothing was changed.")
-        if next_owned == 0:
-            # The owned row can only go when this binder no longer reserves copies
-            # of it; removing it under a surviving entry would orphan membership.
-            if quantity > 1:
-                raise HTTPException(409, "This binder reserves more copies than the collection row holds. Reduce the binder quantity first. Nothing was changed.")
-            user = db.get(User, user_id)
-            if product_sources_by_collection_item(db, user, [item.id]).get(item.id):
-                raise HTTPException(409, "This collection copy is linked to a product. Sell or unlink it in the collection first. Nothing was changed.")
+    if request.remove_owned_copy and not resolved:
+        raise HTTPException(409, "Resolve this legacy entry: remove it from the binder, then add an exact owned collection item before placing it.")
     membership = {"change": "removed", "binder_card_id": entry.id, "card_id": entry.card_id,
                   "collection_item_id": entry.collection_item_id, "required_variant": entry.required_variant,
                   "added_at": entry.added_at.isoformat() if entry.added_at else None}
@@ -436,21 +468,13 @@ def remove_copy(db, user_id, binder_id, request):
         entry.required_quantity = quantity - 1
     if not request.remove_owned_copy:
         return _finish(db, binder, before, membership=membership)
-    if next_owned:
-        item.quantity = next_owned
-    else:
-        card_id = item.card_id
-        db.delete(item)
-        db.flush()
-        # The photo is shared by every collection row for this owner and card;
-        # drop it only when this was the final reference (see api.collection).
-        remaining = db.query(CollectionItem.id).filter(
-            CollectionItem.user_id == user_id, CollectionItem.card_id == card_id,
-        ).first()
-        if not remaining:
-            db.query(CollectionCardPhoto).filter(
-                CollectionCardPhoto.user_id == user_id, CollectionCardPhoto.card_id == card_id,
-            ).delete(synchronize_session=False)
+    # Sessions do not autoflush: save the decrement before recounting allocations.
+    db.flush()
+    remaining_allocations = collection_binder_allocation_counts(db, user_id, [item.id]).get(item.id, 0)
+    remove_owned_collection_copies(
+        db, user_id, [(item, 1)], remaining_allocations={item.id: remaining_allocations},
+        allocation_error="This binder reserves more copies than the collection row holds. Reduce the binder quantity first. Nothing was changed.",
+    )
     binder.layout_undo = None
     binder.layout_revision = (binder.layout_revision or 0) + 1
     binder.updated_at = datetime.datetime.utcnow()
@@ -664,4 +688,17 @@ def card_locations(db, user_id, card_id, *, collection_item_id=None, public=Fals
         unplaced = stored_binder_quantity(entry.required_quantity) - len(occupied)
         if unplaced:
             result.append({**common, "placement_id": None, "page": None, "slot": None, "quantity": unplaced})
-    return {"locations": result}
+    if public:
+        return {"locations": result}
+    item_query = db.query(CollectionItem.id, CollectionItem.quantity).filter(
+        CollectionItem.user_id == user_id, CollectionItem.card_id == card_id,
+    )
+    if collection_item_id is not None:
+        item_query = item_query.filter(CollectionItem.id == collection_item_id)
+    owned_rows = item_query.all()
+    allocated = collection_binder_allocation_counts(db, user_id, [item_id for item_id, _quantity in owned_rows])
+    loose_copies = sum(
+        max(int(quantity or 0) - int(allocated.get(item_id, 0)), 0)
+        for item_id, quantity in owned_rows
+    )
+    return {"locations": result, "loose_copies": loose_copies}

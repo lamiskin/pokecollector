@@ -1,8 +1,9 @@
 export function invalidateTcgdexFilterLanguages(queryClient) {
   queryClient.invalidateQueries({ queryKey: ['tcgdex-filter-languages'] })
   // Every collection/allocation mutation already passes through this helper.
-  // Keep the derived Card Lists shortcut current without storing a fake list.
+  // Keep the derived Card Lists shortcut and the Duplicates locations current.
   queryClient.invalidateQueries({ queryKey: ['collection-unfiled-summary'] })
+  queryClient.invalidateQueries({ queryKey: ['duplicates'] })
   // Collection and wishlist mutations can change species completion and the
   // ordering shown on Pokédex detail pages.
   queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === 'pokedex' })
@@ -10,7 +11,7 @@ export function invalidateTcgdexFilterLanguages(queryClient) {
 
 /** Refresh every view of binder contents, slots and wanted cards. */
 export function invalidateBinderState(queryClient) {
-  for (const key of ['binder-layout', 'binder-cards', 'binders', 'card-locations', 'binder-wishes']) queryClient.invalidateQueries({ queryKey: [key] })
+  for (const key of ['binder-layout', 'binder-cards', 'binders', 'card-locations', 'binder-wishes', 'duplicates']) queryClient.invalidateQueries({ queryKey: [key] })
 }
 
 /** Refresh every cached card-tile view affected by a collection/wishlist mutation. */

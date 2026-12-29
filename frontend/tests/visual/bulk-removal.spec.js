@@ -235,6 +235,25 @@ test('bulk product unlink keeps every blocker on failure and retries as one conf
   await expect(page.getByText('2 entries · 5 copies selected', { exact: true })).toBeVisible()
 })
 
+test('binder removal offers an off-by-default choice to also delete owned copies', async ({ page }) => {
+  const control = await fixture(page, 'physical-binder')
+  if (page.viewportSize().width < 640) await page.getByRole('button', { name: 'More actions', exact: true }).click()
+  await page.getByRole('button', { name: 'Select cards', exact: true }).click()
+  await page.getByRole('button', { name: 'Select visible', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove selected', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Copies stay in your collection by default')
+  const choice = dialog.getByRole('checkbox', { name: 'Also delete these copies from my collection', exact: true })
+  await expect(choice).not.toBeChecked()
+  await choice.check()
+  await dialog.getByRole('button', { name: 'Remove selected', exact: true }).click()
+  await expect.poll(() => control.requests.length).toBe(1)
+  expect(control.requests[0]).toEqual({
+    path: '/api/binders/11/entries/bulk-delete',
+    body: { item_ids: [101, 102], remove_owned_copies: true },
+  })
+})
+
 test('mobile selection bar stays above navigation without covering the last card', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 600 })
   await fixture(page, 'collection-grid')

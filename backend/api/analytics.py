@@ -14,6 +14,7 @@ from services.portfolio_valuation import (
     portfolio_snapshot_payload,
 )
 from models import CollectionItem, Card, PriceHistory, PortfolioSnapshot, Set, ProductLedgerEntry, Trade, TradeItem, User
+from services.binder_allocations import collection_card_list_allocations
 import datetime
 
 router = APIRouter()
@@ -41,51 +42,73 @@ def get_duplicates(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Get all cards owned more than once, sorted by total value."""
+    """Get printings owned more than once, grouped by card across split rows."""
+    price_field = normalize_price_field(price_field)
     items = db.query(CollectionItem).join(Card, Card.id == CollectionItem.card_id).options(
         joinedload(CollectionItem.card).joinedload(Card.set_ref)
     ).filter(
         CollectionItem.user_id == current_user.id,
-        CollectionItem.quantity > 1,
         visible_any_card_filter(db, current_user.id, "all"),
     ).all()
 
-    price_field = normalize_price_field(price_field)
-    # Each row is exactly one owned CollectionItem (not an aggregate), so the
-    # owner's own photo can win over the catalogue scan here the same as on
-    # the collection page — needs the same has_scan_photo + nested card shape.
+    # Owner photos and artwork overrides match the collection page's card shape.
     _annotate_scan_photos(db, current_user, items)
-    decorate_cards_with_overrides(db, current_user.id, [item.card for item in items])
+    decorate_cards_with_overrides(db, current_user.id, [item.card for item in items if item.card])
+
+    rows_by_card = {}
+    for item in items:
+        if item.card_id and item.card:
+            rows_by_card.setdefault(item.card_id, []).append(item)
+    duplicate_rows = {
+        card_id: rows for card_id, rows in rows_by_card.items()
+        if sum(max(int(row.quantity or 0), 0) for row in rows) > 1
+    }
+    allocations = collection_card_list_allocations(db, current_user.id, list(duplicate_rows))
 
     result = []
-    for item in items:
-        if item.card:
-            price = _get_item_price(item, price_field)
-            result.append({
-                "id": item.id,
-                "card_id": item.card_id,
-                "name": item.card.name,
-                "set_name": item.card.set_ref.name if item.card.set_ref else None,
-                "images_small": item.card.images_small,
-                "custom_image_url": getattr(item.card, "custom_image_url", None),
-                "custom_image_url_override": getattr(item.card, "custom_image_url_override", None),
-                "custom_image_proxy_url": getattr(item.card, "custom_image_proxy_url", None),
-                "quantity": item.quantity,
-                "price_market": round(price, 2),
-                "total_value": round(price * item.quantity, 2),
-                "rarity": item.card.rarity,
-                "has_scan_photo": item.has_scan_photo,
-                "card": {
-                    "id": item.card.id,
-                    "name": item.card.name,
-                    "images_small": item.card.images_small,
-                    "images_large": item.card.images_large,
-                    "custom_image_url": getattr(item.card, "custom_image_url", None),
-                    "custom_image_url_override": getattr(item.card, "custom_image_url_override", None),
-                    "custom_image_proxy_url": getattr(item.card, "custom_image_proxy_url", None),
-                },
-                "is_custom": bool(item.card.is_custom),
-            })
+    for card_id, rows in duplicate_rows.items():
+        rows.sort(key=lambda row: row.id)
+        card = rows[0].card
+        quantity = sum(max(int(row.quantity or 0), 0) for row in rows)
+        total_value = 0.0
+        unit_prices = []
+        for row in rows:
+            row_quantity = max(int(row.quantity or 0), 0)
+            price = _get_item_price(row, price_field)
+            unit_prices.append(price)
+            total_value += price * row_quantity
+        locations = allocations.get(str(card_id), [])
+        allocated_quantity = sum(location["quantity"] for location in locations)
+        representative = rows[0]
+        result.append({
+            "id": representative.id,
+            "card_id": card_id,
+            "name": card.name,
+            "set_name": card.set_ref.name if card.set_ref else None,
+            "images_small": card.images_small,
+            "custom_image_url": getattr(card, "custom_image_url", None),
+            "custom_image_url_override": getattr(card, "custom_image_url_override", None),
+            "custom_image_proxy_url": getattr(card, "custom_image_proxy_url", None),
+            "quantity": quantity,
+            "price_market": round(total_value / quantity, 2) if quantity else 0.0,
+            "price_min": round(min(unit_prices), 2) if unit_prices else 0.0,
+            "price_max": round(max(unit_prices), 2) if unit_prices else 0.0,
+            "total_value": round(total_value, 2),
+            "locations": locations,
+            "loose_copies": max(quantity - allocated_quantity, 0),
+            "rarity": card.rarity,
+            "has_scan_photo": any(bool(row.has_scan_photo) for row in rows),
+            "card": {
+                "id": card.id,
+                "name": card.name,
+                "images_small": card.images_small,
+                "images_large": card.images_large,
+                "custom_image_url": getattr(card, "custom_image_url", None),
+                "custom_image_url_override": getattr(card, "custom_image_url_override", None),
+                "custom_image_proxy_url": getattr(card, "custom_image_proxy_url", None),
+            },
+            "is_custom": bool(card.is_custom),
+        })
 
     result.sort(key=lambda x: x["total_value"], reverse=True)
     return result

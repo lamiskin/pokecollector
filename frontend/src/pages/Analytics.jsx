@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend,
@@ -34,6 +35,33 @@ const RARITY_COLORS = [
 ]
 
 const PRODUCT_TYPES = ['Booster Pack', 'Booster Box', 'Elite Trainer Box', 'Tin', 'Bundle', 'Collection Box', 'Blister', 'Other']
+
+function duplicateUnitPrice(item, formatPrice) {
+  const min = Number(item.price_min)
+  const max = Number(item.price_max)
+  if (Number.isFinite(min) && Number.isFinite(max) && min !== max) {
+    return `${formatPrice(min)} – ${formatPrice(max)}`
+  }
+  return formatPrice(item.price_market)
+}
+
+function DuplicateLocations({ item, t }) {
+  const locations = Array.isArray(item.locations) ? item.locations : []
+  const loose = Number(item.loose_copies) || 0
+  if (locations.length === 0 && loose === 0) return <span className="text-xs text-text-muted">-</span>
+  return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary">
+    {locations.map(location => (
+      <Link
+        key={`${location.list_type}-${location.list_id}`}
+        to={`${location.list_type === 'physical_deck' ? '/decks' : '/binders'}/${location.list_id}`}
+        className="underline decoration-border underline-offset-2 hover:text-text-primary"
+      >
+        {location.list_name} ×{location.quantity}
+      </Link>
+    ))}
+    {loose > 0 && <span>{t('analytics.looseCount').replace('{count}', String(loose))}</span>}
+  </div>
+}
 
 function CustomTooltip({ active, payload, label, formatPrice }) {
   if (active && payload && payload.length) {
@@ -384,13 +412,14 @@ export default function Analytics() {
                       <th className="text-left px-4 py-3 text-text-muted font-medium">{t('common.set')}</th>
                       <th className="text-left px-4 py-3 text-text-muted font-medium">{t('common.rarity')}</th>
                       <th className="text-center px-4 py-3 text-text-muted font-medium">{t('analytics.qty')}</th>
+                      <th className="text-left px-4 py-3 text-text-muted font-medium">{t('analytics.where')}</th>
                       <th className="text-right px-4 py-3 text-text-muted font-medium">{t('analytics.market')}</th>
                       <th className="text-right px-4 py-3 text-text-muted font-medium">{t('analytics.totalValue')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {duplicates.map((item) => (
-                      <tr key={item.id} className="border-b border-border/50 hover:bg-bg-elevated/50">
+                      <tr key={item.card_id || item.id} className="border-b border-border/50 hover:bg-bg-elevated/50">
                         <td className="px-4 py-3">
                           <CollectionCardIdentity
                             item={item}
@@ -401,7 +430,8 @@ export default function Analytics() {
                         <td className="px-4 py-3 text-text-secondary text-xs">{item.set_name || '-'}</td>
                         <td className="px-4 py-3 text-text-secondary text-xs">{item.rarity || '-'}</td>
                         <td className="px-4 py-3 text-center font-bold text-brand-red">{item.quantity}x</td>
-                        <td className="px-4 py-3 text-right text-text-primary">{formatPrice(item.price_market)}</td>
+                        <td className="px-4 py-3"><DuplicateLocations item={item} t={t} /></td>
+                        <td className="px-4 py-3 text-right text-text-primary">{duplicateUnitPrice(item, formatPrice)}</td>
                         <td className="px-4 py-3 text-right font-bold text-green">{formatPrice(item.total_value)}</td>
                       </tr>
                     ))}
@@ -410,19 +440,21 @@ export default function Analytics() {
               </div>
               <div className="md:hidden space-y-2 p-2">
                 {duplicates.map((item) => (
-                  <CollectionCardRow
-                    key={item.id}
-                    item={item}
-                    name={item.name}
-                    subtext={item.set_name || '-'}
-                    badges={[
-                      { label: `${item.quantity}x`, variant: 'red' },
-                      ...(item.rarity ? [{ label: item.rarity, variant: 'gray' }] : []),
-                    ]}
-                    value={formatPrice(item.total_value)}
-                    valueSecondary={formatPrice(item.price_market)}
-                    onClick={() => setSelectedCard({ ...item, collection_item_id: item.id, id: item.card_id || item.id })}
-                  />
+                  <div key={item.card_id || item.id}>
+                    <CollectionCardRow
+                      item={item}
+                      name={item.name}
+                      subtext={item.set_name || '-'}
+                      badges={[
+                        { label: `${item.quantity}x`, variant: 'red' },
+                        ...(item.rarity ? [{ label: item.rarity, variant: 'gray' }] : []),
+                      ]}
+                      value={formatPrice(item.total_value)}
+                      valueSecondary={duplicateUnitPrice(item, formatPrice)}
+                      onClick={() => setSelectedCard({ ...item, collection_item_id: item.id, id: item.card_id || item.id })}
+                    />
+                    <div className="px-3 pb-2"><DuplicateLocations item={item} t={t} /></div>
+                  </div>
                 ))}
               </div>
             </div>

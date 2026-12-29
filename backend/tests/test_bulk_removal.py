@@ -12,7 +12,8 @@ from sqlalchemy.pool import StaticPool
 from api import collection, binders, decks, products
 from api.auth import get_current_user
 from database import Base, get_db
-from models import User, Card, CollectionItem, CollectionCardPhoto, Binder, BinderCard, ProductPurchase, ProductCard, ProductLedgerEntry
+from models import User, Card, CollectionItem, CollectionCardPhoto, Binder, BinderCard, BinderPlacement, ProductPurchase, ProductCard, ProductLedgerEntry
+import uuid
 
 
 class BulkRemovalTests(unittest.TestCase):
@@ -26,7 +27,7 @@ class BulkRemovalTests(unittest.TestCase):
     def setUp(self):
         self.engine = self.make_engine()
         Base.metadata.create_all(self.engine)
-        self.db = sessionmaker(bind=self.engine)()
+        self.db = sessionmaker(bind=self.engine, autoflush=False)()
         self.user = User(username='bulk-owner', hashed_password='test', role='trainer', is_active=True)
         self.other = User(username='bulk-other', hashed_password='test', role='trainer', is_active=True)
         self.card = Card(id='bulk-1_en', name='First card', lang='en')
@@ -501,6 +502,165 @@ class BulkRemovalTests(unittest.TestCase):
         self.assertEqual(self.db.get(ProductCard, link.id).active_quantity, 2)
         self.assertEqual(self.remove('collection', [self.a.id, self.b.id]).status_code, 409)
         self.assertIsNotNone(self.db.get(CollectionItem, self.a.id))
+    def loose_remove(self, expected, ids=None):
+        ids = ids or list(expected)
+        return self.client.post('/api/collection/bulk-delete', json={
+            'item_ids': ids, 'loose_only': True,
+            'expected_loose_copies': {str(item_id): count for item_id, count in expected.items()},
+        })
+
+    def binder_remove(self, ids, *, target=None, remove_owned_copies=False, params=None):
+        target = target or self.binder
+        body = {'item_ids': ids}
+        if remove_owned_copies:
+            body['remove_owned_copies'] = True
+        return self.client.post(f'/api/binders/{target.id}/entries/bulk-delete', json=body, params=params or {})
+
+    def test_loose_only_deletes_fully_loose_and_reduces_partly_filed_row_without_touching_details(self):
+        self.a.purchase_price = 12.5
+        self.a.condition = 'LP'
+        self.a.variant = 'Holo'
+        entry = self.entry(self.binder, self.a, quantity=1)
+        photo = CollectionCardPhoto(user_id=self.user.id, card_id=self.card.id, data=b'own')
+        self.db.add(photo); self.db.commit()
+        entry_id, photo_id = entry.id, photo.id
+        response = self.loose_remove({self.a.id: 2, self.b.id: 2})
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload['removed_ids'], [self.b.id])
+        self.assertEqual(payload['removed_entries'], 1)
+        self.assertEqual(payload['removed_copies'], 4)
+        self.assertEqual(payload['reduced_ids'], [self.a.id])
+        self.db.expire_all()
+        reduced = self.db.get(CollectionItem, self.a.id)
+        self.assertEqual(reduced.quantity, 1)
+        self.assertEqual((reduced.purchase_price, reduced.condition, reduced.variant), (12.5, 'LP', 'Holo'))
+        self.assertIsNotNone(self.db.get(BinderCard, entry_id))
+        self.assertEqual(self.db.get(BinderCard, entry_id).required_quantity, 1)
+        self.assertEqual(self.db.get(CollectionCardPhoto, photo_id).data, b'own')
+        self.assertIsNone(self.db.get(CollectionItem, self.b.id))
+
+    def test_loose_only_rejects_stale_expected_count_and_changes_nothing(self):
+        entry = self.entry(self.binder, self.a, quantity=1)
+        response = self.loose_remove({self.a.id: 3, self.b.id: 2})
+        self.assertEqual(response.status_code, 409, response.text)
+        detail = response.json()['detail']
+        self.assertEqual(detail['code'], 'loose_copies_changed')
+        self.assertFalse(detail['changed'])
+        self.assertEqual(detail['blockers'][0]['expected'], 3)
+        self.assertEqual(detail['blockers'][0]['actual'], 2)
+        self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 3)
+        self.assertEqual(self.db.get(CollectionItem, self.b.id).quantity, 2)
+        self.assertIsNotNone(self.db.get(BinderCard, entry.id))
+
+    def test_loose_only_rejects_row_with_zero_loose_copies(self):
+        self.entry(self.binder, self.a, quantity=3)
+        response = self.loose_remove({self.a.id: 0})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['code'], 'no_loose_copies')
+        self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 3)
+
+    def test_loose_only_product_link_refuses_when_remaining_drops_below_active_links(self):
+        self.entry(self.binder, self.b, quantity=1)
+        product, link = self.product_link(self.b)
+        response = self.loose_remove({self.a.id: 3, self.b.id: 1})
+        self.assertEqual(response.status_code, 409, response.text)
+        detail = response.json()['detail']
+        self.assertEqual(detail['code'], 'collection_product_link_conflict')
+        self.assertFalse(detail['changed'])
+        self.assertEqual(detail['product_sources'][0]['product_card_id'], link.id)
+        self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 3)
+        self.assertEqual(self.db.get(CollectionItem, self.b.id).quantity, 2)
+        self.assertEqual(self.db.get(ProductCard, link.id).active_quantity, 2)
+
+    def test_loose_only_foreign_id_changes_nothing(self):
+        response = self.loose_remove({self.a.id: 3, self.foreign.id: 7})
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 3)
+        self.assertEqual(self.db.get(CollectionItem, self.foreign.id).quantity, 7)
+
+    def test_loose_only_requires_complete_expected_counts(self):
+        for body in [
+            {'item_ids': [self.a.id], 'loose_only': True},
+            {'item_ids': [self.a.id], 'loose_only': True, 'expected_loose_copies': {str(self.b.id): 2}},
+            {'item_ids': [self.a.id], 'loose_only': False, 'expected_loose_copies': {str(self.a.id): 3}},
+        ]:
+            with self.subTest(body=body):
+                response = self.client.post('/api/collection/bulk-delete', json=body)
+                self.assertEqual(response.status_code, 422, response.text)
+
+    def test_binder_removal_with_collection_flag_removes_owned_copies_and_leaves_other_lists(self):
+        entry = self.entry(self.binder, self.a, quantity=2)
+        other_entry = self.entry(self.deck, self.a, quantity=1)
+        entry_id, other_id = entry.id, other_entry.id
+        response = self.binder_remove([entry_id], remove_owned_copies=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['removed_copies'], 2)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(BinderCard, entry_id))
+        self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 1)
+        self.assertEqual(self.db.get(BinderCard, other_id).required_quantity, 1)
+        self.assertEqual(self.db.get(CollectionItem, self.b.id).quantity, 2)
+
+    def test_binder_removal_with_collection_flag_deletes_last_row_and_photo(self):
+        self.b.quantity = 2
+        entry = self.entry(self.binder, self.b, card=self.card2, quantity=2)
+        photo = CollectionCardPhoto(user_id=self.user.id, card_id=self.card2.id, data=b'own')
+        self.db.add(photo); self.db.commit()
+        entry_id, photo_id = entry.id, photo.id
+        response = self.binder_remove([entry_id], remove_owned_copies=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(BinderCard, entry_id))
+        self.assertIsNone(self.db.get(CollectionItem, self.b.id))
+        self.assertIsNone(self.db.get(CollectionCardPhoto, photo_id))
+
+    def test_binder_removal_with_collection_flag_refuses_product_links_and_rolls_back(self):
+        entry = self.entry(self.binder, self.a, quantity=2)
+        product, link = self.product_link(self.a)
+        response = self.binder_remove([entry.id], remove_owned_copies=True)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn('linked to a product', response.text)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 3)
+        self.assertEqual(self.db.get(BinderCard, entry.id).required_quantity, 2)
+        self.assertEqual(self.db.get(ProductCard, link.id).active_quantity, 2)
+
+    def test_binder_removal_with_collection_flag_not_offered_for_wishlist_or_unresolved_entries(self):
+        wishlist_entry = self.entry(self.plan, self.a)
+        unresolved = self.entry(self.binder, card=self.card2)
+        for target, entry in [(self.plan, wishlist_entry), (self.binder, unresolved)]:
+            response = self.binder_remove([entry.id], target=target, remove_owned_copies=True)
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 3)
+            self.assertIsNotNone(self.db.get(BinderCard, entry.id))
+
+    def test_binder_removal_with_collection_flag_keeps_release_placed_token_flow(self):
+        entry = self.entry(self.binder, self.a, quantity=1)
+        placement = BinderPlacement(id=str(uuid.uuid4()), binder_id=self.binder.id,
+                                    binder_card_id=entry.id, page=1, slot=1)
+        self.db.add(placement); self.db.commit()
+        entry_id = entry.id
+        first = self.binder_remove([entry_id], remove_owned_copies=True)
+        self.assertEqual(first.status_code, 409, first.text)
+        detail = first.json()['detail']
+        self.assertEqual(detail['code'], 'placed_copies')
+        self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 3)
+        self.assertIsNotNone(self.db.get(BinderCard, entry_id))
+        second = self.binder_remove([entry_id], remove_owned_copies=True,
+                                    params={'release_placed': detail['release_token']})
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertIsNone(self.db.get(BinderCard, entry_id))
+        self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 2)
+
+    def test_binder_removal_with_collection_flag_rolls_back_commit_failure(self):
+        entry = self.entry(self.binder, self.a, quantity=2)
+        with patch.object(self.db, 'commit', side_effect=RuntimeError('synthetic commit failure')):
+            with self.assertRaisesRegex(RuntimeError, 'synthetic commit failure'):
+                self.binder_remove([entry.id], remove_owned_copies=True)
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.get(BinderCard, entry.id))
+        self.assertEqual(self.db.get(CollectionItem, self.a.id).quantity, 3)
 
 
 if __name__ == '__main__':
