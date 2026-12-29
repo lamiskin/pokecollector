@@ -5,9 +5,11 @@ import { invalidateCardState, invalidateCollectionPhotoState, invalidateTcgdexFi
 it('marks the unfiled summary stale after allocation or collection mutations', () => {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30000 } } })
   client.setQueryData(['collection-unfiled-summary'], { items: 1, copies: 2 })
+  client.setQueryData(['duplicates', 'price_trend'], [])
   client.setQueryData(['profile'], { username: 'owner' })
   invalidateTcgdexFilterLanguages(client)
   expect(client.getQueryState(['collection-unfiled-summary']).isInvalidated).toBe(true)
+  expect(client.getQueryState(['duplicates', 'price_trend']).isInvalidated).toBe(true)
   expect(client.getQueryState(['profile']).isInvalidated).toBe(false)
   client.clear()
 })

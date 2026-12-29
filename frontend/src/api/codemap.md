@@ -35,8 +35,11 @@ directly — they import typed helper functions from here instead. It encapsulat
   `undoBinderLayout` use `/binders/:id/layout` and `/placements`. Writes carry
   the latest revision and return a complete snapshot. Preview confirmation sends
   exact affected placement IDs. `getCardLocations` optionally scopes by owned
-  collection item. `publicClient` separately exports read-only binder layouts
-  and shared card locations under `/profiles/:handle/...`.
+  collection item and passes through the owner-only `loose_copies` count; public
+  responses omit it. `bulkRemoveCollectionItems` accepts loose-only options with
+  expected counts, and `bulkRemoveBinderEntries` accepts `removeOwnedCopies`.
+  `publicClient` separately exports read-only binder layouts and shared card
+  locations under `/profiles/:handle/...`.
 
 - **Two instances, one trust boundary.** `client.js` creates `axios.create({ baseURL: '/api' })`
   with request/response interceptors; `publicClient.js` creates a separate

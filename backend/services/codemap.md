@@ -45,15 +45,20 @@ name, the same Pokémon in one set, and only normal or only special cards, which
 The same rules serve `OpenWish` rows, which are wanted outside any binder and match
 any owned copy, free or not.
 
-**Physical binder locations.** `binder_layouts.py` overlays occupied pockets on
-reserved membership quantities; unplaced copies are computed, never duplicated
-inventory. Writes acquire `binder_allocations.lock_user_card_allocations` before
-binder locks, compare revision/membership snapshots and commit swaps/replacements
-atomically. Undo retains one server-side snapshot and refuses intervening changes.
-`binder_layout_schema.py` performs the idempotent fail-fast schema upgrade and
-installs PostgreSQL cross-table integrity/revision triggers. `require_unplaced`
-protects legacy quantity, removal, conversion, printing and allocation-release
-workflows; explicit account erasure removes that owner's locations with its data.
+**Physical binder locations and allocation helpers.** `binder_layouts.py` overlays
+occupied pockets on reserved membership quantities; unplaced copies are computed,
+never duplicated inventory. Writes acquire `binder_allocations.lock_user_card_allocations`
+before binder locks, compare revision/membership snapshots and commit
+swaps/replacements atomically. Undo retains one server-side snapshot and refuses
+intervening changes. `binder_layout_schema.py` performs the idempotent fail-fast
+schema upgrade and installs PostgreSQL cross-table integrity/revision triggers.
+`require_unplaced` protects legacy quantity, removal, conversion, printing and
+allocation-release workflows; explicit account erasure removes that owner's
+locations with its data. `remove_owned_collection_copies` shares the product-link,
+allocation and orphaned-photo rules between single copy removal and binder bulk
+removal with `remove_owned_copies`. `binder_allocations.py` also supplies per-list
+card allocations for duplicate locations; `card_list_removal.py` keeps binder
+bulk removal atomic and `card_locations` reports owner-only `loose_copies`.
 
 **Upsert convention.** `card_upsert.upsert_card` and `sync_service.upsert_set`
 implement query-then-update-or-insert. Card upserts support three modes —

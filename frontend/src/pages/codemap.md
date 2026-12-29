@@ -90,6 +90,15 @@ of that routing table.
   `hooks/` (`useDebouncedValue`, `useListScrollRestoration`,
   `useVisibleTcgdexLanguages`, `useDeckQuantitySync`, `useBulkRemoval`,
   `useScanCatalogue`) rather than reimplemented in each page.
+- **Loose copies and duplicates.** Collection's `unfiled` and `has_unfiled` views
+  use `useBulkRemoval` in loose mode: labels say delete from the collection, the
+  request carries `loose_only` plus expected per-row loose counts, partly filed
+  rows show their loose count, and single-card deletion uses the same endpoint.
+  `Binders` links its Not in a list tile to `has_unfiled`, and BinderDetail's
+  collection-binder bulk confirmation offers an off-by-default choice to also
+  delete owned copies. `Analytics` groups duplicates by printing with finish-aware
+  unit price/range, a linked Where column and loose copies; Collection's Duplicates
+  filter uses the same printing total.
 
 ## Flow
 

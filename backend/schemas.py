@@ -922,10 +922,31 @@ class BulkRemoveRequest(BaseModel):
         return values
 
 
+class CollectionBulkRemoveRequest(BulkRemoveRequest):
+    loose_only: bool = False
+    expected_loose_copies: Optional[Dict[int, Annotated[int, Field(strict=True, ge=0)]]] = None
+
+    @model_validator(mode="after")
+    def loose_selection(self):
+        if self.loose_only:
+            if self.expected_loose_copies is None:
+                raise ValueError("expected_loose_copies is required when loose_only is true")
+            if set(self.expected_loose_copies) != set(self.item_ids):
+                raise ValueError("expected_loose_copies must match item_ids")
+        elif self.expected_loose_copies is not None:
+            raise ValueError("expected_loose_copies requires loose_only")
+        return self
+
+
+class BinderEntriesBulkRemoveRequest(BulkRemoveRequest):
+    remove_owned_copies: bool = False
+
+
 class BulkRemoveResponse(BaseModel):
     removed_ids: List[int]
     removed_entries: int
     removed_copies: int
+    reduced_ids: List[int] = Field(default_factory=list)
 
 
 class ConfirmedAssignment(BaseModel):

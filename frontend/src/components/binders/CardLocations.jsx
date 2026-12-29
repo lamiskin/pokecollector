@@ -57,20 +57,20 @@ export default function CardLocations({ cardId, collectionItemId, handle, compac
   const { t } = useSettings()
   const confirm = useConfirmDialog()
   const client = useQueryClient()
-  const [state, setState] = useState({ loading: true, locations: [] })
+  const [state, setState] = useState({ loading: true, locations: [], looseCopies: null })
   const [retry, setRetry] = useState(0)
   const [pendingKey, setPendingKey] = useState(null)
   useEffect(() => {
     let cancelled = false
-    setState({ loading: true, locations: [] })
+    setState({ loading: true, locations: [], looseCopies: null })
     const request = handle ? getPublicCardLocations(handle, cardId) : getCardLocations(cardId, collectionItemId)
-    request.then(data => { if (!cancelled) setState({ locations: data.locations || [] }) })
-      .catch(() => { if (!cancelled) setState({ error: true, locations: [] }) })
+    request.then(data => { if (!cancelled) setState({ locations: data.locations || [], looseCopies: data.loose_copies }) })
+      .catch(() => { if (!cancelled) setState({ error: true, locations: [], looseCopies: null }) })
     return () => { cancelled = true }
   }, [cardId, collectionItemId, handle, retry, version])
 
   const refresh = () => {
-    for (const queryKey of [['card-locations'], ['binder-cards'], ['binders'], ['binder-layout'], ['collection']]) client.invalidateQueries({ queryKey })
+    for (const queryKey of [['card-locations'], ['binder-cards'], ['binders'], ['binder-layout'], ['collection'], ['collection-unfiled-summary'], ['duplicates']]) client.invalidateQueries({ queryKey })
     setRetry(n => n + 1)
   }
   const undoRemoval = async (binderId, revision) => {
@@ -114,20 +114,31 @@ export default function CardLocations({ cardId, collectionItemId, handle, compac
     </ul>
   }
 
+  const looseLine = !handle && Number(state.looseCopies) > 0 ? (
+    <p className="text-xs text-text-secondary">
+      {state.looseCopies === 1
+        ? t('binderLayout.looseCopiesOne')
+        : binderMessage(t, 'looseCopies', { count: state.looseCopies })}
+    </p>
+  ) : null
+
   return <section className="rounded-xl border border-border bg-bg-card p-3 space-y-2" aria-label={t('binderLayout.locations')}>
     <h3 className="flex items-center gap-2 text-sm font-semibold"><MapPin size={15} aria-hidden />{t('binderLayout.locations')}</h3>
-    {state.loading ? <p className="text-xs text-text-secondary" role="status">{t('common.loading')}</p> : state.error ? <button className="btn-ghost text-xs" onClick={() => setRetry(n => n + 1)}>{t('binderLayout.retryLocations')}</button> : state.locations.length ? <ul className="max-h-48 overflow-y-auto space-y-1">
-      {state.locations.map(location => <CardLocationRow
-        key={locationKey(location)}
-        location={location}
-        t={t}
-        handle={handle}
-        current={Boolean(currentPlacementId) && location.placement_id === currentPlacementId}
-        pending={pendingKey === locationKey(location)}
-        disabled={Boolean(pendingKey)}
-        onRemove={removeOne}
-        onNavigate={onNavigate}
-      />)}
-    </ul> : <p className="text-xs text-text-secondary">{t('binderLayout.noLocations')}</p>}
+    {state.loading ? <p className="text-xs text-text-secondary" role="status">{t('common.loading')}</p> : state.error ? <button className="btn-ghost text-xs" onClick={() => setRetry(n => n + 1)}>{t('binderLayout.retryLocations')}</button> : state.locations.length ? <>
+      <ul className="max-h-48 overflow-y-auto space-y-1">
+        {state.locations.map(location => <CardLocationRow
+          key={locationKey(location)}
+          location={location}
+          t={t}
+          handle={handle}
+          current={Boolean(currentPlacementId) && location.placement_id === currentPlacementId}
+          pending={pendingKey === locationKey(location)}
+          disabled={Boolean(pendingKey)}
+          onRemove={removeOne}
+          onNavigate={onNavigate}
+        />)}
+      </ul>
+      {looseLine}
+    </> : (looseLine || <p className="text-xs text-text-secondary">{t('binderLayout.noLocations')}</p>)}
   </section>
 }

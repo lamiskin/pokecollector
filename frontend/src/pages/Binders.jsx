@@ -337,7 +337,7 @@ export default function Binders() {
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
           {unfiledSummary?.copies > 0 && (
             <Link
-              to="/collection?list_membership=unfiled"
+              to="/collection?list_membership=has_unfiled"
               className="card relative block cursor-pointer border-dashed transition-colors hover:border-text-muted/50"
               aria-label={`${t('binders.unfiledTitle')} — ${t('binders.unfiledHint')}`}
             >

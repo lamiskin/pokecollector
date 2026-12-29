@@ -32,7 +32,7 @@ class BinderLayoutTests(unittest.TestCase):
         def foreign_keys(conn, _record):
             conn.execute("PRAGMA foreign_keys=ON")
         Base.metadata.create_all(self.engine)
-        self.db = sessionmaker(bind=self.engine)()
+        self.db = sessionmaker(bind=self.engine, autoflush=False)()
         self.user = User(username="binder-owner", hashed_password="x", is_active=True,
                          is_profile_public=True, public_handle="binder-owner")
         self.other = User(username="other-owner", hashed_password="x", is_active=True)

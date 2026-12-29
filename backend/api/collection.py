@@ -1,4 +1,5 @@
-from schemas import BulkRemoveRequest, BulkRemoveResponse, ReleaseAssignmentsRequest
+from schemas import CollectionBulkRemoveRequest, BulkRemoveResponse, ReleaseAssignmentsRequest
+from services.bulk_removal_errors import batch_detail
 from services.collection_removal_conflicts import removal_conflicts, release_confirmed_assignments, owned_items
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -663,39 +664,31 @@ def get_collection_unfiled_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Copies in collection rows with no allocation to a physical Card List.
+    """Every owned copy not allocated to a physical Card List.
 
-    Matches the collection filter's "Not in a physical list" option: a row is
-    filed when at least one of its copies is assigned to a binder or Real Deck.
-    Planned binders and decks reserve nothing, so they never count as filing.
+    Partly filed rows contribute their loose copies too, matching the
+    collection filter's "Some copies still unassigned" option. Planned binders
+    and decks reserve nothing, so they never count as filing.
     """
-    filed = (
-        db.query(BinderCard.id)
-        .join(Binder, Binder.id == BinderCard.binder_id)
-        .filter(
-            BinderCard.collection_item_id == CollectionItem.id,
-            Binder.user_id == current_user.id,
-            or_(
-                Binder.binder_type.in_(("collection", "physical_deck")),
-                Binder.binder_type.is_(None),
-            ),
-        )
-        .exists()
-    )
-    items, copies = (
-        db.query(
-            func.count(CollectionItem.id),
-            func.coalesce(func.sum(CollectionItem.quantity), 0),
-        )
+    rows = (
+        db.query(CollectionItem.id, CollectionItem.quantity)
         .join(Card, Card.id == CollectionItem.card_id)
         .filter(
             CollectionItem.user_id == current_user.id,
             visible_any_card_filter(db, current_user.id, "all"),
-            ~filed,
         )
-        .one()
+        .all()
     )
-    return {"items": int(items or 0), "copies": int(copies or 0)}
+    allocated = collection_binder_allocation_counts(
+        db, current_user.id, [item_id for item_id, _quantity in rows])
+    loose_rows = 0
+    loose_copies = 0
+    for item_id, quantity in rows:
+        loose = max(int(quantity or 0) - int(allocated.get(item_id, 0)), 0)
+        if loose:
+            loose_rows += 1
+            loose_copies += loose
+    return {"items": loose_rows, "copies": loose_copies}
 
 
 @router.get("/offline-manifest", response_model=CollectionOfflineManifestResponse)
@@ -1233,10 +1226,94 @@ def update_collection_item(
     return _annotate_collection_item(db, current_user, item)
 
 
-def _remove_collection_items(db: Session, current_user: User, item_ids: list[int]):
+def _loose_product_link_conflict(db: Session, current_user: User, items, remaining_by_id):
+    blocked = [item for item in items
+               if remaining_by_id[item.id] < _active_product_link_quantity(db, current_user, item.id)]
+    if not blocked:
+        return None
+    sources = product_sources_by_collection_item(db, current_user, [item.id for item in blocked])
+    blockers, conflicts, links, flattened = [], [], [], []
+    for item in blocked:
+        item_sources = sources.get(item.id, [])
+        flattened.extend(item_sources)
+        identity = {
+            'item_id': item.id, 'card_id': item.card_id,
+            'name': item.card.name if item.card else str(item.card_id or item.id),
+            'variant': item.variant, 'condition': item.condition, 'lang': item.lang,
+        }
+        blockers.append({**identity, 'code': 'linked_to_products', 'resource': 'collection_item',
+                         'products': item_sources, 'action': 'unlink_products'})
+        conflicts.append({**identity, 'quantity': item.quantity,
+                          'remaining_quantity': remaining_by_id[item.id],
+                          'assignments': [], 'products': item_sources})
+        links.extend({'product_id': p['product_id'], 'product_card_id': p['product_card_id'],
+                      'collection_item_id': item.id, 'active_quantity': p['active_quantity']}
+                     for p in item_sources)
+    protected = [p['product_card_id'] for p in flattened if not p.get('can_unlink', True)]
+    resolutions = [{'method': 'POST', 'path': '/api/products/cards/bulk-unlink',
+                    'requires_confirmation': True, 'can_execute': not protected,
+                    'blocked_by_history': protected, 'body': {'links': links}}] if links else []
+    return batch_detail(
+        'collection_product_link_conflict',
+        'Removing these loose copies would leave fewer owned copies than are linked to a product. Sell or unlink them first. Nothing was removed.',
+        blockers, {'product_sources': flattened, 'conflicts': conflicts, 'resolutions': resolutions})
+
+
+def _remove_collection_items(db: Session, current_user: User, item_ids: list[int], *,
+                             loose_only: bool = False, expected_loose: dict[int, int] | None = None):
     try:
         lock_user_card_allocations(db, current_user.id)
         items = owned_items(db, current_user, item_ids)
+        if loose_only:
+            allocated_by_item = collection_binder_allocation_counts(
+                db, current_user.id, [item.id for item in items])
+            loose_by_id = {item.id: max(int(item.quantity or 0) - int(allocated_by_item.get(item.id, 0)), 0)
+                           for item in items}
+            stale = [{'code': 'loose_copies_changed', 'resource': 'collection_item',
+                      'item_id': item.id, 'expected': (expected_loose or {}).get(item.id),
+                      'actual': loose_by_id[item.id], 'action': 'refresh_selection'}
+                     for item in items if (expected_loose or {}).get(item.id) != loose_by_id[item.id]]
+            if stale:
+                raise HTTPException(409, batch_detail(
+                    'loose_copies_changed',
+                    'Loose copy counts changed. Refresh the selection and confirm again. Nothing was removed.',
+                    stale))
+            zero = [{'code': 'no_loose_copies', 'resource': 'collection_item',
+                     'item_id': item.id, 'action': 'remove_from_request'}
+                    for item in items if loose_by_id[item.id] == 0]
+            if zero:
+                raise HTTPException(409, batch_detail(
+                    'no_loose_copies', 'Some selected rows have no loose copies to remove. Nothing was removed.',
+                    zero))
+            remaining_by_id = {item.id: int(item.quantity or 0) - loose_by_id[item.id] for item in items}
+            product_detail = _loose_product_link_conflict(db, current_user, items, remaining_by_id)
+            if product_detail:
+                raise HTTPException(409, product_detail)
+            copies = sum(loose_by_id[item.id] for item in items)
+            removed_ids, reduced_ids = [], []
+            for item in items:
+                if int(allocated_by_item.get(item.id, 0)) == 0:
+                    removed_ids.append(item.id)
+                    db.delete(item)
+                else:
+                    reduced_ids.append(item.id)
+                    item.quantity = remaining_by_id[item.id]
+            db.flush()
+            card_ids = {item.card_id for item in items
+                        if item.id in removed_ids and item.card_id is not None}
+            if card_ids:
+                remaining_card_ids = {card_id for card_id, in db.query(CollectionItem.card_id).filter(
+                    CollectionItem.user_id == current_user.id, CollectionItem.card_id.in_(card_ids),
+                ).distinct().all()}
+                orphaned = card_ids - remaining_card_ids
+                if orphaned:
+                    db.query(CollectionCardPhoto).filter(
+                        CollectionCardPhoto.user_id == current_user.id,
+                        CollectionCardPhoto.card_id.in_(orphaned),
+                    ).delete(synchronize_session=False)
+            db.commit()
+            return {'removed_ids': removed_ids, 'removed_entries': len(removed_ids),
+                    'removed_copies': copies, 'reduced_ids': reduced_ids}
         detail = removal_conflicts(db, current_user, items)
         if detail:
             raise HTTPException(status_code=409, detail=detail)
@@ -1261,12 +1338,15 @@ def _remove_collection_items(db: Session, current_user: User, item_ids: list[int
         raise
 
 
-@router.post('/bulk-delete', response_model=BulkRemoveResponse)
+@router.post('/bulk-delete', response_model=BulkRemoveResponse, response_model_exclude_defaults=True)
 def bulk_remove_collection_items(
-    request: BulkRemoveRequest,
+    request: CollectionBulkRemoveRequest,
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
 ):
-    return _remove_collection_items(db, current_user, request.item_ids)
+    return _remove_collection_items(
+        db, current_user, request.item_ids,
+        loose_only=request.loose_only, expected_loose=request.expected_loose_copies)
+
 
 
 @router.post('/release-assignments')
