@@ -38,6 +38,7 @@ const Trades = lazy(() => import('./pages/Trades'))
 const Settings = lazy(() => import('./pages/Settings'))
 const CardMigration = lazy(() => import('./pages/CardMigration'))
 const ScanQueue = lazy(() => import('./pages/ScanQueue'))
+const SortSections = lazy(() => import('./pages/SortSections'))
 const OfflineCenter = lazy(() => import('./pages/OfflineCenter'))
 const LiveScan = lazy(() => import('./pages/LiveScan'))
 const Login = lazy(() => import('./pages/Login'))
@@ -165,6 +166,19 @@ function lazyRoute(element) {
   return <Suspense fallback={<RouteLoader />}><PageScrollBoundary>{element}</PageScrollBoundary></Suspense>
 }
 
+export function SortCardsRoute({ children }) {
+  const { settings, loaded } = useSettings()
+  if (!loaded) return <RouteLoader />
+  if (settings.sort_cards_enabled !== 'true') return <Navigate to="/binders" replace />
+  return children
+}
+
+export function SortCardsFallback() {
+  const { settings, loaded } = useSettings()
+  if (!loaded) return <RouteLoader />
+  return <Navigate to={settings.sort_cards_enabled === 'true' ? '/sort/sections' : '/binders'} replace />
+}
+
 function PublicRoutes() {
   return (
     <>
@@ -236,6 +250,8 @@ export function ProtectedRoutes() {
         <Route path="scans/:jobId" element={lazyRoute(<ScanQueue />)} />
         <Route path="offline" element={lazyRoute(<OfflineCenter />)} />
         <Route path="scan/live" element={lazyRoute(<LiveScan />)} />
+        <Route path="sort/sections" element={lazyRoute(<SortCardsRoute><SortSections /></SortCardsRoute>)} />
+        <Route path="sort/*" element={<SortCardsFallback />} />
       </Route>
     </Routes>
   )

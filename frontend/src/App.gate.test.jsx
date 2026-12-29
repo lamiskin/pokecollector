@@ -3,9 +3,21 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { describe, expect, it, vi } from 'vitest'
-import { ProtectedRoutes } from './App'
+import { ProtectedRoutes, SortCardsRoute, SortCardsFallback } from './App'
+
+vi.mock('react-router-dom', async importOriginal => {
+  const actual = await importOriginal()
+  const { createElement: h } = await import('react')
+  return {
+    ...actual,
+    Navigate: ({ to, replace }) => h('span', { 'data-redirect': `${to}|${Boolean(replace)}` }),
+  }
+})
 
 const authState = vi.hoisted(() => ({ current: null }))
+const settingsState = vi.hoisted(() => ({
+  current: { t: key => key, loaded: true, settings: {} },
+}))
 
 vi.mock('./contexts/AuthContext', () => ({
   useAuth: () => authState.current,
@@ -13,7 +25,7 @@ vi.mock('./contexts/AuthContext', () => ({
 }))
 
 vi.mock('./contexts/SettingsContext', () => ({
-  useSettings: () => ({ t: key => key }),
+  useSettings: () => settingsState.current,
   SettingsProvider: ({ children }) => children,
 }))
 
@@ -43,6 +55,38 @@ function renderGate({ user = generatedAdmin, multiUser, path = '/__gate__' }) {
     ),
   ))
 }
+
+describe('sort new cards route gate', () => {
+  function renderSortGate(settings, loaded = true) {
+    settingsState.current = { t: key => key, loaded, settings }
+    return renderToStaticMarkup(createElement(
+      MemoryRouter,
+      { initialEntries: ['/sort/sections'] },
+      createElement(SortCardsRoute, null, createElement('span', null, 'sort-content')),
+    ))
+  }
+
+  it('redirects to binders with the switch off and renders no sort UI', () => {
+    const html = renderSortGate({ sort_cards_enabled: 'false' })
+    expect(html).toContain('data-redirect="/binders|true"')
+    expect(html).not.toContain('sort-content')
+  })
+
+  it('renders the sort screen only when the switch is on', () => {
+    const html = renderSortGate({ sort_cards_enabled: 'true' })
+    expect(html).toContain('sort-content')
+    expect(html).not.toContain('data-redirect')
+  })
+
+  it('redirects any unknown sort path to binders when off and sections when on', () => {
+    settingsState.current = { t: key => key, loaded: true, settings: { sort_cards_enabled: 'false' } }
+    const off = renderToStaticMarkup(createElement(SortCardsFallback))
+    expect(off).toContain('data-redirect="/binders|true"')
+    settingsState.current = { t: key => key, loaded: true, settings: { sort_cards_enabled: 'true' } }
+    const on = renderToStaticMarkup(createElement(SortCardsFallback))
+    expect(on).toContain('data-redirect="/sort/sections|true"')
+  })
+})
 
 describe('protected-route password gate', () => {
   it('shows the forced-change screen for a generated admin in multi-user mode', () => {

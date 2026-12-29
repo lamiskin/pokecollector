@@ -31,6 +31,9 @@ const api = axios.create({
 })
 
 // Physical binder layouts return complete, revisioned snapshots after every write.
+export const getSortBinders = () => api.get('/sort/binders').then(r => r.data)
+export const patchSortBinder = (id, data) => api.patch(`/sort/binders/${id}`, data).then(r => r.data)
+// Physical binder layouts return complete, revisioned snapshots after every write.
 export const getBinderLayout = id => api.get(`/binders/${id}/layout`, { headers: { 'Cache-Control': 'no-cache' } }).then(r => r.data)
 export const previewBinderLayout = (id, data) => api.post(`/binders/${id}/layout/preview`, data).then(r => r.data)
 export const saveBinderLayout = (id, data) => api.put(`/binders/${id}/layout`, data).then(r => r.data)

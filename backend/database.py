@@ -613,6 +613,7 @@ def _run_migrations(conn):
         # was finished. Reviewed jobs are kept; only pending review expires.
         "ALTER TABLE scan_job_items ADD COLUMN IF NOT EXISTS review_outcome JSON",
         "ALTER TABLE scan_jobs ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMP",
+        "ALTER TABLE scan_jobs ADD COLUMN IF NOT EXISTS sort_state JSON",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_scan_job_items_user_capture ON scan_job_items(user_id, capture_id)",
         "CREATE INDEX IF NOT EXISTS ix_scan_job_items_confirmed_card_id ON scan_job_items(confirmed_card_id)",
         "CREATE INDEX IF NOT EXISTS ix_scan_jobs_user_id ON scan_jobs(user_id)",

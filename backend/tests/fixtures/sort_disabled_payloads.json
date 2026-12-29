@@ -1,0 +1,259 @@
+{
+  "binders": [
+    {
+      "binder_type": "collection",
+      "card_count": 0,
+      "color": "#EE1515",
+      "created_at": "2026-01-02T03:04:07",
+      "description": null,
+      "format": null,
+      "icon_pokemon_id": null,
+      "id": 3,
+      "is_public": false,
+      "name": "No pages",
+      "show_wishes": true,
+      "target_size": null,
+      "unique_card_count": 0,
+      "updated_at": "2026-01-02T03:04:07"
+    },
+    {
+      "binder_type": "wishlist",
+      "card_count": 0,
+      "color": "#EE1515",
+      "created_at": "2026-01-02T03:04:06",
+      "description": null,
+      "format": null,
+      "icon_pokemon_id": null,
+      "id": 2,
+      "is_public": false,
+      "name": "Planned",
+      "show_wishes": true,
+      "target_size": null,
+      "unique_card_count": 0,
+      "updated_at": "2026-01-02T03:04:06"
+    },
+    {
+      "binder_type": "collection",
+      "card_count": 2,
+      "color": "#EE1515",
+      "created_at": "2026-01-02T03:04:05",
+      "description": null,
+      "format": null,
+      "icon_pokemon_id": null,
+      "id": 1,
+      "is_public": true,
+      "name": "Red",
+      "show_wishes": true,
+      "target_size": null,
+      "unique_card_count": 1,
+      "updated_at": "2026-01-02T03:04:05"
+    }
+  ],
+  "layout": {
+    "binder_id": 1,
+    "can_undo": false,
+    "entries": [
+      {
+        "binder_card_id": 1,
+        "card_id": "sample-1_en",
+        "collection_item_id": 1,
+        "condition": "NM",
+        "has_scan_photo": false,
+        "images_large": "https://example.com/sample-large.png",
+        "images_small": "https://example.com/sample.png",
+        "lang": "en",
+        "name": "Sample Fire",
+        "owned_quantity": 2,
+        "quantity": 2,
+        "tcg_card_id": "sample-1",
+        "unplaced_quantity": 1,
+        "unresolved": false,
+        "variant": "Normal"
+      }
+    ],
+    "layout": {
+      "columns": 4,
+      "first_page_single": false,
+      "page_count": 4,
+      "rows": 3
+    },
+    "placed_count": 1,
+    "placements": [
+      {
+        "binder_card_id": 1,
+        "card_id": "sample-1_en",
+        "id": "11111111-1111-4111-8111-111111111111",
+        "page": 1,
+        "slot": 1
+      }
+    ],
+    "revision": "8d6b1520fef2936510592e74471d5cd61139ea67f7ff65d210b998a410c82d35",
+    "unplaced_count": 1,
+    "wishes": [
+      {
+        "card_id": "sample-1_en",
+        "condition": null,
+        "dex_id": null,
+        "dex_ids": [
+          4
+        ],
+        "id": "22222222-2222-4222-8222-222222222222",
+        "images_large": "https://example.com/sample-large.png",
+        "images_small": "https://example.com/sample.png",
+        "lang": "en",
+        "manual_value_override": null,
+        "matches": [
+          {
+            "binder_card_id": 1,
+            "collection_item_id": 1
+          }
+        ],
+        "name": "Sample Fire",
+        "number": null,
+        "page": 2,
+        "price_avg1": null,
+        "price_avg1_holo": null,
+        "price_avg30": null,
+        "price_avg30_holo": null,
+        "price_avg7": null,
+        "price_avg7_holo": null,
+        "price_jpy_eur_equivalent": null,
+        "price_jpy_high": null,
+        "price_jpy_low": null,
+        "price_jpy_marketplace": null,
+        "price_jpy_variant": null,
+        "price_low": null,
+        "price_low_holo": null,
+        "price_market": null,
+        "price_market_holo": null,
+        "price_source_lang": null,
+        "price_tcg_first_edition_market": null,
+        "price_tcg_holo_market": null,
+        "price_tcg_normal_market": null,
+        "price_tcg_reverse_market": null,
+        "price_tcg_usd_to_eur": null,
+        "price_trend": null,
+        "price_trend_holo": null,
+        "rarity": null,
+        "release_date": null,
+        "set_name": null,
+        "slot": 1,
+        "tcg_card_id": "sample-1",
+        "tcgplayer_fallback_allowed": true,
+        "variant": null,
+        "variants_holo": null,
+        "variants_normal": null
+      }
+    ]
+  },
+  "locations": {
+    "locations": [
+      {
+        "binder_card_id": 1,
+        "binder_id": 1,
+        "binder_name": "Red",
+        "card_id": "sample-1_en",
+        "page": 1,
+        "placement_id": "11111111-1111-4111-8111-111111111111",
+        "quantity": 1,
+        "slot": 1
+      },
+      {
+        "binder_card_id": 1,
+        "binder_id": 1,
+        "binder_name": "Red",
+        "card_id": "sample-1_en",
+        "page": null,
+        "placement_id": null,
+        "quantity": 1,
+        "slot": null
+      }
+    ],
+    "loose_copies": 0
+  },
+  "public_binder": {
+    "card_count": 2,
+    "cards": [
+      {
+        "data_source_lang": null,
+        "date_added": null,
+        "has_custom_image_fallback": false,
+        "id": "sample-1_en",
+        "image": "/api/images/card/sample-1_en/small",
+        "image_source_lang": null,
+        "is_custom": false,
+        "lang": "en",
+        "market_value": null,
+        "name": "Sample Fire",
+        "number": null,
+        "price_source_lang": null,
+        "printing_details": [],
+        "quantity": 2,
+        "rarity": null,
+        "set_id": null,
+        "set_name": null,
+        "variant": "Normal"
+      }
+    ],
+    "color": "#EE1515",
+    "icon_pokemon_id": null,
+    "id": 1,
+    "name": "Red",
+    "total_value": null,
+    "unique_card_count": 1
+  },
+  "public_layout": {
+    "binder_id": 1,
+    "entries": [
+      {
+        "binder_card_id": 1,
+        "card_id": "sample-1_en",
+        "images_large": "/api/images/card/sample-1_en/small",
+        "images_small": "/api/images/card/sample-1_en/small",
+        "lang": "en",
+        "name": "Sample Fire",
+        "quantity": 2,
+        "tcg_card_id": "sample-1",
+        "unplaced_quantity": 1,
+        "unresolved": false
+      }
+    ],
+    "layout": {
+      "columns": 4,
+      "first_page_single": false,
+      "page_count": 4,
+      "rows": 3
+    },
+    "placed_count": 1,
+    "placements": [
+      {
+        "binder_card_id": 1,
+        "card_id": "sample-1_en",
+        "id": "11111111-1111-4111-8111-111111111111",
+        "page": 1,
+        "slot": 1
+      }
+    ],
+    "unplaced_count": 1,
+    "wishes": [
+      {
+        "card_id": "sample-1_en",
+        "condition": null,
+        "dex_id": null,
+        "dex_ids": [
+          4
+        ],
+        "images_large": "/api/images/card/sample-1_en/small",
+        "images_small": "/api/images/card/sample-1_en/small",
+        "lang": "en",
+        "name": "Sample Fire",
+        "number": null,
+        "page": 2,
+        "set_name": null,
+        "slot": 1,
+        "tcg_card_id": "sample-1",
+        "variant": null
+      }
+    ]
+  }
+}

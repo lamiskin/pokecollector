@@ -564,6 +564,10 @@ class Binder(Base):
     layout_first_page_single = Column(Boolean, nullable=False, default=False, server_default="false")
     layout_revision = Column(Integer, nullable=False, default=0, server_default="0")
     layout_undo = Column(JSON, nullable=True)
+    # Sort new cards: marked page sections (page number -> section key) and
+    # whether existing cards in this binder are never taken out or moved.
+    page_sections = Column(JSON(none_as_null=True), nullable=True)
+    sort_protected = Column(Boolean, nullable=False, default=False, server_default="false")
     # Visitors of a public binder see its wanted slots unless this is off.
     show_wishes = Column(Boolean, nullable=False, default=True, server_default="true")
     created_at = Column(DateTime, default=func.now())
@@ -1062,6 +1066,8 @@ class ScanJob(Base):
     # permanent record and is kept past the photo retention period; only jobs
     # still awaiting review expire (services/scan_queue.purge_expired_scan_jobs).
     reviewed_at = Column(DateTime, nullable=True)
+    # Sort new cards choices, frozen plan and ticks; NULL for ordinary jobs.
+    sort_state = Column(JSON(none_as_null=True), nullable=True)
     error_message = Column(Text)
 
     items = relationship(

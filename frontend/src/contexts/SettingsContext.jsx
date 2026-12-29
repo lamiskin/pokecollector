@@ -46,6 +46,7 @@ const DEFAULT_SETTINGS = {
   prefer_own_card_photos: 'false',
   holo_effects_enabled: 'true',
   offline_collection_enabled: 'false',
+  sort_cards_enabled: 'false',
 }
 
 const LANGUAGE_STORAGE_KEY = 'app_language'

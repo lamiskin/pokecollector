@@ -723,6 +723,8 @@ def update_binder(
         # Empty optional layouts carry no allocations and can safely be disabled
         # when the ordinary type-change workflow turns this into a planning list.
         binder.layout_pages = binder.layout_rows = binder.layout_columns = None
+        binder.page_sections = None
+        binder.sort_protected = False
         clear_wishes(db, binder.id)
         binder.layout_first_page_single = False
         binder.layout_undo = None
@@ -945,6 +947,8 @@ def convert_collection_binder_to_wishlist(
 
     binder.binder_type = "wishlist"
     binder.layout_pages = binder.layout_rows = binder.layout_columns = None
+    binder.page_sections = None
+    binder.sort_protected = False
     clear_wishes(db, binder.id)
     binder.layout_first_page_single = False
     binder.layout_undo = None
