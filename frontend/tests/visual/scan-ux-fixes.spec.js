@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { expandSummaryGroups, openSummaryViaMenu } from './fixtures/phoneReview.js'
 
 // Focused checks for the scan and Card Lists UX fixes:
 // 1. load failures are not empty states, and Retry recovers;
@@ -420,7 +421,7 @@ test('Add all says what it will save and updates with the include-owned switch',
   await expect(auto.getByRole('heading', { name: 'Auto-approved (5)' })).toBeVisible()
   await expect(summary).toHaveText('Will save 4 NM, 1 LP · 3 default finish, 2 Holo · Sitting binder')
 
-  await auto.getByRole('button', { name: 'Add all 5' }).click()
+  await page.getByRole('button', { name: 'Add all 5' }).click()
   await expect.poll(() => adds.length).toBe(5)
   const byItem = Object.fromEntries(adds.map(entry => [entry.item, entry.body]))
   expect(byItem[601]).toMatchObject({ condition: 'NM', variant: 'Holo' })
@@ -446,7 +447,7 @@ const pendingItem = (id, cardId, name, number, position = 1) => ({
   matches: [summaryCard(cardId, name, number)],
 })
 
-test('scan summary links to the destination and labels pending guesses as possible', async ({ page }) => {
+test('scan summary links to the destination and labels pending guesses as possible', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   await initSession(page)
   const baseJob = {
@@ -488,14 +489,14 @@ test('scan summary links to the destination and labels pending guesses as possib
   })
 
   await page.goto('/scans/502', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByRole('button', { name: 'Summary', exact: true })).toBeVisible({ timeout: 20_000 })
-  await page.getByRole('button', { name: 'Summary', exact: true }).click()
+  await openSummaryViaMenu(page, testInfo)
   const summary = page.getByRole('region', { name: 'Scan summary' })
   await expect(summary).toBeVisible()
   const destinationLink = summary.getByRole('link', { name: 'Open Sitting binder' })
   await expect(destinationLink).toBeVisible()
   expect(await destinationLink.getAttribute('href')).toBe('/binders/4')
   await expect(summary).toContainText("This scan's destination; individual cards may be filed elsewhere.")
+  await expandSummaryGroups(page, testInfo)
   const pendingRow = summary.locator('li').filter({ hasText: 'Gumshoos GX' }).first()
   await expect(pendingRow.getByText('Possible match')).toBeVisible()
   const addedRow = summary.locator('li').filter({ hasText: 'Pawmot' }).first()
@@ -507,7 +508,7 @@ test('scan summary links to the destination and labels pending guesses as possib
   expect(await collectionLink.getAttribute('href')).toBe('/collection')
 
   await page.goto('/scans/504', { waitUntil: 'domcontentloaded' })
-  await page.getByRole('button', { name: 'Summary', exact: true }).click()
+  await openSummaryViaMenu(page, testInfo)
   const emptySummary = page.getByRole('region', { name: 'Scan summary' })
   await expect(emptySummary).toBeVisible()
   await expect(emptySummary.getByRole('link', { name: /Open / })).toHaveCount(0)

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { expandSummaryGroups } from './fixtures/phoneReview.js'
 
 // Reviewed scan summary: the outcome ledger, duplicates with each copy side
 // by side, and every capture once under its reason. All data is synthetic,
@@ -156,6 +157,7 @@ test('a reviewed scan keeps its summary, duplicates and reasons', async ({ page 
   await expect(summary.getByRole('heading', { name: 'Needed review', exact: true })).toBeVisible()
   await expect(summary.getByRole('heading', { name: 'Set aside', exact: true })).toBeVisible()
   await expect(summary.getByRole('heading', { name: 'Already owned', exact: true })).toBeVisible()
+  await expandSummaryGroups(page, testInfo)
   await expect(reasons.getByText('Dialga')).toBeVisible()
   await expect(reasons.getByText('Gimmighoul')).toBeVisible()
   await expect(reasons.getByLabel('Capture 1')).toHaveText('01')

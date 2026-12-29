@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test'
+import {
+  compareQuickAdd, dismissRow, isPhone, openPhoneTab,
+  expandSummaryGroups,
+} from './fixtures/phoneReview.js'
 
 // Undo for scan adds and instant, restorable dismissals. The API mock behaves
 // like the real server: a resolve or resolve-and-add stores can_reopen and a
@@ -265,7 +269,7 @@ test('Add all then undo reverses newest first, keeps the bar on the summary and 
   const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
   await expect(auto.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
 
-  await auto.getByRole('button', { name: 'Add all 3' }).click()
+  await page.getByRole('button', { name: 'Add all 3' }).click()
   await expect.poll(() => state.adds.length).toBe(3)
   // The review finished on the summary, and the bar is still there.
   await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible()
@@ -305,7 +309,7 @@ test('a partial undo keeps going, then says how many were undone and why the res
   })
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
   const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
-  await auto.getByRole('button', { name: 'Add all 3' }).click({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Add all 3' }).click({ timeout: 20_000 })
   await expect.poll(() => state.adds.length).toBe(3)
 
   await undoBar(page).getByRole('button', { name: 'Undo' }).click()
@@ -345,7 +349,7 @@ test('the undo bar stays in the viewport after scrolling without covering the la
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
   const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
   await expect(auto.getByRole('heading', { name: 'Auto-approved (12)' })).toBeVisible({ timeout: 20_000 })
-  await auto.getByRole('button', { name: 'Add all 12' }).click()
+  await page.getByRole('button', { name: 'Add all 12' }).click()
   await expect.poll(() => state.adds.length).toBe(12)
   await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible()
   const bar = undoBar(page)
@@ -375,7 +379,7 @@ test('the undo bar stays in the viewport after scrolling without covering the la
   await expect(bar).toHaveCount(0)
 })
 
-test('undo keeps the chosen finish, condition and destination for a re-add', async ({ page }) => {
+test('undo keeps the chosen finish, condition and destination for a re-add', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const state = await installUndoApi(page, {
     items: [
@@ -388,10 +392,19 @@ test('undo keeps the chosen finish, condition and destination for a re-add', asy
 
   await page.getByRole('button', { name: 'Select', exact: true }).click()
   await page.getByRole('button', { name: 'Auto-approved', exact: true }).click()
-  await page.getByLabel('File into').selectOption({ label: 'Trade binder' })
-  await page.getByRole('button', { name: 'Move 1' }).click()
+  if (isPhone(testInfo)) {
+    await page.getByRole('button', { name: 'File into', exact: true }).click()
+    const bulk = page.getByRole('dialog', { name: 'Bulk edit' })
+    await bulk.getByLabel('File into').selectOption({ label: 'Trade binder' })
+    await bulk.getByRole('button', { name: 'Move 1' }).click()
+    await bulk.getByRole('button', { name: 'Done' }).click()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+  } else {
+    await page.getByLabel('File into').selectOption({ label: 'Trade binder' })
+    await page.getByRole('button', { name: 'Move 1' }).click()
+  }
   await expect(page.getByText('Files into Trade binder')).toBeVisible()
-  await auto.getByRole('button', { name: 'Add all 1' }).click()
+  await page.getByRole('button', { name: 'Add all 1' }).click()
   await expect.poll(() => state.adds.length).toBe(1)
   expect(state.adds[0].body).toMatchObject({ variant: 'Holo', condition: 'LP', binder_id: 9 })
 
@@ -400,7 +413,7 @@ test('undo keeps the chosen finish, condition and destination for a re-add', asy
   await expect.poll(() => state.reopens).toEqual([771])
   await expect(bar).toHaveCount(0)
   await expect(auto.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
-  await auto.getByRole('button', { name: 'Add all 1' }).click()
+  await page.getByRole('button', { name: 'Add all 1' }).click()
   await expect.poll(() => state.adds.length).toBe(2)
   expect(state.adds[1].body).toMatchObject({
     variant: 'Holo',
@@ -409,7 +422,7 @@ test('undo keeps the chosen finish, condition and destination for a re-add', asy
   })
 })
 
-test('undo keeps a card excluded with Not this one out of Auto-approved', async ({ page }) => {
+test('undo keeps a card excluded with Not this one out of Auto-approved', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const state = await installUndoApi(page, {
     items: [
@@ -418,15 +431,19 @@ test('undo keeps a card excluded with Not this one out of Auto-approved', async 
     ],
   })
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
   await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible({ timeout: 20_000 })
   await auto.getByRole('button', { name: 'Not this one: Pawmot' }).click()
   await expect(auto.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
+  await openPhoneTab(page, testInfo, 'Needs review')
   await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
 
-  await page.locator('article[data-scan-item-id="781"]').getByRole('button', { name: 'Compare with your photo' }).click()
+  const row781 = page.locator('article[data-scan-item-id="781"]')
+  if (isPhone(testInfo)) await row781.getByRole('button', { name: /^Compare and review / }).click()
+  else await row781.getByRole('button', { name: 'Compare with your photo' }).click()
   const dialog = page.getByRole('dialog', { name: 'Compare with your photo' })
-  const quickAdd = dialog.getByRole('button', { name: /^Add as / })
+  const quickAdd = compareQuickAdd(dialog, testInfo)
   await expect(quickAdd).toBeEnabled()
   await quickAdd.click()
   await expect.poll(() => state.adds.length).toBe(1)
@@ -437,13 +454,15 @@ test('undo keeps a card excluded with Not this one out of Auto-approved', async 
   await expect(bar).toHaveCount(0)
   // The next unresolved card opened after the quick add: close it to inspect the list.
   if (await dialog.count()) await dialog.getByRole('button', { name: 'Close' }).click()
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(auto.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
   await expect(auto.locator('article[data-scan-item-id="781"]')).toHaveCount(0)
+  await openPhoneTab(page, testInfo, 'Needs review')
   await expect(page.getByRole('heading', { name: 'Needs review (1)' })).toBeVisible()
   await expect(page.locator('article[data-scan-item-id="781"]')).toBeVisible()
 })
 
-test('Add all is disabled while an undo is running', async ({ page }) => {
+test('Add all is disabled while an undo is running', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   let releaseGate
   const gate = new Promise(resolve => { releaseGate = resolve })
@@ -457,21 +476,25 @@ test('Add all is disabled while an undo is running', async ({ page }) => {
   })
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
   const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible({ timeout: 20_000 })
-  await page.locator('article[data-scan-item-id="793"]').getByRole('button', { name: 'Dismiss scan' }).click()
+  await openPhoneTab(page, testInfo, 'Needs review')
+  const row793 = page.locator('article[data-scan-item-id="793"]')
+  await dismissRow(page, testInfo, row793, 'Gumshoos')
   await expect.poll(() => state.resolves.length).toBe(1)
   const bar = undoBar(page)
   await bar.getByRole('button', { name: 'Undo' }).click()
   await expect.poll(() => state.reopens).toEqual([793])
   await expect(bar).toContainText('Undoing 0 of 1…')
-  await expect(auto.getByRole('button', { name: 'Add all 2' })).toBeDisabled()
+  await openPhoneTab(page, testInfo, 'Auto-approved')
+  await expect(page.getByRole('button', { name: 'Add all 2' })).toBeDisabled()
   await expect(bar.getByRole('button', { name: 'Undo' })).toBeDisabled()
   releaseGate()
   await expect(bar).toHaveCount(0)
-  await expect(auto.getByRole('button', { name: 'Add all 2' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Add all 2' })).toBeEnabled()
 })
 
-test('Undo is unavailable while Add all is running', async ({ page }) => {
+test('Undo is unavailable while Add all is running', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   let releaseGate
   const gate = new Promise(resolve => { releaseGate = resolve })
@@ -485,23 +508,27 @@ test('Undo is unavailable while Add all is running', async ({ page }) => {
   })
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
   const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await openPhoneTab(page, testInfo, 'Auto-approved')
   await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible({ timeout: 20_000 })
-  await page.locator('article[data-scan-item-id="803"]').getByRole('button', { name: 'Dismiss scan' }).click()
+  await openPhoneTab(page, testInfo, 'Needs review')
+  const row803 = page.locator('article[data-scan-item-id="803"]')
+  await dismissRow(page, testInfo, row803, 'Gumshoos')
   await expect.poll(() => state.resolves.length).toBe(1)
   const bar = undoBar(page)
   await expect(bar).toContainText('Dismissed 1 scan')
-  await auto.getByRole('button', { name: 'Add all 2' }).click()
+  await openPhoneTab(page, testInfo, 'Auto-approved')
+  await page.getByRole('button', { name: 'Add all 2' }).click()
   await expect.poll(() => state.addCalls).toBe(1)
   await expect(bar).toContainText('Dismissed 1 scan')
   await expect(bar.getByRole('button', { name: 'Undo' })).toBeDisabled()
-  await expect(auto.getByRole('button', { name: 'Add all 2' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Add all 2' })).toBeDisabled()
   releaseGate()
   await expect.poll(() => state.adds.length).toBe(2)
   await expect(undoBar(page)).toContainText('Added 2 cards')
   await expect(undoBar(page).getByRole('button', { name: 'Undo' })).toBeEnabled()
 })
 
-test('dismiss ignores a second tap while its request is pending', async ({ page }) => {
+test('dismiss ignores a second tap while its request is pending', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   let releaseGate
   const gate = new Promise(resolve => { releaseGate = resolve })
@@ -510,7 +537,10 @@ test('dismiss ignores a second tap while its request is pending', async ({ page 
     resolveGate: gate,
   })
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
-  const button = page.locator('article[data-scan-item-id="811"]').getByRole('button', { name: 'Dismiss scan' })
+  const button = page.locator('article[data-scan-item-id="811"]').getByRole(
+    'button',
+    { name: isPhone(testInfo) ? /^Don't add / : 'Dismiss scan' },
+  )
   await expect(button).toBeVisible({ timeout: 20_000 })
   await button.evaluate(node => { node.click(); node.click() })
   await expect.poll(() => state.resolveCalls).toBe(1)
@@ -531,7 +561,7 @@ test('undo waits for an in-flight photo upload and suppresses its failure', asyn
   })
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
   const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
-  await auto.getByRole('button', { name: 'Add all 2' }).click({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Add all 2' }).click({ timeout: 20_000 })
   await expect.poll(() => state.photoPosts.length).toBe(2)
   expect(state.photoPosts.every(post => !post.done)).toBe(true)
 
@@ -550,7 +580,7 @@ test('undo waits for an in-flight photo upload and suppresses its failure', asyn
   await expect(undoBar(page)).toHaveCount(0)
 })
 
-test('quick add in full-screen review shows a usable undo bar inside the review', async ({ page }) => {
+test('quick add in full-screen review shows a usable undo bar inside the review', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const state = await installUndoApi(page, {
     items: [
@@ -559,9 +589,11 @@ test('quick add in full-screen review shows a usable undo bar inside the review'
     ],
   })
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
-  await page.locator('article[data-scan-item-id="821"]').getByRole('button', { name: 'Compare with your photo' }).click()
+  const row821 = page.locator('article[data-scan-item-id="821"]')
+  if (isPhone(testInfo)) await row821.getByRole('button', { name: /^Compare and review / }).click()
+  else await row821.getByRole('button', { name: 'Compare with your photo' }).click()
   const dialog = page.getByRole('dialog', { name: 'Compare with your photo' })
-  const quickAdd = dialog.getByRole('button', { name: /^Add as / })
+  const quickAdd = compareQuickAdd(dialog, testInfo)
   await expect(quickAdd).toBeEnabled()
   await quickAdd.click()
   await expect.poll(() => state.adds.length).toBe(1)
@@ -570,16 +602,21 @@ test('quick add in full-screen review shows a usable undo bar inside the review'
   await expect(dialogBar).toBeVisible()
   await expect(dialogBar).toBeInViewport()
   await expect(dialogBar).toContainText('Added 1 card')
-  const dismissBox = await dialog.getByRole('button', { name: 'Dismiss scan' }).boundingBox()
+  const dismissBox = await dialog.getByRole('button', { name: isPhone(testInfo) ? 'Don\'t add' : 'Dismiss scan' }).boundingBox()
   const barBox = await dialogBar.boundingBox()
-  expect(dismissBox.y + dismissBox.height).toBeLessThanOrEqual(barBox.y + 1)
+  if (isPhone(testInfo)) {
+    // On the phone the bar sits above the sheet's action row, never over its buttons.
+    expect(barBox.y + barBox.height).toBeLessThanOrEqual(dismissBox.y + 1)
+  } else {
+    expect(dismissBox.y + dismissBox.height).toBeLessThanOrEqual(barBox.y + 1)
+  }
   await dialogBar.getByRole('button', { name: 'Undo' }).click()
   await expect.poll(() => state.reopens).toEqual([821])
   await expect(dialogBar).toHaveCount(0)
   expect(state.items.find(entry => entry.id === 821).resolved).toBe(false)
 })
 
-test('dismiss in full-screen review advances to the next photo with the undo bar inside it', async ({ page }) => {
+test('dismiss in full-screen review advances to the next photo with the undo bar inside it', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const state = await installUndoApi(page, {
     items: [
@@ -589,31 +626,37 @@ test('dismiss in full-screen review advances to the next photo with the undo bar
     ],
   })
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
-  await page.locator('article[data-scan-item-id="831"]').getByRole('button', { name: 'Compare with your photo' }).click()
+  const row831 = page.locator('article[data-scan-item-id="831"]')
+  if (isPhone(testInfo)) await row831.getByRole('button', { name: /^Compare and review / }).click()
+  else await row831.getByRole('button', { name: 'Compare with your photo' }).click()
   const dialog = page.getByRole('dialog', { name: 'Compare with your photo' })
-  const quickAdd = dialog.getByRole('button', { name: /^Add as / })
+  const quickAdd = compareQuickAdd(dialog, testInfo)
   await expect(quickAdd).toBeEnabled()
   await quickAdd.click()
   await expect.poll(() => state.adds.length).toBe(1)
   // Walked on to Mystery (no matches): dismiss it to walk on to Solo.
-  await dialog.getByRole('button', { name: 'Dismiss scan' }).click()
+  await dialog.getByRole('button', { name: isPhone(testInfo) ? 'Don\'t add' : 'Dismiss scan' }).click()
   await expect.poll(() => state.resolves.length).toBe(1)
   const dialogBar = dialog.getByRole('status').filter({ has: page.getByRole('button', { name: 'Undo' }) })
   await expect(dialogBar).toBeVisible()
   await expect(dialogBar).toBeInViewport()
   await expect(dialogBar).toContainText('Dismissed 1 scan')
   await expect(dialog).toContainText('Solo')
-  const acceptButton = dialog.getByRole('button', { name: 'Accept match' })
+  const acceptButton = isPhone(testInfo) ? compareQuickAdd(dialog, testInfo) : dialog.getByRole('button', { name: 'Accept match' })
   await expect(acceptButton).toBeVisible()
   const acceptBox = await acceptButton.boundingBox()
   const barBox = await dialogBar.boundingBox()
-  expect(acceptBox.y + acceptBox.height).toBeLessThanOrEqual(barBox.y + 1)
+  if (isPhone(testInfo)) {
+    expect(barBox.y + barBox.height).toBeLessThanOrEqual(acceptBox.y + 1)
+  } else {
+    expect(acceptBox.y + acceptBox.height).toBeLessThanOrEqual(barBox.y + 1)
+  }
   await dialogBar.getByRole('button', { name: 'Undo' }).click()
   await expect.poll(() => state.reopens).toEqual([832])
   await expect(dialogBar).toHaveCount(0)
 })
 
-test('dismiss is instant, the bar undoes it, and a restored card returns to its group', async ({ page }) => {
+test('dismiss is instant, the bar undoes it, and a restored card returns to its group', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const state = await installUndoApi(page, {
     items: [item(731, 'sv03-177', 'Gumshoos', 0, { auto: false })],
@@ -622,7 +665,7 @@ test('dismiss is instant, the bar undoes it, and a restored card returns to its 
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
   const row = page.locator('article[data-scan-item-id="731"]')
   await expect(row).toBeVisible({ timeout: 20_000 })
-  await row.getByRole('button', { name: 'Dismiss scan' }).click()
+  await dismissRow(page, testInfo, row, 'Gumshoos')
   await expect.poll(() => state.resolves.length).toBe(1)
   expect(state.resolves[0].body).toEqual({ card_id: null, review_group: 'needsReview' })
   await expect(page.getByRole('dialog').filter({ hasText: 'Dismiss this scan?' })).toHaveCount(0)
@@ -639,7 +682,7 @@ test('dismiss is instant, the bar undoes it, and a restored card returns to its 
   await expect(page.locator('article[data-scan-item-id="731"]')).toBeVisible()
 })
 
-test('the resolved list offers Restore and Undo add only when the server allows reopening', async ({ page }) => {
+test('the resolved list offers Restore and Undo add only when the server allows reopening', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const state = await installUndoApi(page, {
     items: [
@@ -651,22 +694,30 @@ test('the resolved list offers Restore and Undo add only when the server allows 
   })
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
   const restore = page.getByRole('button', { name: 'Restore: Porygon' })
-  const undoAdd = page.getByRole('button', { name: 'Undo add: Eevee' })
-  await expect(restore).toBeVisible({ timeout: 20_000 })
-  await expect(undoAdd).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Undo add: Legacy' })).toHaveCount(0)
-  for (const button of [restore, undoAdd]) {
-    const buttonBox = await button.boundingBox()
-    expect(buttonBox.width).toBeGreaterThanOrEqual(44)
-    expect(buttonBox.height).toBeGreaterThanOrEqual(44)
+  if (isPhone(testInfo)) {
+    await page.getByText(/Done this scan|Not added this scan/).click()
   }
-
+  await expect(restore).toBeVisible({ timeout: 20_000 })
+  const restoreBox = await restore.boundingBox()
+  expect(restoreBox.width).toBeGreaterThanOrEqual(44)
+  expect(restoreBox.height).toBeGreaterThanOrEqual(44)
   await restore.click()
   await expect.poll(() => state.reopens).toEqual([752])
   await expect(page.locator('article[data-scan-item-id="752"]')).toBeVisible()
+
+  await openPhoneTab(page, testInfo, 'Auto-approved')
+  if (isPhone(testInfo)) {
+    await page.getByText(/Done this scan/).click()
+  }
+  const undoAdd = page.getByRole('button', { name: 'Undo add: Eevee' })
+  await expect(undoAdd).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Undo add: Legacy' })).toHaveCount(0)
+  const undoAddBox = await undoAdd.boundingBox()
+  expect(undoAddBox.width).toBeGreaterThanOrEqual(44)
+  expect(undoAddBox.height).toBeGreaterThanOrEqual(44)
 })
 
-test('the summary offers Restore and Undo add only when the server allows reopening', async ({ page }) => {
+test('the summary offers Restore and Undo add only when the server allows reopening', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   const state = await installUndoApi(page, {
     items: [
@@ -678,6 +729,8 @@ test('the summary offers Restore and Undo add only when the server allows reopen
   await page.goto('/scans/601', { waitUntil: 'domcontentloaded' })
   const summary = page.getByRole('region', { name: 'Scan summary' })
   await expect(summary).toBeVisible({ timeout: 20_000 })
+
+  await expandSummaryGroups(page, testInfo)
 
   const restore = summary.getByRole('button', { name: 'Restore: Porygon' })
   const undoAdd = summary.getByRole('button', { name: 'Undo add: Eevee' })

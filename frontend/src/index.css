@@ -1084,3 +1084,10 @@ body {
     opacity: 0;
   }
 }
+
+/* Phone widths: a toast sits over the scan review header and tabs, so let taps through. */
+@media (max-width: 1023.98px) {
+  .pc-toast {
+    pointer-events: none;
+  }
+}

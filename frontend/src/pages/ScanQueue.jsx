@@ -34,6 +34,10 @@ import ScanSummary from '../components/ScanSummary'
 import Modal from '../components/ui/Modal'
 import { useModalFooterHost } from '../components/ui/modalFooterContext'
 import ScanUndoBar from '../components/ScanUndoBar'
+import ScanPhoneReview from '../components/ScanPhoneReview'
+import ScanPhoneCompareSheet from '../components/ScanPhoneCompareSheet'
+import ScanPhoneFixSheet from '../components/ScanPhoneFixSheet'
+import useIsDesktop from '../hooks/useIsDesktop'
 import { useSettings } from '../contexts/SettingsContext'
 import { useGotCards } from '../contexts/GotCardContext'
 import {
@@ -227,7 +231,7 @@ async function fetchSetAsideFacts(cardIds) {
   return Object.assign({}, ...maps)
 }
 
-function JobDetail({ jobId, onObscuredChange }) {
+function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
   const { t, settings, language, pricePrimary, currency, exchangeRate, exchangeRateLoading, refreshExchangeRate } = useSettings()
   const debugMode = settings?.debug_mode === 'true'
   const navigate = useNavigate()
@@ -237,6 +241,9 @@ function JobDetail({ jobId, onObscuredChange }) {
   // A finished batch opens on its summary; while reviewing it is a toggle.
   const [showSummary, setShowSummary] = useState(null)
   const [itemModalOpen, setItemModalOpen] = useState(false)
+  // The phone bulk-edit / failed-card sheets sit above the review workspace;
+  // the sheet behind them is marked obscured while one is open.
+  const [phoneOverlayOpen, setPhoneOverlayOpen] = useState(false)
   // The quick add (no add form) in flight. Held here rather than in the modal
   // so the row it came from can stay disabled while the request is pending —
   // a second tap must not add the card twice.
@@ -545,9 +552,9 @@ function JobDetail({ jobId, onObscuredChange }) {
   }
 
   useEffect(() => {
-    onObscuredChange(Boolean(addSelection || confirmation || itemModalOpen || review || customCardItem))
+    onObscuredChange(Boolean(addSelection || confirmation || itemModalOpen || review || customCardItem || phoneOverlayOpen))
     return () => onObscuredChange(false)
-  }, [addSelection, confirmation, itemModalOpen, review, customCardItem, onObscuredChange])
+  }, [addSelection, confirmation, itemModalOpen, review, customCardItem, phoneOverlayOpen, onObscuredChange])
 
   const { data: job, isLoading, isError } = useQuery({
     queryKey: ['scan-job', jobId],
@@ -1140,7 +1147,7 @@ function JobDetail({ jobId, onObscuredChange }) {
   // list. Added one at a time, in order; a failure stops the run and says how
   // far it got. The catalogue entry each add needs is fetched a few cards
   // ahead, so the adds follow each other instead of each waiting for metadata.
-  const addItems = async targets => {
+  const addItems = async (targets, { showAllocationNotices = false } = {}) => {
     if (addingRef.current) return
     const list = targets.filter(isAddableScanItem)
     if (!list.length) return
@@ -1150,6 +1157,7 @@ function JobDetail({ jobId, onObscuredChange }) {
     let added = 0
     let failure = null
     const addedEntries = []
+    const notices = []
     const prepared = prefetchInOrder(list, async item => {
       const card = item.matches[0]
       const lang = normalizeTcgdexLanguage(card.lang || card._lang || item.recognized?.language)
@@ -1168,6 +1176,10 @@ function JobDetail({ jobId, onObscuredChange }) {
         try {
           const { card, lang, catalogueId, catalogue } = await prepared[index]
           const result = await addScanAs(item, card, { catalogueId, variant: getDefaultVariant(catalogue), lang })
+          if (showAllocationNotices) {
+            const notice = allocationNotice(result?.binder_allocation, t, job.binder?.name || null)
+            if (notice && !notices.includes(notice)) notices.push(notice)
+          }
           recordDecision(item, REVIEW_DECISION.ADD, card)
           addedEntries.push({
             id: item.id,
@@ -1194,11 +1206,114 @@ function JobDetail({ jobId, onObscuredChange }) {
       toast.success(t('scanner.addedCount').replace('{count}', String(added)))
     }
     if (failure) toast.error(t('scanner.addStopped').replace('{count}', String(added)).replace('{error}', failure))
+    for (const notice of notices) toast(notice, { duration: 6000 })
     invalidate()
     const addedIds = new Set(list.slice(0, added).map(item => item.id))
     setSelectedIds(previous => new Set([...previous].filter(id => !addedIds.has(id))))
     const remaining = items.filter(candidate => !candidate.resolved && !addedIds.has(candidate.id))
     if (!failure && remaining.length === 0) finishReview()
+  }
+
+  // Shared add-form path (desktop add modal and the phone compare sheet):
+  // merges the item's decided fields over the submitted form values, sends
+  // the scan's review group and destination, and returns the created card.
+  const addCardFromForm = async (item, match, payload) => {
+    if (!beginAction()) throw new Error('Another action is still running.')
+    try {
+      const decided = itemDecisions[item.id] || {}
+      const merged = { ...payload }
+      const sources = {}
+      const fields = [
+        ['condition', 'condition'],
+        ['variant', 'variant'],
+        ['printingDetails', 'printing_details'],
+        ['lang', 'lang'],
+      ]
+      for (const [field, key] of fields) {
+        if (field === 'lang' && decided.lang) merged.lang = decided.lang.value
+        if (decided[field] && JSON.stringify(merged[key]) === JSON.stringify(decided[field].value)) {
+          sources[field] = decided[field].source
+        } else {
+          sources[field] = 'individual'
+        }
+      }
+      addPayloadRef.current = { payload: merged, sources }
+      const reviewGroup = reviewGroupFor(item)
+      const result = await resolveAndAddScanJobItem(
+        job.id,
+        item.id,
+        {
+          ...merged,
+          confirmed_card_id: match.tcg_card_id,
+          review_group: reviewGroup,
+          ...destinationPayload(itemDestinations, item.id),
+        },
+      )
+      noteAdded(result.collection_item, match, merged.quantity, item.id)
+      allocationRef.current = result.binder_allocation || null
+      return result.collection_item
+    } finally {
+      endAction()
+    }
+  }
+
+  // What happens after any add-form add: undo entry, decision + provenance,
+  // allocation notice, invalidation, and whether the batch is now finished.
+  const finishFormAdd = (item, match, created, { fromReview = false, binderName = null, queuePhoto = false } = {}) => {
+    const finishedItemId = item?.id
+    if (queuePhoto) {
+      queuePhotoUpload({
+        created,
+        getPhoto: () => fetchScanPhotoToKeep(jobId, scanPhotoSource(item), { throwOnError: true }),
+        itemId: item.id,
+      })
+    }
+    showAddUndo([{
+      id: finishedItemId,
+      name: match?.name || itemDisplayName(item),
+      collectionItemId: created?.id,
+    }])
+    recordDecision(item, REVIEW_DECISION.ADD, match)
+    const submitted = addPayloadRef.current
+    if (submitted) {
+      recordItemProvenance(finishedItemId, {
+        values: {
+          condition: submitted.payload.condition,
+          variant: submitted.payload.variant,
+          printingDetails: submitted.payload.printing_details || [],
+          lang: submitted.payload.lang,
+        },
+        sources: submitted.sources,
+      })
+    }
+    addPayloadRef.current = null
+    const remaining = items.filter(
+      candidate => candidate.id !== finishedItemId && !candidate.resolved,
+    )
+    const notice = allocationNotice(
+      allocationRef.current,
+      t,
+      binderName || job.binder?.name || null,
+    )
+    allocationRef.current = null
+    if (notice) toast(notice, { duration: 6000 })
+    setAddSelection(null)
+    invalidate()
+    if (remaining.length === 0) finishReview()
+    else if (fromReview) openNextReview(finishedItemId)
+  }
+
+  const addFromPhoneCompare = async (item, match, payload) => {
+    try {
+      const created = await addCardFromForm(item, match, payload)
+      toast.success(`${match.name} ${t('scanner.addedToCollection')}!`)
+      finishFormAdd(item, match, created, { fromReview: false, binderName: job.binder?.name || null, queuePhoto: true })
+      openNextReview(item.id)
+      return true
+    } catch (error) {
+      toast.error(apiErrorDetail(error, t('scanner.actionFailed')))
+      return false
+    }
   }
 
   const moveSelected = () => {
@@ -1326,6 +1441,7 @@ function JobDetail({ jobId, onObscuredChange }) {
   const fullScreenReviewOpen = Boolean(reviewItem && !addSelection && (reviewMatch || (!reviewMatch && reviewItem.status === 'done' && !reviewItem.resolved)))
   const undoBarNode = undoAction ? (
     <ScanUndoBar
+      phone={!isDesktop}
       action={undoAction}
       progress={undoProgress}
       busy={actionBusy}
@@ -1335,6 +1451,297 @@ function JobDetail({ jobId, onObscuredChange }) {
       onReason={value => { void setUndoDismissReason(value) }}
     />
   ) : null
+
+  const formOverlays = (
+    <>
+      {addSelection && (
+        <ScanAddModal
+          busy={actionBusy}
+          match={addSelection.match}
+          initialValues={previewFor(addSelection.item).values}
+          defaultLang={addSelection.item.recognized?.language || addSelection.match.lang || 'en'}
+          getPhoto={() => fetchScanPhotoToKeep(job.id, addSelection.photoSource, { throwOnError: true })}
+          addCard={payload => addCardFromForm(addSelection.item, addSelection.match, payload)}
+          deferPhotoAttach={options => queuePhotoUpload({ ...options, itemId: addSelection.item.id })}
+          binderName={addSelection.binderName || job.binder?.name || null}
+          // Cancelling returns to the comparison for the same photo rather
+          // than skipping it: backing out of the add form is not a decision
+          // about the card, and silently advancing would strand the user.
+          onClose={() => setAddSelection(null)}
+          onAdded={created => {
+            finishFormAdd(addSelection.item, addSelection.match, created, {
+              fromReview: addSelection.fromReview,
+              binderName: addSelection.binderName || job.binder?.name || null,
+            })
+          }}
+        />
+      )}
+
+      {customCardItem && (
+        <ScanCustomCardModal
+          jobId={jobId}
+          item={customCardItem}
+          reviewGroup={reviewGroupFor(customCardItem)}
+          onClose={() => setCustomCardItem(null)}
+          onCreated={() => customCardCreated(customCardItem)}
+          beginAction={beginAction}
+          endAction={endAction}
+          blocked={actionBusy}
+        />
+      )}
+
+      {findCardItem && (
+        <FindCardDialog
+          jobId={job.id}
+          item={findCardItem}
+          t={t}
+          onClose={() => setFindCardItem(null)}
+          onPicked={(updatedItem, match) => {
+            setFindCardItem(null)
+            setReview(null)
+            invalidate()
+            // Straight on to the ordinary add, with the picked card.
+            setAddSelection({
+              item: updatedItem,
+              match,
+              photoSource: scanPhotoSource(updatedItem),
+              binderName: job.binder?.name || null,
+            })
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmation)}
+        onClose={() => setConfirmation(null)}
+        onConfirm={confirmDestructiveAction}
+        title={
+          confirmation?.type === 'bulk' ? t('scanner.bulkApplyConfirmTitle')
+            : confirmation?.type === 'applyDefaults' ? t('scanner.applyDefaultsConfirmTitle')
+              : t('scanner.discardJob')
+        }
+        message={
+          confirmation?.type === 'bulk'
+            ? t('scanner.bulkApplyConfirmMessage')
+              .replace('{count}', String(confirmation.count))
+              .replace('{changes}', describeBulkPatch(confirmation.patch))
+            : confirmation?.type === 'applyDefaults'
+              ? t('scanner.applyDefaultsConfirmMessage')
+                .replace('{count}', String(confirmation.count))
+                .replace('{values}', [
+                  scanDefaults.condition ? `${t('scanner.bulkFieldCondition')} ${scanDefaults.condition}` : null,
+                  scanDefaults.variant ? `${t('scanner.bulkFieldVariant')} ${scanDefaults.variant}` : null,
+                ].filter(Boolean).join(' · ') || t('scanner.scanDefaultsUnset'))
+              : isDesktop ? t('scanner.discardJobConfirm') : [
+                t('scanner.discardJobConfirm'),
+                ...[
+                  ['scanner.phoneDiscardAdded', '{added}', items.filter(item => (item.reviewOutcome?.result || (item.confirmedCardId ? 'added' : null)) === 'added').length],
+                  ['scanner.phoneDiscardPending', '{pending}', items.filter(item => !item.resolved).length],
+                ].filter(([, , count]) => count > 0).map(([key, token, count]) => t(key).replace(token, String(count))),
+              ].join('\n')
+        }
+        confirmLabel={
+          confirmation?.type === 'bulk' ? t('scanner.bulkApply').replace('{count}', String(confirmation.count))
+            : confirmation?.type === 'applyDefaults'
+              ? t('scanner.applyDefaultsSelected').replace('{count}', String(confirmation.count))
+              : t('scanner.discardJob')
+        }
+        cancelLabel={t('common.cancel')}
+        isPending={deleteMutation.isPending || resolveMutation.isPending || skippingOwned || Boolean(adding) || actionBusy}
+        destructive={!['bulk', 'applyDefaults'].includes(confirmation?.type)}
+      />
+    </>
+  )
+
+  const destinationPath = job.binder?.id == null
+    ? '/collection'
+    : job.binder.binder_type === 'physical_deck'
+      ? `/decks/${job.binder.id}`
+      : `/binders/${job.binder.id}`
+  const destinationLinkLabel = job.binder?.id == null
+    ? t('scanner.summaryOpenCollection')
+    : t('scanner.summaryOpenDestination').replace('{name}', job.binder.name)
+  const phoneFinished = Boolean(
+    job?.reviewed_at || (items.length > 0 && items.every(item => item.resolved)),
+  )
+  const setAsideCueFor = item => {
+    const entry = groups.setAside.find(candidate => candidate.item.id === item.id)
+    if (!entry) return ''
+    return setAsideCueText(
+      entry.reasons,
+      setAsideFormat,
+      text => t('liveScan.setAsideReasonValue').replace('{amount}', text),
+      level => t(duplicateReasonKey(level)),
+    )
+  }
+  const phoneReviewPreview = reviewItem ? previewFor(reviewItem) : null
+
+  if (!isDesktop) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <ScanPhoneReview
+          t={t}
+          job={job}
+          items={items}
+          groups={groups}
+          orderedItems={orderedItems}
+          summaryVisible={summaryVisible}
+          finished={phoneFinished}
+          expiryText={expiryLabel(job, t)}
+          destinationPath={destinationPath}
+          destinationLabel={destinationLinkLabel}
+          actionBusy={actionBusy}
+          adding={adding}
+          grouping={grouping}
+          onRetryGrouping={retryGrouping}
+          photoUploads={photoUploads}
+          onRetryPhotoUploads={() => uploadQueueRef.current.retryFailed()}
+          deletePending={deleteMutation.isPending}
+          photoUploadsBlocking={photoUploadsBlocking}
+          studyEnabled={studyEnabled}
+          onExportLog={exportReviewLog}
+          onDiscard={discardJob}
+          onBack={() => navigate('/scans')}
+          onOpenSummary={() => setShowSummary(true)}
+          onCloseSummary={() => setShowSummary(false)}
+          undoBar={reviewItem && !addSelection && !findCardItem ? null : undoBarNode}
+          selectMode={selectMode}
+          onToggleSelectMode={() => setSelectMode(current => !current)}
+          selectedIds={effectiveSelected}
+          selectedCount={selectedCount}
+          onToggleSelectItem={toggleSelectItem}
+          onSelectDragStart={startSelectDrag}
+          selectOptionsForSelect={setOptionsForSelect}
+          onSelectAll={() => setSelectedIds(selectAllScanItems(items))}
+          onSelectNone={() => setSelectedIds(selectNoScanItems())}
+          onSelectUnresolved={() => setSelectedIds(selectUnresolvedScanItems(items, itemDecisions))}
+          onSelectAutoApproved={() => setSelectedIds(new Set(groups.autoApproved.map(item => item.id)))}
+          onSelectSet={key => setSelectedIds(selectScanItemsBySet(items, key))}
+          bulkUndo={bulkUndo}
+          onUndoBulk={undoBulk}
+          bulkCondition={bulkCondition}
+          onBulkConditionChange={setBulkCondition}
+          bulkVariant={bulkVariant}
+          onBulkVariantChange={setBulkVariant}
+          bulkPrintingDetails={bulkPrintingDetails}
+          onBulkPrintingDetailsChange={setBulkPrintingDetails}
+          bulkClearPrintingDetails={bulkClearPrintingDetails}
+          onBulkClearPrintingDetailsChange={setBulkClearPrintingDetails}
+          bulkDestination={bulkDestination}
+          onBulkDestinationChange={setBulkDestination}
+          onRequestBulkApply={requestBulkApply}
+          onMoveSelected={moveSelected}
+          scanDefaults={scanDefaults}
+          onChangeScanDefault={changeScanDefault}
+          onRequestApplyDefaults={() => setConfirmation({
+            type: 'applyDefaults',
+            targetIds: [...effectiveSelected],
+            count: selectedCount,
+          })}
+          autoAddSummaryText={autoAddSummaryText}
+          onAddAll={() => { void addItems(groups.autoApproved) }}
+          fileableLists={fileableLists}
+          addableSelectedCount={orderedItems.filter(item => effectiveSelected.has(item.id) && isAddableScanItem(item)).length}
+          onAddSelected={() => {
+            const targets = orderedItems.filter(item => effectiveSelected.has(item.id) && isAddableScanItem(item))
+            void addItems(targets)
+          }}
+          previewFor={previewFor}
+          destinationLabelFor={destinationLabelFor}
+          setAsideCueFor={setAsideCueFor}
+          includeOwned={includeOwned}
+          onIncludeOwnedChange={setIncludeOwned}
+          ownedExtras={ownedExtras}
+          onAllowExtra={item => setOwnedExtras(previous => new Set([...previous, item.id]))}
+          onHoldBackExtra={item => holdBackOwnedExtra(item.id)}
+          onNotThisOne={item => setAutoExcluded(previous => new Set([...previous, item.id]))}
+          onRowAdd={item => { void addItems([item], { showAllocationNotices: true }) }}
+          onDismiss={item => dismiss(item)}
+          onReview={(item, matchIndex) => setReview({ itemId: item.id, matchIndex })}
+          onRetry={retryItem}
+          onCustomCard={item => { if (!actionBusyRef.current) setCustomCardItem(item) }}
+          onFindCard={item => { if (!actionBusyRef.current) setFindCardItem(item) }}
+          findCardItem={findCardItem}
+          customCardHandled={item => manuallyAdded.has(item.id)}
+          retryNow={retryNow}
+          onReopen={reopenSingle}
+          onSkipOwned={() => { void skipOwned(groups.owned.map(entry => entry.item)) }}
+          skippingOwned={skippingOwned}
+          onPhoneOverlayChange={setPhoneOverlayOpen}
+        />
+        {reviewItem && reviewMatch && !addSelection && !findCardItem && phoneReviewPreview && (
+          <ScanPhoneCompareSheet
+            key={reviewItem.id}
+            t={t}
+            jobId={jobId}
+            jobTotal={job.total ?? items.length}
+            item={reviewItem}
+            match={reviewMatch}
+            matches={reviewMatches}
+            matchIndex={review?.matchIndex ?? 0}
+            onIndex={matchIndex => setReview(current => (current ? { ...current, matchIndex } : current))}
+            photo={reviewPhoto}
+            preview={phoneReviewPreview}
+            groupKey={groups.itemGroups.get(reviewItem.id) || null}
+            ownedQuantity={phoneReviewPreview.ownedQuantity}
+            extraAllowed={ownedExtras.has(reviewItem.id)}
+            onAllowExtra={item => setOwnedExtras(previous => new Set([...previous, item.id]))}
+            onHoldBack={item => {
+              holdBackOwnedExtra(item.id)
+              setReview(null)
+            }}
+            suggestion={phoneReviewPreview.suggestion}
+            suggestionSummary={scanDefaultSummary(phoneReviewPreview.suggestion || {})}
+            suggestionDiffers={scanSuggestionDiffers(phoneReviewPreview.suggestion, phoneReviewPreview.values)}
+            onUseSuggestion={useSuggestion}
+            destinationValue={Object.hasOwn(itemDestinations, reviewItem.id)
+              ? (itemDestinations[reviewItem.id] == null
+                ? DESTINATION_NONE
+                : String(itemDestinations[reviewItem.id]))
+              : DESTINATION_JOB}
+            destinationJobLabel={job.binder?.name || null}
+            onDestinationChange={value => setItemDestinations(previous => applyScanDestinations(previous, [reviewItem.id], value))}
+            fileableLists={fileableLists}
+            onClose={() => { if (quickAddItemId == null) setReview(null) }}
+            onAdd={(payload, { match } = {}) => addFromPhoneCompare(reviewItem, match || reviewMatch, payload)}
+            onDismiss={item => {
+              if (actionBusyRef.current) return
+              dismiss(item)
+              openNextReview(item.id)
+            }}
+            onFindCard={item => { if (!actionBusyRef.current) setFindCardItem(item) }}
+            busy={actionBusy}
+            undoBar={undoBarNode}
+          />
+        )}
+        {reviewItem && !reviewMatch && !addSelection && !findCardItem && (
+          <ScanPhoneFixSheet
+            key={`no-match-${reviewItem.id}`}
+            t={t}
+            label={t('scanner.compareCandidate')}
+            dismissLabel={t('scanner.phoneDontAdd')}
+            jobId={jobId}
+            item={reviewItem}
+            jobTotal={job.total ?? items.length}
+            onClose={() => { if (quickAddItemId == null) setReview(null) }}
+            onRetry={retryItem}
+            onDismiss={item => {
+              if (actionBusyRef.current) return
+              dismiss(item)
+              openNextReview(item.id)
+            }}
+            onCustomCard={item => { if (!actionBusyRef.current) setCustomCardItem(item) }}
+            onFindCard={item => { if (!actionBusyRef.current) setFindCardItem(item) }}
+            customCardHandled={manuallyAdded.has(reviewItem.id)}
+            busy={actionBusy}
+            retryNow={retryNow}
+            undoBar={undoBarNode}
+          />
+        )}
+        {formOverlays}
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-4">
@@ -1948,178 +2355,8 @@ function JobDetail({ jobId, onObscuredChange }) {
         />
       )}
 
-      {addSelection && (
-        <ScanAddModal
-          busy={actionBusy}
-          match={addSelection.match}
-          initialValues={previewFor(addSelection.item).values}
-          defaultLang={addSelection.item.recognized?.language || addSelection.match.lang || 'en'}
-          getPhoto={() => fetchScanPhotoToKeep(job.id, addSelection.photoSource, { throwOnError: true })}
-          addCard={async payload => {
-            if (!beginAction()) throw new Error('Another action is still running.')
-            try {
-            // The form starts on the item's staged values, so what it submits is
-            // what gets filed. A decision left unchanged keeps its provenance.
-            // Language is not prefilled, so its decision still applies here.
-            const decided = itemDecisions[addSelection.item.id] || {}
-            const merged = { ...payload }
-            const sources = {}
-            const fields = [
-              ['condition', 'condition'],
-              ['variant', 'variant'],
-              ['printingDetails', 'printing_details'],
-              ['lang', 'lang'],
-            ]
-            for (const [field, key] of fields) {
-              if (field === 'lang' && decided.lang) merged.lang = decided.lang.value
-              if (decided[field] && JSON.stringify(merged[key]) === JSON.stringify(decided[field].value)) {
-                sources[field] = decided[field].source
-              } else {
-                sources[field] = 'individual'
-              }
-            }
-            addPayloadRef.current = { payload: merged, sources }
-            const reviewGroup = reviewGroupFor(addSelection.item)
-            const result = await resolveAndAddScanJobItem(
-              job.id,
-              addSelection.item.id,
-              {
-                ...merged,
-                confirmed_card_id: addSelection.match.tcg_card_id,
-                review_group: reviewGroup,
-                ...destinationPayload(itemDestinations, addSelection.item.id),
-              },
-            )
-            noteAdded(result.collection_item, addSelection.match, merged.quantity, addSelection.item.id)
-            allocationRef.current = result.binder_allocation || null
-            return result.collection_item
-            } finally {
-              endAction()
-            }
-          }}
-          deferPhotoAttach={options => queuePhotoUpload({ ...options, itemId: addSelection.item.id })}
-          binderName={addSelection.binderName || job.binder?.name || null}
-          // Cancelling returns to the comparison for the same photo rather
-          // than skipping it: backing out of the add form is not a decision
-          // about the card, and silently advancing would strand the user.
-          onClose={() => setAddSelection(null)}
-          onAdded={created => {
-            // The server has atomically added the card and resolved this item
-            // before this callback runs, so a failed or duplicated request
-            // can never advance the batch or increment quantity twice.
-            const cameFromReview = addSelection.fromReview
-            const finishedItemId = addSelection.item?.id
-            showAddUndo([{
-              id: finishedItemId,
-              name: addSelection.match?.name || itemDisplayName(addSelection.item),
-              collectionItemId: created?.id,
-            }])
-            // The add form is the tail of an Accept: when the comparison
-            // already logged `accept`, the log keeps that decision and its
-            // duration (first explicit decision wins). Adding from the list
-            // without a presentation has no review_start, so it is recorded
-            // with a null duration rather than invented timing.
-            recordDecision(addSelection.item, REVIEW_DECISION.ADD, addSelection.match)
-            const submitted = addPayloadRef.current
-            if (submitted) {
-              recordItemProvenance(finishedItemId, {
-                values: {
-                  condition: submitted.payload.condition,
-                  variant: submitted.payload.variant,
-                  printingDetails: submitted.payload.printing_details || [],
-                  lang: submitted.payload.lang,
-                },
-                sources: submitted.sources,
-              })
-            }
-            addPayloadRef.current = null
-            const remaining = items.filter(
-              candidate => candidate.id !== finishedItemId && !candidate.resolved
-            )
-            // The success toast has already fired in the modal; this one only
-            // adds the filing outcome, and only when it fell short.
-            const notice = allocationNotice(
-              allocationRef.current,
-              t,
-              addSelection.binderName || job.binder?.name || null,
-            )
-            allocationRef.current = null
-            if (notice) toast(notice, { duration: 6000 })
-            setAddSelection(null)
-            invalidate()
-            if (remaining.length === 0) finishReview()
-            else if (cameFromReview) openNextReview(finishedItemId)
-          }}
-        />
-      )}
-
-      {customCardItem && (
-        <ScanCustomCardModal
-          jobId={jobId}
-          item={customCardItem}
-          reviewGroup={reviewGroupFor(customCardItem)}
-          onClose={() => setCustomCardItem(null)}
-          onCreated={() => customCardCreated(customCardItem)}
-          beginAction={beginAction}
-          endAction={endAction}
-          blocked={actionBusy}
-        />
-      )}
-
-      {findCardItem && (
-        <FindCardDialog
-          jobId={job.id}
-          item={findCardItem}
-          t={t}
-          onClose={() => setFindCardItem(null)}
-          onPicked={(updatedItem, match) => {
-            setFindCardItem(null)
-            invalidate()
-            // Straight on to the ordinary add, with the picked card.
-            setAddSelection({
-              item: updatedItem,
-              match,
-              photoSource: scanPhotoSource(updatedItem),
-              binderName: job.binder?.name || null,
-            })
-          }}
-        />
-      )}
-
-      <ConfirmDialog
-        isOpen={Boolean(confirmation)}
-        onClose={() => setConfirmation(null)}
-        onConfirm={confirmDestructiveAction}
-        title={
-          confirmation?.type === 'bulk' ? t('scanner.bulkApplyConfirmTitle')
-            : confirmation?.type === 'applyDefaults' ? t('scanner.applyDefaultsConfirmTitle')
-              : t('scanner.discardJob')
-        }
-        message={
-          confirmation?.type === 'bulk'
-            ? t('scanner.bulkApplyConfirmMessage')
-              .replace('{count}', String(confirmation.count))
-              .replace('{changes}', describeBulkPatch(confirmation.patch))
-            : confirmation?.type === 'applyDefaults'
-              ? t('scanner.applyDefaultsConfirmMessage')
-                .replace('{count}', String(confirmation.count))
-                .replace('{values}', [
-                  scanDefaults.condition ? `${t('scanner.bulkFieldCondition')} ${scanDefaults.condition}` : null,
-                  scanDefaults.variant ? `${t('scanner.bulkFieldVariant')} ${scanDefaults.variant}` : null,
-                ].filter(Boolean).join(' · ') || t('scanner.scanDefaultsUnset'))
-              : t('scanner.discardJobConfirm')
-        }
-        confirmLabel={
-          confirmation?.type === 'bulk' ? t('scanner.bulkApply').replace('{count}', String(confirmation.count))
-            : confirmation?.type === 'applyDefaults'
-              ? t('scanner.applyDefaultsSelected').replace('{count}', String(confirmation.count))
-              : t('scanner.discardJob')
-        }
-        cancelLabel={t('common.cancel')}
-        isPending={deleteMutation.isPending || resolveMutation.isPending || skippingOwned || Boolean(adding) || actionBusy}
-        destructive={!['bulk', 'applyDefaults'].includes(confirmation?.type)}
-      />
-      {undoBarNode && !fullScreenReviewOpen && modalFooterHost ? createPortal(undoBarNode, modalFooterHost) : null}
+      {formOverlays}
+      {isDesktop && undoBarNode && !fullScreenReviewOpen && modalFooterHost ? createPortal(undoBarNode, modalFooterHost) : null}
     </div>
   )
 }
@@ -2128,7 +2365,9 @@ export default function ScanQueue() {
   const { t } = useSettings()
   const navigate = useNavigate()
   const { jobId } = useParams()
+  const isDesktop = useIsDesktop()
   const [isNestedOpen, setIsNestedOpen] = useState(false)
+  const phoneJobDetail = Boolean(jobId) && !isDesktop
 
   const { data: reviewedData, isError: reviewedError, refetch: refetchReviewed } = useQuery({
     queryKey: ['scan-jobs-reviewed'],
@@ -2148,10 +2387,17 @@ export default function ScanQueue() {
   const reviewedLoadFailed = reviewedError && reviewedJobs.length === 0
   const retryNow = useRetryClock(jobs.some(job => Number(job.retrying || 0) > 0))
   return (
-    <Modal isOpen onClose={closeScans} title={t('scanner.queueTitle')} size="xl" isObscured={isNestedOpen}>
-      <div className="space-y-4 p-4 sm:p-5">
+    <Modal
+      isOpen
+      onClose={closeScans}
+      title={phoneJobDetail ? undefined : t('scanner.queueTitle')}
+      size="xl"
+      isObscured={isNestedOpen}
+      fullHeight={phoneJobDetail}
+    >
+      <div className={phoneJobDetail ? 'flex min-h-0 flex-1 flex-col' : 'space-y-4 p-4 sm:p-5'}>
         {jobId ? (
-          <JobDetail key={jobId} jobId={Number(jobId)} onObscuredChange={setIsNestedOpen} />
+          <JobDetail key={jobId} jobId={Number(jobId)} onObscuredChange={setIsNestedOpen} isDesktop={isDesktop} />
         ) : (
           <>
             <p className="text-sm text-text-secondary">{t('scanner.queueSubtitle')}</p>

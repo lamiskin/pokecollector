@@ -17,6 +17,7 @@
 //      were shimmering. It now shimmers, and the camera icon is only for an
 //      item that genuinely has no stored photo.
 import { expect, test } from '@playwright/test'
+import { isPhone } from './fixtures/phoneReview.js'
 
 const USER = {
   id: 1,
@@ -135,13 +136,38 @@ async function scrollOffset(scroller) {
   return scroller.evaluate(node => node.scrollTop)
 }
 
-test('expanding a resolved row keeps the review list where it was', async ({ page }) => {
+test('expanding a resolved row keeps the review list where it was', async ({ page }, testInfo) => {
   // Dev-server module compilation under parallel workers can put the first
   // paint well past the default 5s; the assertions below are about scrolling,
   // not about how fast vite is.
   test.setTimeout(90_000)
   const evidence = await installJobApi(page, { active: 1 })
   await page.goto('/scans/7')
+  if (isPhone(testInfo)) {
+    // On the phone the compact row opens the compare sheet instead of
+    // expanding in place; the list behind must stay where it was on both the
+    // sheet open/close and a polling refresh.
+    await expect(page.locator('article').filter({ hasText: 'Candidate 0' }).first()).toBeVisible({ timeout: 20_000 })
+    const scroller = page.locator('#scan-phone-panel-needsReview')
+    const target = page.locator('article').filter({ hasText: 'Candidate 7' }).first()
+    await target.evaluate(element => element.scrollIntoView({ block: 'start' }))
+    const openButton = target.getByRole('button', { name: /^Compare and review / })
+    await openButton.focus()
+    const before = await scrollOffset(scroller)
+    expect(before).toBeGreaterThan(200)
+    await openButton.press('Enter')
+    const sheet = page.getByRole('dialog', { name: 'Compare with your photo' })
+    await expect(sheet).toBeVisible()
+    await expect.poll(async () => Math.abs(await scrollOffset(scroller) - before)).toBeLessThanOrEqual(4)
+    await sheet.getByRole('button', { name: 'Close' }).click()
+    await expect(sheet).toHaveCount(0)
+    await expect.poll(async () => Math.abs(await scrollOffset(scroller) - before)).toBeLessThanOrEqual(4)
+    await page.bringToFront()
+    const requestsAtOpen = evidence.jobRequests
+    await expect.poll(() => evidence.jobRequests, { timeout: 30_000 }).toBeGreaterThanOrEqual(requestsAtOpen + 1)
+    expect(Math.abs(await scrollOffset(scroller) - before)).toBeLessThanOrEqual(4)
+    return
+  }
   await expect(page.getByText('Scan 0', { exact: true })).toBeVisible({ timeout: 20_000 })
 
   const scroller = reviewScroller(page)
@@ -176,12 +202,14 @@ test('expanding a resolved row keeps the review list where it was', async ({ pag
   expect(Math.abs(await scrollOffset(scroller) - collapsedAt)).toBeLessThanOrEqual(4)
 })
 
-test('the photo thumbnail shimmers until the stored photo arrives', async ({ page }) => {
+test('the photo thumbnail shimmers until the stored photo arrives', async ({ page }, testInfo) => {
   test.setTimeout(60_000)
   await installJobApi(page, { rows: 3, imageDelayMs: 1500 })
   await page.goto('/scans/7')
 
-  const thumb = page.getByRole('button', { name: 'Expand photo' }).first()
+  const thumb = isPhone(testInfo)
+    ? page.locator('[data-scan-photo-thumb]').first()
+    : page.getByRole('button', { name: 'Expand photo' }).first()
   await expect(thumb).toBeVisible({ timeout: 20_000 })
 
   // Before the blob has been fetched there is no <img> at all, and the frame
@@ -203,13 +231,19 @@ test('the photo thumbnail shimmers until the stored photo arrives', async ({ pag
 
 // A shimmer that never resolves is worse than saying so. When the stored bytes
 // cannot be fetched, the frame states that quietly instead of pulsing forever.
-test('the photo thumbnail says unavailable when the photo cannot be fetched', async ({ page }) => {
+test('the photo thumbnail says unavailable when the photo cannot be fetched', async ({ page }, testInfo) => {
   test.setTimeout(60_000)
   await installJobApi(page, { rows: 1, imageStatus: 500 })
   await page.goto('/scans/7')
 
-  const thumb = page.getByRole('button', { name: 'Expand photo' }).first()
-  await expect(thumb.getByText('Photo unavailable')).toBeVisible({ timeout: 20_000 })
+  const thumb = isPhone(testInfo)
+    ? page.locator('[data-scan-photo-thumb]').first()
+    : page.getByRole('button', { name: 'Expand photo' }).first()
+  if (isPhone(testInfo)) {
+    await expect(page.locator('article').first().getByText('Photo unavailable')).toBeVisible({ timeout: 20_000 })
+  } else {
+    await expect(thumb.getByText('Photo unavailable')).toBeVisible({ timeout: 20_000 })
+  }
   await expect(thumb.locator('.unified-card-skeleton')).toHaveCount(0)
   await expect(thumb.locator('img')).toHaveCount(0)
 })

@@ -31,7 +31,7 @@ function midpoint(touches) {
  * controls exist both as a fallback for devices without wheel/pinch input
  * and as the visual hint that the image is zoomable.
  */
-export default function ImageZoomOverlay({ src, alt = '', onClose, holoCard, holoVariantSource }) {
+export default function ImageZoomOverlay({ src, alt = '', onClose, holoCard, holoVariantSource, zIndexClass = 'z-[60]' }) {
   const { t } = useSettings()
   const [scale, setScale] = useState(MIN_SCALE)
   const [imageAspect, setImageAspect] = useState(2.5 / 3.5)
@@ -175,7 +175,7 @@ export default function ImageZoomOverlay({ src, alt = '', onClose, holoCard, hol
       aria-label={`${t('card.zoomImage')} — ${alt}`}
       tabIndex={-1}
       onKeyDown={onDialogKeyDown}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 backdrop-blur-xs"
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-black/90 backdrop-blur-xs`}
     >
       <button
         type="button"

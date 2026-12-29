@@ -1,4 +1,4 @@
-import { Camera, Check, Clock3, Copy, Flag, PackageCheck, X } from 'lucide-react'
+import { Camera, Check, ChevronRight, Clock3, Copy, Flag, PackageCheck, ReceiptText, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import CardImage from './CardImage'
 import ScanReopenButton from './ScanReopenButton'
@@ -191,7 +191,19 @@ function MiniReason({ entry, t }) {
   )
 }
 
-function OutcomeCell({ labelKey, sub, value, dotClass }) {
+function OutcomeCell({ labelKey, sub, value, dotClass, phone = false }) {
+  if (phone) {
+    return (
+      <div className="h-full min-w-0 px-2.5 py-3">
+        <div className="flex items-start gap-1 text-[9px] font-black uppercase leading-[1.35] tracking-[0.1em] text-text-secondary">
+          <span aria-hidden="true" className={`mt-[3px] inline-block h-1.5 w-1.5 flex-shrink-0 rounded-full ${dotClass}`} />
+          {labelKey}
+        </div>
+        <div className="mt-1.5 text-[27px] font-extrabold leading-none tracking-[-0.04em] tabular-nums text-text-primary">{value}</div>
+        <div className="mt-1 text-[10px] leading-snug text-text-muted">{sub}</div>
+      </div>
+    )
+  }
   return (
     <div className="min-w-0 px-4 py-3.5 max-[420px]:grid max-[420px]:grid-cols-[minmax(0,1fr)_auto] max-[420px]:items-center max-[420px]:gap-x-3 max-[420px]:gap-y-0.5 max-[420px]:px-3 max-[420px]:py-3">
       {/* The separating borders are drawn by the parent's grid children. */}
@@ -385,7 +397,7 @@ function CaptureRow({ entry, t, onReopen, reopening }) {
   )
 }
 
-export default function ScanSummary({ items, t, reviewedAt = null, destination = null, onReopen = null, reopening = false }) {
+export default function ScanSummary({ items, t, reviewedAt = null, destination = null, onReopen = null, reopening = false, phone = false }) {
   const summary = buildScanSummary(items)
   const destinationPath = destination?.id == null
     ? '/collection'
@@ -415,6 +427,27 @@ export default function ScanSummary({ items, t, reviewedAt = null, destination =
       aria-label={t('scanner.summaryTitle')}
       className="overflow-hidden rounded-2xl border border-border bg-bg-surface text-text-primary"
     >
+      {phone ? (
+        <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-border px-3 py-2.5">
+          <span aria-hidden="true" className="grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl border border-brand-red/[0.28] bg-brand-red/[0.12] text-brand-red-light">
+            <ReceiptText size={17} />
+          </span>
+          <div className="mr-auto min-w-0">
+            <p className="text-[9px] font-black uppercase leading-[1.3] tracking-[0.16em] text-text-muted">{t('scanner.summaryEyebrow')}</p>
+            <h2 className="text-[15px] font-extrabold leading-tight text-text-primary">{t('scanner.phoneSummaryWhatHappened')}</h2>
+          </div>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-border bg-white/[0.035] px-2 py-0.5 text-[10px] font-semibold text-text-secondary">
+            <Camera size={11} aria-hidden="true" />
+            {t('scanner.summaryCapturesScanned').replace('{count}', String(summary.total))}
+          </span>
+          {reviewedLabel && (
+            <span className="inline-flex w-full items-center gap-1 text-[10px] font-semibold text-text-muted">
+              <Clock3 size={11} aria-hidden="true" />
+              {t('scanner.summaryReviewedAt').replace('{date}', reviewedLabel)}
+            </span>
+          )}
+        </header>
+      ) : (
       <header className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-b border-border px-4 py-4 sm:px-6 sm:py-[18px]">
         <div className="mr-auto flex min-w-0 items-center gap-3">
           <span
@@ -446,26 +479,30 @@ export default function ScanSummary({ items, t, reviewedAt = null, destination =
           )}
         </div>
       </header>
+      )}
 
-      <div className="flex flex-col gap-[18px] px-4 py-4 sm:gap-[22px] sm:px-6 sm:py-5">
+      <div className={phone ? 'flex flex-col gap-3 p-2.5' : 'flex flex-col gap-[18px] px-4 py-4 sm:gap-[22px] sm:px-6 sm:py-5'}>
         <section aria-label={t('scanner.summaryOutcomeRegion')} className="overflow-hidden rounded-2xl border border-border bg-[#08080f]/[0.34]">
-          <div className="grid grid-cols-3 max-[420px]:grid-cols-1">
+          <div className={phone ? 'grid grid-cols-3' : 'grid grid-cols-3 max-[420px]:grid-cols-1'}>
             <OutcomeCell
+              phone={phone}
               labelKey={t('scanner.summaryOutcomeAdded')}
               sub={t('scanner.summaryOutcomeAddedSub')}
               value={summary.counts.added}
               dotClass="bg-green"
             />
-            <div className="border-l border-border max-[420px]:border-l-0 max-[420px]:border-t">
+            <div className={phone ? 'border-l border-border' : 'border-l border-border max-[420px]:border-l-0 max-[420px]:border-t'}>
               <OutcomeCell
+                phone={phone}
                 labelKey={t('scanner.summaryOutcomeNotAdded')}
                 sub={t('scanner.summaryOutcomeNotAddedSub')}
                 value={summary.counts.dismissed}
                 dotClass="bg-text-secondary"
               />
             </div>
-            <div className="border-l border-border max-[420px]:border-l-0 max-[420px]:border-t">
+            <div className={phone ? 'border-l border-border' : 'border-l border-border max-[420px]:border-l-0 max-[420px]:border-t'}>
               <OutcomeCell
+                phone={phone}
                 labelKey={t('scanner.summaryOutcomePending')}
                 sub={pendingSub}
                 value={summary.counts.pending}
@@ -494,7 +531,18 @@ export default function ScanSummary({ items, t, reviewedAt = null, destination =
             {t('scanner.summaryOutcomeNote')}
           </p>
 
-          {summary.counts.added > 0 && (
+          {summary.counts.added > 0 && phone && (
+            <div className="flex items-center gap-2 border-t border-border bg-white/[0.025] py-2 pl-3 pr-2.5">
+              <p className="min-w-0 flex-1 text-[11px] leading-snug text-text-secondary">
+                <b className="block text-xs text-text-primary">{destinationLink}</b>
+                {destination?.id != null ? t('scanner.summaryDestinationNote') : null}
+              </p>
+              <Link to={destinationPath} aria-label={destinationLink} className="btn-secondary min-h-[44px] flex-shrink-0 justify-center px-3 text-xs">
+                {t('scanner.phoneOpen')}
+              </Link>
+            </div>
+          )}
+          {summary.counts.added > 0 && !phone && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border bg-white/[0.025] px-3.5 py-2.5 max-[420px]:px-3 max-[420px]:py-2">
               <Link
                 to={destinationPath}
@@ -554,6 +602,37 @@ export default function ScanSummary({ items, t, reviewedAt = null, destination =
               const tone = GROUP_TONES[group] || NEUTRAL_TONE
               const label = t(GROUP_LABELS[group] || GROUP_LABELS.reviewed)
               const entries = summary.groups[group]
+              const rows = (
+                <ul className="flex flex-col gap-1.5">
+                  {entries.map(entry => (
+                    <CaptureRow key={entry.id} entry={entry} t={t} onReopen={onReopen} reopening={reopening} />
+                  ))}
+                </ul>
+              )
+              if (phone) {
+                return (
+                  <section
+                    key={group}
+                    aria-label={t('scanner.summaryGroupCapturesAria').replace('{group}', label)}
+                    className={`overflow-hidden rounded-2xl border ${tone.group}`}
+                  >
+                    <details className="group">
+                      <summary className="flex min-h-[48px] cursor-pointer list-none items-center gap-2 px-2.5 py-1.5">
+                        <ReasonDot group={group} />
+                        <h4 className="whitespace-nowrap text-xs font-extrabold text-text-primary">{label}</h4>
+                        <span className="rounded-full bg-white/[0.08] px-1.5 text-[10px] font-extrabold leading-[1.6] tabular-nums text-text-secondary">
+                          {entries.length}
+                        </span>
+                        <span className="ml-auto text-right text-[10px] leading-snug text-text-muted">
+                          {t(GROUP_HINTS[group] || GROUP_HINTS.reviewed)}
+                        </span>
+                        <ChevronRight size={14} aria-hidden="true" className="flex-shrink-0 text-text-muted transition-transform group-open:rotate-90" />
+                      </summary>
+                      <div className="px-2 pb-2">{rows}</div>
+                    </details>
+                  </section>
+                )
+              }
               return (
                 <section
                   key={group}
@@ -572,11 +651,7 @@ export default function ScanSummary({ items, t, reviewedAt = null, destination =
                       {t(GROUP_HINTS[group] || GROUP_HINTS.reviewed)}
                     </p>
                   </header>
-                  <ul className="flex flex-col gap-1.5">
-                    {entries.map(entry => (
-                      <CaptureRow key={entry.id} entry={entry} t={t} onReopen={onReopen} reopening={reopening} />
-                    ))}
-                  </ul>
+                  {rows}
                 </section>
               )
             })}
