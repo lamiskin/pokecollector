@@ -71,9 +71,9 @@ Rules:
 | 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
 | 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
 | 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | `fork-v1.62.1-2` |
-| 14 | Reviewed scan summary and retention | `upstream-candidate` | `fork-v1.67.1-9`, retention pending |
-| 15 | Non-blocking own-photo upload on scan add | `fork-only` | unreleased |
-| 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | unreleased |
+| 14 | Reviewed scan summary and retention | `upstream-candidate` | `fork-v1.67.1-9`, retention in `fork-v1.67.1-10` |
+| 15 | Non-blocking own-photo upload on scan add | `fork-only` | `fork-v1.67.1-10` |
+| 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
