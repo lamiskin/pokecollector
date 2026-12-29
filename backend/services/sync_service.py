@@ -6,6 +6,7 @@ from typing import Any, Iterable, Mapping
 
 from sqlalchemy.orm import Session, load_only
 from sqlalchemy import func, or_, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -14,13 +15,14 @@ from services import pokemon_api, push, telegram
 from services.card_fallbacks import apply_cross_language_fallbacks, build_missing_language_cards_for_set
 from services.card_metadata import enrich_missing_card_metadata
 from services.card_numbers import candidate_card_ids, number_matches_candidate
-from services.card_upsert import upsert_card
+from services.card_upsert import ensure_tcgplayer_usd_eur_rate, upsert_card
 from services.card_visibility import card_pair_filter, get_configured_sync_languages, get_pinned_set_language_pairs, sync_set_filter
 from services.digital_sets import digital_sets_enabled, refresh_digital_catalogue_flags
 from services.card_values import effective_market_price, normalize_price_field
 from services.portfolio_valuation import calculate_portfolio_valuation, portfolio_snapshot_fields
 from services.price_history_sources import history_quote_rows
 from services.price_utils import PRICE_FIELDS, has_valid_price
+from services.stop_signal import SHUTDOWN_STOP_MESSAGE, is_stop_requested
 from services.tcgdex_languages import with_lang_suffix
 
 logger = logging.getLogger(__name__)
@@ -34,6 +36,7 @@ NO_PRICE_RETRY_COOLDOWN = datetime.timedelta(hours=24)
 PRICE_SYNC_DB_CHUNK_SIZE = 400  # Stay below SQLite's common 999-parameter limit.
 PRICE_HISTORY_UPSERT_CHUNK_SIZE = 100  # Seven bound values per row; safe for older SQLite builds.
 PRICE_HISTORY_ADVISORY_LOCK_ID = 0x506F6B6550726963  # "PokePric" as a signed 64-bit int.
+PRICE_SYNC_BATCH_SIZE = 20  # Commit card prices and their history in small batches.
 COMPLETE_SET_CARD_REFRESH_LIMIT = 25
 TELEGRAM_SETTING_KEYS = ("telegram_bot_token", "telegram_chat_id")
 
@@ -75,6 +78,23 @@ def _chunks(values, size: int):
     values = list(values)
     for index in range(0, len(values), size):
         yield values[index:index + size]
+
+
+def _begin_price_sync_batch_transaction(db: Session) -> None:
+    """Start an outer transaction before per-card savepoints on SQLite.
+
+    pysqlite's legacy transaction mode does not open a transaction for SELECT
+    or SAVEPOINT, so releasing a top-level savepoint would commit each card
+    instead of the batch. PostgreSQL starts a transaction implicitly.
+    """
+    if _db_dialect_name(db) != "sqlite":
+        return
+    try:
+        db.execute(text("BEGIN"))
+    except OperationalError as exc:
+        # A database transaction is already active; savepoints nest within it.
+        if "within a transaction" not in str(exc).lower():
+            raise
 
 
 def _price_sync_collection_size(db: Session) -> int:
@@ -1133,101 +1153,193 @@ def perform_price_sync(db: Session, *, force: bool = False) -> dict:
     The regular small sync uses the fair queue, cap, and no-price cooldown.
     A forced price sync refreshes all tracked cards and bypasses the no-price
     cooldown so manual Settings price syncs can repair previously zeroed prices.
+
+    Each batch downloads and parses up to PRICE_SYNC_BATCH_SIZE cards without
+    writing, then writes them in a short transaction sorted by card id. That
+    keeps card row locks out of network calls while committing completed work
+    in small batches. A shutdown request writes already downloaded cards, finishes
+    the log, skips the portfolio snapshot, and returns promptly.
     """
     log = SyncLog(started_at=datetime.datetime.utcnow(), status="running", sync_type="price")
     db.add(log)
     db.commit()
 
     cards_updated = 0
+    committed_cards_updated = 0
     updated_card_ids = []
-    price_history_cards = []
+    interrupted = False
 
-    try:
-        price_plan = _price_sync_plan(db, force=force)
-        selected_ids = price_plan["ids"]
-        skipped_count = price_plan["deferred"]
-        logger.info(
-            "%s price sync: updating prices for %s of %s collection/wishlist/binder cards "
-            "(limit=%s, missing=%s/%s, priced=%s/%s, cooldown_no_price=%s)%s...",
-            "Forced" if force else "Small",
-            len(selected_ids),
-            price_plan["total_syncable"],
-            price_plan["sync_limit"],
-            price_plan["selected_missing"],
-            price_plan["eligible_missing"],
-            price_plan["selected_priced"],
-            price_plan["priced"],
-            price_plan["cooldown_missing"],
-            f" ({skipped_count} deferred)" if skipped_count else "",
-        )
+    def write_downloaded_batch(downloaded_entries):
+        nonlocal cards_updated, committed_cards_updated
+        if not downloaded_entries:
+            return
 
-        if skipped_count:
-            logger.debug("Price sync deferred ids after cap: %s", price_plan["deferred_ids"])
+        # The rate lookup can use the network on first use; warm it before any
+        # card row is locked by the write phase.
+        for entry in downloaded_entries:
+            if entry["parsed"] is not None:
+                ensure_tcgplayer_usd_eur_rate(db, entry["parsed"])
 
-        for card_id in selected_ids:
+        _begin_price_sync_batch_transaction(db)
+        history_cards = []
+        for entry in sorted(downloaded_entries, key=lambda item: item["card_id"]):
+            card_id = entry["card_id"]
+            parsed = entry["parsed"]
+            attempted_at = entry["attempted_at"]
+            card = None
             try:
-                attempted_at = datetime.datetime.utcnow()
-                tcg_id, card_lang = pokemon_api.strip_lang_suffix(card_id)
-                existing_card = db.query(Card).filter(Card.id == card_id).first()
-                logger.debug(
-                    "Price sync card start: card_id=%s tcg_id=%s lang=%s existing_prices=%s existing_price_source_lang=%s",
-                    card_id,
-                    tcg_id,
-                    card_lang,
-                    _price_debug_snapshot(existing_card),
-                    getattr(existing_card, "price_source_lang", None),
-                )
-                card_data = pokemon_api.get_card(tcg_id, lang=card_lang)
-                if not card_data:
-                    logger.debug("Price sync card no TCGdex data: card_id=%s tcg_id=%s lang=%s", card_id, tcg_id, card_lang)
-                    if existing_card:
-                        existing_card.last_price_sync_attempt_at = attempted_at
-                    continue
-
-                parsed = pokemon_api.parse_card_for_db(card_data, lang=card_lang)
-                logger.debug(
-                    "Price sync card fetched: card_id=%s parsed_id=%s parsed_prices=%s",
-                    card_id,
-                    parsed.get("id"),
-                    _price_debug_snapshot(parsed),
-                )
-                parsed = apply_cross_language_fallbacks(db, parsed)
-                parsed = _mark_price_sync_attempt(parsed, attempted_at)
-                logger.debug(
-                    "Price sync card after fallback: card_id=%s parsed_id=%s parsed_prices=%s price_source_lang=%s",
-                    card_id,
-                    parsed.get("id"),
-                    _price_debug_snapshot(parsed),
-                    parsed.get("price_source_lang"),
-                )
-                # Ensure set exists (check by tcg_set_id since set IDs are now composite)
-                if parsed.get("set_id"):
-                    set_exists = db.query(Set).filter(
-                        (Set.tcg_set_id == parsed["set_id"]) | (Set.id == parsed["set_id"])
-                    ).first()
-                    if not set_exists:
+                with db.begin_nested():
+                    existing_card = db.query(Card).filter(Card.id == card_id).first()
+                    if parsed is None:
+                        logger.debug("Price sync card no TCGdex data: card_id=%s", card_id)
+                        if existing_card:
+                            existing_card.last_price_sync_attempt_at = attempted_at
+                        db.flush()
+                    else:
                         logger.debug(
-                            "Price sync card set missing locally, clearing set_id: card_id=%s parsed_set_id=%s",
+                            "Price sync card start: card_id=%s existing_prices=%s existing_price_source_lang=%s",
                             card_id,
-                            parsed["set_id"],
+                            _price_debug_snapshot(existing_card),
+                            getattr(existing_card, "price_source_lang", None),
                         )
-                        parsed["set_id"] = None
-                card = upsert_card(db, parsed)
-                price_history_cards.append(card)
-                logger.debug(
-                    "Price sync card saved: requested_card_id=%s saved_card_id=%s saved_prices=%s saved_price_source_lang=%s",
-                    card_id,
-                    card.id,
-                    _price_debug_snapshot(card),
-                    getattr(card, "price_source_lang", None),
-                )
-                updated_card_ids.append(card_id)
-                cards_updated += 1
+                        # Ensure set exists (check by tcg_set_id since set IDs are now composite)
+                        if parsed.get("set_id"):
+                            set_exists = db.query(Set).filter(
+                                (Set.tcg_set_id == parsed["set_id"]) | (Set.id == parsed["set_id"])
+                            ).first()
+                            if not set_exists:
+                                logger.debug(
+                                    "Price sync card set missing locally, clearing set_id: card_id=%s parsed_set_id=%s",
+                                    card_id,
+                                    parsed["set_id"],
+                                )
+                                parsed["set_id"] = None
+                        card = upsert_card(db, parsed)
+                        db.flush()
+                if card is not None:
+                    logger.debug(
+                        "Price sync card saved: requested_card_id=%s saved_card_id=%s saved_prices=%s saved_price_source_lang=%s",
+                        card_id,
+                        card.id,
+                        _price_debug_snapshot(card),
+                        getattr(card, "price_source_lang", None),
+                    )
+                    updated_card_ids.append(card_id)
+                    cards_updated += 1
+                    history_cards.append(card)
             except Exception as e:
                 logger.warning(f"Failed to sync card {card_id}: {e}")
 
-        record_price_history_batch(db, price_history_cards)
+        if history_cards:
+            record_price_history_batch(db, history_cards)
         db.commit()
+        committed_cards_updated = cards_updated
+
+    try:
+        if is_stop_requested():
+            interrupted = True
+        else:
+            price_plan = _price_sync_plan(db, force=force)
+            selected_ids = price_plan["ids"]
+            skipped_count = price_plan["deferred"]
+            logger.info(
+                "%s price sync: updating prices for %s of %s collection/wishlist/binder cards "
+                "(limit=%s, missing=%s/%s, priced=%s/%s, cooldown_no_price=%s)%s...",
+                "Forced" if force else "Small",
+                len(selected_ids),
+                price_plan["total_syncable"],
+                price_plan["sync_limit"],
+                price_plan["selected_missing"],
+                price_plan["eligible_missing"],
+                price_plan["selected_priced"],
+                price_plan["priced"],
+                price_plan["cooldown_missing"],
+                f" ({skipped_count} deferred)" if skipped_count else "",
+            )
+
+            if skipped_count:
+                logger.debug("Price sync deferred ids after cap: %s", price_plan["deferred_ids"])
+            # Close the plan's read transaction before downloads begin.
+            db.rollback()
+
+            for start in range(0, len(selected_ids), PRICE_SYNC_BATCH_SIZE):
+                if is_stop_requested():
+                    interrupted = True
+                    break
+                batch_ids = selected_ids[start:start + PRICE_SYNC_BATCH_SIZE]
+                downloaded_entries = []
+                for card_id in batch_ids:
+                    if is_stop_requested():
+                        interrupted = True
+                        break
+                    attempted_at = datetime.datetime.utcnow()
+                    try:
+                        tcg_id, card_lang = pokemon_api.strip_lang_suffix(card_id)
+                        card_data = pokemon_api.get_card(tcg_id, lang=card_lang)
+                        if not card_data:
+                            logger.debug(
+                                "Price sync card no TCGdex data fetch: card_id=%s tcg_id=%s lang=%s",
+                                card_id,
+                                tcg_id,
+                                card_lang,
+                            )
+                            parsed = None
+                        else:
+                            parsed = pokemon_api.parse_card_for_db(card_data, lang=card_lang)
+                            logger.debug(
+                                "Price sync card fetched: card_id=%s parsed_id=%s parsed_prices=%s",
+                                card_id,
+                                parsed.get("id"),
+                                _price_debug_snapshot(parsed),
+                            )
+                            parsed = apply_cross_language_fallbacks(db, parsed)
+                            parsed = _mark_price_sync_attempt(parsed, attempted_at)
+                            logger.debug(
+                                "Price sync card after fallback: card_id=%s parsed_id=%s parsed_prices=%s price_source_lang=%s",
+                                card_id,
+                                parsed.get("id"),
+                                _price_debug_snapshot(parsed),
+                                parsed.get("price_source_lang"),
+                            )
+                        downloaded_entries.append(
+                            {
+                                "card_id": card_id,
+                                "attempted_at": attempted_at,
+                                "parsed": parsed,
+                            }
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to sync card {card_id}: {e}")
+                    finally:
+                        # End any read transaction/snapshot from parsing or fallback
+                        # resolution before the next network request.
+                        db.rollback()
+
+                if downloaded_entries:
+                    write_downloaded_batch(downloaded_entries)
+                if interrupted:
+                    break
+
+            if is_stop_requested():
+                interrupted = True
+
+        if interrupted:
+            log.finished_at = datetime.datetime.utcnow()
+            log.cards_updated = cards_updated
+            log.sets_updated = 0
+            log.status = "error"
+            log.error_message = SHUTDOWN_STOP_MESSAGE
+            db.commit()
+            try:
+                check_wishlist_alerts(db, updated_card_ids)
+            except Exception:
+                logger.exception("Wishlist alert check failed during shutdown")
+                db.rollback()
+            logger.info(
+                "Price sync stopped during shutdown: %s cards updated",
+                cards_updated,
+            )
+            return {"cards_updated": cards_updated, "sets_updated": 0, "status": "interrupted"}
 
         # Check wishlist alerts
         check_wishlist_alerts(db, updated_card_ids)
@@ -1249,10 +1361,13 @@ def perform_price_sync(db: Session, *, force: bool = False) -> dict:
         logger.exception("Price sync failed")
         db.rollback()
         log.finished_at = datetime.datetime.utcnow()
+        log.cards_updated = committed_cards_updated
+        log.sets_updated = 0
         log.status = "error"
         log.error_message = "Sync failed. See the server log."
         db.commit()
         raise
+
 
 
 def perform_sync(db: Session) -> dict:

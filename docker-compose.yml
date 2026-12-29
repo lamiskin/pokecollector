@@ -38,6 +38,7 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     restart: unless-stopped
+    stop_grace_period: 30s
     environment: &backend-environment
       # The required-value check is declared on postgres.POSTGRES_PASSWORD above.
       DATABASE_URL: postgresql://pokemon:${POSTGRES_PASSWORD}@postgres:5432/pokemon_tcg
