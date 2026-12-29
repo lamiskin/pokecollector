@@ -18,6 +18,7 @@ import { useSettings } from '../contexts/SettingsContext'
 import { useAuth } from '../contexts/AuthContext'
 import { useReleaseNotes } from '../contexts/ReleaseNotesContext'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
+import ConfirmDetails from '../components/ui/ConfirmDetails'
 import Modal from '../components/ui/Modal'
 import AvatarPicker from '../components/AvatarPicker'
 import ScannerSettingsCard from '../components/ScannerSettingsCard'
@@ -1274,11 +1275,9 @@ export default function Settings() {
                 mobileSheet={false}
               >
                 <div className="space-y-4 p-4">
-                  <p className="text-sm text-text-primary">
-                    {multiUserModalMode === 'disable'
-                      ? t('settings.multiUserDisableWarning')
-                      : t('settings.multiUserEnableWarning').replace('{username}', user?.username ?? 'admin')}
-                  </p>
+                  <ConfirmDetails message={multiUserModalMode === 'disable'
+                    ? t('settings.multiUserDisableWarning')
+                    : t('settings.multiUserEnableWarning').replace('{username}', user?.username ?? 'admin')} />
                   <p className="text-xs text-text-muted">
                     {t(multiUserModalMode === 'disable'
                       ? 'settings.multiUserDisablePreserved'
@@ -2080,8 +2079,8 @@ function UsersTab({ t, queryClient }) {
                   {u.id !== currentUser?.id && (
                     <button onClick={async () => {
                       const confirmed = await confirmDialog({
-                        title: t('common.delete'),
-                        message: t('settings.users.deleteConfirm'),
+                        title: t('settings.users.deleteConfirm'),
+                        message: u.username,
                         confirmLabel: t('common.delete'),
                         destructive: true,
                       })

@@ -177,8 +177,8 @@ export function CustomCardModal({ onClose, onCreated, sets: setsProp = [], autoA
   const handleDelete = async () => {
     if (!editCard) return
     const confirmed = await confirmDialog({
-      title: t('common.delete'),
-      message: t('common.confirm_delete'),
+      title: t('common.confirm_delete'),
+      message: editCard.name,
       confirmLabel: t('common.delete'),
       destructive: true,
     })

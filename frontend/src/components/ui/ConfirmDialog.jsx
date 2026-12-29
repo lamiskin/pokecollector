@@ -1,4 +1,5 @@
 import { AlertTriangle, Loader2 } from 'lucide-react'
+import ConfirmDetails from './ConfirmDetails'
 import Modal from './Modal'
 
 export default function ConfirmDialog({
@@ -7,6 +8,9 @@ export default function ConfirmDialog({
   onConfirm,
   title,
   message,
+  // Counts or places as rows, and consequences as separate lines.
+  details,
+  notes,
   confirmLabel,
   cancelLabel,
   isPending = false,
@@ -30,7 +34,7 @@ export default function ConfirmDialog({
           }`}>
             <AlertTriangle size={18} aria-hidden />
           </span>
-          <p className="text-sm leading-relaxed text-text-secondary">{message}</p>
+          <ConfirmDetails message={message} details={details} notes={notes} />
         </div>
         {children}
         <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">

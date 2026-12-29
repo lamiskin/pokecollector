@@ -37,6 +37,8 @@ export function ConfirmDialogProvider({ children }) {
         onConfirm={() => close(request?.optionLabel ? { option } : true)}
         title={request?.title || request?.confirmLabel || t('common.delete')}
         message={request?.message || ''}
+        details={request?.details}
+        notes={request?.notes}
         confirmLabel={request?.confirmLabel || t('common.delete')}
         cancelLabel={request?.cancelLabel || t('common.cancel')}
         destructive={request?.destructive ?? true}

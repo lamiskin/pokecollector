@@ -122,9 +122,11 @@ for (const membership of ['unfiled', 'has_unfiled']) {
       await looseDelete.click()
       const dialog = page.getByRole('dialog')
       await expect(dialog).toContainText('Delete from collection?')
-      await expect(dialog).toContainText(membership === 'unfiled'
-        ? 'Delete 5 loose copies from your collection? Entries deleted entirely: 2. Entries losing only their loose copies: 0. Copies in binders and decks stay. This cannot be undone.'
-        : 'Delete 4 loose copies from your collection? Entries deleted entirely: 1. Entries losing only their loose copies: 1. Copies in binders and decks stay. This cannot be undone.')
+      // One row per count, with rows that would say 0 left out.
+      await expect(dialog.locator('dl > div')).toHaveText(membership === 'unfiled'
+        ? ['Loose copies to delete5', 'Entries deleted entirely2']
+        : ['Loose copies to delete4', 'Entries deleted entirely1', 'Entries losing only loose copies1'])
+      await expect(dialog.getByRole('listitem')).toHaveText(['Copies in binders and decks stay.', 'This cannot be undone.'])
       await expect(dialog.getByRole('button', { name: 'Delete from collection', exact: true })).toBeVisible()
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     })
@@ -193,7 +195,8 @@ for (const width of [390, 1440]) {
     await page.locator('button.unified-card-primary-action').first().click()
     await page.getByRole('button', { name: 'Delete from collection', exact: true }).click()
     const dialog = page.getByRole('dialog').last()
-    await expect(dialog).toContainText('Delete 2 loose copies from your collection? Copies in binders and decks stay. This cannot be undone.')
+    await expect(dialog.locator('dl > div')).toHaveText(['Loose copies to delete2', 'Copies that stay1'])
+    await expect(dialog.getByRole('listitem')).toHaveText(['Copies in binders and decks stay.', 'This cannot be undone.'])
     await dialog.getByRole('button', { name: 'Delete from collection', exact: true }).click()
     await expect.poll(() => requests.length).toBe(1)
     expect(requests[0]).toEqual({

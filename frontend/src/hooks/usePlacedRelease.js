@@ -6,24 +6,26 @@ import { binderMessage } from '../utils/binderLayout'
 export const isCancelled = error => error?.cancelled === true
 
 export function placedReleasePrompt(t, detail) {
-  const locations = (detail.locations || []).map(l => `${l.binder_name} (${binderMessage(t, 'location', l)})`)
-  const more = detail.count - locations.length
-  if (more > 0) locations.push(binderMessage(t, 'placedMore', { count: more }))
+  const details = (detail.locations || []).map(l => ({ label: l.binder_name, value: binderMessage(t, 'location', l) }))
+  const more = detail.count - details.length
   return {
     title: t('binderLayout.placedTitle'),
-    message: binderMessage(t, detail.count === 1 ? 'placedBodyOne' : 'placedBody', { count: detail.count, locations: locations.join(', ') }),
+    message: binderMessage(t, detail.count === 1 ? 'placedBodyOne' : 'placedBody', { count: detail.count }),
+    details,
+    notes: [more > 0 && binderMessage(t, 'placedMore', { count: more }), t('binderLayout.placedFrees'), t('binderLayout.placedKeeps')],
     confirmLabel: t('binderLayout.placedConfirm'),
     destructive: false,
   }
 }
 
 export function tradeReleasePrompt(t, detail) {
-  const locations = (detail.locations || []).map(l => `${l.name}: ${l.binder_name} (${l.page ? binderMessage(t, 'location', l) : t('binderLayout.notPlaced')})`)
-  const more = detail.count - locations.length
-  if (more > 0) locations.push(binderMessage(t, 'placedMore', { count: more }))
+  const details = (detail.locations || []).map(l => ({ label: `${l.name} · ${l.binder_name}`, value: l.page ? binderMessage(t, 'location', l) : t('binderLayout.notPlaced') }))
+  const more = detail.count - details.length
   return {
     title: t('trades.binderTitle'),
-    message: t(detail.count === 1 ? 'trades.binderBodyOne' : 'trades.binderBody').replace('{count}', () => detail.count).replace('{locations}', () => locations.join(', ')),
+    message: t(detail.count === 1 ? 'trades.binderBodyOne' : 'trades.binderBody').replace('{count}', () => detail.count),
+    details,
+    notes: [more > 0 && binderMessage(t, 'placedMore', { count: more }), t('trades.binderTakesOut')],
     confirmLabel: t('trades.binderConfirm'),
     destructive: false,
   }

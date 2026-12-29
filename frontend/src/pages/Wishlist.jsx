@@ -319,13 +319,17 @@ export default function Wishlist() {
   const removeEntry = async entry => {
     const isSlot = entry.kind === 'slot'
     const answer = await confirmDialog({
-      title: t('common.remove'),
-      message: isSlot
-        ? `${titleOf(entry)} · ${slotPlace(t, entry.wish)}. ${t('wishlist.stopSlot')}`
-        : `${titleOf(entry)} ${t('wishlist.removeConfirm')}`,
+      title: t('wishlist.removeConfirm'),
+      message: titleOf(entry),
+      // One slot is named in the checkbox itself; several read better as rows.
+      details: (isSlot ? [entry.wish] : entry.slots.length > 1 ? entry.slots : [])
+        .map(wish => ({ label: wish.binder_name, value: binderMessage(t, 'location', wish) })),
+      notes: [isSlot && t('wishlist.stopSlot')],
       confirmLabel: t('common.remove'),
       destructive: true,
-      ...(!isSlot && entry.slots.length ? { optionLabel: `${t('wishlist.removeSlots')} ${entry.slots.map(wish => `${wish.binder_name} (${binderMessage(t, 'location', wish)})`).join(', ')}` } : {}),
+      ...(!isSlot && entry.slots.length ? { optionLabel: entry.slots.length > 1
+        ? t('wishlist.removeSlotsToo')
+        : `${t('wishlist.removeSlots')} ${entry.slots[0].binder_name} (${binderMessage(t, 'location', entry.slots[0])})` } : {}),
     })
     if (!answer) return false
     removeMutation.mutate([{ entry, slots: isSlot || answer.option ? entry.slots : [] }])
@@ -402,10 +406,11 @@ export default function Wishlist() {
     const onlySlots = selected.every(entry => entry.kind === 'slot')
     const answer = await confirmDialog({
       title: t('wishlist.removeSelectedTitle'),
-      message: [
-        t('wishlist.removeSelectedConfirm').replace('{count}', selected.length),
-        onlySlots ? t('wishlist.stopSlots') : wanted > 0 && t('wishlist.wantedStay').replace('{count}', wanted),
-      ].filter(Boolean).join(' '),
+      details: [
+        { label: t('wishlist.countSelected'), value: selected.length },
+        !onlySlots && wanted > 0 && { label: t('wishlist.countWanted'), value: wanted },
+      ],
+      notes: [onlySlots ? t('wishlist.stopSlots') : wanted > 0 && t('wishlist.wantedStay')],
       confirmLabel: t('bulkRemoval.removeSelected'),
       destructive: true,
       ...(!onlySlots && wanted > 0 ? { optionLabel: t('wishlist.removeSlotsToo'), optionChecked: false } : {}),
