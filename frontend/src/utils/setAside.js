@@ -12,6 +12,7 @@ import { getPrimaryCardPrice } from './prices.js'
 export const SET_ASIDE_TEAL = '#14b8a6'
 export const SET_ASIDE_MAX_ARTISTS = 20
 export const SET_ASIDE_MAX_ARTIST_LENGTH = 100
+export const CARD_FACTS_CHUNK_SIZE = 200
 
 // The finishes a card's value is taken from. First Edition has no price path of
 // its own in prices.js, so it would only repeat Normal.
@@ -68,6 +69,35 @@ export function normalizeSetAside(raw) {
 export function setAsideEnabled(setAside) {
   const rules = normalizeSetAside(setAside)
   return rules.minValue != null || rules.artists.length > 0
+}
+
+/**
+ * Does an enabled value rule need a currency conversion to be evaluated?
+ * Prices are in EUR, so only a non-EUR display currency needs a rate.
+ */
+export function setAsideNeedsConversion(setAside, priceSettings) {
+  const rules = normalizeSetAside(setAside)
+  if (rules.minValue == null) return false
+  const currency = String(priceSettings?.currency || '').trim().toUpperCase()
+  return currency !== 'EUR'
+}
+
+/** An enabled value rule that needs conversion but has no usable rate yet. */
+export function setAsideMissingExchangeRate(setAside, priceSettings) {
+  if (!setAsideNeedsConversion(setAside, priceSettings)) return false
+  const rate = Number(priceSettings?.exchangeRate)
+  return !Number.isFinite(rate) || rate <= 0
+}
+
+/** Card-fact request batches, keeping every request within the server cap. */
+export function cardFactsChunks(cardIds = [], chunkSize = CARD_FACTS_CHUNK_SIZE) {
+  const size = Math.max(1, Math.floor(Number(chunkSize)) || CARD_FACTS_CHUNK_SIZE)
+  const ids = Array.isArray(cardIds) ? cardIds : []
+  const chunks = []
+  for (let index = 0; index < ids.length; index += size) {
+    chunks.push(ids.slice(index, index + size))
+  }
+  return chunks
 }
 
 /**

@@ -120,6 +120,10 @@ export function SettingsProvider({ children }) {
   const [exchangeRateCurrency, setExchangeRateCurrency] = useState(() => (
     (settings.currency || 'EUR').toUpperCase() === 'EUR' ? 'EUR' : null
   ))
+  const [exchangeRateLoading, setExchangeRateLoading] = useState(() => (
+    (settings.currency || 'EUR').toUpperCase() !== 'EUR'
+  ))
+  const [exchangeRateRefresh, setExchangeRateRefresh] = useState(0)
   const [usdToDisplayRate, setUsdToDisplayRate] = useState(() => (
     (settings.currency || 'EUR').toUpperCase() === 'USD' ? 1 : null
   ))
@@ -232,6 +236,7 @@ export function SettingsProvider({ children }) {
     const usdPair = usesUsdBaseDirectly ? ['USD', 'EUR'] : ['USD', curr]
     let cancelled = false
 
+    setExchangeRateLoading(!usesEurBaseDirectly)
     setExchangeRateReady(usesEurBaseDirectly)
     setExchangeRateCurrency(usesEurBaseDirectly ? 'EUR' : null)
     setExchangeRate(usesEurBaseDirectly ? 1 : null)
@@ -246,6 +251,7 @@ export function SettingsProvider({ children }) {
       fetchExchangeRate(...usdPair),
     ]).then(([eurQuote, usdQuote]) => {
       if (cancelled) return
+      setExchangeRateLoading(false)
 
       if (usesEurBaseDirectly) {
         setExchangeRate(1)
@@ -272,7 +278,7 @@ export function SettingsProvider({ children }) {
     })
 
     return () => { cancelled = true }
-  }, [settings.currency, authLoading, multiUser, user?.id, user?.must_change_password])
+  }, [settings.currency, authLoading, multiUser, user?.id, user?.must_change_password, exchangeRateRefresh])
 
   // Update one or more settings
   // Local deletion must not depend on reaching the server. Persist only this
@@ -486,6 +492,8 @@ export function SettingsProvider({ children }) {
       currencySymbol,
       exchangeRate: displayRate,
       exchangeRateReady: moneyExchangeRateReady,
+      exchangeRateLoading,
+      refreshExchangeRate: () => setExchangeRateRefresh(value => value + 1),
       usdExchangeRateReady: usdDisplayRate != null,
       exchangeRateStale,
       exchangeRateDate,

@@ -68,7 +68,7 @@ import {
 } from '../utils/scanSelection'
 import { normalizeTcgdexLanguage } from '../utils/tcgdexLanguages'
 import { OWNED_VIOLET } from '../utils/ownedCue'
-import { SET_ASIDE_TEAL, setAsideCueText, setAsideEnabled } from '../utils/setAside'
+import { SET_ASIDE_TEAL, cardFactsChunks, setAsideCueText, setAsideEnabled, setAsideMissingExchangeRate } from '../utils/setAside'
 import { readLiveScanSetup } from '../utils/liveScanSetup'
 import { useLiveScanSetup } from '../hooks/useLiveScanSetup'
 import { formatSelectedCurrency } from '../utils/currencyFormatting'
@@ -81,6 +81,7 @@ import {
   displayOrder,
   groupScanItems,
   isAddableScanItem,
+  scanGroupingReadiness,
   scanSetOptions,
   selectScanItemsBySet,
   selectScanRange,
@@ -186,14 +187,31 @@ const DISMISS_REASONS = ['bad_photo', 'duplicate', 'not_wanted', 'other']
 // crowding out the review that is still open.
 const ADD_PREFETCH_AHEAD = 3
 
+async function fetchSetAsideFacts(cardIds) {
+  const chunks = cardFactsChunks(cardIds)
+  const maps = await Promise.all(chunks.map(async chunk => {
+    try {
+      const response = await fetchCardFacts(chunk)
+      return response?.facts && typeof response.facts === 'object' ? response.facts : {}
+    } catch (error) {
+      // Not offered on this server: no facts, no group, no error.
+      if (error?.response?.status === 404) return {}
+      throw error
+    }
+  }))
+  return Object.assign({}, ...maps)
+}
+
 function JobDetail({ jobId, onObscuredChange }) {
-  const { t, settings, language, pricePrimary, currency, exchangeRate } = useSettings()
+  const { t, settings, language, pricePrimary, currency, exchangeRate, exchangeRateLoading, refreshExchangeRate } = useSettings()
   const debugMode = settings?.debug_mode === 'true'
   const [dismissReason, setDismissReason] = useState('')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [addSelection, setAddSelection] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
+  // A finished batch opens on its summary; while reviewing it is a toggle.
+  const [showSummary, setShowSummary] = useState(null)
   const [itemModalOpen, setItemModalOpen] = useState(false)
   // The quick add (no add form) in flight. Held here rather than in the modal
   // so the row it came from can stay disabled while the request is pending —
@@ -232,6 +250,7 @@ function JobDetail({ jobId, onObscuredChange }) {
   useEffect(() => {
     setIncludeOwned(false)
     setOwnedExtras(new Set())
+    setConfirmation(null)
   }, [jobId])
   // "Move to list": per-scan destinations overriding the job's list
   // (utils/scanGroups.js). Never persisted; they apply to this review's adds.
@@ -278,17 +297,31 @@ function JobDetail({ jobId, onObscuredChange }) {
   const gotRef = useRef([])
   const gotCardsRef = useRef(null)
   gotCardsRef.current = useGotCards()
-  useEffect(() => () => {
+  const flushGotCards = () => {
     const got = gotRef.current
     gotRef.current = []
     if (got.length) gotCardsRef.current(got)
-  }, [jobId])
+  }
+  useEffect(() => () => flushGotCards(), [jobId])
   const noteAdded = (item, match, quantity) => {
     if (item?.id) gotRef.current.push({ id: item.id, card_id: item.card_id, name: match.name, quantity })
   }
   // The study switches are Dev-only; on an ordinary build nothing below is
   // shown, but the in-memory log still records what the review surface sends.
   const studyEnabled = isReviewStudyEnabled()
+
+  // A finished scan stays open on its summary: close review surfaces, show the
+  // summary, and release wanted-card offers that would otherwise wait for an
+  // unmount. Background photo uploads keep running in the page's queue.
+  const finishReview = () => {
+    setReview(null)
+    setAddSelection(null)
+    setCustomCardItem(null)
+    setFindCardItem(null)
+    setConfirmation(null)
+    setShowSummary(true)
+    flushGotCards()
+  }
 
   // One place for the study log's decisions, so every surface that can finish
   // an item reports the same event. `cardId` is the catalogue card the reviewer
@@ -324,6 +357,8 @@ function JobDetail({ jobId, onObscuredChange }) {
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['scan-job', jobId] })
     queryClient.invalidateQueries({ queryKey: SCAN_JOBS_QUERY_KEY })
+    queryClient.invalidateQueries({ queryKey: ['scan-jobs-reviewed'] })
+    queryClient.invalidateQueries({ queryKey: ['scan-collection-defaults', jobId] })
   }
 
   const resolveMutation = useMutation({
@@ -337,7 +372,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       )
       setConfirmation(null)
       invalidate()
-      if (remaining.length === 0) navigate('/scans', { replace: true })
+      if (remaining.length === 0) finishReview()
       // A dismiss made from the full-screen walk advances to the next photo,
       // matching how accepting a match does — otherwise dismissing a no-match
       // photo strands the reviewer back at the list.
@@ -390,7 +425,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       invalidate()
       const skippedIds = new Set(targets.slice(0, skipped).map(item => item.id))
       const remaining = (job?.items || []).filter(item => !item.resolved && !skippedIds.has(item.id))
-      if (remaining.length === 0) navigate('/scans', { replace: true })
+      if (remaining.length === 0) finishReview()
     }
   }
 
@@ -442,13 +477,22 @@ function JobDetail({ jobId, onObscuredChange }) {
     return [...ids]
   }, [job?.items])
   const suggestionKey = suggestionCardIds.join('|')
-  const { data: collectionDefaults = {} } = useQuery({
+  const collectionDefaultsQuery = useQuery({
     queryKey: ['scan-collection-defaults', jobId, suggestionKey],
     queryFn: () => fetchCollectionDefaults(suggestionCardIds),
     enabled: suggestionCardIds.length > 0,
     staleTime: 60000,
     retry: false,
+    // Keep the last grouping while the same scan refreshes; never carry one
+    // scan's ownership into another.
+    placeholderData: (previousData, previousQuery) => (
+      previousQuery?.queryKey?.[1] === jobId ? previousData : undefined
+    ),
   })
+  const collectionDefaults = collectionDefaultsQuery.data || {}
+  const ownershipLoading = suggestionCardIds.length > 0
+    && (collectionDefaultsQuery.isFetching || collectionDefaultsQuery.isLoading)
+  const ownershipFailed = Boolean(collectionDefaultsQuery.error) || collectionDefaultsQuery.isError
 
   // Set aside (utils/setAside.js): the rules are the collector's, kept on the
   // server (the phone that scanned and this page share them); this browser's
@@ -468,31 +512,39 @@ function JobDetail({ jobId, onObscuredChange }) {
       const top = !item?.resolved && Array.isArray(item?.matches) ? item.matches[0] : null
       if (top?.id != null) ids.add(String(top.id))
     }
-    return [...ids].sort().slice(0, 200)
+    return [...ids].sort()
   }, [job?.items, setAsideOn])
-  const { data: setAsideFacts = {}, isFetching: setAsideFactsFetching } = useQuery({
-    queryKey: ['live-scan-card-facts', setAsideCardIds.join('|')],
-    queryFn: async () => {
-      try {
-        const response = await fetchCardFacts(setAsideCardIds)
-        return response?.facts && typeof response.facts === 'object' ? response.facts : {}
-      } catch (error) {
-        // Not offered on this server: no facts, no group, no error.
-        if (error?.response?.status === 404) return {}
-        throw error
-      }
-    },
+  const setAsideFactsQuery = useQuery({
+    queryKey: ['live-scan-card-facts', jobId, setAsideCardIds.join('|')],
+    queryFn: () => fetchSetAsideFacts(setAsideCardIds),
     enabled: setAsideCardIds.length > 0 && liveScan.available,
     staleTime: 60000,
     retry: false,
     // Keep the last facts while a changed item set loads: the group does not blink.
-    placeholderData: previous => previous,
+    placeholderData: (previousData, previousQuery) => (
+      previousQuery?.queryKey?.[1] === jobId ? previousData : undefined
+    ),
   })
+  const setAsideFacts = setAsideFactsQuery.data || {}
+  const setAsideFactsLoading = liveScan.available && setAsideOn && setAsideCardIds.length > 0
+    && (setAsideFactsQuery.isFetching || setAsideFactsQuery.isLoading)
+  const setAsideFactsFailed = liveScan.available && setAsideOn && setAsideCardIds.length > 0
+    && (Boolean(setAsideFactsQuery.error) || setAsideFactsQuery.isError)
   const setAsideFormat = (amount, code) => formatSelectedCurrency(amount, code, 1, language)
-  // Until the rules and their facts are in, a card that should be set aside may
-  // still sit in Auto-approved: "Add all" waits rather than add it.
-  const setAsidePending = liveScan.loading || rememberedSetup.loading
-    || (setAsideOn && liveScan.available && setAsideCardIds.length > 0 && setAsideFactsFetching)
+  const setAsideRateMissing = setAsideMissingExchangeRate(setAsideRules, { currency, exchangeRate })
+  const grouping = scanGroupingReadiness({
+    ownershipLoading,
+    ownershipFailed,
+    setAsideLoading: liveScan.loading || rememberedSetup.loading || setAsideFactsLoading,
+    setAsideFailed: setAsideFactsFailed,
+    exchangeRateMissing: setAsideRateMissing,
+    exchangeRateLoading,
+  })
+  const retryGrouping = () => {
+    if (ownershipFailed) collectionDefaultsQuery.refetch()
+    if (setAsideFactsFailed) setAsideFactsQuery.refetch()
+    if (setAsideRateMissing && !exchangeRateLoading) refreshExchangeRate?.()
+  }
 
   // Review groups (utils/scanGroups.js): Auto-approved, Set aside, Already own,
   // Needs review, Still recognising, Failed, Done; and the order they are shown
@@ -508,8 +560,6 @@ function JobDetail({ jobId, onObscuredChange }) {
   const orderedItems = displayOrder(groups)
   const setOptionsForSelect = scanSetOptions(items)
 
-  // A finished batch opens on its summary; while reviewing it is a toggle.
-  const [showSummary, setShowSummary] = useState(null)
   const summaryVisible = showSummary ?? Boolean(
     job?.reviewed_at || (items.length > 0 && items.every(item => item.resolved)),
   )
@@ -779,6 +829,7 @@ function JobDetail({ jobId, onObscuredChange }) {
   // collection item afterwards (best effort, never undoing the add). Throws on
   // failure. Quick add, Add all and Add selected all go through here.
   const addScanAs = async (item, card, { catalogueId, variant, lang, photo: prefetched }) => {
+    const reviewGroup = reviewGroupFor(item)
     const resolution = resolveScanItemDefaults({
       overrides: itemDecisions[item.id],
       snapshot: stagedSnapshots[String(item.id)],
@@ -796,7 +847,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       variant: resolution.values.variant ?? variant,
       printing_details: Array.isArray(resolution.values.printingDetails) ? resolution.values.printingDetails : [],
       lang: resolution.values.lang === undefined ? lang : resolution.values.lang,
-      review_group: reviewGroupFor(item),
+      review_group: reviewGroup,
       ...destinationPayload(itemDestinations, item.id),
     })
     noteAdded(result.collection_item, card, 1)
@@ -827,7 +878,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       // already added the card and resolved the item, so advancing here cannot
       // duplicate anything.
       const remaining = items.filter(candidate => candidate.id !== item.id && !candidate.resolved)
-      if (remaining.length === 0) navigate('/scans', { replace: true })
+      if (remaining.length === 0) finishReview()
       else openNextReview(item.id)
     } catch (error) {
       // Stay on this comparison: nothing was added, so advancing would skip a
@@ -895,7 +946,7 @@ function JobDetail({ jobId, onObscuredChange }) {
     const addedIds = new Set(list.slice(0, added).map(item => item.id))
     setSelectedIds(previous => new Set([...previous].filter(id => !addedIds.has(id))))
     const remaining = items.filter(candidate => !candidate.resolved && !addedIds.has(candidate.id))
-    if (!failure && remaining.length === 0) navigate('/scans', { replace: true })
+    if (!failure && remaining.length === 0) finishReview()
   }
 
   const moveSelected = () => {
@@ -928,7 +979,9 @@ function JobDetail({ jobId, onObscuredChange }) {
     invalidateCardState(queryClient)
     invalidateTcgdexFilterLanguages(queryClient)
     invalidate()
-    if (review?.itemId === item.id) openNextReview(item.id)
+    const remaining = items.filter(candidate => candidate.id !== item.id && !candidate.resolved)
+    if (remaining.length === 0) finishReview()
+    else if (review?.itemId === item.id) openNextReview(item.id)
   }
 
   // Download the current job's review log. Local only: a Blob the browser
@@ -1271,6 +1324,15 @@ function JobDetail({ jobId, onObscuredChange }) {
         </div>
       ) : null}
 
+      {grouping.failed ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-red/20 bg-brand-red/10 px-3 py-2 text-sm text-brand-red">
+          <span>{t('scanner.groupingChecksFailed')}</span>
+          <button type="button" onClick={retryGrouping} className="btn-ghost px-2 py-1 text-xs">
+            <RefreshCw size={12} aria-hidden /> {t('common.retry')}
+          </button>
+        </div>
+      ) : null}
+
       {summaryVisible && <ScanSummary items={items} t={t} reviewedAt={job?.reviewed_at || null} />}
 
       {groups.owned.length > 0 || includeOwned ? (
@@ -1297,7 +1359,7 @@ function JobDetail({ jobId, onObscuredChange }) {
             <button
               type="button"
               className="btn-primary justify-center disabled:cursor-default disabled:opacity-60"
-              disabled={Boolean(adding) || setAsidePending}
+              disabled={Boolean(adding) || !grouping.ready}
               onClick={() => addItems(groups.autoApproved)}
             >
               <Check size={14} aria-hidden /> {t('scanner.autoAddAll').replace('{count}', String(groups.autoApproved.length))}
@@ -1396,7 +1458,7 @@ function JobDetail({ jobId, onObscuredChange }) {
             <button
               type="button"
               className="btn-ghost-sm"
-              disabled={skippingOwned}
+              disabled={skippingOwned || !grouping.ready}
               onClick={() => setConfirmation({ type: 'skipOwned', items: groups.owned.map(entry => entry.item) })}
             >
               <Trash2 size={14} aria-hidden /> {t('scanner.ownedSkipAll')}
@@ -1580,12 +1642,14 @@ function JobDetail({ jobId, onObscuredChange }) {
               }
             }
             addPayloadRef.current = { payload: merged, sources }
+            const reviewGroup = reviewGroupFor(addSelection.item)
             const result = await resolveAndAddScanJobItem(
               job.id,
               addSelection.item.id,
               {
                 ...merged,
                 confirmed_card_id: addSelection.match.tcg_card_id,
+                review_group: reviewGroup,
                 ...destinationPayload(itemDestinations, addSelection.item.id),
               },
             )
@@ -1638,7 +1702,7 @@ function JobDetail({ jobId, onObscuredChange }) {
             if (notice) toast(notice, { duration: 6000 })
             setAddSelection(null)
             invalidate()
-            if (remaining.length === 0) navigate('/scans', { replace: true })
+            if (remaining.length === 0) finishReview()
             else if (cameFromReview) openNextReview(finishedItemId)
           }}
         />
@@ -1648,6 +1712,7 @@ function JobDetail({ jobId, onObscuredChange }) {
         <ScanCustomCardModal
           jobId={jobId}
           item={customCardItem}
+          reviewGroup={reviewGroupFor(customCardItem)}
           onClose={() => setCustomCardItem(null)}
           onCreated={() => customCardCreated(customCardItem)}
         />
@@ -1759,7 +1824,7 @@ export default function ScanQueue() {
     <Modal isOpen onClose={closeScans} title={t('scanner.queueTitle')} size="xl" isObscured={isNestedOpen}>
       <div className="space-y-4 p-4 sm:p-5">
         {jobId ? (
-          <JobDetail jobId={Number(jobId)} onObscuredChange={setIsNestedOpen} />
+          <JobDetail key={jobId} jobId={Number(jobId)} onObscuredChange={setIsNestedOpen} />
         ) : (
           <>
             <p className="text-sm text-text-secondary">{t('scanner.queueSubtitle')}</p>
@@ -1795,7 +1860,7 @@ export default function ScanQueue() {
                           {t('scanner.reviewedScanTotal').replace('{count}', String(job.total))}
                         </p>
                         <p className="mt-1 text-xs text-text-muted">
-                          {job.reviewed_at ? parseUtcTimestamp(job.reviewed_at).toLocaleString() : ''}
+                          {job.reviewed_at ? new Date(parseUtcTimestamp(job.reviewed_at)).toLocaleString() : ''}
                         </p>
                       </div>
                       <Check size={16} className="flex-shrink-0 text-text-muted" aria-hidden />

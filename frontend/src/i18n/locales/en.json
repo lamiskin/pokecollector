@@ -2440,6 +2440,7 @@
     "autoGroup": "Auto-approved ({count})",
     "autoGroupHint": "The scanner and the camera both named these printings. Check them, then add them all with your current condition and finish. Nothing is added until you tap.",
     "autoAddAll": "Add all {count}",
+    "groupingChecksFailed": "Add all is paused: some scan checks could not load.",
     "autoNotThis": "Not this one",
     "addingProgress": "Adding {done} of {count}…",
     "addedCount": "Added {count} cards to your collection.",

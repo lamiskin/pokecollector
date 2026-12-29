@@ -71,19 +71,32 @@ function sitting() {
   ]
 }
 
-async function installSitting(page, { debug = false, wishes = [], photoUpload = null, owned = null } = {}) {
+async function installSitting(page, {
+  debug = false, wishes = [], photoUpload = null, owned = null, adjust = value => value,
+} = {}) {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'scan-review-groups-token')
     localStorage.setItem('user', JSON.stringify(user))
     localStorage.setItem('app_language', 'en')
   }, USER)
-  const items = sitting()
-  const evidence = { adds: [], resolves: [], events: [], adding: false, photoPosts: [] }
+  const items = adjust(sitting())
+  const evidence = { adds: [], resolves: [], events: [], adding: false, photoPosts: [], jobsRequests: 0, reviewedRequests: 0, deleteRequests: 0 }
   const photoAttempts = new Map()
+  let deleted = false
+  const allResolved = () => items.length > 0 && items.every(item => item.resolved)
   const job = () => ({
-    id: 377, total: items.length, processed: items.length - 1, pending: 0, processing: 1, retrying: 0,
-    failed: 1, active: 1, attention: items.filter(item => !item.resolved).length,
-    expires_at: '2030-01-01T00:00:00Z', binder: { id: 4, name: 'Sitting binder', binder_type: 'collection' }, items,
+    id: 377, total: items.length,
+    processed: items.filter(item => ['done', 'failed'].includes(item.status)).length,
+    pending: items.filter(item => item.status === 'pending').length,
+    processing: items.filter(item => item.status === 'processing').length,
+    retrying: items.filter(item => item.status === 'retrying').length,
+    failed: items.filter(item => item.status === 'failed').length,
+    active: items.filter(item => ['pending', 'processing', 'retrying'].includes(item.status)).length,
+    attention: items.filter(item => !item.resolved && ['done', 'failed'].includes(item.status)).length,
+    failed_attention: items.filter(item => !item.resolved && item.status === 'failed').length,
+    expires_at: '2030-01-01T00:00:00Z',
+    reviewed_at: allResolved() ? '2026-12-29T10:00:00' : null,
+    binder: { id: 4, name: 'Sitting binder', binder_type: 'collection' }, items,
   })
   await page.route('https://assets.tcgdex.net/**', route => {
     const path = new URL(route.request().url()).pathname
@@ -105,7 +118,15 @@ async function installSitting(page, { debug = false, wishes = [], photoUpload = 
         { id: 11, name: 'Wish list', binder_type: 'wishlist' },
       ] })
     }
-    if (path === '/api/cards/recognize/jobs') return route.fulfill({ json: { jobs: [job()] } })
+    if (path === '/api/cards/recognize/jobs') {
+      const reviewed = new URL(request.url()).searchParams.get('reviewed') === 'true'
+      if (reviewed) {
+        evidence.reviewedRequests += 1
+        return route.fulfill({ json: { jobs: !deleted && allResolved() ? [{ ...job(), items: undefined }] : [] } })
+      }
+      evidence.jobsRequests += 1
+      return route.fulfill({ json: { jobs: deleted ? [] : [job()] } })
+    }
     if (path === '/api/cards/collection-defaults' && request.method() === 'POST') {
       const ids = request.postDataJSON()?.card_ids || []
       const results = {}
@@ -114,7 +135,14 @@ async function installSitting(page, { debug = false, wishes = [], photoUpload = 
       }
       return route.fulfill({ json: { results, missing: [] } })
     }
-    if (path === '/api/cards/recognize/jobs/377') return route.fulfill({ json: job() })
+    if (path === '/api/cards/recognize/jobs/377' && request.method() === 'DELETE') {
+      evidence.deleteRequests += 1
+      deleted = true
+      return route.fulfill({ json: { ok: true } })
+    }
+    if (path === '/api/cards/recognize/jobs/377') {
+      return route.fulfill(deleted ? { status: 404, json: { detail: 'Not found' } } : { json: job() })
+    }
     if (/\/api\/cards\/recognize\/jobs\/377\/items\/\d+\/(image|candidates\/\d+\/image)$/.test(path)) {
       const own = path.match(/\/items\/(\d+)\/image$/)
       if (own && evidence.adding) evidence.events.push(`photo ${own[1]}`)
@@ -128,6 +156,13 @@ async function installSitting(page, { debug = false, wishes = [], photoUpload = 
       const item = items.find(entry => entry.id === Number(add[1]))
       item.resolved = true
       item.has_image = false
+      // The server freezes what the capture became with the add.
+      item.confirmedCardId = body.card_id
+      item.reviewOutcome = {
+        result: 'added', group: body.review_group, cardId: body.card_id,
+        name: item.matches[0]?.name, set: item.matches[0]?.set, number: item.matches[0]?.number,
+        quantity: 1, condition: body.condition, variant: body.variant, duplicateOf: null, ownedBefore: false,
+      }
       const collectionItem = {
         id: 900 + item.id, card_id: body.card_id, quantity: 1,
         condition: body.condition, variant: body.variant, lang: 'en',
@@ -403,4 +438,216 @@ test('an owned card can be let into Auto-approved by Add as extra or the switch'
   await expect.poll(() => evidence.adds.length).toBe(3)
   expect(evidence.adds.map(add => add.item)).toEqual([1531, 1533, 1530])
   expect(evidence.adds.map(add => add.body.review_group)).toEqual(['autoApproved', 'autoApproved', 'autoApproved'])
+})
+
+test('Add all waits for ownership while it loads and never runs on empty data', async ({ page }) => {
+  test.setTimeout(90_000)
+  await installSitting(page, { owned: { 'me06-039_en': 2 } })
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  let calls = 0
+  await page.route('**/api/cards/collection-defaults', async route => {
+    calls += 1
+    await gate
+    const ids = route.request().postDataJSON()?.card_ids || []
+    const results = {}
+    for (const id of ids) if (id === 'me06-039_en') results[id] = { quantity_owned: 2 }
+    return route.fulfill({ json: { results, missing: [] } })
+  })
+  await page.goto('/scans/377')
+  const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => calls).toBeGreaterThan(0)
+  await expect(auto.getByRole('button', { name: 'Add all 3' })).toBeDisabled()
+  release()
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible()
+  await expect(page.locator('section[aria-labelledby="scan-owned-heading"]').getByRole('heading', { name: 'Already own (1)' })).toBeVisible()
+  await expect(auto.getByRole('button', { name: 'Add all 2' })).toBeEnabled()
+})
+
+test('failed ownership disables Add all, explains why, and Retry recovers', async ({ page }) => {
+  test.setTimeout(90_000)
+  await installSitting(page, { owned: { 'me06-039_en': 2 } })
+  let calls = 0
+  await page.route('**/api/cards/collection-defaults', async route => {
+    calls += 1
+    if (calls === 1) return route.fulfill({ status: 500, json: { detail: 'Ownership failed' } })
+    const ids = route.request().postDataJSON()?.card_ids || []
+    const results = {}
+    for (const id of ids) if (id === 'me06-039_en') results[id] = { quantity_owned: 2 }
+    return route.fulfill({ json: { results, missing: [] } })
+  })
+  await page.goto('/scans/377')
+  const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await expect(auto.getByRole('button', { name: 'Add all 3' })).toBeDisabled()
+  const alert = page.getByRole('alert').filter({ hasText: 'Add all is paused' })
+  await expect(alert).toBeVisible()
+  await alert.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => calls).toBe(2)
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible()
+  await expect(page.locator('section[aria-labelledby="scan-owned-heading"]').getByRole('heading', { name: 'Already own (1)' })).toBeVisible()
+  await expect(alert).toHaveCount(0)
+  await expect(auto.getByRole('button', { name: 'Add all 2' })).toBeEnabled()
+})
+
+test('ownership refreshes after resolving a card when candidate ids stay the same', async ({ page }) => {
+  test.setTimeout(90_000)
+  const candidate = () => card('me06-039', 'Pawmot', 'Delta Reign', '039')
+  const evidence = await installSitting(page, {
+    adjust: () => [
+      {
+        id: 1601, position: 0, status: 'done', resolved: false, has_image: true,
+        recognized: { name: 'Pawmot', number: '039', language: 'en', _agreement: agreed('me06-039_en', 0.9) },
+        matches: [candidate()],
+      },
+      {
+        id: 1602, position: 1, status: 'done', resolved: false, has_image: true,
+        recognized: { name: 'Pawmot', number: '039', language: 'en' },
+        matches: [candidate()],
+      },
+    ],
+  })
+  let defaultCalls = 0
+  await page.route('**/api/cards/collection-defaults', async route => {
+    defaultCalls += 1
+    const ids = route.request().postDataJSON()?.card_ids || []
+    const results = {}
+    if (evidence.resolves.length > 0) {
+      for (const id of ids) if (id === 'me06-039_en') results[id] = { quantity_owned: 1 }
+    }
+    return route.fulfill({ json: { results, missing: [] } })
+  })
+  await page.goto('/scans/377')
+  const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await expect(auto.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible({ timeout: 20_000 })
+  await expect(auto.getByRole('button', { name: 'Add all 1' })).toBeEnabled()
+  const callsBefore = defaultCalls
+  await page.locator('article[data-scan-item-id="1602"]').getByRole('button', { name: 'Dismiss' }).click()
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Dismiss this scan?' })
+  await dialog.getByRole('button', { name: 'Dismiss scan' }).click()
+  await expect.poll(() => evidence.resolves.length).toBe(1)
+  // Both items shared the same candidate id, so the ownership query key did
+  // not change; an explicit refresh still moves the remaining card to owned.
+  await expect(page.locator('section[aria-labelledby="scan-owned-heading"]').getByRole('heading', { name: 'Already own (1)' })).toBeVisible()
+  await expect(auto).toHaveCount(0)
+  await expect.poll(() => defaultCalls).toBeGreaterThan(callsBefore)
+})
+
+test('creating a card manually sends review_group', async ({ page }) => {
+  test.setTimeout(90_000)
+  await installSitting(page, {
+    adjust: items => items.map(item => item.id === 1535
+      ? { ...item, recognized: { name: 'Mystery', number: '001', language: 'en', set_code: 'NEWSET' } }
+      : item),
+  })
+  let customBody = null
+  await page.route('**/api/cards/recognize/jobs/377/items/1535/create-custom', async route => {
+    customBody = route.request().postDataJSON()
+    return route.fulfill({ json: {
+      card: { id: 'newset-001_en', name: 'Mystery', set: 'New Set', number: '001', lang: 'en' },
+      collection_item: {
+        id: 999, card_id: 'newset-001_en', quantity: 1, condition: 'NM', variant: 'Normal',
+        lang: 'en', has_scan_photo: false, card: { id: 'newset-001_en' },
+      },
+    } })
+  })
+  await page.goto('/scans/377')
+  const failed = page.locator('article[data-scan-item-id="1535"]')
+  await failed.getByRole('button', { name: 'Add card manually' }).click({ timeout: 20_000 })
+  const dialog = page.getByRole('dialog', { name: 'Add this card manually' })
+  await dialog.getByLabel(/^Name/).fill('Mystery')
+  await dialog.getByLabel('Card number').fill('001')
+  await dialog.getByLabel('Select or enter a set').selectOption('__custom__')
+  await dialog.getByLabel(/^Set ID/).fill('newset')
+  await dialog.getByRole('button', { name: 'Create card & add' }).click()
+  await expect.poll(() => customBody).not.toBeNull()
+  expect(customBody).toMatchObject({ name: 'Mystery', number: '001', set_id: 'newset', review_group: 'failed' })
+  await expect(dialog).toHaveCount(0)
+})
+
+test('finishing by dismissing the last card stays on its summary and refreshes both lists', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, {
+    adjust: () => [{
+      id: 1601, position: 0, status: 'done', resolved: false, has_image: true,
+      recognized: { name: 'Solo', number: '001', language: 'en' },
+      matches: [card('me06-039', 'Solo', 'Delta Ring', '001')],
+    }],
+  })
+  await page.goto('/scans/377')
+  const row = page.locator('article[data-scan-item-id="1601"]')
+  await expect(row).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => evidence.reviewedRequests).toBeGreaterThan(0)
+  const reviewedBefore = evidence.reviewedRequests
+  const jobsBefore = evidence.jobsRequests
+  await row.getByRole('button', { name: 'Dismiss' }).click()
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Dismiss this scan?' })
+  await dialog.getByRole('button', { name: 'Dismiss scan' }).click()
+  await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible({ timeout: 20_000 })
+  await expect(page).toHaveURL(/\/scans\/377$/)
+  await expect.poll(() => evidence.reviewedRequests).toBeGreaterThan(reviewedBefore)
+  await expect.poll(() => evidence.jobsRequests).toBeGreaterThan(jobsBefore)
+
+  const reviewedAfterFinish = evidence.reviewedRequests
+  await page.getByRole('button', { name: 'Discard scan job' }).click()
+  const discard = page.getByRole('dialog').filter({ hasText: 'Discard this entire scan job' })
+  await discard.getByRole('button', { name: 'Discard scan job' }).click()
+  await expect(page).toHaveURL(/\/scans$/)
+  await expect.poll(() => evidence.reviewedRequests).toBeGreaterThan(reviewedAfterFinish)
+})
+
+test('finishing by adding from the form stays on the summary and sends review_group', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, {
+    adjust: () => [{
+      id: 1601, position: 0, status: 'done', resolved: false, has_image: true,
+      recognized: { name: 'Solo', number: '001', language: 'en' },
+      matches: [card('me06-039', 'Solo', 'Delta Ring', '001')],
+    }],
+  })
+  await page.goto('/scans/377')
+  await page.getByRole('button', { name: 'Compare with your photo' }).first().click({ timeout: 20_000 })
+  const compare = page.getByRole('dialog', { name: 'Compare with your photo' })
+  await compare.getByRole('button', { name: 'Accept match' }).click()
+  const addDialog = page.getByRole('dialog', { name: 'Add to collection' })
+  await addDialog.getByRole('button', { name: 'Add to collection' }).click()
+  await expect.poll(() => evidence.adds.length).toBe(1)
+  expect(evidence.adds[0].body.review_group).toBe('needsReview')
+  await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible({ timeout: 20_000 })
+  await expect(page).toHaveURL(/\/scans\/377$/)
+  const captured = page.getByRole('region', { name: 'Scan summary' }).getByRole('listitem')
+  await expect(captured).toHaveCount(1)
+  await expect(captured).toContainText('Added')
+  await expect(captured).not.toContainText('Not added')
+  await expect(compare).toHaveCount(0)
+  await expect(addDialog).toHaveCount(0)
+})
+
+test('Add all finishing keeps pending photo uploads, offers wanted cards and stays on the summary', async ({ page }) => {
+  test.setTimeout(90_000)
+  const wish = { id: 'w1', page: 1, slot: 2, binder_id: 4, binder_name: 'Sitting binder', card_id: null, dex_id: 6, name: 'Example', matches: [{ binder_card_id: null, collection_item_id: 900 + 1530 }] }
+  const evidence = await installSitting(page, {
+    wishes: [wish],
+    photoUpload: { hold: true },
+    adjust: () => [{
+      id: 1530, position: 0, status: 'done', resolved: false, has_image: true,
+      recognized: { name: 'Pawmot', number: '039', language: 'en', _agreement: agreed('me06-039_en', 0.8836) },
+      matches: [card('me06-039', 'Pawmot', 'Delta Reign', '039')],
+    }],
+  })
+  await page.goto('/scans/377')
+  const auto = page.locator('section[aria-labelledby="scan-auto-heading"]')
+  await auto.getByRole('button', { name: 'Add all 1' }).click({ timeout: 20_000 })
+  await expect.poll(() => evidence.adds.length).toBe(1)
+  await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible({ timeout: 20_000 })
+  await expect(page).toHaveURL(/\/scans\/377$/)
+  await expect(page.getByText('Saving 1 card photo(s)…')).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Put it in your binder?' })).toBeVisible()
+  await expect.poll(() => evidence.photoPosts.length).toBe(1)
+  expect(evidence.photoPosts[0].done).toBe(false)
+  evidence.photoPosts[0].release()
+  await expect.poll(() => evidence.photoPosts[0].done).toBe(true)
+  await expect(page.getByText(/Saving \d+ card photo\(s\)…/)).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Scan summary' })).toBeVisible()
 })

@@ -29,7 +29,7 @@ const CUSTOM_SET = '__custom__'
 // same `['sets', language]` query, a native select of existing sets (here with
 // a filter box above it, because the list is long), and the same freetext
 // escape hatch for a set that does not exist yet.
-export function ScanCustomCardModal({ jobId, item, onClose, onCreated }) {
+export function ScanCustomCardModal({ jobId, item, reviewGroup = null, onClose, onCreated }) {
   const { t, settings } = useSettings()
   const queryClient = useQueryClient()
   const recognized = item?.recognized || {}
@@ -121,6 +121,7 @@ export function ScanCustomCardModal({ jobId, item, onClose, onCreated }) {
           : (selectedSet?.name || null),
         rarity: recognized.rarity || null,
         image_url: null,
+        ...(reviewGroup ? { review_group: reviewGroup } : {}),
       })
       // Never allowed to undo the add, exactly as in the resolve flow.
       await attachScanFallbackPhoto({

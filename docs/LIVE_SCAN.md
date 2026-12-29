@@ -838,14 +838,16 @@ belongs on. Pure logic in `frontend/src/utils/setAside.js`, driven by
   blip: own-it is a falling two-bell "ding-dong" (one bell for the looser
   levels), set aside a quick rising three-bell sparkle.
 - **Review.** With the rules on and Live scan available, the scan queue asks
-  `POST /api/live-scan/card-facts` (up to 200 ids, visible cards only; unknown ids
-  are left out) for each unreviewed item's top match. Matches go to a "Set aside
-  (n)" group. Precedence: Set aside > Already own > Auto-approved > Needs
+  `POST /api/live-scan/card-facts` (up to 200 ids a request, sent in batches
+  for larger scans; visible cards only; unknown ids are left out) for each
+  unreviewed item's top match. Matches go to a "Set aside (n)" group. Precedence: Set aside > Already own > Auto-approved > Needs
   review (2026-12-06; Auto-approved used to come first). So Add all never adds
   a card worth over the amount or by a chosen artist, even when the scanner and
   the camera agree, and "Skip all" on Already own never reaches one. Add all
-  waits while the rules and their facts load, so a card bound for Set aside is
-  never added in the moment before it moves.
+  waits while ownership, the rules, their facts and any exchange rate the value
+  rule needs load, so a card bound for Set aside or Already own is never added
+  in the moment before it moves. If one of them fails, Add all stays off and the
+  page offers a retry; single adds still work.
 - **Limits.** The live identity is a guess, so review is the reliable list and
   the cue is a hint. A card with no price data never matches. Yen-only prices
   count only through their EUR equivalent. The camera cannot tell holo from

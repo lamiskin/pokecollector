@@ -191,6 +191,85 @@ test('when card-facts is not offered, the page works without the group', async (
   await expect(page.locator('section[aria-labelledby="scan-set-aside-heading"]')).toHaveCount(0)
   await expect(page.locator('article').filter({ hasText: 'Gumshoos' })).toBeVisible()
   await expect.poll(() => evidence.facts.length).toBe(1)
+  await expect(page.getByRole('button', { name: 'Add all 3' })).toBeEnabled()
+  await expect(page.getByRole('alert').filter({ hasText: 'Add all is paused' })).toHaveCount(0)
+})
+
+test('when card-facts fails, Add all waits with a retryable message', async ({ page }) => {
+  test.setTimeout(90_000)
+  await installSitting(page, { setup: RULES })
+  let fail = true
+  let calls = 0
+  await page.route('**/api/live-scan/card-facts', async route => {
+    calls += 1
+    if (fail) return route.fulfill({ status: 500, json: { detail: 'Card facts failed' } })
+    const body = route.request().postDataJSON()
+    const facts = Object.fromEntries((body.card_ids || []).filter(id => FACTS[id]).map(id => [id, FACTS[id]]))
+    return route.fulfill({ json: { facts } })
+  })
+  await page.goto('/scans/377')
+  await expect(page.getByRole('heading', { name: 'Auto-approved (3)' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('button', { name: 'Add all 3' })).toBeDisabled()
+  const alert = page.getByRole('alert').filter({ hasText: 'Add all is paused' })
+  await expect(alert).toBeVisible()
+  await expect.poll(() => calls).toBe(1)
+  fail = false
+  await alert.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => calls).toBe(2)
+  await expect(setAsideSection(page).getByRole('heading', { name: 'Set aside (3)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
+  await expect(alert).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add all 1' })).toBeEnabled()
+})
+
+test('a value rule waits for a missing exchange rate and Retry refetches it', async ({ page }) => {
+  test.setTimeout(90_000)
+  await installSitting(page, { setup: RULES })
+  let rateCalls = 0
+  let failRate = true
+  await page.route('**/api/settings/', route => route.fulfill({ json: {
+    language: 'en', currency: 'USD', exchange_rate: 1,
+    price_primary: 'trend', price_display: '["trend"]', debug_mode: 'false',
+  } }))
+  await page.route('**/api/settings/exchange-rate**', route => {
+    rateCalls += 1
+    if (failRate) return route.fulfill({ status: 500, json: { detail: 'Rate unavailable' } })
+    return route.fulfill({ json: { rate: 1.1 } })
+  })
+  await page.goto('/scans/377')
+  // Artist rules do not need a rate: Vikavolt and Gumshoos are set aside,
+  // while Pawmot's value rule waits until the USD rate is available.
+  await expect(page.getByRole('heading', { name: 'Auto-approved (2)' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('button', { name: 'Add all 2' })).toBeDisabled()
+  const alert = page.getByRole('alert').filter({ hasText: 'Add all is paused' })
+  await expect(alert).toBeVisible()
+  await expect.poll(() => rateCalls).toBeGreaterThan(0)
+  const callsBefore = rateCalls
+  failRate = false
+  await alert.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => rateCalls).toBeGreaterThan(callsBefore)
+  await expect(setAsideSection(page).getByRole('heading', { name: 'Set aside (3)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Auto-approved (1)' })).toBeVisible()
+  await expect(alert).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add all 1' })).toBeEnabled()
+})
+
+test('card facts are fetched for more than 200 distinct cards in bounded chunks', async ({ page }) => {
+  test.setTimeout(90_000)
+  const evidence = await installSitting(page, {
+    setup: RULES,
+    adjust: () => Array.from({ length: 205 }, (_, index) => ({
+      id: 2000 + index, position: index, status: 'processing', resolved: false, has_image: false,
+      recognized: { name: `Batch ${index}`, number: String(index), language: 'en' },
+      matches: [card(`batch-${String(index).padStart(3, '0')}`, 'Batch Set', String(index))],
+    })),
+  })
+  await page.goto('/scans/377')
+  await expect.poll(() => evidence.facts.length, { timeout: 30_000 }).toBe(2)
+  const sizes = evidence.facts.map(body => body.card_ids.length)
+  expect(sizes.every(size => size <= 200)).toBe(true)
+  expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(205)
+  expect(new Set(evidence.facts.flatMap(body => body.card_ids)).size).toBe(205)
 })
 
 test('a Live scan duplicate of a card already in the queue is set aside, even with the rules off', async ({ page }, testInfo) => {

@@ -1,11 +1,15 @@
 // Guards Live scan's "set aside" rules and matching (src/utils/setAside.js).
 // Run with: node scripts/check-set-aside.mjs
 import {
+  CARD_FACTS_CHUNK_SIZE,
   SET_ASIDE_TEAL,
+  cardFactsChunks,
   cardValue,
   normalizeSetAside,
   setAsideCueText,
   setAsideEnabled,
+  setAsideMissingExchangeRate,
+  setAsideNeedsConversion,
   setAsideReasons,
   splitSetAsideScanItems,
 } from '../src/utils/setAside.js'
@@ -173,6 +177,31 @@ const USD = { pricePrimary: 'trend', currency: 'USD', exchangeRate: 1.1 }
   equal('rules on: the rule reason comes first',
     splitSetAsideScanItems(dupes, factsById, { minValue: null, artists: ['Mitsuhiro Arita'] }, EUR).setAside.find(entry => entry.item.id === 25).reasons,
     [{ kind: 'artist', name: 'Mitsuhiro Arita' }, { kind: 'duplicate', where: 'queue' }])
+}
+
+// ── chunking and exchange-rate readiness ─────────────────────────────────
+{
+  equal('no ids makes no chunks', cardFactsChunks([]), [])
+  const ids200 = Array.from({ length: 200 }, (_, i) => `c${i}`)
+  equal('exactly the chunk size is one request', cardFactsChunks(ids200).length, 1)
+  const ids205 = Array.from({ length: 205 }, (_, i) => `c${i}`)
+  const chunks = cardFactsChunks(ids205)
+  equal('more than 200 ids splits into bounded chunks',
+    [CARD_FACTS_CHUNK_SIZE, chunks.length, chunks.map(chunk => chunk.length)], [200, 2, [200, 5]])
+  equal('every id appears exactly once across chunks',
+    [new Set(chunks.flat()).size, chunks.flat().length], [205, 205])
+
+  const valueRule = { minValue: 20, artists: [] }
+  const artistRule = { minValue: null, artists: ['Mitsuhiro Arita'] }
+  check('a value rule needs conversion only outside EUR',
+    !setAsideNeedsConversion(valueRule, EUR) && setAsideNeedsConversion(valueRule, USD))
+  check('artist-only or off rules never need conversion',
+    !setAsideNeedsConversion(artistRule, USD) && !setAsideNeedsConversion(OFF, USD))
+  check('a missing exchange rate blocks only a value rule that needs conversion',
+    setAsideMissingExchangeRate(valueRule, { currency: 'USD', exchangeRate: null })
+    && !setAsideMissingExchangeRate(valueRule, EUR)
+    && !setAsideMissingExchangeRate(artistRule, { currency: 'USD', exchangeRate: null })
+    && !setAsideMissingExchangeRate(valueRule, USD))
 }
 
 if (failures) {

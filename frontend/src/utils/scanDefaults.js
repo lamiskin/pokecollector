@@ -295,8 +295,9 @@ export function scanDefaultSummary(values = {}) {
 }
 
 // ─── Network helper (not part of the pure model) ────────────────────────────
-// The collection-defaults endpoint ships alongside this work. Until it exists
-// every call is expected to 404; that is a normal "no suggestion" answer.
+// The collection-defaults endpoint ships alongside this work. A 404 means the
+// endpoint is not offered: a normal "no suggestion" answer. Any other failure
+// rejects so callers can wait rather than treat incomplete ownership as new.
 const authHeaders = () => {
   try {
     const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null
@@ -319,18 +320,17 @@ export async function fetchCollectionDefaults(cardIds, {
   }
 
   const maps = await Promise.all(chunks.map(async chunk => {
-    try {
-      const response = await fetchImpl(COLLECTION_DEFAULTS_BATCH_PATH, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ card_ids: chunk }),
-        signal,
-      })
-      if (!response.ok) return {}
-      return normalizeCollectionDefaultsMap(await response.json())
-    } catch {
-      return {}
+    const response = await fetchImpl(COLLECTION_DEFAULTS_BATCH_PATH, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ card_ids: chunk }),
+      signal,
+    })
+    if (response.status === 404) return {}
+    if (!response.ok) {
+      throw new Error(`Collection defaults failed (${response.status})`)
     }
+    return normalizeCollectionDefaultsMap(await response.json())
   }))
 
   return maps.reduce((merged, map) => ({ ...merged, ...map }), {})

@@ -44,7 +44,7 @@ from services.scan_queue import (
     job_progress,
     resolve_scan_item,
     retry_scan_item,
-    mark_job_reviewed,
+    sync_job_reviewed,
 )
 from services.scan_corpus import archive_item, archive_items
 from services.scan_storage import (
@@ -148,6 +148,7 @@ class CreateCustomScanItemRequest(BaseModel):
     set_name: str | None = None
     rarity: str | None = None
     image_url: str | None = None
+    review_group: Literal[REVIEW_GROUPS] | None = None
 
 
 class CreateCustomScanItemResponse(BaseModel):
@@ -405,20 +406,48 @@ def _review_outcome(
     the next batch changes what is in the queue, so the group and the card are
     recorded now rather than recomputed from the collection later.
     """
+    from services import pokemon_api
+
     matches = [entry for entry in (item.matches or []) if isinstance(entry, dict)]
-    chosen = next(
-        (entry for entry in matches if card_id and str(entry.get("tcg_card_id")) == str(card_id)),
-        None,
-    )
-    match = chosen or (matches[0] if matches else {})
+    chosen = None
+    if card_id:
+        chosen = next(
+            (entry for entry in matches if str(entry.get("id")) == str(card_id)),
+            None,
+        )
+        if chosen is None:
+            base_id, _ = pokemon_api.strip_lang_suffix(str(card_id))
+            chosen = next(
+                (
+                    entry
+                    for entry in matches
+                    if pokemon_api.strip_lang_suffix(
+                        str(entry.get("tcg_card_id") or "")
+                    )[0]
+                    in {str(card_id), str(base_id)}
+                ),
+                None,
+            )
+        match = chosen or {}
+    else:
+        match = matches[0] if matches else {}
     card = db.query(Card).filter(Card.id == card_id).first() if card_id else None
     duplicate_of = (item.capture_defaults or {}).get("duplicateOf")
     if group not in REVIEW_GROUPS:
+        agreement = (item.recognized or {}).get("_agreement") or {}
+        agreed_card_id = agreement.get("cardId")
+        top_match = matches[0] if matches else None
         if duplicate_of:
             group = "setAside"
         elif owned_before:
             group = "owned"
-        elif ((item.recognized or {}).get("_agreement") or {}).get("agrees"):
+        elif (
+            item.status == "done"
+            and agreement.get("agrees") is True
+            and agreed_card_id is not None
+            and top_match is not None
+            and str(top_match.get("id")) == str(agreed_card_id)
+        ):
             group = "autoApproved"
         elif item.status == "failed" or not matches:
             group = "failed"
@@ -1092,7 +1121,11 @@ async def append_scan_job_items(
         requested_geometry = requested_geometry and [requested_geometry[index] for index in keep]
         requested_defaults = requested_defaults and [requested_defaults[index] for index in keep]
         new_ids = [requested_ids[index] for index in keep]
-    if job.expires_at is not None and job.expires_at <= datetime.datetime.utcnow():
+    if (
+        job.reviewed_at is None
+        and job.expires_at is not None
+        and job.expires_at <= datetime.datetime.utcnow()
+    ):
         raise HTTPException(status_code=409, detail="This scan session has expired.")
     provider = get_provider(db, current_user.id)
     require_scanner_capability_mode(db, current_user.id, provider.name, provider.model())
@@ -1408,7 +1441,7 @@ def resolve_and_add_scan_job_item(
     )
     item.confirmed_at = datetime.datetime.utcnow()
     item.updated_at = datetime.datetime.utcnow()
-    mark_job_reviewed(db, item.job)
+    sync_job_reviewed(db, item.job)
     record_ground_truth(current_user.id, job_id, item_id, confirmed_card_id)
     db.commit()
     db.refresh(item)
@@ -1517,6 +1550,7 @@ def create_custom_card_from_scan_item(
         db,
         item,
         result="added",
+        group=data.review_group,
         card_id=card.id,
         collection=CollectionItemCreate(
             card_id=card.id,
@@ -1529,7 +1563,7 @@ def create_custom_card_from_scan_item(
     )
     item.confirmed_at = datetime.datetime.utcnow()
     item.updated_at = datetime.datetime.utcnow()
-    mark_job_reviewed(db, item.job)
+    sync_job_reviewed(db, item.job)
     db.commit()
     db.refresh(item)
     db.refresh(collection_item)
@@ -1654,6 +1688,7 @@ def withdraw_scan_job_item(
     db.delete(item)
     db.flush()
     _refresh_job_status(db, job, datetime.datetime.utcnow())
+    sync_job_reviewed(db, job)
     db.commit()
     delete_scan_image(relative_path)
     return {"withdrawn": item_id}

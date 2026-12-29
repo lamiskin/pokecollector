@@ -908,7 +908,14 @@ async def append_scan_items(
         # Another device may have added captures while these were stored. Take
         # the final positions under the job's lock, with no await before commit.
         with db.no_autoflush:
-            if db.query(ScanJob.id).filter(ScanJob.id == job.id).with_for_update().first() is None:
+            locked_job = (
+                db.query(ScanJob)
+                .filter(ScanJob.id == job.id)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
+            if locked_job is None:
                 raise ScanUploadError("This scan session has expired.")
             count, last = (
                 db.query(func.count(ScanJobItem.id), func.max(ScanJobItem.position))
@@ -924,7 +931,14 @@ async def append_scan_items(
         # job until this one arrived.
         job.error_message = None
         job.finished_at = None
+        if locked_job.reviewed_at is not None:
+            # Reopening a finished scan gives the new captures their own review
+            # window instead of the expired one from the original sitting.
+            job.expires_at = now + datetime.timedelta(days=SCAN_RETENTION_DAYS)
         job.updated_at = now
+        from services.scan_queue import sync_job_reviewed
+
+        sync_job_reviewed(db, job)
         db.commit()
         for item in created:
             db.refresh(item)

@@ -878,21 +878,26 @@ async def drain_scan_queue(
     return processed
 
 
-def mark_job_reviewed(db: Session, job: ScanJob) -> None:
-    """Stamp a job once its last item is reviewed, so it is kept as a record.
+def sync_job_reviewed(db: Session, job: ScanJob) -> None:
+    """Keep ``reviewed_at`` in step with the job's items.
 
-    Called before the surrounding commit; the count flushes the pending item
-    changes first, so the item just resolved is not counted as outstanding.
+    A job is reviewed once it has at least one item and every item is resolved;
+    a job with no items is not reviewed. Called before the surrounding commit;
+    the flush pushes pending item changes and deletions first, since sessions
+    run with autoflush disabled.
     """
-    if job.reviewed_at is not None:
-        return
-    remaining = (
-        db.query(ScanJobItem)
-        .filter(ScanJobItem.job_id == job.id, ScanJobItem.resolved.is_(False))
-        .count()
-    )
-    if remaining == 0:
-        job.reviewed_at = datetime.datetime.utcnow()
+    db.flush()
+    states = [
+        row[0]
+        for row in db.query(ScanJobItem.resolved)
+        .filter(ScanJobItem.job_id == job.id)
+        .all()
+    ]
+    if states and all(bool(state) for state in states):
+        if job.reviewed_at is None:
+            job.reviewed_at = datetime.datetime.utcnow()
+    else:
+        job.reviewed_at = None
 
 
 def resolve_scan_item(
@@ -922,7 +927,7 @@ def resolve_scan_item(
         datetime.datetime.utcnow() if item.confirmed_card_id else None
     )
     item.updated_at = datetime.datetime.utcnow()
-    mark_job_reviewed(db, item.job)
+    sync_job_reviewed(db, item.job)
     db.commit()
     db.refresh(item)
     # Instances that keep a labelled corpus (SCAN_CORPUS_DIR) copy the photo

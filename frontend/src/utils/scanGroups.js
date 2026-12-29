@@ -97,6 +97,26 @@ export function groupScanItems(items = [], collectionDefaults = {}, {
   return groups
 }
 
+/**
+ * Combined readiness for actions that depend on complete grouping data
+ * (ownership, set-aside facts and a needed exchange rate). Loading, a failed
+ * request or an unavailable required rate all keep the grouping incomplete.
+ */
+export function scanGroupingReadiness({
+  ownershipLoading = false,
+  ownershipFailed = false,
+  setAsideLoading = false,
+  setAsideFailed = false,
+  exchangeRateMissing = false,
+  exchangeRateLoading = false,
+} = {}) {
+  const exchangeRateWaiting = Boolean(exchangeRateMissing && exchangeRateLoading)
+  const exchangeRateFailed = Boolean(exchangeRateMissing && !exchangeRateLoading)
+  const loading = Boolean(ownershipLoading || setAsideLoading || exchangeRateWaiting)
+  const failed = Boolean(ownershipFailed || setAsideFailed || exchangeRateFailed)
+  return { ready: !loading && !failed, loading, failed }
+}
+
 /** Every item in the order the page shows them, for range selection. */
 export const displayOrder = groups => [
   ...groups.autoApproved,
