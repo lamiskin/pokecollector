@@ -14,6 +14,98 @@ export const SET_ASIDE_MAX_ARTISTS = 20
 export const SET_ASIDE_MAX_ARTIST_LENGTH = 100
 export const CARD_FACTS_CHUNK_SIZE = 200
 
+// "Set aside duplicates": how closely a repeat must match a card already in the
+// tray, the scan queue or the scan. Levels nest: a looser setting accepts the
+// tighter matches too.
+export const DUPLICATE_LEVELS = Object.freeze(['off', 'exact', 'reprint', 'species'])
+export const DEFAULT_DUPLICATE_LEVEL = 'exact'
+const DUPLICATE_SETTING_RANK = { off: 0, exact: 1, reprint: 2, species: 3 }
+const DUPLICATE_MATCH_RANK = { exact: 1, reprint: 2, species: 3 }
+const DUPLICATE_TIGHTNESS = { exact: 3, reprint: 2, species: 1 }
+
+export function normalizeDuplicateLevel(value) {
+  return DUPLICATE_LEVELS.includes(value) ? value : DEFAULT_DUPLICATE_LEVEL
+}
+
+export function duplicateLevelIsLoose(value) {
+  const level = normalizeDuplicateLevel(value)
+  return level === 'reprint' || level === 'species'
+}
+
+/**
+ * The tightest way two card descriptions repeat each other: 'exact' for the
+ * same card id, 'reprint' for the same non-empty playable_fingerprint, 'species'
+ * for intersecting dex_ids, else null. Same definitions as
+ * backend/services/owned_cards.py.
+ */
+export function duplicateLevelBetween(a, b) {
+  if (!a || typeof a !== 'object' || !b || typeof b !== 'object') return null
+  const idA = a.id != null ? String(a.id) : ''
+  const idB = b.id != null ? String(b.id) : ''
+  if (idA && idB && idA === idB) return 'exact'
+  const fpA = typeof a.playable_fingerprint === 'string' ? a.playable_fingerprint : ''
+  const fpB = typeof b.playable_fingerprint === 'string' ? b.playable_fingerprint : ''
+  if (fpA && fpB && fpA === fpB) return 'reprint'
+  const dexA = new Set((Array.isArray(a.dex_ids) ? a.dex_ids : []).filter(value => Number.isInteger(value)))
+  if (dexA.size) {
+    for (const value of Array.isArray(b.dex_ids) ? b.dex_ids : []) {
+      if (Number.isInteger(value) && dexA.has(value)) return 'species'
+    }
+  }
+  return null
+}
+
+/** Does a setting accept a match at this level? Levels nest; off accepts none. */
+export function duplicateLevelAccepts(setting, level) {
+  const accepted = setting === 'off' ? 0 : (DUPLICATE_SETTING_RANK[setting] ?? 1)
+  const rank = DUPLICATE_MATCH_RANK[level] ?? 0
+  return rank > 0 && rank <= accepted
+}
+
+/**
+ * The tightest allowed duplicate of `card` among `others` (each carrying a
+ * `where`), as `{ level, where }`, or null.
+ */
+export function findDuplicateMatch(card, others, setting = DEFAULT_DUPLICATE_LEVEL) {
+  let best = null
+  let bestRank = 0
+  for (const other of Array.isArray(others) ? others : []) {
+    const level = duplicateLevelBetween(card, other)
+    if (!duplicateLevelAccepts(setting, level)) continue
+    const rank = DUPLICATE_TIGHTNESS[level]
+    if (rank > bestRank) {
+      bestRank = rank
+      best = { level, where: other?.where ?? null }
+    }
+  }
+  return best
+}
+
+/**
+ * Only the duplicate-matching fields of a card from /identify, /owned facts
+ * or the card-facts endpoint, copied so it outlives a response.
+ */
+export function cardDuplicateInfo(card) {
+  if (!card || typeof card !== 'object') return null
+  const id = card.id != null ? card.id : null
+  const playable_fingerprint = typeof card.playable_fingerprint === 'string' && card.playable_fingerprint
+    ? card.playable_fingerprint
+    : null
+  const dex_ids = Array.isArray(card.dex_ids) ? card.dex_ids.filter(value => Number.isInteger(value)) : []
+  if (id == null && !playable_fingerprint && dex_ids.length === 0) return null
+  return { id, playable_fingerprint, dex_ids }
+}
+
+export const DUPLICATE_REASON_KEYS = Object.freeze({
+  exact: 'liveScan.setAsideReasonDuplicate',
+  reprint: 'liveScan.setAsideReasonReprint',
+  species: 'liveScan.setAsideReasonSpecies',
+})
+
+export function duplicateReasonKey(level) {
+  return DUPLICATE_REASON_KEYS[level] || DUPLICATE_REASON_KEYS.exact
+}
+
 // The finishes a card's value is taken from. First Edition has no price path of
 // its own in prices.js, so it would only repeat Normal.
 const VALUE_FINISHES = Object.freeze(['Normal', 'Holo', 'Reverse Holo'])
@@ -174,12 +266,12 @@ export function setAsideCueText(
   reasons,
   formatAmount,
   formatValueReason = text => `Over ${text}`,
-  formatDuplicateReason = () => 'Duplicate',
+  formatDuplicateReason = level => (level === 'reprint' ? 'Another printing' : level === 'species' ? 'Same Pokémon' : 'Duplicate'),
 ) {
   if (!Array.isArray(reasons) || reasons.length === 0) return ''
   return reasons
     .map(reason => {
-      if (reason?.kind === 'duplicate') return formatDuplicateReason(reason.where)
+      if (reason?.kind === 'duplicate') return formatDuplicateReason(reason.level ?? 'exact', reason.where)
       if (reason?.kind === 'value') {
         const text = typeof formatAmount === 'function'
           ? formatAmount(reason.amount, reason.currency)
@@ -198,6 +290,13 @@ const DUPLICATE_SOURCES = new Set(['tray', 'queue'])
 
 /** The duplicate reason a Live scan capture carries, or null. */
 export function duplicateCaptureReason(item) {
-  const where = item?.captureDefaults?.duplicateOf
-  return DUPLICATE_SOURCES.has(where) ? { kind: 'duplicate', where } : null
+  const defaults = item?.captureDefaults
+  const where = defaults?.duplicateOf
+  if (!DUPLICATE_SOURCES.has(where)) return null
+  const level = defaults?.duplicateLevel
+  return {
+    kind: 'duplicate',
+    where,
+    level: level === 'reprint' || level === 'species' ? level : 'exact',
+  }
 }

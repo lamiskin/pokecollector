@@ -310,6 +310,31 @@ class ScanSessionTests(unittest.TestCase):
         self.assertEqual([item["captureDefaults"] for item in items],
                          [None, {"duplicateOf": "tray"}, {"duplicateOf": "queue", "condition": "NM"}, {}, {}])
 
+    def test_a_capture_duplicate_level_is_kept_only_with_a_known_duplicate(self):
+        job = self._enqueue()
+        defaults = [
+            {"duplicateOf": "tray", "duplicateLevel": "reprint"},
+            {"duplicateOf": "queue", "duplicateLevel": "species", "condition": "NM"},
+            {"duplicateOf": "tray", "duplicateLevel": "exact"},
+            {"duplicateOf": "tray", "duplicateLevel": "off"},
+            {"duplicateOf": "tray", "duplicateLevel": "nonsense"},
+            {"duplicateOf": "recent", "duplicateLevel": "reprint"},
+            {"duplicateLevel": "reprint"},
+        ]
+        response = self._append(job["id"], count=len(defaults), data={"capture_defaults": __import__("json").dumps(defaults)})
+        self.assertEqual(response.status_code, 200, response.text)
+        items = self.client.get(f"/api/cards/recognize/jobs/{job['id']}").json()["items"]
+        self.assertEqual([item["captureDefaults"] for item in items], [
+            None,
+            {"duplicateOf": "tray", "duplicateLevel": "reprint"},
+            {"duplicateOf": "queue", "duplicateLevel": "species", "condition": "NM"},
+            {"duplicateOf": "tray", "duplicateLevel": "exact"},
+            {"duplicateOf": "tray"},
+            {"duplicateOf": "tray"},
+            {},
+            {},
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

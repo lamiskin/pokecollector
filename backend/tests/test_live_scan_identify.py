@@ -318,6 +318,164 @@ class IdentifyRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.headers.get("retry-after"), "1")
 
+    # ── optional card mapping for duplicate levels (cards=1) ─────────────
+    def _sessions(self):
+        closed = []
+        created = []
+
+        class Session:
+            def close(self):
+                closed.append(self)
+
+        def factory():
+            session = Session()
+            created.append(session)
+            return session
+
+        return factory, created, closed
+
+    def test_without_the_flag_matches_have_no_card_and_no_mapping_runs(self):
+        load, bgr = self._with_engine(_engine())
+        with self._enabled(), load, bgr, \
+                patch.object(live_scan, "SessionLocal", side_effect=AssertionError("no session")), \
+                patch.object(live_scan.owned_cards, "map_match", side_effect=AssertionError("no mapping")):
+            response = self._post()
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["matches"])
+        for match in body["matches"]:
+            self.assertNotIn("card", match)
+
+    def test_the_flag_adds_the_mapped_card_for_the_matches_the_page_names(self):
+        load, bgr = self._with_engine(_engine())
+        factory, created, closed = self._sessions()
+        order = []
+        gate_free = []
+        mapped = []
+
+        def fake_match(db, match):
+            mapped.append((db, match["id"]))
+            acquired = live_scan._busy.acquire(blocking=False)
+            gate_free.append(acquired)
+            if acquired:
+                live_scan._busy.release()
+            if match["id"] != "turned-0":
+                return None
+            return types.SimpleNamespace(
+                id="sv03-137_en", playable_fingerprint="fp-inkay", dex_ids=[686],
+            )
+
+        with self._enabled(), load, bgr, \
+                patch("api.live_scan.SessionLocal", side_effect=lambda: (order.append("open"), factory())[1]), \
+                patch.object(live_scan.owned_cards, "map_match", side_effect=fake_match):
+            response = self.client.post(
+                "/api/live-scan/identify?cards=1", content=_jpeg(), headers={"Content-Type": "image/jpeg"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["matches"][0]["card"], {
+            "id": "sv03-137_en", "playable_fingerprint": "fp-inkay", "dex_ids": [686],
+        })
+        self.assertNotIn("card", body["matches"][1])
+        self.assertNotIn("card", body["matches"][2])
+        # Only the two matches naming uses are mapped.
+        self.assertEqual([mid for _db, mid in mapped], ["turned-0", "turned-1"])
+        self.assertEqual(gate_free, [True, True])
+        self.assertEqual(len(created), 1)
+        self.assertEqual(closed, created)
+        self.assertEqual(order, ["open"])
+
+    def test_the_flag_maps_each_language_list_too(self):
+        engine = _engine()
+        engine.catalogs = {"pokemon": _Catalog(True), "pokemon-japan": _Catalog(True)}
+        load, bgr = self._with_engine(engine)
+        factory, created, closed = self._sessions()
+
+        def fake_match(db, match):
+            if match["id"] != "turned-0":
+                return None
+            return types.SimpleNamespace(
+                id="sv03-137_en", playable_fingerprint="fp-inkay", dex_ids=[686],
+            )
+
+        with self._enabled(), load, bgr, \
+                patch.object(live_scan, "SessionLocal", factory), \
+                patch.object(live_scan.owned_cards, "map_match", side_effect=fake_match):
+            response = self.client.post(
+                "/api/live-scan/identify?cards=1", content=_jpeg(), headers={"Content-Type": "image/jpeg"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["matches"][0]["card"]["id"], "sv03-137_en")
+        self.assertEqual(body["byLanguage"]["en"][0]["card"]["id"], "sv03-137_en")
+        self.assertEqual(body["byLanguage"]["ja"][0]["card"]["id"], "sv03-137_en")
+        self.assertNotIn("card", body["byLanguage"]["en"][1])
+        self.assertEqual(len(created), 1)
+        self.assertEqual(closed, created)
+
+    def test_an_unmapped_match_simply_has_no_card(self):
+        load, bgr = self._with_engine(_engine())
+        factory, created, closed = self._sessions()
+        with self._enabled(), load, bgr, \
+                patch.object(live_scan, "SessionLocal", factory), \
+                patch.object(live_scan.owned_cards, "map_match", return_value=None):
+            response = self.client.post(
+                "/api/live-scan/identify?cards=1", content=_jpeg(), headers={"Content-Type": "image/jpeg"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        for match in response.json()["matches"]:
+            self.assertNotIn("card", match)
+        self.assertEqual(closed, created)
+
+    def test_a_mapping_error_never_fails_identification_and_closes_the_session(self):
+        load, bgr = self._with_engine(_engine())
+        factory, created, closed = self._sessions()
+        with self._enabled(), load, bgr, \
+                patch.object(live_scan, "SessionLocal", factory), \
+                patch.object(live_scan.owned_cards, "map_match", side_effect=RuntimeError("private detail")):
+            with self.assertLogs("api.live_scan", level="WARNING") as logs:
+                response = self.client.post(
+                    "/api/live-scan/identify?cards=1", content=_jpeg(), headers={"Content-Type": "image/jpeg"},
+                )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["matches"])
+        for match in body["matches"]:
+            self.assertNotIn("card", match)
+        self.assertEqual(closed, created)
+        output = "\n".join(logs.output)
+        self.assertIn("RuntimeError", output)
+        self.assertNotIn("private detail", output)
+
+    def test_mapping_runs_only_after_identification(self):
+        load, bgr = self._with_engine(_engine())
+        order = []
+        real_identify = cv_crop.identify_with_collectorvision
+
+        def identify_spy(*args, **kwargs):
+            order.append("identify")
+            return real_identify(*args, **kwargs)
+
+        class Session:
+            def close(self):
+                order.append("close")
+
+        def fake_match(db, match):
+            order.append("map")
+            return None
+
+        with self._enabled(), load, bgr, \
+                patch.object(cv_crop, "identify_with_collectorvision", side_effect=identify_spy), \
+                patch.object(live_scan, "SessionLocal", side_effect=lambda: (order.append("open"), Session())[1]), \
+                patch.object(live_scan.owned_cards, "map_match", side_effect=fake_match):
+            response = self.client.post(
+                "/api/live-scan/identify?cards=1", content=_jpeg(), headers={"Content-Type": "image/jpeg"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(order[:2], ["identify", "open"])
+        self.assertEqual(order[-1], "close")
+        self.assertIn("map", order)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -334,14 +334,16 @@ class QueueCardsRouteTests(unittest.TestCase):
         import datetime
 
         Session = sessionmaker(bind=self.engine)
-        pick = lambda name, number: [{"id": f"{name}-{number}", "name": name, "number": number, "set": "Set", "lang": "en"}]
+        pick = lambda name, number, card_id=None: [{
+            "id": card_id or f"{name}-{number}", "name": name, "number": number, "set": "Set", "lang": "en",
+        }]
         with Session() as db:
             expires = datetime.datetime(2099, 1, 1)
             for job_id, uid in ((1, 7), (2, 8)):
                 db.add(ScanJob(id=job_id, user_id=uid, status="done", expires_at=expires))
             db.flush()
             rows = [
-                (1, 1, 7, "done", False, pick("Inkay", "137")),
+                (1, 1, 7, "done", False, pick("Inkay", "137", card_id="sv03-137_en")),
                 (2, 1, 7, "done", True, pick("Tentacool", "26")),   # reviewed
                 (3, 1, 7, "pending", False, None),                   # not recognised yet
                 (4, 1, 7, "done", False, []),                        # no candidates
@@ -360,7 +362,10 @@ class QueueCardsRouteTests(unittest.TestCase):
             response = self.client.get("/api/live-scan/queue-cards")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["cards"], [
-            {"item": 1, "job": 1, "name": "Inkay", "number": "137", "set": "Set", "lang": "en"},
+            {
+                "item": 1, "job": 1, "card": "sv03-137_en", "name": "Inkay", "number": "137", "set": "Set", "lang": "en",
+                "playable_fingerprint": "fp-inkay", "dex_ids": [686],
+            },
         ])
         self.assertEqual(response.headers.get("cache-control"), "no-store")
 

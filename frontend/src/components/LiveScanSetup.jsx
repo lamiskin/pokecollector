@@ -12,6 +12,7 @@ import { CARD_VARIANTS } from '../utils/cardVariants'
 import { formatSelectedCurrency } from '../utils/currencyFormatting'
 import { ownedCueEnabled } from '../utils/ownedCue'
 import { normalizeSetAside, setAsideEnabled } from '../utils/setAside'
+import { DEFAULT_DUPLICATE_LEVEL } from '../utils/liveScanSetup'
 import { SCAN_CONDITIONS } from '../utils/scanDefaults'
 
 // How many artist names the set-aside filter suggests at once.
@@ -27,6 +28,13 @@ const LANGUAGE_OPTIONS = [
   ['en', 'liveScan.languageEnglish'],
   ['ja', 'liveScan.languageJapanese'],
   ['mixed', 'liveScan.languageMixed'],
+]
+
+const DUPLICATE_OPTIONS = [
+  ['off', 'liveScan.duplicatesOff'],
+  ['exact', 'liveScan.duplicatesExact'],
+  ['reprint', 'liveScan.duplicatesReprint'],
+  ['species', 'liveScan.duplicatesSpecies'],
 ]
 
 // A collapsible block of the setup sheet. The header always shows the title and
@@ -403,6 +411,22 @@ export default function LiveScanSetup({ binders = [], initial, editing = false, 
                   ))}
                 </ul>
               ) : null}
+            </div>
+            <div className="border-t border-white/10 pt-3">
+              <label htmlFor="live-scan-set-aside-duplicates" className="block">
+                <span className="mb-1 block text-sm text-text-primary">{t('liveScan.duplicatesLabel')}</span>
+                <select
+                  id="live-scan-set-aside-duplicates"
+                  className="select w-full"
+                  value={values.duplicates || DEFAULT_DUPLICATE_LEVEL}
+                  onChange={event => set('duplicates', event.target.value)}
+                >
+                  {DUPLICATE_OPTIONS.map(([value, key]) => (
+                    <option key={value} value={value}>{t(key)}</option>
+                  ))}
+                </select>
+              </label>
+              <span className="mt-1 block text-xs text-text-muted">{t('liveScan.duplicatesHint')}</span>
             </div>
           </div>
         </fieldset>

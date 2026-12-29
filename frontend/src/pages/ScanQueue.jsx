@@ -68,8 +68,8 @@ import {
 } from '../utils/scanSelection'
 import { normalizeTcgdexLanguage } from '../utils/tcgdexLanguages'
 import { OWNED_VIOLET, ownedQuantityForItem } from '../utils/ownedCue'
-import { SET_ASIDE_TEAL, cardFactsChunks, setAsideCueText, setAsideEnabled, setAsideMissingExchangeRate } from '../utils/setAside'
-import { readLiveScanSetup } from '../utils/liveScanSetup'
+import { SET_ASIDE_TEAL, cardFactsChunks, duplicateReasonKey, setAsideCueText, setAsideEnabled, setAsideMissingExchangeRate } from '../utils/setAside'
+import { duplicateLevelIsLoose, normalizeDuplicateLevel, readLiveScanSetup } from '../utils/liveScanSetup'
 import { useLiveScanSetup } from '../hooks/useLiveScanSetup'
 import { formatSelectedCurrency } from '../utils/currencyFormatting'
 import { useLiveScanStatus } from '../hooks/useLiveScanStatus'
@@ -82,6 +82,7 @@ import {
   groupScanItems,
   isAddableScanItem,
   scanGroupingReadiness,
+  scanItemCardId,
   scanSetOptions,
   selectScanItemsBySet,
   selectScanRange,
@@ -507,8 +508,9 @@ function JobDetail({ jobId, onObscuredChange }) {
 
   // Set aside (utils/setAside.js): the rules are the collector's, kept on the
   // server (the phone that scanned and this page share them); this browser's
-  // copy only without the server. With them off, or Live scan not offered here,
-  // there is no card-facts request.
+  // copy only without the server. The duplicate level rides the same setup:
+  // the loose levels (reprint/species) also need card facts. Without Live scan
+  // offered here there is no facts endpoint, so duplicates fall back to exact.
   const liveScan = useLiveScanStatus()
   const rememberedSetup = useLiveScanSetup(liveScan.available)
   const setAsideRules = useMemo(
@@ -516,15 +518,29 @@ function JobDetail({ jobId, onObscuredChange }) {
     [rememberedSetup.setup],
   )
   const setAsideOn = setAsideEnabled(setAsideRules)
+  const duplicateLevel = useMemo(
+    () => (liveScan.available
+      ? normalizeDuplicateLevel((rememberedSetup.setup || readLiveScanSetup()).duplicates)
+      : 'exact'),
+    [rememberedSetup.setup, liveScan.available],
+  )
+  const looseDuplicates = duplicateLevelIsLoose(duplicateLevel)
+  const factsNeeded = setAsideOn || looseDuplicates
   const setAsideCardIds = useMemo(() => {
-    if (!setAsideOn) return []
+    if (!factsNeeded) return []
     const ids = new Set()
     for (const item of job?.items || []) {
-      const top = !item?.resolved && Array.isArray(item?.matches) ? item.matches[0] : null
-      if (top?.id != null) ids.add(String(top.id))
+      if (!item?.resolved) {
+        const top = Array.isArray(item?.matches) ? item.matches[0] : null
+        if (top?.id != null) ids.add(String(top.id))
+      } else if (looseDuplicates) {
+        // A resolved, added card counts as already added for a repeat.
+        const cardId = scanItemCardId(item)
+        if (cardId != null) ids.add(String(cardId))
+      }
     }
     return [...ids].sort()
-  }, [job?.items, setAsideOn])
+  }, [job?.items, factsNeeded, looseDuplicates])
   const setAsideFactsQuery = useQuery({
     queryKey: ['live-scan-card-facts', jobId, setAsideCardIds.join('|')],
     queryFn: () => fetchSetAsideFacts(setAsideCardIds),
@@ -537,9 +553,9 @@ function JobDetail({ jobId, onObscuredChange }) {
     ),
   })
   const setAsideFacts = setAsideFactsQuery.data || {}
-  const setAsideFactsLoading = liveScan.available && setAsideOn && setAsideCardIds.length > 0
+  const setAsideFactsLoading = liveScan.available && factsNeeded && setAsideCardIds.length > 0
     && (setAsideFactsQuery.isFetching || setAsideFactsQuery.isLoading)
-  const setAsideFactsFailed = liveScan.available && setAsideOn && setAsideCardIds.length > 0
+  const setAsideFactsFailed = liveScan.available && factsNeeded && setAsideCardIds.length > 0
     && (Boolean(setAsideFactsQuery.error) || setAsideFactsQuery.isError)
   const setAsideFormat = (amount, code) => formatSelectedCurrency(amount, code, 1, language)
   const setAsideRateMissing = setAsideMissingExchangeRate(setAsideRules, { currency, exchangeRate })
@@ -567,6 +583,7 @@ function JobDetail({ jobId, onObscuredChange }) {
     priceSettings: { pricePrimary, currency, exchangeRate },
     includeOwned,
     extraOwnedIds: ownedExtras,
+    duplicateLevel,
   })
   const orderedItems = displayOrder(groups)
   const setOptionsForSelect = scanSetOptions(items)
@@ -1452,11 +1469,17 @@ function JobDetail({ jobId, onObscuredChange }) {
           {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind !== 'duplicate')) ? (
             <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupHint')}</p>
           ) : null}
-          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind === 'duplicate' && reason.where !== 'scan')) ? (
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind === 'duplicate' && reason.where !== 'scan' && reason.level === 'exact')) ? (
             <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupDuplicateHint')}</p>
           ) : null}
-          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.where === 'scan')) ? (
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind === 'duplicate' && reason.where !== 'scan' && reason.level !== 'exact')) ? (
+            <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupDuplicateLooseHint')}</p>
+          ) : null}
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind === 'duplicate' && reason.where === 'scan' && reason.level === 'exact')) ? (
             <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupRepeatHint')}</p>
+          ) : null}
+          {groups.setAside.some(({ reasons }) => reasons.some(reason => reason.kind === 'duplicate' && reason.where === 'scan' && reason.level !== 'exact')) ? (
+            <p className="text-xs text-text-secondary">{t('scanner.setAsideGroupRepeatLooseHint')}</p>
           ) : null}
           {groups.setAside.map(({ item, reasons }) => (
             <div key={item.id} className="space-y-1">
@@ -1468,7 +1491,7 @@ function JobDetail({ jobId, onObscuredChange }) {
                   {t('scanner.setAsideBadge')}
                 </span>
                 <span className="text-xs text-text-secondary">
-                  {setAsideCueText(reasons, setAsideFormat, text => t('liveScan.setAsideReasonValue').replace('{amount}', text), () => t('liveScan.setAsideReasonDuplicate'))}
+                  {setAsideCueText(reasons, setAsideFormat, text => t('liveScan.setAsideReasonValue').replace('{amount}', text), level => t(duplicateReasonKey(level)))}
                 </span>
               </div>
               {renderScanItem(item)}

@@ -18,7 +18,14 @@
 // Pure and DOM-free: scripts/check-live-scan-setup.mjs drives it.
 import { SCAN_CONDITIONS } from './scanDefaults.js'
 import { CARD_VARIANTS } from './cardVariants.js'
-import { normalizeSetAside } from './setAside.js'
+import {
+  DEFAULT_DUPLICATE_LEVEL,
+  DUPLICATE_LEVELS,
+  normalizeDuplicateLevel,
+  normalizeSetAside,
+} from './setAside.js'
+
+export { DEFAULT_DUPLICATE_LEVEL, DUPLICATE_LEVELS, duplicateLevelIsLoose, normalizeDuplicateLevel } from './setAside.js'
 
 export const LIVE_SCAN_SETUP_KEY = 'live-scan-setup-v1'
 export const LIVE_SCAN_LANGUAGES = Object.freeze(['en', 'ja', 'mixed'])
@@ -59,7 +66,13 @@ export function normalizeLiveScanSetup(raw) {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const binderId = listId(source.binderId)
   const lang = LIVE_SCAN_LANGUAGES.includes(source.lang) ? source.lang : DEFAULT_LIVE_SCAN_LANGUAGE
-  return { binderId, lang, owned: normalizeOwnedSetup(source.owned), setAside: normalizeSetAside(source.setAside) }
+  return {
+    binderId,
+    lang,
+    owned: normalizeOwnedSetup(source.owned),
+    setAside: normalizeSetAside(source.setAside),
+    duplicates: normalizeDuplicateLevel(source.duplicates),
+  }
 }
 
 export function readLiveScanSetup(storage = defaultStorage()) {
@@ -126,6 +139,7 @@ export function initialSheetValues({ setup, scanDefaults = {}, binderIds = null 
     owned: { ...remembered.owned, binderIds: ids ? remembered.owned.binderIds.filter(id => ids.includes(id)) : remembered.owned.binderIds },
     // "Tell me to set it aside": worth over an amount, or by these artists. Off by default.
     setAside: remembered.setAside,
+    duplicates: remembered.duplicates,
     condition: SCAN_CONDITIONS.includes(scanDefaults.condition) ? scanDefaults.condition : '',
     variant: CARD_VARIANTS.includes(scanDefaults.variant) ? scanDefaults.variant : '',
   }

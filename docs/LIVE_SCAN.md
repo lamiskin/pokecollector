@@ -1088,6 +1088,28 @@ flagged as a duplicate to put aside:
 Keys are still name and number, so a reprint with the same name and number is
 flagged too: review shows it, rather than the camera refusing it.
 
+### Duplicate levels (2026-12-29)
+
+The setup sheet's "Set aside duplicates" chooses Off, Exact printing (the
+default), Same card, any printing (`playable_fingerprint`), or Any card of the
+same Pokémon (`dex_ids`). The levels nest, and the camera and review share
+`duplicateLevelBetween` / `findDuplicateMatch`: a repeat within the scan, or of a
+card in the tray, sent, or waiting in the scan queue, is flagged with its
+matched level and labelled Duplicate, Another printing, or Same Pokémon. At the
+loose levels the page asks `/live-scan/identify` for `cards=1`, so the server
+maps the top matches (`map_match`) on a short-lived session and returns
+`{ id, playable_fingerprint, dex_ids }` with each match; the pre-shutter check
+can then flag a reprint or same-Pokémon card at once (it only flags, never
+holds — the recent-capture hold stays name|number). When identity could not map
+the card, the `/owned` facts answer is the fallback; review is the final
+backstop for anything that arrives too late. `/queue-cards` and `/card-facts`
+carry the same fields, and `captureDefaults` carries `duplicateLevel` for the
+loose levels (the server keeps it only with a known `duplicateOf`). Review asks
+for card facts at the loose levels even with no set-aside rules, includes
+resolved, added cards in that request, and blocks "Add all" while those facts
+are loading or failed; without a Live scan server's facts endpoint it falls
+back to exact.
+
 ## Deliberately not changed
 
 - CollectorVision crops are still unverified proposals; recognition still reads

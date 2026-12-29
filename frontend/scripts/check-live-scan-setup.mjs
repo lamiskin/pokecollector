@@ -3,8 +3,11 @@
 // Run with: node scripts/check-live-scan-setup.mjs
 import { readFileSync } from 'node:fs'
 import {
+  DEFAULT_DUPLICATE_LEVEL,
   DEFAULT_LIVE_SCAN_LANGUAGE,
+  DUPLICATE_LEVELS,
   LIVE_SCAN_SETUP_KEY,
+  duplicateLevelIsLoose,
   identityAllowedFor,
   initialSheetValues,
   isDefaultLiveScanSetup,
@@ -46,18 +49,33 @@ const equal = (name, actual, expected) => {
 const OFF = { levels: [], scope: 'collection', binderIds: [] }
 // The set-aside rules, off: no value and no artists.
 const SET_ASIDE_OFF = { minValue: null, artists: [] }
+const DUPLICATES = DEFAULT_DUPLICATE_LEVEL
 
 // ── remembered answers ───────────────────────────────────────────────────
 {
-  equal('nothing remembered: no destination, English', normalizeLiveScanSetup(null), { binderId: '', lang: 'en', owned: OFF, setAside: SET_ASIDE_OFF })
-  equal('a numeric destination is kept as a string', normalizeLiveScanSetup({ binderId: 12, lang: 'ja' }), { binderId: '12', lang: 'ja', owned: OFF, setAside: SET_ASIDE_OFF })
-  equal('junk is dropped', normalizeLiveScanSetup({ binderId: 'x; drop', lang: 'klingon' }), { binderId: '', lang: DEFAULT_LIVE_SCAN_LANGUAGE, owned: OFF, setAside: SET_ASIDE_OFF })
+  equal('nothing remembered: no destination, English', normalizeLiveScanSetup(null), { binderId: '', lang: 'en', owned: OFF, setAside: SET_ASIDE_OFF, duplicates: DUPLICATES })
+  equal('a numeric destination is kept as a string', normalizeLiveScanSetup({ binderId: 12, lang: 'ja' }), { binderId: '12', lang: 'ja', owned: OFF, setAside: SET_ASIDE_OFF, duplicates: DUPLICATES })
+  equal('junk is dropped', normalizeLiveScanSetup({ binderId: 'x; drop', lang: 'klingon' }), { binderId: '', lang: DEFAULT_LIVE_SCAN_LANGUAGE, owned: OFF, setAside: SET_ASIDE_OFF, duplicates: DUPLICATES })
   const store = new Map()
   const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
   writeLiveScanSetup({ binderId: '7', lang: 'mixed' }, storage)
-  equal('answers are read back', readLiveScanSetup(storage), { binderId: '7', lang: 'mixed', owned: OFF, setAside: SET_ASIDE_OFF })
+  equal('answers are read back', readLiveScanSetup(storage), { binderId: '7', lang: 'mixed', owned: OFF, setAside: SET_ASIDE_OFF, duplicates: DUPLICATES })
   check('under the Live scan key', store.has(LIVE_SCAN_SETUP_KEY))
-  equal('a throwing storage means the defaults', readLiveScanSetup({ getItem: () => { throw new Error('x') } }), { binderId: '', lang: 'en', owned: OFF, setAside: SET_ASIDE_OFF })
+  equal('a throwing storage means the defaults', readLiveScanSetup({ getItem: () => { throw new Error('x') } }), { binderId: '', lang: 'en', owned: OFF, setAside: SET_ASIDE_OFF, duplicates: DUPLICATES })
+  equal('the duplicate level defaults to exact and keeps each value',
+    [undefined, 'junk', ...DUPLICATE_LEVELS].map(value => normalizeLiveScanSetup({ duplicates: value }).duplicates),
+    [DUPLICATES, DUPLICATES, ...DUPLICATE_LEVELS])
+  equal('the duplicate level round-trips through storage',
+    (() => {
+      const local = new Map()
+      const localStore = { getItem: k => local.get(k) ?? null, setItem: (k, v) => local.set(k, v) }
+      writeLiveScanSetup({ duplicates: 'species' }, localStore)
+      return [readLiveScanSetup(localStore).duplicates, JSON.parse(local.get(LIVE_SCAN_SETUP_KEY)).duplicates]
+    })(),
+    ['species', 'species'])
+  equal('only reprint and species choose mapped cards',
+    ['off', 'exact', 'reprint', 'species', 'junk'].map(duplicateLevelIsLoose),
+    [false, false, true, true, false])
 }
 
 // ── the owned cue's remembered settings ─────────────────────────────────
@@ -79,6 +97,8 @@ const SET_ASIDE_OFF = { minValue: null, artists: [] }
   equal('the sheet starts with the remembered set-aside rules',
     initialSheetValues({ setup: { setAside: { minValue: 15, artists: ['Ken Sugimori'] } } }).setAside,
     { minValue: 15, artists: ['Ken Sugimori'] })
+  equal('... and the remembered duplicate level',
+    initialSheetValues({ setup: { duplicates: 'reprint' } }).duplicates, 'reprint')
   equal('lists that no longer exist leave the scope',
     initialSheetValues({ setup: { owned: { levels: ['exact'], scope: 'lists', binderIds: ['3', '9'] } }, binderIds: [3, 7] }).owned,
     { levels: ['exact'], scope: 'lists', binderIds: ['3'] })
@@ -91,12 +111,12 @@ const SET_ASIDE_OFF = { minValue: null, artists: [] }
     scanDefaults: { condition: 'LP', variant: 'Holo', lang: 'en' },
     binderIds: [3, 7],
   })
-  equal('the last session and the review page defaults', start, { binderId: '7', lang: 'ja', owned: OFF, setAside: SET_ASIDE_OFF, condition: 'LP', variant: 'Holo' })
+  equal('the last session and the review page defaults', start, { binderId: '7', lang: 'ja', owned: OFF, setAside: SET_ASIDE_OFF, duplicates: DUPLICATES, condition: 'LP', variant: 'Holo' })
   equal('a destination that no longer exists starts as none',
     initialSheetValues({ setup: { binderId: '9' }, binderIds: [3, 7] }).binderId, '')
   equal('while the lists are loading the remembered one is kept',
     initialSheetValues({ setup: { binderId: '9' }, binderIds: null }).binderId, '9')
-  equal('unset defaults start as mixed', initialSheetValues({ scanDefaults: {} }), { binderId: '', lang: 'en', owned: OFF, setAside: SET_ASIDE_OFF, condition: '', variant: '' })
+  equal('unset defaults start as mixed', initialSheetValues({ scanDefaults: {} }), { binderId: '', lang: 'en', owned: OFF, setAside: SET_ASIDE_OFF, duplicates: DUPLICATES, condition: '', variant: '' })
 }
 
 // ── what Start writes to the review page's defaults ─────────────────────
@@ -172,8 +192,10 @@ check('nothing is named without a catalogue', !identityAllowedFor('mixed', []) &
   check('the page runs the capture implementation', livePage.includes('<LiveScanCapture'))
   check('identity needs a catalogue for the session language',
     livePage.includes('identityAllowed: identityAllowedFor(session.lang, status.identityLanguages)'))
-  check('each identification asks for the session language',
-    capture.includes('identifyLiveScanCrop(blob, { lang: liveSessionRef.current?.lang })'))
+  check('each identification asks for the session language and, for loose duplicates, mapped cards',
+    capture.includes('identifyLiveScanCrop(blob, {')
+      && capture.includes('lang: liveSessionRef.current?.lang,')
+      && capture.includes('cards: duplicateLevelIsLoose(liveSessionRef.current?.duplicates),'))
   check('the batch is filed into the destination',
     (capture.match(/liveSessionRef\.current\?\.binderId \?\? null/g) || []).length === 1)
   check('sending ends the sitting in review (the queue when several batches went up)',
@@ -234,7 +256,9 @@ check('nothing is named without a catalogue', !identityAllowedFor('mixed', []) &
   check('each capture sends how it was taken', capture.includes('capture: captureContextFor({ auto }),')
     && capture.includes("trigger: auto ? 'auto' : 'manual'") && capture.includes("mode: 'live',"))
   check('... with the session\'s finish and condition', livePage.includes('finish: session.variant || null,'))
-  check('every Live scan string exists in English', ['option', 'optionDescription', 'title', 'setupTitle', 'start', 'unavailable']
+  check('every Live scan string exists in English', ['option', 'optionDescription', 'title', 'setupTitle', 'start', 'unavailable',
+    'duplicatesLabel', 'duplicatesOff', 'duplicatesExact', 'duplicatesReprint', 'duplicatesSpecies', 'duplicatesHint',
+    'setAsideReasonDuplicate', 'setAsideReasonReprint', 'setAsideReasonSpecies']
     .every(key => typeof en.liveScan?.[key] === 'string' && en.liveScan[key].length > 0))
 }
 
@@ -292,6 +316,13 @@ check('nothing is named without a catalogue', !identityAllowedFor('mixed', []) &
   const livePage = read('../src/pages/LiveScan.jsx')
   check('Start saves the setup on the server', livePage.includes('saveLiveScanSetup(saved).catch(')
     && livePage.includes('queryClient.setQueryData(LIVE_SCAN_SETUP_QUERY_KEY, saved)'))
+  check('Start carries the duplicate level through saving, the session and the capture',
+    livePage.includes('duplicates: values.duplicates }') && livePage.includes('duplicates: saved.duplicates')
+      && livePage.includes('duplicates: session.duplicates,'))
+  check('the sheet offers the duplicate dropdown with its hint',
+    read('../src/components/LiveScanSetup.jsx').includes("id=\"live-scan-set-aside-duplicates\"")
+      && read('../src/components/LiveScanSetup.jsx').includes("t('liveScan.duplicatesHint')")
+      && read('../src/components/LiveScanSetup.jsx').includes("'liveScan.duplicatesReprint'"))
   check('the sheet starts from the server copy', livePage.includes('setup: remembered.setup || readLiveScanSetup(),'))
   check('review uses the server copy', read('../src/pages/ScanQueue.jsx').includes('useLiveScanSetup(liveScan.available)'))
 }

@@ -76,6 +76,33 @@ test.describe('Live scan set-aside rules', () => {
     expect(server.errors).toEqual([])
   })
 
+  test('the set-aside duplicates dropdown saves and persists after reload', async ({ page }) => {
+    const server = await installServer(page)
+    await page.goto('/scan/live')
+    await expect(page.getByRole('button', { name: 'Start scanning' })).toBeVisible({ timeout: 30_000 })
+    await openAlerts(page)
+    const select = page.getByLabel('Set aside duplicates')
+    await expect(select).toHaveValue('exact')
+    await expect(select.locator('option')).toHaveText([
+      'Off',
+      'Exact printing',
+      'Same card, any printing',
+      'Any card of the same Pokémon',
+    ])
+    await select.selectOption('reprint')
+    await expect(page.getByText('A repeat within a scan, or of a card still waiting for review, is set aside for you to check.')).toBeVisible()
+    expect(server.errors).toEqual([])
+
+    await page.getByRole('button', { name: 'Start scanning' }).click()
+    await expect(page.getByRole('button', { name: 'Change' })).toBeVisible({ timeout: 20_000 })
+
+    await page.goto('/scan/live')
+    await expect(page.getByRole('button', { name: 'Start scanning' })).toBeVisible({ timeout: 30_000 })
+    await openAlerts(page)
+    await expect(page.getByLabel('Set aside duplicates')).toHaveValue('reprint')
+    expect(server.errors).toEqual([])
+  })
+
   test('removing every rule turns set aside off', async ({ page }) => {
     await installServer(page)
     await serveArtists(page)
