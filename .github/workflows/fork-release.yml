@@ -452,6 +452,8 @@ jobs:
           file: frontend/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: ${{ needs.prepare.outputs.publish == 'true' }}
+          build-args: |
+            VITE_HOLO_EFFECTS_API_BASE_URL=
           tags: ghcr.io/${{ needs.prepare.outputs.namespace }}/pokecollector-frontend:${{ needs.prepare.outputs.tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
