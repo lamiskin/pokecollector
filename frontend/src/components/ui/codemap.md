@@ -120,9 +120,11 @@ confirm-button to red styling. The body is `ConfirmDetails`: a lead sentence,
 - On open: captures the active element, then focuses the dialog ref on the next
   frame (`requestAnimationFrame`).
 - On close: cancels that frame and (if `restoreFocus`) re-focuses the captured
-  element on the next frame. Opening again first cancels a pending restore, so
-  StrictMode's effect replay cannot take focus from the open dialog; `Modal`
-  does the same for its own restore.
+  element through `restoreDialogFocus`: at once when focus has fallen to the
+  page body, so a key press cannot miss the dialog behind, otherwise on the next
+  frame. Opening again first cancels a pending restore, so StrictMode's effect
+  replay cannot take focus from the open dialog; `Modal` does the same for its
+  own restore.
 - `onDialogKeyDown`: `Escape` → `preventDefault`/`stopPropagation` + `onClose`.
   `Tab` → `stopPropagation` (so a parent dialog can't also trap focus for a
   nested dialog) and manually cycles focus among *visible* focusable elements

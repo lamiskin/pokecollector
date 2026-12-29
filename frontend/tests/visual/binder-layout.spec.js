@@ -1432,6 +1432,27 @@ test('a wanted card shows its details and opens full size', async ({ page }, tes
   await expect(details.getByRole('button', { name: /Zoom image/ })).toHaveCount(0)
 })
 
+test('Escape right after the enlarged picture closes still closes the dialog behind it', async ({ page }) => {
+  await install(page, { wishes: [{ ...cardWish, matches: [], images_small: '/sample.png' }] })
+  await page.goto('/binders/11')
+  await page.locator('[data-page="1"][data-slot="1"]').click()
+  const details = page.locator('[data-wanted-card]')
+  await details.getByRole('button', { name: 'Zoom image — Sample Snorlax' }).click()
+  await expect(page.getByRole('dialog', { name: 'Zoom image — Sample Snorlax' })).toBeFocused()
+  // Press again the moment the picture leaves the page, before another frame.
+  await page.evaluate(() => {
+    const escape = () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    new MutationObserver((_, observer) => {
+      if (document.querySelector('[data-testid="image-zoom-surface"]')) return
+      observer.disconnect()
+      escape()
+    }).observe(document.body, { childList: true, subtree: true })
+    escape()
+  })
+  await expect(details).toHaveCount(0)
+  await expect(page.locator('[data-page="1"][data-slot="1"]')).toBeFocused()
+})
+
 test('a wanted slot can be changed or cleared', async ({ page }) => {
   const fixture = await install(page, { wishes: [speciesWish] })
   await page.goto('/binders/11')
