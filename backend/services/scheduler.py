@@ -4,6 +4,12 @@ from apscheduler.triggers.date import DateTrigger
 import logging
 import datetime
 
+from services.stop_signal import (
+    ORPHANED_PRICE_SYNC_MESSAGE,
+    SHUTDOWN_STOP_MESSAGE,
+    clear_stop,
+    request_stop,
+)
 from services.sync_intervals import (
     DEFAULT_FULL_SYNC_INTERVAL_DAYS,
     DEFAULT_PRICE_SYNC_INTERVAL_MINUTES,
@@ -324,6 +330,39 @@ def mark_orphaned_full_sync_rows_failed(db, stale_after: datetime.timedelta | No
         return len(rows)
 
 
+def mark_orphaned_price_sync_rows_failed(db) -> int:
+    """Fail running price/jp_price rows left behind by a previous process.
+
+    Assumes one backend process owns the database, matching the in-process
+    sync guards. Full-sync rows are owned by mark_orphaned_full_sync_rows_failed.
+    """
+    from models import SyncLog
+
+    now = datetime.datetime.utcnow()
+    rows = db.query(SyncLog).filter(
+        SyncLog.status == "running",
+        SyncLog.sync_type.in_(("price", "jp_price")),
+    ).all()
+    if not rows:
+        return 0
+
+    for row in rows:
+        row.status = "error"
+        row.finished_at = now
+        row.error_message = (
+            f"{row.error_message}\n{ORPHANED_PRICE_SYNC_MESSAGE}"
+            if row.error_message
+            else ORPHANED_PRICE_SYNC_MESSAGE
+        )
+    db.commit()
+    logger.warning(
+        "Marked %s orphaned price sync row(s) as failed: %s",
+        len(rows),
+        ", ".join(str(row.id) for row in rows),
+    )
+    return len(rows)
+
+
 def run_price_sync():
     """Price-only sync job."""
     from database import SessionLocal
@@ -332,8 +371,11 @@ def run_price_sync():
     db = SessionLocal()
     try:
         logger.info("Starting scheduled price sync...")
-        perform_price_sync(db)
-        logger.info("Scheduled price sync completed successfully")
+        result = perform_price_sync(db)
+        if result.get("status") == "interrupted":
+            logger.info("Scheduled price sync stopped because the app is shutting down")
+        else:
+            logger.info("Scheduled price sync completed successfully")
     except Exception as e:
         logger.error(f"Scheduled price sync failed: {e}")
     finally:
@@ -460,15 +502,24 @@ def run_jp_price_sync():
     try:
         logger.info("Starting scheduled Suruga-ya JP price sync...")
         result = sync_jp_prices_for_collection(db)
-        log.status = "success"
-        log.cards_updated = result["updated"]
-        log.error_message = (
-            f"attempted={result['attempted']} no_match={result['no_match']} failed={result['failed']}"
-        )
-        logger.info(
-            "Scheduled JP price sync completed: attempted=%s updated=%s no_match=%s failed=%s",
-            result["attempted"], result["updated"], result["no_match"], result["failed"],
-        )
+        if result.get("interrupted"):
+            log.status = "error"
+            log.cards_updated = result["updated"]
+            log.error_message = SHUTDOWN_STOP_MESSAGE
+            logger.info(
+                "Scheduled JP price sync stopped during shutdown: attempted=%s updated=%s no_match=%s failed=%s",
+                result["attempted"], result["updated"], result["no_match"], result["failed"],
+            )
+        else:
+            log.status = "success"
+            log.cards_updated = result["updated"]
+            log.error_message = (
+                f"attempted={result['attempted']} no_match={result['no_match']} failed={result['failed']}"
+            )
+            logger.info(
+                "Scheduled JP price sync completed: attempted=%s updated=%s no_match=%s failed=%s",
+                result["attempted"], result["updated"], result["no_match"], result["failed"],
+            )
     except Exception as e:
         log.status = "error"
         log.error_message = "Sync failed. See the server log."
@@ -604,6 +655,7 @@ def run_sync():
 def start_scheduler():
     """Start the background scheduler with separate full and small price sync jobs."""
     if not scheduler.running:
+        clear_stop()
         now_utc = datetime.datetime.now(datetime.timezone.utc)
 
         from database import SessionLocal
@@ -617,6 +669,14 @@ def start_scheduler():
                 mark_orphaned_full_sync_rows_failed(db)
             except Exception:
                 logger.warning("Could not clear orphaned full sync rows", exc_info=True)
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+            try:
+                mark_orphaned_price_sync_rows_failed(db)
+            except Exception:
+                logger.warning("Could not clear orphaned price sync rows", exc_info=True)
                 try:
                     db.rollback()
                 except Exception:
@@ -761,7 +821,8 @@ def start_scheduler():
 
 
 def stop_scheduler():
-    """Stop the background scheduler."""
+    """Stop the background scheduler, asking cooperative syncs to stop first."""
+    request_stop()
     if scheduler.running:
         scheduler.shutdown()
         logger.info("Scheduler stopped")

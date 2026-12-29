@@ -74,6 +74,7 @@ Rules:
 | 14 | Reviewed scan summary and retention | `upstream-candidate` | `fork-v1.67.1-9`, retention in `fork-v1.67.1-10` |
 | 15 | Non-blocking own-photo upload on scan add | `fork-only` | `fork-v1.67.1-10` |
 | 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
+| 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | next fork release |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
@@ -564,6 +565,28 @@ Rules:
   `test_binder_layouts.py`; `frontend/src/utils/collectionLoose.test.js`,
   `tests/visual/bulk-removal.spec.js`, `tests/pwa/collection-unfiled.spec.js`,
   `tests/pwa/duplicates-where.spec.js`.
+
+### 17. Same-origin Advanced Holo publisher in fork builds
+
+- **Purpose:** Let the self-hosted fork load approved Advanced Holo effects on
+  its own domain when the public publisher does not allowlist that origin.
+- **Upstream status:** `fork-only` — changes only the fork's release image build
+  and deployment guide; upstream keeps the public publisher as its released
+  default. Next: none.
+- **Fork source:** `personal/holo-same-origin` (#172).
+- **Scope:** `.github/workflows/fork-release.yml`, `docs/FORK_DEPLOYMENT.md`.
+- **Intentional behavior:** Fork frontend images pass an empty
+  `VITE_HOLO_EFFECTS_API_BASE_URL`, so the bundle requests `/api/holo/...` on
+  the app's own origin. The deployment proxies that prefix to the public
+  publisher with the publisher `Host` and no browser `Origin` header. Effect
+  selection, fingerprint verification, manifests, assets and rendering remain
+  upstream behaviour.
+- **Upstream overlap:** Upstream defines the build argument and supports an
+  explicitly empty value for same-origin proxies; the fork selects it for its
+  released images and documents the production route.
+- **Evidence:** Workflow YAML validation and the release dry-run build; the
+  deployed route and browser effect are recorded in the project notes (*not
+  verified in this registry*).
 
 ## Small behaviour deltas
 

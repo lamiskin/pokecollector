@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import SelectionActions, { SelectionToggle } from './SelectionActions'
+import ConfirmDetails from './ui/ConfirmDetails'
 import Modal from './ui/Modal'
 
 export function BulkRemovalToggle({ selection, empty = false }) {
@@ -35,7 +36,11 @@ function RemovalConflictDialog({ selection }) {
           {card.products.map(product => <div key={product.product_card_id} className="mt-2 space-y-2 text-sm">
             <p className="text-yellow">{label('productProtected')} <Link className="underline" to="/products" onClick={close}>{product.product_name}</Link> · {label('copies', { count: product.active_quantity })}</p>
             {confirmProduct === product.product_card_id ? <>
-              <p className="rounded-lg bg-brand-red/10 p-3">{label('unlinkConfirm', { copies: product.active_quantity, card: card.name, product: product.product_name })}</p>
+              <div className="rounded-lg bg-brand-red/10 p-3"><ConfirmDetails
+                message={label('unlinkConfirm', { card: card.name, product: product.product_name })}
+                details={[{ label: label('countCopies'), value: product.active_quantity }]}
+                notes={[label('noteUnlinkKeeps'), label('noteNoSale')]}
+              /></div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="btn-ghost text-sm" disabled={busy} onClick={() => setConfirmProduct(null)}>{label('cancelUnlink')}</button>
                 <button type="button" className="btn-danger text-sm" disabled={busy} onClick={() => selection.unlinkProduct(card.item_id, product)}>{label('confirmUnlink')}</button>
@@ -45,9 +50,17 @@ function RemovalConflictDialog({ selection }) {
         </li>)}
       </ul>
       {products && <p className="text-sm text-text-secondary">{label('productHint')}</p>}
-      {confirmRelease && !conflict.released && <p className="rounded-lg bg-brand-red/10 p-3 text-sm">{label('releaseConfirm', { entries: assignments.length, copies: assignments.reduce((sum, row) => sum + row.quantity, 0) })}</p>}
+      {confirmRelease && !conflict.released && <div className="rounded-lg bg-brand-red/10 p-3"><ConfirmDetails
+        message={label('releaseConfirm')}
+        details={[{ label: label('countAssignments'), value: assignments.length }, { label: label('countCopies'), value: assignments.reduce((sum, row) => sum + row.quantity, 0) }]}
+        notes={[label('noteSelectedOnly'), label('noteOwnershipKept')]}
+      /></div>}
       {confirmProduct === 'all' && <div className="space-y-2 rounded-lg bg-brand-red/10 p-3 text-sm">
-        <p>{label('unlinkAllConfirm', { entries: productLinks.length, copies: productLinks.reduce((sum, product) => sum + product.active_quantity, 0) })}</p>
+        <ConfirmDetails
+          message={label('unlinkAllConfirm')}
+          details={[{ label: label('countProductLinks'), value: productLinks.length }, { label: label('countCopies'), value: productLinks.reduce((sum, product) => sum + product.active_quantity, 0) }]}
+          notes={[label('noteAllOrNothing'), label('noteUnlinkKeeps'), label('noteNoSale')]}
+        />
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirmProduct(null)}>{label('cancelUnlink')}</button>
           <button type="button" className="btn-danger" disabled={busy} onClick={selection.unlinkProducts}>{label('confirmUnlinkProducts')}</button>

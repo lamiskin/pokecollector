@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { AlertTriangle, ArchiveX, ChevronLeft, ChevronRight, Loader2, ShieldAlert, Trash2 } from 'lucide-react'
+import ConfirmDetails from '../ui/ConfirmDetails'
 import Modal from '../ui/Modal'
 import Artwork from './BinderArtwork'
 import { binderMessage } from '../../utils/binderLayout'
@@ -113,8 +114,7 @@ export function RemoveCopyConfirm({ t, entry, pending = null, onBack, onConfirm 
       <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-red/15 text-brand-red" aria-hidden="true"><AlertTriangle size={16} /></span>
       <div className="min-w-0 space-y-1.5">
         <p className="text-sm font-semibold text-brand-red">{t('binderLayout.removeConfirmTitle')}</p>
-        <p className="text-sm leading-relaxed text-text-secondary">{body}</p>
-        <p className="text-xs leading-relaxed text-text-secondary">{t('binderLayout.removeProductRule')}</p>
+        <ConfirmDetails message={body} notes={[t('binderLayout.removeProductRule')]} />
       </div>
     </div>
     {/* One column on a phone, so Back stays first and the destructive button

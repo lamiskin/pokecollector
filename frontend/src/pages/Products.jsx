@@ -1322,7 +1322,7 @@ export default function Products() {
                             <button onClick={async () => {
                               const confirmed = await confirmDialog({
                                 title: t('common.delete'),
-                                message: `${t('products.deleteConfirm')} "${p.product_name}"?`,
+                                message: p.product_name,
                                 confirmLabel: t('common.delete'),
                                 destructive: true,
                               })
@@ -1427,7 +1427,7 @@ export default function Products() {
                       onClick={async () => {
                         const confirmed = await confirmDialog({
                           title: t('common.delete'),
-                          message: `${t('products.deleteConfirm')} "${p.product_name}"?`,
+                          message: p.product_name,
                           confirmLabel: t('common.delete'),
                           destructive: true,
                         })

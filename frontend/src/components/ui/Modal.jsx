@@ -1,9 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import Sheet from './Sheet'
 import { useSettings } from '../../contexts/SettingsContext'
-import { useDialogBehavior } from './dialogBehavior'
+import { restoreDialogFocus, useDialogBehavior } from './dialogBehavior'
 import { ModalFooterContext } from './modalFooterContext'
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)'
@@ -67,15 +67,13 @@ export default function Modal({
 
   // Keep focus restoration owned by the responsive wrapper so switching
   // between Sheet and DesktopModal does not lose the original trigger.
-  useLayoutEffect(() => {
+  // A passive effect, so its cleanup runs after the dialog has left the page.
+  useEffect(() => {
     if (!isOpen) return undefined
     // Drop a restore left by StrictMode replaying this effect (see dialogBehavior).
     cancelAnimationFrame(restoreFrameRef.current)
     return () => {
-      const returnFocus = returnFocusRef.current
-      restoreFrameRef.current = requestAnimationFrame(() => {
-        if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus()
-      })
+      restoreFrameRef.current = restoreDialogFocus(returnFocusRef.current)
     }
   }, [isOpen])
 

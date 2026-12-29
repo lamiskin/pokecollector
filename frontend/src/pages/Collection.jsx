@@ -636,12 +636,18 @@ export function CollectionEditModal({ item, onClose, looseOnly = false }) {
 
   const handleDelete = async () => {
     if (looseRemoval) {
-      const message = looseCopies < totalCopies
-        ? t('collection.deleteLooseCopiesConfirm').replace('{loose}', String(looseCopies))
-        : t('collection.deleteLooseEntryConfirm')
+      const keepsFiled = looseCopies < totalCopies
       const confirmed = await confirmDialog({
         title: t('bulkRemoval.titleCollectionLoose'),
-        message: `${card?.name || t('collection.card')}: ${message}`,
+        message: card?.name || t('collection.card'),
+        details: [
+          { label: t('collection.countDeleted'), value: looseCopies },
+          keepsFiled && { label: t('collection.countKept'), value: totalCopies - looseCopies },
+        ],
+        notes: [
+          keepsFiled ? t('bulkRemoval.noteFiledStay') : t('collection.noteEntryDeleted'),
+          t('bulkRemoval.noteNoUndo'),
+        ],
         confirmLabel: t('bulkRemoval.deleteFromCollection'),
         destructive: true,
       })
@@ -649,8 +655,8 @@ export function CollectionEditModal({ item, onClose, looseOnly = false }) {
       return
     }
     const confirmed = await confirmDialog({
-      title: t('common.remove'),
-      message: `${card?.name || t('collection.card')} ${t('collection.removeConfirm')}`,
+      title: t('collection.removeConfirm'),
+      message: card?.name || t('collection.card'),
       confirmLabel: t('common.remove'),
       destructive: true,
     })

@@ -9,6 +9,23 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',')
 
+/**
+ * Returns focus to the element that opened a dialog. Once the dialog is gone
+ * focus sits on the page body, where a key press such as Escape would miss the
+ * dialog behind it, so that case is restored at once. Otherwise it waits a frame
+ * and returns the frame id, letting a StrictMode replay cancel it.
+ */
+export function restoreDialogFocus(returnFocus) {
+  const restore = () => {
+    if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus()
+  }
+  if (document.activeElement === document.body) {
+    restore()
+    return null
+  }
+  return requestAnimationFrame(restore)
+}
+
 export function useDialogBehavior(isOpen, onClose, { restoreFocus = true } = {}) {
   const dialogRef = useRef(null)
   const restoreFrameRef = useRef(null)
@@ -29,9 +46,7 @@ export function useDialogBehavior(isOpen, onClose, { restoreFocus = true } = {})
     return () => {
       cancelAnimationFrame(focusFrame)
       if (restoreFocus) {
-        restoreFrameRef.current = requestAnimationFrame(() => {
-          if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus()
-        })
+        restoreFrameRef.current = restoreDialogFocus(returnFocus)
       }
     }
   }, [isOpen, restoreFocus])
