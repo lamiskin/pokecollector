@@ -1,5 +1,6 @@
 import { apiErrorDetail } from '../utils/apiErrorText'
 import { bulkRemoveBinderEntries } from '../api/client'
+import ConfirmDetails from '../components/ui/ConfirmDetails'
 import BinderIcon from '../components/card-lists/BinderIcon'
 import { isCancelled, usePlacedRelease } from '../hooks/usePlacedRelease'
 import { useBulkRemoval } from '../hooks/useBulkRemoval'
@@ -52,9 +53,7 @@ function BinderConversionModal({ t, target, onClose, onConfirm, isSubmitting }) 
       mobileSheet={false}
     >
       <div className="space-y-4 p-5">
-        <p className="text-sm text-text-secondary">
-          {isCollectionTarget ? t('binderTypes.convertWishlistConfirm') : t('binderTypes.convertCollectionConfirm')}
-        </p>
+        <ConfirmDetails message={isCollectionTarget ? t('binderTypes.convertWishlistConfirm') : t('binderTypes.convertCollectionConfirm')} />
         <div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
           <button type="button" className="btn-ghost w-full sm:w-auto" disabled={isSubmitting} onClick={onClose}>{t('common.cancel')}</button>
           <button type="button" className="btn-primary w-full whitespace-normal px-5 sm:w-auto" disabled={isSubmitting} onClick={onConfirm}>

@@ -112,7 +112,9 @@ lock (`manageBodyScroll`, default true) and delegates Esc/focus to
 `overlayClassName="z-[500]"`. While `isPending`, `onClose` is disabled (so the
 modal can't be dismissed mid-operation), both buttons are `disabled`, and the
 confirm button shows a spinning `Loader2`. `destructive` switches the icon and
-confirm-button to red styling.
+confirm-button to red styling. The body is `ConfirmDetails`: a lead sentence,
+`details` as label/value rows, and `notes` (plus any lines after a line break in
+`message`) as separate consequences. Dialogs with their own `Modal` reuse it.
 
 **useDialogBehavior (the focus engine).**
 - On open: captures the active element, then focuses the dialog ref on the next

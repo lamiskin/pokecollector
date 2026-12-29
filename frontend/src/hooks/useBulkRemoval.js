@@ -83,21 +83,25 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
     const ids = [...selectedIds].sort((a, b) => a - b)
     const binderChoice = kind === 'binder' && offerCollectionRemoval
       && selectedSnapshot.length > 0 && selectedSnapshot.every(item => item.collection_item_id != null)
-    const values = {
-      entries: selectedSnapshot.length,
-      copies: selectedSnapshot.reduce((sum, item) => sum + copiesFor(item, kind, looseOnly), 0),
-    }
-    const messageKey = looseCollection ? 'confirmCollectionLoose'
-      : kind === 'binder' && binderChoice ? 'confirmBinderChoice'
-      : `confirm${kind[0].toUpperCase()}${kind.slice(1)}`
+    const copies = selectedSnapshot.reduce((sum, item) => sum + copiesFor(item, kind, looseOnly), 0)
+    const row = (key, value) => ({ label: label(key), value })
+    let details = [row('countEntries', selectedSnapshot.length), row('countCopies', copies)]
+    let notes = [label('noteListsUnchanged')]
     if (looseCollection) {
-      values.deleted = selectedSnapshot.filter(item => collectionItemLooseCopies(item) >= (Number(item.quantity) || 0)).length
-      values.reduced = selectedSnapshot.length - values.deleted
+      const deleted = selectedSnapshot.filter(item => collectionItemLooseCopies(item) >= (Number(item.quantity) || 0)).length
+      const reduced = selectedSnapshot.length - deleted
+      details = [row('countLoose', copies), deleted > 0 && row('countDeleted', deleted), reduced > 0 && row('countReduced', reduced)]
+      notes = [label('noteFiledStay'), label('noteNoUndo')]
+    } else if (kind === 'collection') {
+      notes = [label('noteAllCopies'), label('noteReleaseFirst'), label('noteNoUndo')]
+    } else if (binderChoice) {
+      notes = [label('noteKeepByDefault'), label('noteOtherLists')]
     }
     try {
       const approved = await confirm({
         title: label(`title${kind[0].toUpperCase()}${kind.slice(1)}`),
-        message: label(messageKey, values),
+        details,
+        notes,
         confirmLabel: label('removeSelected'),
         destructive: true,
         ...(binderChoice ? { optionLabel: label('alsoDeleteFromCollection'), optionChecked: false } : {}),
