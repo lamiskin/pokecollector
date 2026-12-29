@@ -15,6 +15,7 @@ from services.exchange_rates import (
 )
 from models import CollectionItem, Card, User
 import io
+import os
 import csv
 import datetime
 from xml.sax.saxutils import escape
@@ -121,10 +122,36 @@ def export_csv(
 _PDF_FONTS = {"ja": "HeiseiKakuGo-W5", "ko": "HYGothic-Medium", "zh-cn": "STSong-Light", "zh-tw": "STSong-Light"}
 
 
-def _pdf_font(text: str, lang: str | None) -> str | None:
-    """The Asian font for text with Asian characters or symbols such as ♀, else None."""
-    if not any(char >= "\u2600" for char in text):
+# The default PDF font only holds Windows-1252, which lacks letters such as Ł, ő
+# and č. DejaVu (installed by the backend image) is embedded for those.
+_LATIN_FONT = "DejaVuSans"
+_LATIN_FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+
+
+def _latin_font(text: str) -> str | None:
+    """DejaVu for text the default font cannot draw, else None."""
+    try:
+        text.encode("cp1252")
         return None
+    except UnicodeEncodeError:
+        pass
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    if _LATIN_FONT not in pdfmetrics.getRegisteredFontNames():
+        if not os.path.isfile(_LATIN_FONT_PATH):
+            return None
+        pdfmetrics.registerFont(TTFont(_LATIN_FONT, _LATIN_FONT_PATH))
+    return _LATIN_FONT
+
+
+def _pdf_font(text: str, lang: str | None) -> str | None:
+    """The font for text the default one cannot draw, else None.
+
+    Text with Asian characters or symbols such as ♀ gets an Asian font.
+    """
+    if not any(char >= "\u2600" for char in text):
+        return _latin_font(text)
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 
@@ -206,7 +233,7 @@ def export_pdf(
                 return value
             return Paragraph(escape(value), ParagraphStyle(
                 f"Cell-{font}", parent=styles["Normal"], fontName=font, fontSize=8, leading=10,
-                alignment=1, wordWrap="CJK",
+                alignment=1, wordWrap=None if font == _LATIN_FONT else "CJK",
             ))
 
         total_value = 0
