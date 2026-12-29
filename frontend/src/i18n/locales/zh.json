@@ -998,7 +998,7 @@
     "previousMatch": "上一个匹配",
     "nextMatch": "下一个匹配",
     "acceptMatch": "接受匹配",
-    "quickAdd": "以 NM 添加 · {variant}",
+    "quickAdd": "以 {condition} 添加 · {variant}",
     "quickAddHint": "立即将此卡牌添加为一张默认表面处理的 Near Mint 副本 — 无需填写任何细节。",
     "arrowKeyHint": "使用方向键浏览",
     "zoomHint": "滚动或点击以缩放",

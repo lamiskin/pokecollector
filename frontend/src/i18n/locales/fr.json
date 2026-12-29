@@ -1136,7 +1136,7 @@
     "previousMatch": "Correspondance précédente",
     "nextMatch": "Correspondance suivante",
     "acceptMatch": "Accepter la correspondance",
-    "quickAdd": "Ajouter en NM · {variant}",
+    "quickAdd": "Ajouter en {condition} · {variant}",
     "quickAddHint": "Ajoute cette carte maintenant comme un exemplaire Near Mint dans sa finition par défaut — aucune précision à saisir.",
     "arrowKeyHint": "Flèches pour parcourir",
     "zoomHint": "Faites défiler ou cliquez pour zoomer",

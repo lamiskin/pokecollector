@@ -998,7 +998,7 @@
     "previousMatch": "上一個符合項",
     "nextMatch": "下一個符合項",
     "acceptMatch": "接受符合項",
-    "quickAdd": "以 NM 新增 · {variant}",
+    "quickAdd": "以 {condition} 新增 · {variant}",
     "quickAddHint": "立即將此卡牌新增為一張預設表面處理的 Near Mint 副本 — 無需填寫任何細節。",
     "arrowKeyHint": "使用方向鍵瀏覽",
     "zoomHint": "捲動或點擊以縮放",

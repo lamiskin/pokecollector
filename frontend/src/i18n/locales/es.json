@@ -998,7 +998,7 @@
     "previousMatch": "Coincidencia anterior",
     "nextMatch": "Siguiente coincidencia",
     "acceptMatch": "Aceptar coincidencia",
-    "quickAdd": "Añadir como NM · {variant}",
+    "quickAdd": "Añadir como {condition} · {variant}",
     "quickAddHint": "Añade ahora esta carta como una copia Near Mint en su acabado predeterminado — no hay detalles que rellenar.",
     "arrowKeyHint": "Flechas para navegar",
     "zoomHint": "Desplázate o haz clic para ampliar",
