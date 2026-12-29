@@ -1085,9 +1085,14 @@ body {
   }
 }
 
-/* Phone widths: a toast sits over the scan review header and tabs, so let taps through. */
+/* Phone widths: a toast sits over the scan review header and tabs, so let taps
+   through. Buttons inside a toast, such as a binder's Undo, stay tappable. */
 @media (max-width: 1023.98px) {
   .pc-toast {
     pointer-events: none;
+  }
+
+  .pc-toast button {
+    pointer-events: auto;
   }
 }
