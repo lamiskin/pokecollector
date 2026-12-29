@@ -1,6 +1,7 @@
 import { parseUtcTimestamp } from '../utils/localDate'
 import { apiErrorDetail } from '../utils/apiErrorText'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, BookOpen, Check, Clock3, Download, Loader2, PackageCheck, Plus, RefreshCw, ScanLine, Search, Trash2, X } from 'lucide-react'
@@ -13,9 +14,11 @@ import {
   getScanJobs,
   getReviewedScanJobs,
   fetchCardFacts,
+  reopenScanJobItem,
   resolveAndAddScanJobItem,
   resolveScanJobItem,
   retryScanJobItem,
+  setScanJobItemDismissReason,
 } from '../api/client'
 import { ScanAddModal, uploadScanFallbackPhoto } from '../components/CardScanner'
 import PrintingDetailSelector from '../components/PrintingDetailSelector'
@@ -29,6 +32,8 @@ import CardImage from '../components/CardImage'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import ScanSummary from '../components/ScanSummary'
 import Modal from '../components/ui/Modal'
+import { useModalFooterHost } from '../components/ui/modalFooterContext'
+import ScanUndoBar from '../components/ScanUndoBar'
 import { useSettings } from '../contexts/SettingsContext'
 import { useGotCards } from '../contexts/GotCardContext'
 import {
@@ -40,7 +45,12 @@ import {
 import { formatRetryCountdown } from '../utils/retryCountdown'
 import { searchGoogleByPhoto } from '../utils/cardLookup'
 import { allocationNotice } from '../utils/scanAllocationNotice'
-import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
+import {
+  invalidateBinderState,
+  invalidateCardState,
+  invalidateCollectionPhotoState,
+  invalidateTcgdexFilterLanguages,
+} from '../utils/queryInvalidation'
 import { getScanCatalogueEvidence, getScanCatalogueId, useScanCatalogue } from '../hooks/useScanCatalogue'
 import { CARD_VARIANTS, getDefaultVariant } from '../utils/cardVariants'
 import { formatScanAddSummary, scanAddSummary } from '../utils/scanAddSummary'
@@ -198,9 +208,6 @@ function JobRow({ job, onOpen, retryNow, t }) {
 const SELECT_DRAG_EDGE_PX = 56
 const SELECT_DRAG_SCROLL_PX = 24
 
-// Why a scan was dismissed; asked only with Debug Mode on, for the scan corpus.
-const DISMISS_REASONS = ['bad_photo', 'duplicate', 'not_wanted', 'other']
-
 // Add all fetches this many cards' catalogue entries ahead of the add in
 // progress, so the adds follow each other instead of each waiting for metadata.
 const ADD_PREFETCH_AHEAD = 3
@@ -223,7 +230,6 @@ async function fetchSetAsideFacts(cardIds) {
 function JobDetail({ jobId, onObscuredChange }) {
   const { t, settings, language, pricePrimary, currency, exchangeRate, exchangeRateLoading, refreshExchangeRate } = useSettings()
   const debugMode = settings?.debug_mode === 'true'
-  const [dismissReason, setDismissReason] = useState('')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [addSelection, setAddSelection] = useState(null)
@@ -277,6 +283,29 @@ function JobDetail({ jobId, onObscuredChange }) {
   // Several cards being added in a row (Add all, Add selected): { done, count }.
   const [adding, setAdding] = useState(null)
   const addingRef = useRef(false)
+  // The last add or dismissal, kept until the next action, a dismissal of the
+  // bar, or leaving the page. Undo reverses it; in Debug Mode a dismissal bar
+  // also takes the optional corpus reason.
+  const [undoAction, setUndoAction] = useState(null)
+  const [undoProgress, setUndoProgress] = useState(null)
+  // One synchronous guard covers every action that changes scan state, so an
+  // add, dismiss, restore, retry, discard or undo can never overlap another and
+  // replace or clear the other's undo bar. The ref stops a second tap in the
+  // same tick; the state disables the controls while it runs.
+  const actionBusyRef = useRef(false)
+  const [actionBusy, setActionBusy] = useState(false)
+  const beginAction = () => {
+    if (actionBusyRef.current) return false
+    actionBusyRef.current = true
+    setActionBusy(true)
+    return true
+  }
+  const endAction = () => {
+    actionBusyRef.current = false
+    setActionBusy(false)
+  }
+  const undoing = Boolean(undoProgress)
+  const modalFooterHost = useModalFooterHost()
   // Own-photo uploads run behind the add flow, two at a time. The queue outlives
   // re-renders in a ref; its listener is dropped on unmount so late completions
   // only finish the upload and never touch a dead component.
@@ -295,9 +324,12 @@ function JobDetail({ jobId, onObscuredChange }) {
       return next
     })
   }
-  const queuePhotoUpload = ({ created, getPhoto }) => {
+  const queuePhotoUpload = ({ created, getPhoto, itemId = null }) => {
     if (!getPhoto || !created?.card || created.has_scan_photo) return
-    uploadQueueRef.current.enqueue(() => uploadScanFallbackPhoto({ created, getPhoto }))
+    uploadQueueRef.current.enqueue(
+      () => uploadScanFallbackPhoto({ created, getPhoto }),
+      { key: itemId },
+    )
   }
   // The last box ticked, for a shift-click range.
   const selectionAnchorRef = useRef(null)
@@ -332,8 +364,157 @@ function JobDetail({ jobId, onObscuredChange }) {
     if (got.length) gotCardsRef.current(got)
   }
   useEffect(() => () => flushGotCards(), [jobId])
-  const noteAdded = (item, match, quantity) => {
-    if (item?.id) gotRef.current.push({ id: item.id, card_id: item.card_id, name: match.name, quantity })
+  const noteAdded = (item, match, quantity, scanItemId = null) => {
+    if (item?.id) {
+      gotRef.current.push({
+        id: item.id,
+        card_id: item.card_id,
+        name: match.name,
+        quantity,
+        scan_item_id: scanItemId,
+      })
+    }
+  }
+  const itemDisplayName = item => (
+    item?.reviewOutcome?.name
+    || item?.matches?.[0]?.name
+    || item?.recognized?.name
+    || item?.recognized?.name_en
+    || `${t('scanner.photoNumber')} ${(item?.position ?? 0) + 1}`
+  )
+  const showAddUndo = entries => {
+    if (!entries.length) return
+    setUndoAction({ kind: 'add', items: entries, reason: null, failureText: '' })
+  }
+  const showDismissUndo = items => {
+    if (!items.length) return
+    setUndoAction({
+      kind: 'dismiss',
+      items: items.map(item => ({
+        id: item.id,
+        name: itemDisplayName(item),
+        result: item.reviewOutcome?.result || (item.confirmedCardId ? 'added' : 'dismissed'),
+      })),
+      reason: '',
+      failureText: '',
+    })
+  }
+  const invalidateAfterReopen = () => {
+    invalidateCardState(queryClient)
+    invalidateTcgdexFilterLanguages(queryClient)
+    invalidateBinderState(queryClient)
+    invalidateCollectionPhotoState(queryClient)
+    queryClient.invalidateQueries({ queryKey: ['decks'] })
+    queryClient.invalidateQueries({ queryKey: ['deck'] })
+    queryClient.invalidateQueries({ queryKey: ['deck-allocation'] })
+    queryClient.invalidateQueries({ queryKey: ['analytics'] })
+    invalidate()
+  }
+  // Only the finished add is forgotten: what the card was filed with and the
+  // wanted-card note. The collector's own choices for this scan (condition,
+  // finish, printing details, destination, staged snapshot, "Not this one",
+  // "Allow extra copy", selection) are kept so a reopened card goes back exactly
+  // as it was just before the add or dismissal.
+  const clearReopenedLocalState = itemId => {
+    const key = String(itemId)
+    setItemProvenance(previous => {
+      if (!Object.hasOwn(previous, key)) return previous
+      const next = { ...previous }
+      delete next[key]
+      return next
+    })
+    gotRef.current = gotRef.current.filter(entry => entry.scan_item_id !== itemId)
+  }
+  const reopenSingle = async entry => {
+    const itemId = entry?.id
+    if (itemId == null || !beginAction()) return
+    try {
+      // Stop this item's background photo before the server reverses the add.
+      await uploadQueueRef.current.cancel(itemId)
+      await reopenScanJobItem(jobId, itemId)
+      clearReopenedLocalState(itemId)
+      setUndoAction(null)
+      setShowSummary(false)
+      invalidateAfterReopen()
+      toast.success(t('scanner.scanRestored'))
+    } catch (error) {
+      toast.error(apiErrorDetail(error, t('scanner.actionFailed')))
+    } finally {
+      endAction()
+    }
+  }
+  const undoLastAction = async () => {
+    if (!undoAction || !beginAction()) return
+    const action = undoAction
+    // Newest first, one at a time, so two adds of the same card reverse cleanly.
+    const ordered = [...action.items].reverse()
+    let undone = 0
+    const failures = []
+    setUndoProgress({ done: 0, count: ordered.length })
+    try {
+      for (let index = 0; index < ordered.length; index += 1) {
+        const entry = ordered[index]
+        setUndoProgress({ done: index, count: ordered.length })
+        try {
+          await uploadQueueRef.current.cancel(entry.id)
+          await reopenScanJobItem(jobId, entry.id)
+          undone += 1
+          clearReopenedLocalState(entry.id)
+          setUndoProgress({ done: undone, count: ordered.length })
+        } catch (error) {
+          failures.push({
+            entry,
+            reason: apiErrorDetail(error, t('scanner.actionFailed')),
+          })
+        }
+      }
+    } finally {
+      setUndoProgress(null)
+      endAction()
+    }
+    if (undone > 0) {
+      setShowSummary(false)
+      invalidateAfterReopen()
+    }
+    const remaining = ordered.length - undone
+    if (remaining > 0) {
+      const reasons = [...new Set(failures.map(item => item.reason).filter(Boolean))]
+        .join('; ') || t('scanner.actionFailed')
+      const failureText = t('scanner.undoPartial')
+        .replace('{undone}', String(undone))
+        .replace('{count}', String(ordered.length))
+        .replace('{remaining}', String(remaining))
+        .replace('{reasons}', reasons)
+      toast.error(failureText, { duration: 12000 })
+      // Keep the bar for the items that were not undone, with the reason
+      // visible, so the collector can retry or dismiss it.
+      setUndoAction(previous => (previous === action
+        ? { ...action, items: failures.map(item => item.entry), failureText }
+        : previous))
+    } else {
+      toast.success(t('scanner.undoDoneAll').replace('{count}', String(undone)))
+      setUndoAction(previous => (previous === action ? null : previous))
+    }
+  }
+  const setUndoDismissReason = async value => {
+    const action = undoAction
+    if (!action || action.kind !== 'dismiss' || !beginAction()) return
+    setUndoAction(previous => (previous ? { ...previous, reason: value } : previous))
+    try {
+      if (!value) return
+      let failed = false
+      for (const entry of action.items) {
+        try {
+          await setScanJobItemDismissReason(jobId, entry.id, value)
+        } catch (error) {
+          if (!failed) toast.error(apiErrorDetail(error, t('scanner.actionFailed')))
+          failed = true
+        }
+      }
+      invalidate()
+    } finally {
+      endAction()
+    }
   }
   // The study switches are Dev-only; on an ordinary build nothing below is
   // shown, but the in-memory log still records what the review surface sends.
@@ -399,7 +580,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       const remaining = (job?.items || []).filter(
         candidate => candidate.id !== item.id && !candidate.resolved
       )
-      setConfirmation(null)
+      showDismissUndo([item])
       invalidate()
       if (remaining.length === 0) finishReview()
       // A dismiss made from the full-screen walk advances to the next photo,
@@ -408,6 +589,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       else if (fromReview) openNextReview(item.id)
     },
     onError: error => toast.error(apiErrorDetail(error, t('scanner.actionFailed'))),
+    onSettled: endAction,
   })
 
   const retryMutation = useMutation({
@@ -415,6 +597,10 @@ function JobDetail({ jobId, onObscuredChange }) {
     onSuccess: invalidate,
     onError: error => toast.error(apiErrorDetail(error, t('scanner.actionFailed'))),
   })
+  const retryItem = item => {
+    if (!beginAction()) return
+    retryMutation.mutate(item, { onSettled: endAction })
+  }
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteScanJob(jobId),
@@ -426,58 +612,52 @@ function JobDetail({ jobId, onObscuredChange }) {
     onError: error => toast.error(apiErrorDetail(error, t('scanner.actionFailed'))),
   })
 
+  // Dismissing is instant and restorable: no dialog stands between the tap
+  // and the decision; the undo bar carries the reason chooser in Debug Mode.
+  // A second tap while the request is pending is ignored by the shared guard.
   const dismiss = (item, fromReview = false) => {
-    setDismissReason('')
-    setConfirmation({ type: 'dismiss', item, fromReview })
+    if (!beginAction()) return
+    recordDecision(item, REVIEW_DECISION.DISMISS)
+    resolveMutation.mutate({ item, fromReview, reason: null })
   }
 
   // "Already own": dismiss every scan in the group, one request at a time, then
   // leave the page if nothing is left to review. A failure stops the run and
-  // says so; the scans already skipped stay skipped.
+  // says so; the scans already skipped stay skipped and remain undoable.
   const [skippingOwned, setSkippingOwned] = useState(false)
   const skipOwned = async targets => {
-    if (skippingOwned) return
+    if (skippingOwned || !beginAction()) return
     setSkippingOwned(true)
-    let skipped = 0
+    const skippedItems = []
     try {
       for (const item of targets) {
         await resolveScanJobItem(jobId, item.id, null, { dismissReason: debugMode ? 'already_own' : null, reviewGroup: 'owned' })
         recordDecision(item, REVIEW_DECISION.DISMISS)
-        skipped += 1
+        skippedItems.push(item)
       }
-      toast.success(t('scanner.ownedSkipped').replace('{count}', String(skipped)))
+      if (skippedItems.length) toast.success(t('scanner.ownedSkipped').replace('{count}', String(skippedItems.length)))
     } catch (error) {
       toast.error(apiErrorDetail(error, t('scanner.actionFailed')))
     } finally {
       setSkippingOwned(false)
-      setConfirmation(null)
+      showDismissUndo(skippedItems)
       invalidate()
-      const skippedIds = new Set(targets.slice(0, skipped).map(item => item.id))
+      const skippedIds = new Set(skippedItems.map(item => item.id))
       const remaining = (job?.items || []).filter(item => !item.resolved && !skippedIds.has(item.id))
+      endAction()
       if (remaining.length === 0) finishReview()
     }
   }
 
-  const discardJob = () => setConfirmation({ type: 'discard' })
+  const discardJob = () => {
+    if (actionBusyRef.current) return
+    setConfirmation({ type: 'discard' })
+  }
 
   const confirmDestructiveAction = () => {
-    if (confirmation?.type === 'bulkAdd') {
-      void addItems(confirmation.items)
-      return
-    }
-    if (confirmation?.type === 'skipOwned') {
-      void skipOwned(confirmation.items)
-      return
-    }
-    if (confirmation?.type === 'dismiss') {
-      recordDecision(confirmation.item, REVIEW_DECISION.DISMISS)
-      resolveMutation.mutate({
-        item: confirmation.item,
-        fromReview: confirmation.fromReview,
-        reason: debugMode && dismissReason ? dismissReason : null,
-      })
-    } else if (confirmation?.type === 'discard') {
-      if (!photoUploadsBlocking) deleteMutation.mutate()
+    if (confirmation?.type === 'discard') {
+      if (photoUploadsBlocking || !beginAction()) return
+      deleteMutation.mutate(undefined, { onSettled: endAction })
     } else if (confirmation?.type === 'bulk') applyBulk(confirmation.patch, confirmation.targetIds)
     else if (confirmation?.type === 'applyDefaults') applyDefaultsToSelected(confirmation.targetIds)
   }
@@ -848,6 +1028,7 @@ function JobDetail({ jobId, onObscuredChange }) {
   // (rather than immediately) matches how accepting a match walks on: the item
   // only leaves the walk once the retry has actually been accepted by the server.
   const retryFromReview = item => {
+    if (!beginAction()) return
     // A retry is not one of the recorded decisions: the presentation ended
     // without a decision about the card, so it is logged as an abstain before
     // the walk moves on. A later decision on the same item replaces it.
@@ -855,6 +1036,7 @@ function JobDetail({ jobId, onObscuredChange }) {
     retryMutation.mutateAsync(item)
       .then(() => openNextReview(item.id))
       .catch(() => {})
+      .finally(endAction)
   }
 
   // Reverse image search on the photo behind the full-screen no-match surface.
@@ -903,7 +1085,7 @@ function JobDetail({ jobId, onObscuredChange }) {
       review_group: reviewGroup,
       ...destinationPayload(itemDestinations, item.id),
     })
-    noteAdded(result.collection_item, card, 1)
+    noteAdded(result.collection_item, card, 1, item.id)
     recordItemProvenance(item.id, resolution)
     // The card and scan are already saved; the own-photo upload drains in the
     // background so the next add (or the row leaving) never waits for it. The
@@ -911,17 +1093,24 @@ function JobDetail({ jobId, onObscuredChange }) {
     queuePhotoUpload({
       created: result.collection_item,
       getPhoto: () => fetchScanPhotoToKeep(jobId, photoSource, { throwOnError: true }),
+      itemId: item.id,
     })
     return result
   }
 
   const quickAdd = async (item, card) => {
     if (quickAddItemId != null || reviewCatalogue.loading || !quickAddVariant || card.id !== reviewMatch?.id) return
+    if (!beginAction()) return
     // One tap to file is an explicit decision, measured from the presentation.
     recordDecision(item, REVIEW_DECISION.ADD, card)
     setQuickAddItemId(item.id)
     try {
       const result = await addScanAs(item, card, { catalogueId: reviewCatalogue.id, variant: quickAddVariant, lang: reviewLang })
+      showAddUndo([{
+        id: item.id,
+        name: card.name,
+        collectionItemId: result.collection_item?.id,
+      }])
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
       toast.success(`${card.name} ${t('scanner.addedToCollection')}!`)
@@ -940,12 +1129,13 @@ function JobDetail({ jobId, onObscuredChange }) {
       toast.error(apiErrorDetail(error, t('scanner.actionFailed')))
     } finally {
       setQuickAddItemId(null)
+      endAction()
     }
   }
 
   // Add several scans in a row, each as its first candidate: Auto-approved's
   // "Add all" (one tap; the group is the scans both recognisers agree on) and
-  // "Add selected" (after asking). Each is the same atomic resolve-and-add a
+  // "Add selected" (also one tap). Each is the same atomic resolve-and-add a
   // quick add makes, with the scan's staged defaults, its own decisions and its
   // list. Added one at a time, in order; a failure stops the run and says how
   // far it got. The catalogue entry each add needs is fetched a few cards
@@ -954,10 +1144,12 @@ function JobDetail({ jobId, onObscuredChange }) {
     if (addingRef.current) return
     const list = targets.filter(isAddableScanItem)
     if (!list.length) return
+    if (!beginAction()) return
     addingRef.current = true
     setAdding({ done: 0, count: list.length })
     let added = 0
     let failure = null
+    const addedEntries = []
     const prepared = prefetchInOrder(list, async item => {
       const card = item.matches[0]
       const lang = normalizeTcgdexLanguage(card.lang || card._lang || item.recognized?.language)
@@ -971,22 +1163,32 @@ function JobDetail({ jobId, onObscuredChange }) {
         .catch(() => null)
       return { card, lang, catalogueId, catalogue }
     }, ADD_PREFETCH_AHEAD)
-    for (const [index, item] of list.entries()) {
-      try {
-        const { card, lang, catalogueId, catalogue } = await prepared[index]
-        await addScanAs(item, card, { catalogueId, variant: getDefaultVariant(catalogue), lang })
-        recordDecision(item, REVIEW_DECISION.ADD, card)
-        added += 1
-        setAdding({ done: added, count: list.length })
-      } catch (error) {
-        failure = apiErrorDetail(error, t('scanner.actionFailed'))
-        break
+    try {
+      for (const [index, item] of list.entries()) {
+        try {
+          const { card, lang, catalogueId, catalogue } = await prepared[index]
+          const result = await addScanAs(item, card, { catalogueId, variant: getDefaultVariant(catalogue), lang })
+          recordDecision(item, REVIEW_DECISION.ADD, card)
+          addedEntries.push({
+            id: item.id,
+            name: card.name,
+            collectionItemId: result.collection_item?.id,
+          })
+          added += 1
+          setAdding({ done: added, count: list.length })
+        } catch (error) {
+          failure = apiErrorDetail(error, t('scanner.actionFailed'))
+          break
+        }
       }
+    } finally {
+      addingRef.current = false
+      setAdding(null)
+      endAction()
     }
-    addingRef.current = false
-    setAdding(null)
     setConfirmation(null)
     if (added) {
+      showAddUndo(addedEntries)
       invalidateCardState(queryClient)
       invalidateTcgdexFilterLanguages(queryClient)
       toast.success(t('scanner.addedCount').replace('{count}', String(added)))
@@ -1072,6 +1274,7 @@ function JobDetail({ jobId, onObscuredChange }) {
   // One scan in the list; the Already own group and the rest share it.
   const renderScanItem = item => {
     const preview = previewFor(item)
+    const reopenItem = item.resolved && item.can_reopen ? () => reopenSingle(item) : null
     const provenance = item.resolved
       ? scanFieldProvenance(itemProvenance[item.id] || {})
       : scanFieldProvenance(preview)
@@ -1083,17 +1286,20 @@ function JobDetail({ jobId, onObscuredChange }) {
         key={item.id}
         jobId={job.id}
         item={item}
-        onAdd={(scanItem, match) => setAddSelection({
-          item: scanItem,
-          match,
-          photoSource: scanPhotoSource(scanItem),
-          binderName: job.binder?.name || null,
-        })}
-        onRetry={itemToRetry => retryMutation.mutate(itemToRetry)}
+        onAdd={(scanItem, match) => {
+          if (actionBusyRef.current) return
+          setAddSelection({
+            item: scanItem,
+            match,
+            photoSource: scanPhotoSource(scanItem),
+            binderName: job.binder?.name || null,
+          })
+        }}
+        onRetry={retryItem}
         onDismiss={dismiss}
         onReview={(scanItem, matchIndex) => setReview({ itemId: scanItem.id, matchIndex })}
-        onCustomCard={setCustomCardItem}
-        onFindCard={setFindCardItem}
+        onCustomCard={scanItem => { if (!actionBusyRef.current) setCustomCardItem(scanItem) }}
+        onFindCard={scanItem => { if (!actionBusyRef.current) setFindCardItem(scanItem) }}
         customCardHandled={manuallyAdded.has(item.id)}
         onModalChange={setItemModalOpen}
         retryNow={retryNow}
@@ -1109,10 +1315,26 @@ function JobDetail({ jobId, onObscuredChange }) {
         onUseSuggestion={useSuggestion}
         destinationLabel={destinationLabelFor(item)}
         onSelectDragStart={startSelectDrag}
+        onReopen={reopenItem}
+        reopening={actionBusy}
+        busy={actionBusy}
         t={t}
       />
     )
   }
+
+  const fullScreenReviewOpen = Boolean(reviewItem && !addSelection && (reviewMatch || (!reviewMatch && reviewItem.status === 'done' && !reviewItem.resolved)))
+  const undoBarNode = undoAction ? (
+    <ScanUndoBar
+      action={undoAction}
+      progress={undoProgress}
+      busy={actionBusy}
+      debugMode={debugMode}
+      onUndo={() => { void undoLastAction() }}
+      onClose={() => { if (!actionBusyRef.current) setUndoAction(null) }}
+      onReason={value => { void setUndoDismissReason(value) }}
+    />
+  ) : null
 
   return (
     <div className="space-y-4">
@@ -1135,7 +1357,7 @@ function JobDetail({ jobId, onObscuredChange }) {
               <span className="hidden sm:inline">{t('scanner.downloadReviewLog')}</span>
             </button>
           )}
-          <button type="button" onClick={discardJob} disabled={deleteMutation.isPending || photoUploadsBlocking}
+          <button type="button" onClick={discardJob} disabled={deleteMutation.isPending || photoUploadsBlocking || actionBusy}
             className="btn-ghost h-9 w-9 border-brand-red/30 p-0 text-brand-red hover:bg-brand-red/10 disabled:cursor-default disabled:opacity-60"
             aria-label={t('scanner.discardJob')}
             title={photoUploadsBlocking ? t('scanner.discardBlockedPendingPhotos') : t('scanner.discardJob')}>
@@ -1356,10 +1578,10 @@ function JobDetail({ jobId, onObscuredChange }) {
             </button>
             <button
               type="button"
-              disabled={Boolean(adding) || !orderedItems.some(item => effectiveSelected.has(item.id) && isAddableScanItem(item))}
+              disabled={Boolean(adding) || actionBusy || !orderedItems.some(item => effectiveSelected.has(item.id) && isAddableScanItem(item))}
               onClick={() => {
                 const targets = orderedItems.filter(item => effectiveSelected.has(item.id) && isAddableScanItem(item))
-                setConfirmation({ type: 'bulkAdd', items: targets, count: targets.length })
+                void addItems(targets)
               }}
               className="btn-primary justify-center disabled:cursor-default disabled:opacity-60"
             >
@@ -1410,6 +1632,8 @@ function JobDetail({ jobId, onObscuredChange }) {
           t={t}
           reviewedAt={job?.reviewed_at || null}
           destination={job.binder || null}
+          onReopen={reopenSingle}
+          reopening={actionBusy}
         />
       )}
 
@@ -1437,9 +1661,9 @@ function JobDetail({ jobId, onObscuredChange }) {
             <button
               type="button"
               className="btn-primary justify-center disabled:cursor-default disabled:opacity-60"
-              disabled={Boolean(adding) || !grouping.ready}
+              disabled={Boolean(adding) || actionBusy || !grouping.ready}
               aria-describedby={autoAddSummaryText ? 'scan-auto-summary' : undefined}
-              onClick={() => addItems(groups.autoApproved)}
+              onClick={() => { void addItems(groups.autoApproved) }}
             >
               <Check size={14} aria-hidden /> {t('scanner.autoAddAll').replace('{count}', String(groups.autoApproved.length))}
             </button>
@@ -1560,8 +1784,8 @@ function JobDetail({ jobId, onObscuredChange }) {
             <button
               type="button"
               className="btn-ghost-sm"
-              disabled={skippingOwned || !grouping.ready}
-              onClick={() => setConfirmation({ type: 'skipOwned', items: groups.owned.map(entry => entry.item) })}
+              disabled={skippingOwned || actionBusy || !grouping.ready}
+              onClick={() => { void skipOwned(groups.owned.map(entry => entry.item)) }}
             >
               <Trash2 size={14} aria-hidden /> {t('scanner.ownedSkipAll')}
             </button>
@@ -1652,6 +1876,8 @@ function JobDetail({ jobId, onObscuredChange }) {
           quickAddCondition={reviewValues.condition ?? DEFAULT_SCAN_CONDITION}
           quickAddChosen={reviewValues.variant != null || reviewValues.condition != null}
           quickAddLoading={reviewCatalogue.loading}
+          busy={actionBusy}
+          undoBar={undoBarNode}
           // Dismissing mid-add would let the finished request walk the batch on
           // under a closed viewer, so the comparison stays put until it settles.
           onClose={() => { if (quickAddItemId == null) setReview(null) }}
@@ -1679,6 +1905,8 @@ function JobDetail({ jobId, onObscuredChange }) {
           itemPosition={reviewItem.position}
           reviewLogging
           onClose={() => setReview(null)}
+          busy={actionBusy}
+          undoBar={undoBarNode}
           t={t}
           footer={(
             <div className="space-y-3">
@@ -1694,18 +1922,18 @@ function JobDetail({ jobId, onObscuredChange }) {
                   </p>
                 ) : (
                   <>
-                    <button type="button" onClick={() => setCustomCardItem(reviewItem)}
-                      className="btn-primary justify-center">
+                    <button type="button" onClick={() => setCustomCardItem(reviewItem)} disabled={actionBusy}
+                      className="btn-primary justify-center disabled:cursor-default disabled:opacity-60">
                       <Plus size={14} aria-hidden /> {t('scanner.addCardManually')}
                     </button>
-                    <button type="button" onClick={() => retryFromReview(reviewItem)} disabled={!reviewItem.has_image}
-                      className="btn-secondary justify-center">
+                    <button type="button" onClick={() => retryFromReview(reviewItem)} disabled={!reviewItem.has_image || actionBusy}
+                      className="btn-secondary justify-center disabled:cursor-default disabled:opacity-60">
                       <RefreshCw size={14} /> {reviewItem.batch_mode ? t('scanner.retryIndividually') : t('common.retry')}
                     </button>
                   </>
                 )}
-                <button type="button" onClick={() => dismiss(reviewItem, true)}
-                  className="btn-ghost border-brand-red/30 text-brand-red hover:bg-brand-red/10">
+                <button type="button" onClick={() => dismiss(reviewItem, true)} disabled={actionBusy}
+                  className="btn-ghost border-brand-red/30 text-brand-red hover:bg-brand-red/10 disabled:cursor-default disabled:opacity-60">
                   <Trash2 size={14} /> {t('scanner.dismissScan')}
                 </button>
                 {reviewPhoto.url && (
@@ -1722,11 +1950,14 @@ function JobDetail({ jobId, onObscuredChange }) {
 
       {addSelection && (
         <ScanAddModal
+          busy={actionBusy}
           match={addSelection.match}
           initialValues={previewFor(addSelection.item).values}
           defaultLang={addSelection.item.recognized?.language || addSelection.match.lang || 'en'}
           getPhoto={() => fetchScanPhotoToKeep(job.id, addSelection.photoSource, { throwOnError: true })}
           addCard={async payload => {
+            if (!beginAction()) throw new Error('Another action is still running.')
+            try {
             // The form starts on the item's staged values, so what it submits is
             // what gets filed. A decision left unchanged keeps its provenance.
             // Language is not prefilled, so its decision still applies here.
@@ -1759,22 +1990,30 @@ function JobDetail({ jobId, onObscuredChange }) {
                 ...destinationPayload(itemDestinations, addSelection.item.id),
               },
             )
-            noteAdded(result.collection_item, addSelection.match, merged.quantity)
+            noteAdded(result.collection_item, addSelection.match, merged.quantity, addSelection.item.id)
             allocationRef.current = result.binder_allocation || null
             return result.collection_item
+            } finally {
+              endAction()
+            }
           }}
-          deferPhotoAttach={queuePhotoUpload}
+          deferPhotoAttach={options => queuePhotoUpload({ ...options, itemId: addSelection.item.id })}
           binderName={addSelection.binderName || job.binder?.name || null}
           // Cancelling returns to the comparison for the same photo rather
           // than skipping it: backing out of the add form is not a decision
           // about the card, and silently advancing would strand the user.
           onClose={() => setAddSelection(null)}
-          onAdded={() => {
+          onAdded={created => {
             // The server has atomically added the card and resolved this item
             // before this callback runs, so a failed or duplicated request
             // can never advance the batch or increment quantity twice.
             const cameFromReview = addSelection.fromReview
             const finishedItemId = addSelection.item?.id
+            showAddUndo([{
+              id: finishedItemId,
+              name: addSelection.match?.name || itemDisplayName(addSelection.item),
+              collectionItemId: created?.id,
+            }])
             // The add form is the tail of an Accept: when the comparison
             // already logged `accept`, the log keeps that decision and its
             // duration (first explicit decision wins). Adding from the list
@@ -1821,6 +2060,9 @@ function JobDetail({ jobId, onObscuredChange }) {
           reviewGroup={reviewGroupFor(customCardItem)}
           onClose={() => setCustomCardItem(null)}
           onCreated={() => customCardCreated(customCardItem)}
+          beginAction={beginAction}
+          endAction={endAction}
+          blocked={actionBusy}
         />
       )}
 
@@ -1849,19 +2091,12 @@ function JobDetail({ jobId, onObscuredChange }) {
         onClose={() => setConfirmation(null)}
         onConfirm={confirmDestructiveAction}
         title={
-          confirmation?.type === 'bulkAdd' ? t('scanner.bulkAddConfirmTitle')
-          : confirmation?.type === 'skipOwned' ? t('scanner.ownedSkipAll')
-          : confirmation?.type === 'bulk' ? t('scanner.bulkApplyConfirmTitle')
+          confirmation?.type === 'bulk' ? t('scanner.bulkApplyConfirmTitle')
             : confirmation?.type === 'applyDefaults' ? t('scanner.applyDefaultsConfirmTitle')
-              : confirmation?.type === 'discard' ? t('scanner.discardJob')
-                : t('scanner.dismissScan')
+              : t('scanner.discardJob')
         }
         message={
-          confirmation?.type === 'bulkAdd'
-            ? t('scanner.bulkAddConfirmMessage').replace('{count}', String(confirmation.count))
-          : confirmation?.type === 'skipOwned'
-            ? t('scanner.ownedSkipConfirm').replace('{count}', String(confirmation.items.length))
-          : confirmation?.type === 'bulk'
+          confirmation?.type === 'bulk'
             ? t('scanner.bulkApplyConfirmMessage')
               .replace('{count}', String(confirmation.count))
               .replace('{changes}', describeBulkPatch(confirmation.patch))
@@ -1872,40 +2107,19 @@ function JobDetail({ jobId, onObscuredChange }) {
                   scanDefaults.condition ? `${t('scanner.bulkFieldCondition')} ${scanDefaults.condition}` : null,
                   scanDefaults.variant ? `${t('scanner.bulkFieldVariant')} ${scanDefaults.variant}` : null,
                 ].filter(Boolean).join(' · ') || t('scanner.scanDefaultsUnset'))
-              : confirmation?.type === 'discard' ? t('scanner.discardJobConfirm')
-                : t('scanner.dismissScanConfirm')
+              : t('scanner.discardJobConfirm')
         }
         confirmLabel={
-          confirmation?.type === 'bulkAdd' ? t('scanner.bulkAddSelected').replace('{count}', String(confirmation.count))
-          : confirmation?.type === 'skipOwned' ? t('scanner.ownedSkipAll')
-          : confirmation?.type === 'bulk' ? t('scanner.bulkApply').replace('{count}', String(confirmation.count))
+          confirmation?.type === 'bulk' ? t('scanner.bulkApply').replace('{count}', String(confirmation.count))
             : confirmation?.type === 'applyDefaults'
               ? t('scanner.applyDefaultsSelected').replace('{count}', String(confirmation.count))
-              : confirmation?.type === 'discard' ? t('scanner.discardJob')
-                : t('scanner.dismissScan')
+              : t('scanner.discardJob')
         }
         cancelLabel={t('common.cancel')}
-        isPending={deleteMutation.isPending || resolveMutation.isPending || skippingOwned || Boolean(adding)}
-        children={debugMode && confirmation?.type === 'dismiss' ? (
-          <fieldset className="space-y-1.5">
-            <legend className="mb-1 text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">{t('scanner.dismissWhy')}</legend>
-            {DISMISS_REASONS.map(reason => (
-              <label key={reason} className="flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
-                <input
-                  type="radio"
-                  name="dismiss-reason"
-                  value={reason}
-                  checked={dismissReason === reason}
-                  onChange={() => setDismissReason(reason)}
-                  className="h-4 w-4 accent-brand-red"
-                />
-                {t(`scanner.dismissReason_${reason}`)}
-              </label>
-            ))}
-          </fieldset>
-        ) : null}
-        destructive={!['bulk', 'applyDefaults', 'bulkAdd'].includes(confirmation?.type)}
+        isPending={deleteMutation.isPending || resolveMutation.isPending || skippingOwned || Boolean(adding) || actionBusy}
+        destructive={!['bulk', 'applyDefaults'].includes(confirmation?.type)}
       />
+      {undoBarNode && !fullScreenReviewOpen && modalFooterHost ? createPortal(undoBarNode, modalFooterHost) : null}
     </div>
   )
 }

@@ -285,6 +285,14 @@ export const resolveScanJobItem = (jobId, itemId, cardId = null, { dismissReason
     ...(dismissReason ? { dismiss_reason: dismissReason } : {}),
     ...(reviewGroup ? { review_group: reviewGroup } : {}),
   }).then(r => r.data)
+// Return a handled scan to review, reversing a scan add when it can.
+export const reopenScanJobItem = (jobId, itemId) =>
+  api.post(`/cards/recognize/jobs/${jobId}/items/${itemId}/reopen`).then(r => r.data)
+// Debug Mode: set the optional reason on an already dismissed scan.
+export const setScanJobItemDismissReason = (jobId, itemId, dismissReason) =>
+  api.post(`/cards/recognize/jobs/${jobId}/items/${itemId}/dismiss-reason`, {
+    dismiss_reason: dismissReason,
+  }).then(r => r.data)
 export const resolveAndAddScanJobItem = (jobId, itemId, data) =>
   api.post(`/cards/recognize/jobs/${jobId}/items/${itemId}/resolve-and-add`, data)
     .then(r => r.data)

@@ -511,6 +511,42 @@ def record_ground_truth(
     return updated
 
 
+def clear_ground_truth(user_id: int, job_id: int, item_id: int) -> int:
+    """Remove the confirmed-card label from every attempt of a reopened item.
+
+    Best effort: a missing or unreadable trace is skipped, never raised, so a
+    reopen is never blocked by diagnostics. Returns how many traces changed.
+    """
+    updated = 0
+    pattern = f"job{_safe(job_id)}-item{_safe(item_id)}-*.json"
+    paths: set[Path] = set()
+    for root in _cleanup_roots():
+        user_dir = _user_dir(user_id, root)
+        if user_dir is not None and user_dir.is_dir():
+            paths.update(user_dir.glob(f"*/{pattern}"))
+    for path in sorted(paths):
+        temp: Path | None = None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not any(data.get(key) is not None for key in ("ground_truth", "correct", "ground_truth_rank")):
+                continue
+            data["ground_truth"] = None
+            data["correct"] = None
+            data["ground_truth_rank"] = None
+            temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+            _write_private(
+                temp,
+                json.dumps(data, indent=2, ensure_ascii=False, default=str),
+            )
+            temp.replace(path)
+            updated += 1
+        except Exception:
+            if temp:
+                temp.unlink(missing_ok=True)
+            logger.exception("Failed to clear scan diagnostics label at %s", path)
+    return updated
+
+
 def _delete_user_dir(root: Path, user_id: int) -> dict[str, int]:
     user_dir = _user_dir(user_id, root)
     if user_dir is None or not user_dir.exists():

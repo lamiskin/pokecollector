@@ -983,7 +983,6 @@
     "compareCandidate": "Confronta con la tua foto",
     "photoNumber": "Foto",
     "dismissScan": "Ignora scansione",
-    "dismissScanConfirm": "Ignorare questa scansione ed eliminare definitivamente la foto salvata?",
     "itemProcessing": "In attesa del riconoscimento…",
     "itemRetrying": "In attesa di riprovare…",
     "retryingInSeconds": "Nuovo tentativo tra {seconds} s",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "Live scan le ha acquisite mentre la stessa carta era già nel vassoio o nella tua coda di scansione.",
     "setAsideBadge": "Da parte",
     "ownedSkipAll": "Salta tutte",
-    "ownedSkipConfirm": "Saltare tutte le {count} scansioni che possiedi già? Non verranno aggiunte e le foto salvate saranno eliminate definitivamente.",
     "ownedSkipped": "{count} scansioni già possedute saltate.",
     "findCard": "Trova la carta",
     "findCardNotListed": "Nessuna di queste? Trova la carta",
@@ -1135,13 +1133,11 @@
     "fileInto": "Archivia in {name}",
     "fileIntoNone": "Solo collezione",
     "bulkAddSelected": "Aggiungi {count} selezionate",
-    "bulkAddConfirmTitle": "Aggiungi le carte selezionate",
     "dismissWhy": "Perché? (Modalità debug: conservata con il corpus delle scansioni)",
     "dismissReason_bad_photo": "Foto scadente",
     "dismissReason_duplicate": "Duplicata",
     "dismissReason_not_wanted": "Non la voglio",
-    "dismissReason_other": "Altro",
-    "bulkAddConfirmMessage": "Aggiungere {count} carte alla tua collezione, ognuna come primo candidato, con la condizione e la finitura attuali?"
+    "dismissReason_other": "Altro"
   },
   "lang": {
     "de": "DE",

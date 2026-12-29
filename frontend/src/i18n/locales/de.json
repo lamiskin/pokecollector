@@ -1696,7 +1696,6 @@
     "compareCandidate": "Mit deinem Foto vergleichen",
     "photoNumber": "Foto",
     "dismissScan": "Scan verwerfen",
-    "dismissScanConfirm": "Diesen Scan verwerfen und das gespeicherte Foto endgültig löschen?",
     "itemProcessing": "Wartet auf Erkennung…",
     "itemRetrying": "Wartet auf erneuten Versuch…",
     "retryingInSeconds": "Neuer Versuch in {seconds}s",
@@ -1841,7 +1840,6 @@
     "setAsideGroupDuplicateHint": "Live scan hat diese aufgenommen, während dieselbe Karte schon in der Ablage oder deiner Scan-Warteschlange war.",
     "setAsideBadge": "Beiseitegelegt",
     "ownedSkipAll": "Alle überspringen",
-    "ownedSkipConfirm": "Alle {count} Scans überspringen, die du bereits besitzt? Sie werden nicht hinzugefügt und ihre gespeicherten Fotos werden dauerhaft gelöscht.",
     "ownedSkipped": "{count} bereits besessene Scans übersprungen.",
     "findCard": "Karte finden",
     "findCardNotListed": "Nichts davon? Karte finden",
@@ -1880,13 +1878,11 @@
     "fileInto": "Ablegen in {name}",
     "fileIntoNone": "Nur Sammlung",
     "bulkAddSelected": "{count} ausgewählte hinzufügen",
-    "bulkAddConfirmTitle": "Ausgewählte Karten hinzufügen",
     "dismissWhy": "Warum? (Debug-Modus: wird mit dem Scan-Korpus behalten)",
     "dismissReason_bad_photo": "Schlechtes Foto",
     "dismissReason_duplicate": "Duplikat",
     "dismissReason_not_wanted": "Nicht gewollt",
-    "dismissReason_other": "Sonstiges",
-    "bulkAddConfirmMessage": "{count} Karten zu deiner Sammlung hinzufügen, jeweils als erste Kandidatin bzw. erster Kandidat, mit deinem aktuellen Zustand und Finish?"
+    "dismissReason_other": "Sonstiges"
   },
   "lang": {
     "de": "DE",

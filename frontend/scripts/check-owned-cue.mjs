@@ -139,7 +139,8 @@ check('on for lists with one picked', ownedCueEnabled({ levels: ['exact'], scope
   check('the sheet offers three levels and two scopes', sheet.includes("['exact', 'liveScan.ownedExact']") && sheet.includes("'liveScan.ownedLists'"))
   check('the cue follows the session only when on', live.includes('owned: ownedCueEnabled(session.owned) ? session.owned : null'))
   check('review groups the owned scans', queue.includes('groupScanItems(items, collectionDefaults'))
-  check('skip all asks first', queue.includes("setConfirmation({ type: 'skipOwned'"))
+  check('skip all is instant and undoable', queue.includes('onClick={() => { void skipOwned(groups.owned.map(entry => entry.item)) }}')
+    && queue.includes('showDismissUndo(skippedItems)'))
   // Set aside rides the same question: facts on, own-it cue optional.
   const live2 = read('../src/pages/LiveScan.jsx')
   check('set aside asks with facts, own-it cue or not', page.includes('ownedRequestBody(match, owned, {\n      facts: Boolean(setAside) || needsDuplicateFacts,')

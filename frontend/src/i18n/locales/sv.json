@@ -983,7 +983,6 @@
     "compareCandidate": "Jämför med ditt foto",
     "photoNumber": "Foto",
     "dismissScan": "Avfärda skanning",
-    "dismissScanConfirm": "Avfärda den här skanningen och ta bort det sparade fotot permanent?",
     "itemProcessing": "Väntar på igenkänning…",
     "itemRetrying": "Väntar på nytt försök…",
     "retryingInSeconds": "Försöker igen om {seconds} s",
@@ -1096,7 +1095,6 @@
     "setAsideGroupDuplicateHint": "Live scan fångade dessa medan samma kort redan låg i facket eller i din skanningskö.",
     "setAsideBadge": "Avskild",
     "ownedSkipAll": "Hoppa över alla",
-    "ownedSkipConfirm": "Hoppa över alla {count} skanningar du redan äger? De läggs inte till och deras sparade foton raderas permanent.",
     "ownedSkipped": "Hoppade över {count} skanningar du redan äger.",
     "findCard": "Hitta kortet",
     "findCardNotListed": "Inget av dessa? Hitta kortet",
@@ -1135,13 +1133,11 @@
     "fileInto": "Arkiveras i {name}",
     "fileIntoNone": "Endast samling",
     "bulkAddSelected": "Lägg till {count} valda",
-    "bulkAddConfirmTitle": "Lägg till valda kort",
     "dismissWhy": "Varför? (Felsökningsläge: sparas med skanningskorpusen)",
     "dismissReason_bad_photo": "Dålig bild",
     "dismissReason_duplicate": "Dubblett",
     "dismissReason_not_wanted": "Inte önskat",
-    "dismissReason_other": "Annat",
-    "bulkAddConfirmMessage": "Lägga till {count} kort i din samling, vart och ett som första kandidat, med ditt aktuella skick och finish?"
+    "dismissReason_other": "Annat"
   },
   "lang": {
     "de": "DE",

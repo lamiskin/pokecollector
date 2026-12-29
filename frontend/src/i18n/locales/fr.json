@@ -1121,7 +1121,6 @@
     "compareCandidate": "Comparer avec votre photo",
     "photoNumber": "Photo",
     "dismissScan": "Ignorer le scan",
-    "dismissScanConfirm": "Ignorer ce scan et supprimer définitivement sa photo enregistrée ?",
     "itemProcessing": "En attente de reconnaissance…",
     "itemRetrying": "En attente de nouvelle tentative…",
     "retryingInSeconds": "Nouvelle tentative dans {seconds} s",
@@ -1234,7 +1233,6 @@
     "setAsideGroupDuplicateHint": "Live scan les a capturées alors que la même carte était déjà sur le plateau ou dans votre file de scans.",
     "setAsideBadge": "Mise de côté",
     "ownedSkipAll": "Tout ignorer",
-    "ownedSkipConfirm": "Ignorer les {count} scans que vous possédez déjà ? Ils ne seront pas ajoutés et leurs photos enregistrées seront supprimées définitivement.",
     "ownedSkipped": "{count} scans déjà possédés ignorés.",
     "findCard": "Trouver la carte",
     "findCardNotListed": "Aucune de celles-ci ? Trouver la carte",
@@ -1273,13 +1271,11 @@
     "fileInto": "Classer dans {name}",
     "fileIntoNone": "Collection uniquement",
     "bulkAddSelected": "Ajouter {count} sélectionnées",
-    "bulkAddConfirmTitle": "Ajouter les cartes sélectionnées",
     "dismissWhy": "Pourquoi ? (Mode Débogage : conservé avec le corpus de scans)",
     "dismissReason_bad_photo": "Mauvaise photo",
     "dismissReason_duplicate": "Doublon",
     "dismissReason_not_wanted": "Pas souhaitée",
-    "dismissReason_other": "Autre",
-    "bulkAddConfirmMessage": "Ajouter {count} cartes à votre collection, chacune comme première candidate, avec votre état et finition actuels ?"
+    "dismissReason_other": "Autre"
   },
   "lang": {
     "de": "DE",
