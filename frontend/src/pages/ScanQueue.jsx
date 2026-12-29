@@ -635,6 +635,8 @@ function JobDetail({ jobId, onObscuredChange }) {
     }
   }
 
+  const reviewValues = reviewItem ? previewFor(reviewItem).values : {}
+
   const recordItemProvenance = (itemId, resolution) => {
     setItemProvenance(previous => ({
       ...previous,
@@ -1572,7 +1574,10 @@ function JobDetail({ jobId, onObscuredChange }) {
             ? undefined
             : card => quickAdd(reviewItem, card)}
           quickAddPending={quickAddItemId === reviewItem.id}
-          quickAddVariant={quickAddVariant}
+          // What the quick add will file: the scan's own values first.
+          quickAddVariant={quickAddVariant && (reviewValues.variant ?? quickAddVariant)}
+          quickAddCondition={reviewValues.condition ?? DEFAULT_SCAN_CONDITION}
+          quickAddChosen={reviewValues.variant != null || reviewValues.condition != null}
           quickAddLoading={reviewCatalogue.loading}
           // Dismissing mid-add would let the finished request walk the batch on
           // under a closed viewer, so the comparison stays put until it settles.
@@ -1645,12 +1650,13 @@ function JobDetail({ jobId, onObscuredChange }) {
       {addSelection && (
         <ScanAddModal
           match={addSelection.match}
+          initialValues={previewFor(addSelection.item).values}
           defaultLang={addSelection.item.recognized?.language || addSelection.match.lang || 'en'}
           getPhoto={() => fetchScanPhotoToKeep(job.id, addSelection.photoSource, { throwOnError: true })}
           addCard={async payload => {
-            // Apply the item's per-field decisions to the submitted payload, so
-            // a bulk-applied or adopted-suggestion value is what actually gets
-            // filed and keeps its provenance through accept.
+            // The form starts on the item's staged values, so what it submits is
+            // what gets filed. A decision left unchanged keeps its provenance.
+            // Language is not prefilled, so its decision still applies here.
             const decided = itemDecisions[addSelection.item.id] || {}
             const merged = { ...payload }
             const sources = {}
@@ -1661,8 +1667,8 @@ function JobDetail({ jobId, onObscuredChange }) {
               ['lang', 'lang'],
             ]
             for (const [field, key] of fields) {
-              if (decided[field]) {
-                merged[key] = decided[field].value
+              if (field === 'lang' && decided.lang) merged.lang = decided.lang.value
+              if (decided[field] && JSON.stringify(merged[key]) === JSON.stringify(decided[field].value)) {
                 sources[field] = decided[field].source
               } else {
                 sources[field] = 'individual'

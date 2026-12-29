@@ -998,7 +998,7 @@
     "previousMatch": "Vorige overeenkomst",
     "nextMatch": "Volgende overeenkomst",
     "acceptMatch": "Overeenkomst accepteren",
-    "quickAdd": "Toevoegen als NM · {variant}",
+    "quickAdd": "Toevoegen als {condition} · {variant}",
     "quickAddHint": "Voeg deze kaart nu toe als één Near Mint-kopie in de standaardafwerking — geen gegevens om in te vullen.",
     "arrowKeyHint": "Pijltjestoetsen om te bladeren",
     "zoomHint": "Scrol of klik om in te zoomen",

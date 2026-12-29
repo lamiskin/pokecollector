@@ -998,7 +998,7 @@
     "previousMatch": "前の候補",
     "nextMatch": "次の候補",
     "acceptMatch": "候補を採用",
-    "quickAdd": "NMとして追加 · {variant}",
+    "quickAdd": "{condition}として追加 · {variant}",
     "quickAddHint": "このカードを、既定の仕上げの Near Mint コピー 1 枚として今すぐ追加します — 入力する詳細はありません。",
     "arrowKeyHint": "矢印キーで移動",
     "zoomHint": "スクロールまたはクリックで拡大",
