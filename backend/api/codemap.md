@@ -64,6 +64,12 @@ Routers are registered centrally in `backend/main.py` via
   `artist_gallery` previews. `collection.py` delegates `/by-species` grouping
   to `collection_species`; `pokedex.py` exposes both `/directory` (wrapped
   compatibility response) and `/species` (plain static catalogue).
+- **Sort new cards.** `sort_cards.py` mounts `/api/sort`: binder page marks and
+  protection (`page_sections`, `sort_protected`), per-user setup, job begin/get/
+  choices/plan/ticks/close and the Room to grow overview (`room`, `spares`,
+  `roomTarget`). It delegates classification, comparison, finder, planning and
+  atomic moves to `services/sort_*` and is hidden by the off-by-default
+  `sort_cards_enabled` UI setting.
 - **Physical binder overlay.** `binders.router` includes `binder_layouts.router`
   for owner-scoped layout reads, previews, configuration, one-copy placement and
   guarded undo. `cards.py` supplies owner-scoped location lookup; `public.py`

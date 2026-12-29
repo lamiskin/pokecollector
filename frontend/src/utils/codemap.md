@@ -174,6 +174,11 @@ view, its label key and its display-only rotation, keyed to the item.
 
 `cropEdgeIsClear` is the single edge check.
 
+**Sort new cards.** `sortCards.js` normalises the saved sort setup (room target
+4/8/12), builds the read-only Live scan session for `?sort=1`, identifies
+uncertain scans, orders guided screens and groups frozen plan tasks by binder
+and page. It never writes Live scan setup or review defaults.
+
 **Holocard effects.** `holoEffects` validates the catalogue's holo-effect metadata
 (sha256, allowed finishes, design keys) and fetches immutable effect assets;
 `holoMotion` maps effect profiles to motion and `holoDeviceMotion` owns the single

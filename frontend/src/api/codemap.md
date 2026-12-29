@@ -107,6 +107,10 @@ directly — they import typed helper functions from here instead. It encapsulat
 - **Decks** `/decks/*` — CRUD, duplicate, convert planned↔real, entries, compare,
   probability.
 - **Sets** `/sets/*` — list, detail, checklist, new-sets, mark-seen.
+- **Sort new cards** `/sort/*` — setup (`getSortSetup`/`saveSortSetup`), binder
+  marks and Room to grow (`getSortBinders`/`patchSortBinder`), job list and
+  guided flow (`getSortJobs`, `beginSortJob`, `getSortJob`, `putSortChoices`,
+  `createSortPlan`, `postSortTick`, `closeSortJob`).
 - **Wishlist** `/wishlist/*`; **Pokédex** `/pokedex*`; **Binders** `/binders/*`
   (CRUD, cards/entries, equivalent-prints, print optimization, wishlist conversion,
   CSV import/export); **Dashboard** `/dashboard/`; **Analytics** `/analytics/*`;

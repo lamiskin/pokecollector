@@ -2,7 +2,7 @@ import { apiErrorDetail } from '../utils/apiErrorText'
 import { useState } from 'react'
 import BinderIcon from '../components/card-lists/BinderIcon'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Plus, Trash2, Edit2, BookOpen, Star, Package, PackageCheck, Check, X, Library, Heart, Globe, Lock, Copy, Layers3, Inbox, RefreshCw, Sparkles } from 'lucide-react'
 import { getBinders, createBinder, updateBinder, updateDeck, deleteBinder, getProfile, getCollectionUnfiledSummary, getApiErrorMessage } from '../api/client'
 import { useWishlistEntries } from '../hooks/useWishlistEntries'
@@ -219,7 +219,8 @@ export default function Binders() {
   const confirmDialog = useConfirmDialog()
   const withRelease = usePlacedRelease()
   const queryClient = useQueryClient()
-  const [creating, setCreating] = useState(false)
+  const [searchParams] = useSearchParams()
+  const [creating, setCreating] = useState(() => searchParams.get('new') === '1')
   const [editingId, setEditingId] = useState(null)
   const { data: binderData, isLoading, isError, refetch } = useQuery({
     queryKey: ['binders'],
@@ -341,6 +342,7 @@ export default function Binders() {
         <div className="card border-brand-red/30">
           <h3 className="text-base font-semibold text-text-primary mb-4">{t('binders.createCardList')}</h3>
           <BinderForm onSubmit={(data) => createMutation.mutate(data)} onCancel={() => setCreating(false)} loading={createMutation.isPending} />
+          {/* `?new=1` opens this same create form from Sort sections. */}
         </div>
       )}
 

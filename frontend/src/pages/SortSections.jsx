@@ -9,6 +9,7 @@ const SECTIONS = [
   'darkness', 'metal', 'dragon', 'colorless', 'ex', 'supporters',
   'items', 'tools', 'stadiums', 'energy',
 ]
+const ROOM_SECTIONS = SECTIONS.slice(0, 10)
 
 const SECTION_COLORS = {
   grass: '#66bb6a', fire: '#ff6b35', water: '#4fc3f7', lightning: '#fdd835',
@@ -40,6 +41,8 @@ export default function SortSections() {
   const tRef = useRef(t)
   tRef.current = t
   const [binders, setBinders] = useState([])
+  const [roomInfo, setRoomInfo] = useState({ room: {}, spares: {}, roomTarget: 4, boxBinderName: '' })
+  const [busySpare, setBusySpare] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
   const [selectedBinderId, setSelectedBinderId] = useState(null)
@@ -55,8 +58,8 @@ export default function SortSections() {
   const inflightRef = useRef(new Set())
   const timersRef = useRef(new Map())
 
-  async function load() {
-    setLoading(true)
+  async function load(silent = false) {
+    if (!silent) setLoading(true)
     setLoadFailed(false)
     try {
       const data = await getSortBinders()
@@ -64,15 +67,37 @@ export default function SortSections() {
       if (!mountedRef.current) return
       serverRef.current = new Map(list.map(binder => [binder.id, binder]))
       setBinders(list)
+      setRoomInfo({
+        room: data?.room && typeof data.room === 'object' ? data.room : {},
+        spares: data?.spares && typeof data.spares === 'object' ? data.spares : {},
+        roomTarget: Number(data?.roomTarget) || 4,
+        boxBinderName: typeof data?.boxBinderName === 'string' ? data.boxBinderName : '',
+      })
       setSelectedBinderId(previous => (
         previous != null && list.some(binder => binder.id === previous)
           ? previous
           : (list[0]?.id ?? null)
       ))
     } catch {
-      if (mountedRef.current) setLoadFailed(true)
+      if (mountedRef.current && !silent) setLoadFailed(true)
     } finally {
-      if (mountedRef.current) setLoading(false)
+      if (mountedRef.current && !silent) setLoading(false)
+    }
+  }
+
+  async function addSpare(section) {
+    if (!onlineRef.current || busySpare || loading) return
+    const spare = roomInfo.spares?.[section]
+    if (!spare) return
+    setBusySpare(section)
+    try {
+      await patchSortBinder(spare.binder_id, { pages: { [String(spare.page)]: section } })
+      await load(true)
+    } catch {
+      toast.error(tRef.current('sortCards.failed'))
+      await load(true)
+    } finally {
+      setBusySpare(null)
     }
   }
 
@@ -246,6 +271,19 @@ export default function SortSections() {
   const unmarkedCount = currentBinder
     ? currentBinder.pages.filter(page => !page.section).length
     : 0
+  const roomCounts = roomInfo.room || {}
+  const spares = roomInfo.spares || {}
+  const roomTarget = Number(roomInfo.roomTarget) || 4
+  const lowRooms = ROOM_SECTIONS
+    .map(key => ({
+      key,
+      count: Number(roomCounts[key] || 0),
+      spare: spares[key] || null,
+    }))
+    .filter(item => item.count < roomTarget)
+  const hasAnySpare = ROOM_SECTIONS.some(key => Boolean(spares[key]))
+  const boxName = roomInfo.boxBinderName || t('sortCards.start.boxHeading')
+  const binderName = id => binders.find(binder => binder.id === id)?.name || t('sortCards.binder')
 
   return (
     <div className="space-y-5 pb-4">
@@ -433,6 +471,73 @@ export default function SortSections() {
               </section>
             </>
           )}
+
+          <section className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
+            <div className="space-y-1">
+              <h2 className="text-sm font-black uppercase tracking-[0.14em] text-text-primary">
+                {t('sortCards.roomHeading')}
+              </h2>
+              <p className="text-xs text-text-secondary">
+                {fill(t('sortCards.roomNote'), { count: roomTarget })}
+              </p>
+            </div>
+            {lowRooms.length === 0 ? (
+              <p className="text-xs text-text-muted">{t('sortCards.roomEnough')}</p>
+            ) : (
+              <div className="space-y-2">
+                {lowRooms.map(item => (
+                  <div
+                    key={item.key}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 px-3 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
+                        style={{ background: SECTION_COLORS[item.key] }}
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-text-primary">
+                          {sectionLabel(item.key)}
+                        </span>
+                        <span className="block text-xs text-text-muted">
+                          {fill(t('sortCards.roomFor'), { count: item.count })}
+                        </span>
+                      </span>
+                    </div>
+                    {item.spare ? (
+                      <button
+                        type="button"
+                        disabled={!online || Boolean(busySpare)}
+                        onClick={() => void addSpare(item.key)}
+                        className="btn-secondary min-h-11 flex-shrink-0 px-3 text-xs disabled:opacity-50"
+                      >
+                        {fill(t('sortCards.roomAddSpare'), {
+                          binder: binderName(item.spare.binder_id),
+                          page: item.spare.page,
+                        })}
+                      </button>
+                    ) : (
+                      <span className="text-xs text-text-muted">{t('sortCards.roomNoSpare')}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {lowRooms.length > 0 && !hasAnySpare && (
+              <div className="space-y-2 border-t border-white/10 pt-3">
+                <p className="text-xs text-yellow">
+                  {fill(t('sortCards.roomNoSpares'), { box: boxName })}
+                </p>
+                <Link
+                  to="/binders?new=1"
+                  className="btn-secondary min-h-11 w-full justify-center text-xs"
+                >
+                  {t('sortCards.roomAddBinder')}
+                </Link>
+              </div>
+            )}
+          </section>
 
           <button
             type="button"

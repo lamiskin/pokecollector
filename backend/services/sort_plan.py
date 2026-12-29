@@ -8,11 +8,12 @@ from collections import defaultdict
 from fastapi import HTTPException
 from sqlalchemy import or_
 
-from models import Binder, BinderCard, Card, ScanJobItem
+from models import Binder, BinderCard, BinderWish, Card, ScanJobItem
 from services.binder_allocations import stored_binder_quantity
 from services.binder_places import find_places, load_binder_world
 from services.card_sections import classify, evolution_lines_by_id
 from services.sort_copies import load_owned_copies
+from services.sort_moves import wish_matches_task_member
 
 
 def _plan_error(code, message, **extra):
@@ -568,6 +569,8 @@ def _unit_tasks(records, unit_key_value, context, world_state):
             "section": unit.get("section"),
             "shape": shape,
             "reason": None,
+            "member_key": member_key,
+            "unit": unit_meta,
         })
     # Simulate the placement for the next unit in this plan.
     for move in moves:
@@ -657,6 +660,7 @@ def _swap_task(record, context, world_state, unit_key_override=None):
         "section": record.get("section"),
         "shape": 1,
         "reason": None,
+        "member_key": str(record.get("member_key") or record.get("card_id")),
     }
     if kind == "pocket":
         task["to"] = {
@@ -710,6 +714,17 @@ def _swap_task(record, context, world_state, unit_key_override=None):
                 "binder_id": place["binder_id"],
                 "page": place["page"],
                 "slot": int(slot),
+            }
+            task["unit"] = {
+                "line_id": str(line["id"]) if line and line.get("id") is not None else unit.get("line_id"),
+                "lang": unit.get("lang"),
+                "is_family": bool(line),
+                "member_slots": {str(member_key): int(slot)},
+                "slots": [int(slot)],
+                "binder_id": int(place["binder_id"]),
+                "page": int(place["page"]),
+                "shape": int(shape),
+                "present_members": [str(member_key)],
             }
             _add_placement(
                 world_state,
@@ -978,6 +993,15 @@ def annotate_plan(db, user, setup, plan, job_id=None):
     if job_id is not None:
         items = db.query(ScanJobItem).filter(ScanJobItem.job_id == job_id).all()
         items_by_id = {item.id: item for item in items}
+    wish_binder_ids = sorted({
+        int((task.get("to") or {}).get("binder_id"))
+        for task in tasks
+        if isinstance(task.get("to"), dict) and (task.get("to") or {}).get("binder_id") is not None
+    })
+    wishes_by_slot = {}
+    if wish_binder_ids:
+        for wish in db.query(BinderWish).filter(BinderWish.binder_id.in_(wish_binder_ids)).all():
+            wishes_by_slot[(int(wish.binder_id), int(wish.page), int(wish.slot))] = wish
     freeing_slots = set()
     exact_swap_slots = set()
     for task in tasks:
@@ -1067,6 +1091,10 @@ def annotate_plan(db, user, setup, plan, job_id=None):
                     elif occupant is not None and (binder_id, page, slot) not in freeing_slots:
                         changed = True
                         reason = reason or "pocket"
+                wish = wishes_by_slot.get((binder_id, page, slot)) if binder is not None else None
+                if wish is not None and not wish_matches_task_member(db, wish, task, slot=slot):
+                    changed = True
+                    reason = reason or "wish"
         elif to_kind == "box":
             box_id = to.get("binder_id")
             binder = binders_by_id.get(int(box_id)) if box_id is not None else None

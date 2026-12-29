@@ -11,10 +11,10 @@ from database import get_db
 from models import Binder, BinderPlacement, BinderWish, Card, ScanJob, ScanJobItem, User
 from schemas import SortBinderPatch, SortChoicesUpdate, SortPlanRequest, SortTickUpdate
 from services.binder_allocations import lock_user_card_allocations
-from services.binder_places import find_places, load_binder_world, unit_key
+from services.binder_places import find_places, load_binder_world, room_overview, unit_key
 from services.binder_wishes import CONDITION_ORDER
 from services.card_match import same_name, same_name_key
-from services.card_sections import SECTION_SET, CardPlacementFacts, classify, evolution_lines_by_id
+from services.card_sections import SECTIONS, SECTION_SET, CardPlacementFacts, classify, evolution_lines_by_id
 from services.collection_variants import CANONICAL_VARIANT_SET
 from services.sort_compare import (
     available_finishes,
@@ -133,7 +133,18 @@ def get_sort_binders(
         .all()
     )
     placed, wished = _page_counts(db, current_user.id, [binder.id for binder in binders])
-    return {"binders": [_binder_payload(binder, placed, wished) for binder in binders]}
+    world = load_binder_world(db, current_user.id)
+    overview = room_overview(world, SECTIONS)
+    saved = load_saved_sort_setup(db, current_user.id) or normalize_sort_setup({})
+    box_id = saved.get("boxBinderId")
+    box_binder = next((binder for binder in binders if box_id is not None and int(binder.id) == int(box_id)), None)
+    return {
+        "binders": [_binder_payload(binder, placed, wished) for binder in binders],
+        "room": {section: values["room"] for section, values in overview.items()},
+        "spares": {section: values["spare"] for section, values in overview.items()},
+        "roomTarget": saved.get("room", 4),
+        "boxBinderName": box_binder.name if box_binder is not None else "",
+    }
 
 
 @router.patch("/binders/{binder_id}")

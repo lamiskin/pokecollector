@@ -616,9 +616,7 @@ def find_places(world: dict, units: list[dict]) -> dict:
     return results
 
 
-def room(world: dict, section: str) -> int:
-    """Free whole-family places in a section: free columns plus free pairs on pair pages."""
-    state = _build_state(world)
+def _room_for_state(state: dict, section: str) -> int:
     binders_by_id = state["binders_by_id"]
     total = 0
     for binder_id, binder in binders_by_id.items():
@@ -644,6 +642,23 @@ def room(world: dict, section: str) -> int:
                 if not any(slot in occupied for slot in group):
                     total += 1
     return total
+
+
+def room(world: dict, section: str) -> int:
+    """Free whole-family places in a section: free columns plus free pairs on pair pages."""
+    return _room_for_state(_build_state(world), section)
+
+
+def room_overview(world: dict, sections) -> dict:
+    """Room count and the next spare page for each requested section."""
+    state = _build_state(world)
+    return {
+        str(section): {
+            "room": _room_for_state(state, section),
+            "spare": _spare_page(state, section),
+        }
+        for section in sections
+    }
 
 
 # ---------------------------------------------------------------------------

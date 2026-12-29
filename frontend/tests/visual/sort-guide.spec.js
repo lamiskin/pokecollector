@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
 const SHOTS = '/tmp/opencode/sort-new-cards/shots-step5'
+const SHOTS6 = '/tmp/opencode/sort-new-cards/shots-step6'
 mkdirSync(SHOTS, { recursive: true })
 const FAKE_CAMERA = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']
 test.use({ permissions: ['camera'], launchOptions: { args: FAKE_CAMERA } })
@@ -450,6 +451,9 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByLabel('Every card starts in')).toHaveValue('3')
   await expect(page.getByLabel('Singles box')).toHaveValue('5')
   await expect(page.getByRole('button', { name: 'Reverse', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '4 families' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: '8 families' }).click()
+  await expect(page.getByRole('button', { name: '8 families' })).toHaveAttribute('aria-pressed', 'true')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: `${SHOTS}/01-sort-start-390.png`, fullPage: true })
 
@@ -542,6 +546,25 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
   await expect(emberAfterReload).toBeDisabled()
   await page.screenshot({ path: `${SHOTS}/11-plan-finished-390.png`, fullPage: true })
+})
+
+test('sort setup room selector at phone and desktop', async ({ page, isMobile }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page)
+  await page.goto('/sort')
+  await expect(page.getByRole('heading', { name: 'Sort new cards' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Room to grow' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '4 families' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: '12 families' }).click()
+  await expect(page.getByRole('button', { name: '12 families' })).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({
+    path: `${SHOTS6}/setup-room-${isMobile ? '390' : 'desktop'}.png`, fullPage: true,
+  })
 })
 
 test.describe('sort-mode Live scan', () => {

@@ -1,4 +1,8 @@
+import { mkdirSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
+
+const SHOTS6 = '/tmp/opencode/sort-new-cards/shots-step6'
+mkdirSync(SHOTS6, { recursive: true })
 
 function makeBinder({ id, name, color, pages, columns = 4, rows = 3, protected: isProtected = false }) {
   const layout = pages ? { page_count: pages, rows, columns } : null
@@ -70,7 +74,20 @@ function demoState() {
   }
 }
 
-async function install(page, { binderCount = null, failNext = false } = {}) {
+const ROOM = {
+  grass: 2, fire: 3, water: 4, lightning: 1, psychic: 2, fighting: 2,
+  darkness: 1, metal: 1, dragon: 1, colorless: 0, ex: 2, supporters: 2,
+  items: 4, tools: 3, stadiums: 2, energy: 4,
+}
+const SPARES = {
+  grass: { binder_id: 3, page: 14 }, fire: { binder_id: 3, page: 15 },
+  lightning: { binder_id: 3, page: 16 }, psychic: { binder_id: 3, page: 17 },
+  fighting: { binder_id: 3, page: 18 }, darkness: { binder_id: 3, page: 19 },
+  metal: { binder_id: 3, page: 20 }, dragon: { binder_id: 3, page: 27 },
+  colorless: { binder_id: 3, page: 28 },
+}
+
+async function install(page, { binderCount = null, failNext = false, noSpare = false } = {}) {
   const state = demoState()
   if (binderCount) {
     state.addBinder(makeBinder({ id: 9, name: 'Big Binder', color: '#8b5cf6', pages: binderCount, columns: 4, rows: 3 }))
@@ -87,7 +104,16 @@ async function install(page, { binderCount = null, failNext = false } = {}) {
     const path = url.pathname
     if (!path.startsWith('/api/')) return route.continue()
     const json = (body, status = 200) => route.fulfill({ status, json: body })
-    if (path === '/api/sort/binders') return json({ binders: state.all() })
+    if (path === '/api/sort/binders') {
+      return json({
+        binders: state.all(),
+        room: ROOM,
+        spares: noSpare ? {} : SPARES,
+        roomTarget: 4,
+        boxBinderName: 'Shoebox',
+      })
+    }
+    if (path === '/api/collection/unfiled-summary') return json({ copies: 0, value: 0 })
     if (path.startsWith('/api/sort/binders/') && request.method() === 'PATCH') {
       const id = Number(path.split('/').pop())
       const body = request.postDataJSON()
@@ -138,6 +164,9 @@ test('sections screen marks pages, batches taps, toggles protection, restores on
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
   await expect(page.getByText('Tap a page again to clear it.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Room to grow' })).toBeVisible()
+  await expect(page.getByText('Room for 2 more').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add Red Binder p14' })).toBeVisible()
   await page14.click()
   await expect(page14).toHaveAttribute('aria-pressed', 'false')
   await expect.poll(() => fixture.writes.length).toBe(2)
@@ -214,4 +243,31 @@ test('sections screen demo states for screenshots and 500-page grid', async ({ p
   await page.getByRole('button', { name: /^Big Binder/ }).click()
   await expect(page.getByRole('button', { name: /Page 500, not marked/ })).toHaveCount(1)
   expect(big.writes).toHaveLength(0)
+})
+
+test('room to grow offers a spare page and add binder opens the create form', async ({ page, isMobile }) => {
+  const fixture = await install(page)
+  await page.goto('/sort/sections')
+  await expect(page.getByRole('heading', { name: 'Room to grow' })).toBeVisible()
+  await page.getByRole('button', { name: 'Add Red Binder p14' }).click()
+  await expect.poll(() => fixture.writes.length).toBe(1)
+  expect(fixture.writes[0].body).toEqual({ pages: { 14: 'grass' } })
+
+  await page.screenshot({
+    path: `${SHOTS6}/sections-room-${isMobile ? '390' : 'desktop'}.png`, fullPage: true,
+  })
+
+  await install(page, { noSpare: true })
+  await page.goto('/sort/sections')
+  await expect(page.getByText('No spare pages left in any binder. When a type fills up, its new cards wait in Shoebox.')).toBeVisible()
+  await page.screenshot({
+    path: `${SHOTS6}/sections-no-spare-${isMobile ? '390' : 'desktop'}.png`, fullPage: true,
+  })
+  const addBinder = page.getByRole('link', { name: 'Add a binder' })
+  await expect(addBinder).toHaveAttribute('href', '/binders?new=1')
+  await addBinder.click()
+  await expect(page.getByPlaceholder('Card List name...')).toBeVisible()
+  if (isMobile) {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
 })

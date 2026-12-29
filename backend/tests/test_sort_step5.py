@@ -789,7 +789,7 @@ class SortStep5Tests(unittest.TestCase):
         record = view2["verdicts"][str(items2[0].id)]
         self.db.add(BinderWish(
             id=old_wish_id, binder_id=self.red.id, page=1, slot=put2["to"]["slot"],
-            dex_id=4, rule="normal",
+            card_id=card.id, rule=None,
         ))
         self.db.commit()
         before2 = self.core_snapshot()
@@ -803,7 +803,7 @@ class SortStep5Tests(unittest.TestCase):
         self.assertEqual(unticked2.status_code, 200, unticked2.text)
         self.assertEqual(self.core_snapshot()["wishes"], before2["wishes"])
         restored = self.db.query(BinderWish).filter(BinderWish.id == old_wish_id).one()
-        self.assertEqual(restored.dex_id, 4)
+        self.assertEqual(restored.card_id, card.id)
 
     def test_regional_missing_member_uses_name_rule_with_catalogue_card(self):
         # Alolan Geodude line: 74:alola, 75:alola, 76:alola. Have 76:alola in
@@ -939,6 +939,200 @@ class SortStep5Tests(unittest.TestCase):
         self.assertEqual(ticked.status_code, 200, ticked.text)
         self.assertEqual(ticked.json()["ticks"][put_task["id"]]["created_wishes"], [])
         self.assertIsNotNone(self.db.query(BinderWish).filter(BinderWish.id == existing.id).first())
+
+    def test_tick_refuses_put_and_move_when_page_no_longer_marked_for_section(self):
+        card, job, items, view = self.make_single_job(
+            "unmark-put_en", "Unmark Put", types=["Fire"], dex_ids=[],
+        )
+        task = next(task for task in view["plan"]["tasks"] if task["kind"] == "put")
+        before = self.core_snapshot()
+        red = self.db.get(Binder, self.red.id)
+        red.page_sections = {}
+        self.db.commit()
+        refused = self.tick(job, view, task["id"], True)
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(refused.json()["detail"]["code"], "sort_page_unmarked")
+        self.assertEqual(self.core_snapshot(), before)
+        # Control: re-marking the page makes the same task work.
+        red = self.db.get(Binder, self.red.id)
+        red.page_sections = {"1": "fire"}
+        self.db.commit()
+        self.assertEqual(self.tick(job, view, task["id"], True).status_code, 200)
+        self.close_sort(job)
+
+        # A move target is checked the same way.
+        vulpix = self.add_card("unmark-vulpix_en", "Vulpix", types=["Fire"], dex_ids=[37])
+        ninetales = self.add_card("unmark-ninetales_en", "Ninetales", types=["Fire"], dex_ids=[38])
+        self.place_owned(vulpix, binder=self.red, page=1, slots=(2,))
+        job2, items2 = self.make_job([{"card": ninetales}])
+        self.mark_filed(items2)
+        view2 = self.begin(job2)
+        view2 = self.plan(job2)
+        move_task = next(task for task in view2["plan"]["tasks"] if task["kind"] == "move")
+        before2 = self.core_snapshot()
+        red = self.db.get(Binder, self.red.id)
+        red.page_sections = {}
+        self.db.commit()
+        refused2 = self.tick(job2, view2, move_task["id"], True)
+        self.assertEqual(refused2.status_code, 409, refused2.text)
+        self.assertEqual(refused2.json()["detail"]["code"], "sort_page_unmarked")
+        self.assertEqual(self.core_snapshot(), before2)
+
+    def test_swap_into_own_old_pocket_is_allowed_on_an_unmarked_page(self):
+        old = self.add_card("unmark-old_en", "Unmark Swap", rarity="Common", types=["Fire"], dex_ids=[])
+        new = self.add_card("unmark-new_en", "Unmark Swap", rarity="Rare", types=["Fire"], dex_ids=[])
+        self.place_owned(old, binder=self.red, slots=(1,), variant="Normal", condition="NM")
+        job, items = self.make_job([{"card": new, "capture": {"variant": "Holo", "condition": "NM"}}])
+        self.mark_filed(items)
+        view = self.begin(job)
+        view = self.plan(job)
+        swap_task = next(task for task in view["plan"]["tasks"] if task["kind"] == "swap")
+        red = self.db.get(Binder, self.red.id)
+        red.page_sections = {}
+        self.db.commit()
+        ticked = self.tick(job, view, swap_task["id"], True)
+        self.assertEqual(ticked.status_code, 200, ticked.text)
+
+    def test_tick_refuses_a_wrong_wish_and_drops_a_matching_member_wish(self):
+        card, job, items, view = self.make_single_job(
+            "wish-wrong_en", "Wish Wrong", types=["Fire"], dex_ids=[],
+        )
+        task = next(task for task in view["plan"]["tasks"] if task["kind"] == "put")
+        slot = task["to"]["slot"]
+        wrong = BinderWish(
+            id="99999999-9999-4999-8999-999999999999",
+            binder_id=self.red.id, page=1, slot=slot, dex_id=25, rule="normal",
+        )
+        self.db.add(wrong)
+        self.db.commit()
+        annotated = self.client.get(f"/api/sort/jobs/{job.id}").json()
+        annotated_task = next(t for t in annotated["plan"]["tasks"] if t["id"] == task["id"])
+        self.assertTrue(annotated_task["changed"])
+        self.assertEqual(annotated_task["changed_reason"], "wish")
+        before = self.core_snapshot()
+        refused = self.tick(job, annotated, task["id"], True)
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(refused.json()["detail"]["code"], "wish_conflict")
+        self.assertEqual(self.core_snapshot(), before)
+        self.assertIsNotNone(self.db.query(BinderWish).filter(BinderWish.id == wrong.id).first())
+
+        # Control: replace it with a wish for this card and member; it is dropped.
+        self.db.expire_all()
+        self.db.delete(self.db.query(BinderWish).filter(BinderWish.id == wrong.id).one())
+        self.db.flush()
+        matching = BinderWish(
+            id="99999999-9999-4999-8999-999999999998",
+            binder_id=self.red.id, page=1, slot=slot, card_id=card.id, rule=None,
+        )
+        self.db.add(matching)
+        self.db.commit()
+        matching_id = matching.id
+        clean = self.client.get(f"/api/sort/jobs/{job.id}").json()
+        clean_task = next(t for t in clean["plan"]["tasks"] if t["id"] == task["id"])
+        self.assertFalse(clean_task["changed"])
+        ticked = self.tick(job, clean, task["id"], True)
+        self.assertEqual(ticked.status_code, 200, ticked.text)
+        record = ticked.json()["ticks"][task["id"]]
+        self.assertEqual(record["dropped_wishes"][0]["id"], matching_id)
+        self.db.expire_all()
+        self.assertIsNone(self.db.query(BinderWish).filter(BinderWish.id == matching_id).first())
+
+    def test_untick_after_later_tick_on_same_binder_card_says_untick_later_first(self):
+        card, job, items, view = self.make_single_job(
+            "later-card_en", "Later Card", types=["Fire"], dex_ids=[],
+        )
+        owned_card = self.add_card("later-owned_en", "Later Owned", types=["Fire"], dex_ids=[])
+        item, entry = self.place_owned(owned_card, binder=self.box, slots=(), quantity=2)
+        # Forge a two-copy move plan from the same box allocation to two pockets.
+        db_job = self.db.get(ScanJob, job.id)
+        state = copy.deepcopy(db_job.sort_state)
+        state["plan"]["tasks"] = [
+            {
+                "id": "move:test:1", "unit_key": "test:1", "kind": "move",
+                "item_id": None, "card_id": owned_card.id,
+                "card": {"id": owned_card.id, "card_id": owned_card.id, "name": owned_card.name},
+                "copy": {"copy_id": "box:test", "item_id": item.id, "card_id": owned_card.id,
+                         "name": owned_card.name, "lang": owned_card.lang,
+                         "location": {"kind": "box", "binder_id": self.box.id, "binder_card_id": entry.id}},
+                "from": {"kind": "box", "binder_id": self.box.id, "binder_card_id": entry.id},
+                "to": {"kind": "pocket", "binder_id": self.red.id, "page": 1, "slot": 2},
+                "section": "fire", "shape": 1, "reason": None,
+            },
+            {
+                "id": "move:test:2", "unit_key": "test:2", "kind": "move",
+                "item_id": None, "card_id": owned_card.id,
+                "card": {"id": owned_card.id, "card_id": owned_card.id, "name": owned_card.name},
+                "copy": {"copy_id": "box:test2", "item_id": item.id, "card_id": owned_card.id,
+                         "name": owned_card.name, "lang": owned_card.lang,
+                         "location": {"kind": "box", "binder_id": self.box.id, "binder_card_id": entry.id}},
+                "from": {"kind": "box", "binder_id": self.box.id, "binder_card_id": entry.id},
+                "to": {"kind": "pocket", "binder_id": self.red.id, "page": 1, "slot": 3},
+                "section": "fire", "shape": 1, "reason": None,
+            },
+        ]
+        db_job.sort_state = state
+        self.db.commit()
+        start = self.client.get(f"/api/sort/jobs/{job.id}").json()
+        first = self.tick(job, start, "move:test:1", True)
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self.tick(job, first.json(), "move:test:2", True)
+        self.assertEqual(second.status_code, 200, second.text)
+        before_untick = self.core_snapshot()
+        refused = self.tick(job, second.json(), "move:test:1", False)
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertIn("Untick the later tick first", refused.json()["detail"]["message"])
+        self.assertEqual(self.core_snapshot(), before_untick)
+
+    def test_binders_payload_includes_room_and_spare_overview(self):
+        response = self.client.get("/api/sort/binders")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["room"]["fire"], 4)
+        self.assertEqual(body["room"]["water"], 4)
+        self.assertEqual(body["room"]["grass"], 4)
+        self.assertEqual(body["spares"]["fire"], {"binder_id": self.red.id, "page": 4})
+        self.assertEqual(body["roomTarget"], 4)
+        self.assertEqual(body["boxBinderName"], "Singles Box")
+
+    def test_catalogue_lookup_for_regional_member_is_bounded_in_sql(self):
+        from sqlalchemy import event
+        from services.sort_moves import _catalogue_card_for_member
+
+        target = self.add_card(
+            "regional-graveler_en", "Alolan Graveler", types=["Fighting"],
+            dex_ids=[75], lang="en",
+        )
+        # A large unrelated catalogue must not be read by the lookup.
+        self.db.bulk_insert_mappings(Card, [
+            {
+                "id": f"noise-{index}_en", "tcg_card_id": f"noise-{index}",
+                "name": f"Unrelated {index}", "supertype": "Pokémon",
+                "types": ["Fire"], "dex_ids": [1], "lang": "en",
+                "is_custom": False, "rarity": "Common",
+            }
+            for index in range(1200)
+        ])
+        self.db.commit()
+        statements = []
+
+        def capture(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", capture)
+        try:
+            found = _catalogue_card_for_member(self.db, "75:alola", "74:alola", "en")
+        finally:
+            event.remove(self.engine, "before_cursor_execute", capture)
+        self.assertEqual(found.id, target.id)
+        card_queries = [s for s in statements if "FROM cards" in s]
+        self.assertTrue(card_queries)
+        query = card_queries[0]
+        self.assertIn("cards.lang", query)
+        self.assertTrue(
+            "cards.dex_ids" in query or "cards.name" in query,
+            "regional catalogue lookup must filter in SQL instead of loading a language",
+        )
+        self.assertIn("LIMIT", query)
 
     # ── close ────────────────────────────────────────────────────────────
 

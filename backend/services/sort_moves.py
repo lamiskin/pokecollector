@@ -13,11 +13,11 @@ import datetime
 import uuid
 from collections import defaultdict
 
-from sqlalchemy import func
+from sqlalchemy import String, cast, func, or_
 
 from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionItem, ScanJobItem
 from services.binder_allocations import collection_binder_allocation_counts, stored_binder_quantity
-from services.card_sections import classify, evolution_lines_by_id
+from services.card_sections import classify, evolution_lines_by_id, plain_species_name
 
 
 class SortMoveError(Exception):
@@ -509,10 +509,27 @@ def _owned_member_keys(db, user_id: int, line_id) -> set[str]:
 
 
 def _catalogue_card_for_member(db, member_key: str, line_id, lang: str):
+    """Find one catalogue card for a regional member with a bounded SQL filter."""
+    base = str(member_key).split(":", 1)[0]
+    filters = []
+    if base.isdigit():
+        # dex_ids is a JSON list on both SQLite and PostgreSQL; cast is portable
+        # and still narrows the catalogue to rows mentioning this species.
+        filters.append(cast(Card.dex_ids, String).like(f"%{base}%"))
+    species = plain_species_name(member_key, lang)
+    if species:
+        filters.append(Card.name.ilike(f"%{species}%"))
+    if not filters:
+        return None
     cards = (
         db.query(Card)
-        .filter(Card.lang == lang, Card.is_custom.is_(False))
+        .filter(
+            Card.lang == lang,
+            Card.is_custom.is_(False),
+            or_(*filters),
+        )
         .order_by(Card.id.asc())
+        .limit(500)
         .all()
     )
     for card in cards:
@@ -537,6 +554,84 @@ def _wish_for_member(db, member_key: str, line_id, lang: str) -> dict | None:
     if not base.isdigit():
         return None
     return {"card_id": None, "dex_id": int(base), "rule": "normal"}
+
+
+def _task_card_dict(task):
+    for key in ("card", "copy"):
+        value = task.get(key)
+        if isinstance(value, dict):
+            return value
+    return {}
+
+
+def _task_member_key_for_slot(task, slot=None):
+    unit = task.get("unit") if isinstance(task.get("unit"), dict) else {}
+    member_slots = unit.get("member_slots") if isinstance(unit.get("member_slots"), dict) else {}
+    if slot is not None and member_slots:
+        for member_key, raw_slot in member_slots.items():
+            try:
+                if int(raw_slot) == int(slot):
+                    return str(member_key)
+            except (TypeError, ValueError):
+                continue
+    for key in ("member_key",):
+        if task.get(key) is not None:
+            return str(task.get(key))
+    card = _task_card_dict(task)
+    if card.get("member_key") is not None:
+        return str(card.get("member_key"))
+    if task.get("card_id") is not None and len(member_slots) <= 1:
+        return str(task.get("card_id"))
+    return None
+
+
+def _task_unit_identity(task):
+    unit = task.get("unit") if isinstance(task.get("unit"), dict) else {}
+    card = _task_card_dict(task)
+    line_id = unit.get("line_id") if unit.get("line_id") is not None else task.get("line_id")
+    if line_id is None:
+        line_id = card.get("line_id")
+    lang = unit.get("lang") or task.get("lang") or card.get("lang") or "en"
+    return (str(line_id) if line_id is not None else None), lang
+
+
+def _card_wish_matches_member(db, wish, member_key):
+    card = db.query(Card).filter(Card.id == str(wish.card_id)).first()
+    if card is None or bool(card.is_custom):
+        return False
+    facts = classify(card)
+    return facts.member_key is not None and str(facts.member_key) == str(member_key)
+
+
+def wish_matches_task_member(db, wish, task, slot=None):
+    """Whether this pocket wish is for the member this task places there."""
+    if wish is None:
+        return True
+    member_key = _task_member_key_for_slot(task, slot)
+    if not member_key:
+        return False
+    if wish.card_id is not None and str(wish.card_id) in {str(member_key), str(_task_card_dict(task).get("card_id") or "")}:
+        return True
+    line_id, lang = _task_unit_identity(task)
+    key = str(member_key)
+    if ":" in key:
+        target = _wish_for_member(db, key, line_id, lang)
+        if target is None or not target.get("card_id"):
+            return False
+        target_id = str(target["card_id"])
+        accepted = [] if wish.card_id is None else [str(wish.card_id)]
+        accepted.extend(str(item_id) for item_id in (wish.alternate_card_ids or []))
+        return target_id in accepted
+    base = key.split(":", 1)[0]
+    if not base.isdigit():
+        return False
+    if wish.card_id is not None:
+        return _card_wish_matches_member(db, wish, key)
+    return (
+        wish.dex_id is not None
+        and int(wish.dex_id) == int(base)
+        and (wish.rule in (None, "normal"))
+    )
 
 
 def create_unit_wishes(db, user_id: int, task: dict) -> list[dict]:
@@ -709,7 +804,7 @@ def _live_copy_location(db, item_id, expected, binders_by_id):
     _conflict("sort_location_changed", "The card is no longer where the plan expects it.")
 
 
-def _target_location(db, to_location, binders_by_id, *, allow_occupied_by=None):
+def _target_location(db, to_location, binders_by_id, *, allow_occupied_by=None, required_section=None):
     to_location = dict(to_location or {})
     kind = str(to_location.get("kind") or "none")
     binder_id = to_location.get("binder_id")
@@ -728,6 +823,14 @@ def _target_location(db, to_location, binders_by_id, *, allow_occupied_by=None):
             _conflict("sort_target_missing", "The destination page no longer exists.")
         if slot < 1 or slot > int(binder.layout_rows) * int(binder.layout_columns):
             _conflict("sort_target_missing", "The destination pocket no longer exists.")
+        if required_section is not None:
+            marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
+            marked = marks.get(str(page)) if marks.get(str(page)) is not None else marks.get(page)
+            if marked != required_section:
+                _conflict(
+                    "sort_page_unmarked",
+                    "That page is no longer marked for this section. Nothing was changed.",
+                )
         occupant = (
             db.query(BinderPlacement)
             .filter(
@@ -866,7 +969,9 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
 
     if kind == "put":
         item_id, source = new_item_location()
-        target = _target_location(db, task.get("to"), binders_by_id)
+        target = _target_location(
+            db, task.get("to"), binders_by_id, required_section=task.get("section"),
+        )
         return [{"item_id": item_id, "from": source, "to": target}]
     if kind == "box":
         item_id, source = new_item_location()
@@ -879,7 +984,9 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
             _conflict("sort_task_missing", "This task has no owned copy.")
         expected_from = task.get("from") or copy_info.get("location") or {}
         source = _live_copy_location(db, int(item_id), expected_from, binders_by_id)
-        target = _target_location(db, task.get("to"), binders_by_id)
+        target = _target_location(
+            db, task.get("to"), binders_by_id, required_section=task.get("section"),
+        )
         return [{"item_id": int(item_id), "from": source, "to": target}]
     if kind == "swap":
         copy_info = task.get("copy") if isinstance(task.get("copy"), dict) else {}
@@ -936,13 +1043,50 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
                 binders_by_id, target["binder_id"], "The destination binder no longer exists.",
             )
         else:
-            target = _target_location(db, target_plan, binders_by_id)
+            target = _target_location(
+                db, target_plan, binders_by_id, required_section=task.get("section"),
+            )
         new_move = {"item_id": int(new_item_id), "from": new_source, "to": target}
         return [old_move, new_move]
     _conflict("sort_task_missing", "This sort task cannot be moved.")
 
 
-def _validate_untick(db, tick_record):
+def _tick_touch_keys(tick_record):
+    pairs = set()
+    card_pairs = set()
+    for move in tick_record.get("moves") or []:
+        for states in (move.get("before_states"), move.get("after_states")):
+            for entry in states or []:
+                pairs.add((int(entry["binder_id"]), int(entry["item_id"])))
+        for location in (move.get("from"), move.get("to")):
+            if isinstance(location, dict) and location.get("binder_id") is not None:
+                card_pairs.add((int(location["binder_id"]), str(move.get("card_id"))))
+    return pairs, card_pairs
+
+
+def _later_tick_touched(ticks, task_id, tick_record, binder_id, item_id):
+    if not isinstance(ticks, dict):
+        return False
+    ids = list(ticks.keys())
+    if task_id not in ids:
+        return False
+    index = ids.index(task_id)
+    current_pairs, current_cards = _tick_touch_keys(tick_record)
+    pair = (int(binder_id), int(item_id))
+    current_cards_here = {card for binder, card in current_cards if binder == int(binder_id)}
+    for other_id in ids[index + 1:]:
+        other = ticks.get(other_id)
+        if not isinstance(other, dict):
+            continue
+        other_pairs, other_cards = _tick_touch_keys(other)
+        if pair in current_pairs and pair in other_pairs:
+            return True
+        if any(binder == int(binder_id) and card in current_cards_here for binder, card in other_cards):
+            return True
+    return False
+
+
+def _validate_untick(db, tick_record, ticks=None, task_id=None):
     moves = tick_record.get("moves")
     if not isinstance(moves, list) or not moves:
         _conflict("sort_tick_missing", "This tick has no move record.")
@@ -953,6 +1097,11 @@ def _validate_untick(db, tick_record):
     for (binder_id, item_id), rows in final_after.items():
         live = snapshot_allocation(db, binder_id, item_id)
         if live != rows:
+            if _later_tick_touched(ticks, task_id, tick_record, binder_id, item_id):
+                _conflict(
+                    "sort_location_changed",
+                    "A later tick changed another copy of this card. Untick the later tick first; nothing was changed.",
+                )
             _conflict(
                 "sort_location_changed",
                 "A card has moved since you ticked it. Untick is not available; nothing was changed.",
@@ -1064,6 +1213,18 @@ def apply_tick(db, user_id: int, job_id: int, state: dict, setup: dict, task: di
         instructions = _tick_instructions(
             db, user_id, job_id, task, setup, plan, binders_by_id, items_by_id,
         )
+        # A pocket wish may only be dropped for the member this task places.
+        for instruction in instructions:
+            target = instruction.get("to") or {}
+            if target.get("kind") == "pocket":
+                wish = _live_wish(db, target["binder_id"], target["page"], target["slot"])
+                if wish is not None and not wish_matches_task_member(
+                    db, wish, task, slot=target.get("slot"),
+                ):
+                    _conflict(
+                        "wish_conflict",
+                        "That pocket now has a different wish. Nothing was changed.",
+                    )
         moves = []
         dropped_wishes = []
         for instruction in instructions:
@@ -1113,7 +1274,7 @@ def apply_tick(db, user_id: int, job_id: int, state: dict, setup: dict, task: di
         return updated, True
 
     tick_record = ticks[task_id]
-    _validate_untick(db, tick_record)
+    _validate_untick(db, tick_record, ticks=ticks, task_id=task_id)
     _reverse_tick(db, tick_record)
     touched = {int(value) for value in (tick_record.get("touched_binders") or [])}
     for move in tick_record.get("moves") or []:

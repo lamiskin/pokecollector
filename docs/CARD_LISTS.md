@@ -71,6 +71,52 @@ history, internal row IDs, owner photos, and private custom cards are excluded.
 Market values and price sorting follow the profile's separate public-values
 preference.
 
+## Sorting new cards
+
+The optional **Sort new cards** feature (`sort_cards_enabled`, off by default)
+guides a newly scanned pile into marked physical binder pages. Turning it off
+leaves binder lists, layouts, public payloads and Live scan behaviour as they
+were; `/sort/*` redirects to `/binders`.
+
+### Sections and room
+
+Each collection Binder can mark pages with one section (Grass, Fire, …,
+Supporters, Items, Energy) and can be protected: cards in a protected binder
+still count as owned but are never swapped out. Marking never moves cards and
+unmarked pages are never filled. The Sections screen also shows **Room to grow**:
+for the ten Pokémon types it counts free whole-family places from the same
+family-shape rules as sorting, compares them with the chosen target (4, 8 or 12
+families per type), warns about low types and offers the next empty spare page
+for a type when one exists. When no spare page is left, the warning points to
+the existing **Add a binder** create form. The setup screen saves the same room
+target with the starting binder, Singles box, finish and condition.
+
+### Guided sort
+
+Setup saves `{holdBinderId, boxBinderId, variant, condition, room}`. A sort
+starts a scan job with `POST /api/sort/jobs/{job}/begin`; the guided screens
+settle uncertain scans first, ask only about finish/compare/copy/trainer/unknown
+questions that change the answer, and then file the cards into the starting
+binder through the normal scan resolve-and-add flow. Planning freezes a list of
+`swap`, `put`, `move` and `box` tasks for the pile, with optional spare-page
+acceptance. A changed task is flagged until re-planned for that unit.
+
+Ticking a task moves real copies in one transaction with the same locking order
+as scan undo (user allocation lock, job, binders by id, collection rows). Swaps
+are two moves in that one transaction, so a failure between them leaves both
+binders unchanged. Untick is available only while every touched row, pocket and
+ticked copy is unchanged; it restores deleted `binder_cards` rows with their
+original id and `added_at`, restores dropped wishes and removes only unchanged
+wishes the tick created. Untick is refused, with nothing changed, if the target
+page lost its section mark, a later tick touched the same binder/card, a wish
+for another member now occupies the target pocket, or the copy cap of 99 would be
+exceeded. Missing family members create normal (base form) or name (regional)
+wishes in their reserved pockets; owned members and protected copies are
+skipped. **Finish** closes the sort: unticked cards stay in the starting binder
+and ticks remain recorded but can no longer be undone from the list. Whole-pile
+undo, inserting pages, moving whole sections and offline sorting are not part of
+this feature.
+
 ## Adding a set selection
 
 On a set page, **Select cards** lets you add selected cards to the Wishlist or an

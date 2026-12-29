@@ -60,6 +60,17 @@ removal with `remove_owned_copies`. `binder_allocations.py` also supplies per-li
 card allocations for duplicate locations; `card_list_removal.py` keeps binder
 bulk removal atomic and `card_locations` reports owner-only `loose_copies`.
 
+**Sort new cards.** `card_sections.py` classifies cards into sections and
+evolution families using bundled data (`evolution_lines.json`, Japanese names);
+`sort_compare.py` compares rarity/finish/condition; `binder_places.py` is a pure
+finder for binder pockets plus `room`/`room_overview` and the fixed-query
+`load_binder_world`; `sort_copies.py`, `sort_setup.py` and `sort_state.py` handle
+owned copies, setup validation and saved job state; `sort_plan.py` freezes and
+annotates plans/replans; `sort_moves.py` owns `move_one_copy`, wish creation and
+matching, tick/untick snapshots, locking and exact restoration. Queries for
+owned copies and page placements are bounded by the owner's rows; regional
+catalogue lookups filter by species name/dex id in SQL.
+
 **Upsert convention.** `card_upsert.upsert_card` and `sync_service.upsert_set`
 implement query-then-update-or-insert. Card upserts support three modes —
 `partial` (catalogue list rows), `metadata_only` (never touch price state), and

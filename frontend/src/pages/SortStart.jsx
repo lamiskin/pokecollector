@@ -15,6 +15,7 @@ import { useSettings } from '../contexts/SettingsContext'
 import { SCAN_CONDITIONS } from '../utils/scanDefaults'
 import {
   SORT_FINISH_OPTIONS,
+  SORT_ROOMS,
   normalizeSortSetup,
   sortSetupPayload,
   sortSetupReady,
@@ -187,6 +188,34 @@ export default function SortStart() {
 
           <section className="space-y-2 rounded-2xl border border-border bg-bg-card p-4">
             <h2 className="text-[11px] font-black uppercase tracking-[0.16em] text-text-muted">
+              {t('sortCards.start.roomHeading')}
+            </h2>
+            <p className="text-xs text-text-secondary">{t('sortCards.start.roomNote')}</p>
+            <div
+              className="grid grid-cols-3 gap-2"
+              role="group"
+              aria-label={t('sortCards.start.roomLabel')}
+            >
+              {SORT_ROOMS.map(room => (
+                <button
+                  key={room}
+                  type="button"
+                  aria-pressed={values.room === room}
+                  onClick={() => set('room', room)}
+                  className={`min-h-11 rounded-xl border px-2 py-2 text-xs font-semibold transition-colors ${
+                    values.room === room
+                      ? 'border-brand-red bg-brand-red/10 text-text-primary'
+                      : 'border-border bg-bg-card text-text-secondary hover:border-text-muted'
+                  }`}
+                >
+                  {fill(t('sortCards.start.roomOption'), { count: room })}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="space-y-2 rounded-2xl border border-border bg-bg-card p-4">
+            <h2 className="text-[11px] font-black uppercase tracking-[0.16em] text-text-muted">
               {t('sortCards.start.conditionHeading')}
             </h2>
             <div
@@ -266,6 +295,12 @@ export default function SortStart() {
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs text-text-secondary">{t('sortCards.start.conditionHeading')}</span>
               <span className="text-xs font-semibold text-text-primary">{values.condition}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-text-secondary">{t('sortCards.start.roomRow')}</span>
+              <span className="text-xs font-semibold text-text-primary">
+                {fill(t('sortCards.start.roomOption'), { count: values.room })}
+              </span>
             </div>
           </section>
 
