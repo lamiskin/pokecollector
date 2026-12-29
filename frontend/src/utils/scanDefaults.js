@@ -216,6 +216,26 @@ export function resolveScanItemDefaults({
   return { values, sources }
 }
 
+// The values the express add paths (quick add, Add all, Add selected) file:
+// the per-field resolver above, with the server's own defaults as the fallback.
+// The catalogue's default finish is the caller's `catalogueVariant`; when it is
+// not known yet (review summaries before fetching the catalogue), pass null so
+// the finish resolves as "no value" rather than being guessed.
+export function resolveScanItemAddValues({
+  overrides = {}, snapshot = {}, catalogueVariant = null, lang = null,
+} = {}) {
+  return resolveScanItemDefaults({
+    overrides,
+    snapshot,
+    apiDefault: {
+      condition: DEFAULT_SCAN_CONDITION,
+      variant: catalogueVariant,
+      printingDetails: [],
+      lang,
+    },
+  })
+}
+
 // One display token per field, never an aggregate. "none" is an explicit
 // clear, not an absence.
 export function scanFieldSummary(field, value) {

@@ -70,6 +70,24 @@ describe('buildScanSummary', () => {
     expect(summary.counts.added).toBe(0)
     expect(summary.counts.dismissed).toBe(0)
     expect(summary.counts.pending).toBe(1)
+    expect(summary.entries[0].possibleMatch).toBe(true)
+  })
+
+  it('marks the scanner candidate as a possible match until a card is confirmed', () => {
+    const confirmed = capture(1, '30th-099_en')
+    confirmed.confirmedCardId = '30th-099_en'
+    const pending = { id: 2, resolved: false, matches: [{ id: 'x', name: 'X' }] }
+    const dismissed = { id: 3, resolved: true, matches: [{ id: 'y', name: 'Y' }], reviewOutcome: { result: 'dismissed', name: 'Y' } }
+    const summary = buildScanSummary([confirmed, pending, dismissed])
+    expect(summary.entries.map(entry => entry.possibleMatch)).toEqual([false, true, true])
+  })
+
+  it('does not call a scan without any candidate a possible match', () => {
+    const summary = buildScanSummary([
+      { id: 1, resolved: false, status: 'failed', matches: [] },
+      { id: 2, resolved: true, matches: null, reviewOutcome: { result: 'dismissed' } },
+    ])
+    expect(summary.entries.map(entry => entry.possibleMatch)).toEqual([false, false])
   })
 
   it('marks scans reviewed before summaries existed instead of inventing a reason', () => {
