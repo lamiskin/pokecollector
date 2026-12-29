@@ -453,7 +453,9 @@ export default function Analytics() {
                       valueSecondary={duplicateUnitPrice(item, formatPrice)}
                       onClick={() => setSelectedCard({ ...item, collection_item_id: item.id, id: item.card_id || item.id })}
                     />
-                    <div className="px-3 pb-2"><DuplicateLocations item={item} t={t} /></div>
+                    {(item.locations?.length > 0 || item.loose_copies > 0) && (
+                      <div className="px-3 pb-2"><DuplicateLocations item={item} t={t} /></div>
+                    )}
                   </div>
                 ))}
               </div>
