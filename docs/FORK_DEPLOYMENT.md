@@ -228,6 +228,44 @@ podman image inspect pokecollector-backend:prod pokecollector-frontend:prod \
 That build is a different artifact from a published release: record its IDs and
 do not present it as the release digests.
 
+### Advanced Holo API on a self-hosted origin
+
+The public Advanced Holo publisher (`https://pokecollector.romerg.de`) only
+allows its own origin for browser reads. Fork frontend images therefore build
+with an empty `VITE_HOLO_EFFECTS_API_BASE_URL` and resolve `/api/holo/...` on the
+app's own origin. Every deployment must serve that prefix to the public
+publisher: forward the path and query unchanged, send the publisher's `Host`
+header, and remove the browser `Origin` header. Keep routing all other `/api/`
+paths to the instance frontend. No backend route or database change is
+involved.
+
+Example Traefik file-provider objects (the existing app router handles all other
+paths; use unique names in each provider file and the deployment's own TLS
+settings):
+
+```yaml
+http:
+  routers:
+    router-pokecollector-holo:
+      rule: Host(`pokecollector.example.com`) && PathPrefix(`/api/holo/`)
+      priority: 100
+      entryPoints: [websecure]
+      middlewares: [strip-holo-origin]
+      service: service-pokecollector-holo
+      tls: {}
+  services:
+    service-pokecollector-holo:
+      loadBalancer:
+        passHostHeader: false
+        servers:
+          - url: https://pokecollector.romerg.de
+  middlewares:
+    strip-holo-origin:
+      headers:
+        customRequestHeaders:
+          Origin: ""
+```
+
 ## Seed an instance
 
 ### Dev
