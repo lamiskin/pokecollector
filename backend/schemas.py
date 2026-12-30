@@ -514,6 +514,10 @@ class SortTickUpdate(BaseModel):
     rev: int = Field(ge=0)
 
 
+class SortCloseRequest(BaseModel):
+    stopped: bool = False
+
+
 class BinderResponse(BaseModel):
     id: int
     name: str

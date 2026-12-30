@@ -376,15 +376,16 @@ class SortReviewPostgresTests(unittest.TestCase):
         tasks = plan_view["plan"]["tasks"]
         move_tasks = [task for task in tasks if task["kind"] == "move"]
         swap_tasks = [task for task in tasks if task["kind"] == "swap"]
-        self.assertTrue(swap_tasks)
-        if move_tasks and swap_tasks:
-            for swap in swap_tasks:
-                move = next(
-                    (m for m in move_tasks if m["to"] == swap["from"]),
-                    None,
-                )
-                self.assertIsNotNone(move, (move_tasks, swap_tasks))
-                self.assertLess(tasks.index(move), tasks.index(swap))
+        self.assertTrue(swap_tasks, tasks)
+        self.assertTrue(move_tasks, tasks)
+        for swap in swap_tasks:
+            move = next(
+                (m for m in move_tasks if m["copy"]["copy_id"] == swap["copy"]["copy_id"]),
+                None,
+            )
+            self.assertIsNotNone(move, (move_tasks, swap_tasks))
+            self.assertEqual(swap["from"], move["to"])
+            self.assertLess(tasks.index(move), tasks.index(swap))
         self._tick_all(job, plan_view)
 
     # 7/14: spare page excludes hold/box and is offered once
@@ -435,13 +436,22 @@ class SortReviewPostgresTests(unittest.TestCase):
         self.assertEqual(begun.status_code, 200, begun.text)
         view = begun.json()
         spare_questions = [q for q in view["questions"] if q["type"] == "spare"]
-        self.assertEqual(len(spare_questions), 1, spare_questions)
-        spare = spare_questions[0]["spare"]
-        self.assertNotIn(spare["binder_id"], {self.hold.id, self.box.id})
-        # The second section's place marks duplicate_spare and offers nothing.
-        self.assertTrue(
-            any(result.get("duplicate_spare") for result in view["places"].values())
-        )
+        self.assertEqual(len(spare_questions), 2, spare_questions)
+        spares = [(q["spare"]["binder_id"], q["spare"]["page"]) for q in spare_questions]
+        self.assertEqual(len(set(spares)), 2, spares)
+        for binder_id, _page in spares:
+            self.assertNotIn(binder_id, {self.hold.id, self.box.id})
+        for question in spare_questions:
+            answered = self.client.put(
+                f"/api/sort/jobs/{job.id}/choices",
+                json={"rev": view["rev"], "choices": {str(question["item_id"]): {"accept_spare": True}}},
+            )
+            self.assertEqual(answered.status_code, 200, answered.text)
+            view = answered.json()
+        self._file(job, items, view)
+        filed = self.client.post(f"/api/sort/jobs/{job.id}/plan", json={})
+        self.assertEqual(filed.status_code, 200, filed.text)
+        self._tick_all(job, filed.json())
 
     # 8: Supporters compare by printing, not name
     def test_supporters_compare_by_printing_not_name(self):

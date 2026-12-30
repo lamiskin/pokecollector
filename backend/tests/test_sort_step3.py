@@ -291,7 +291,7 @@ class SortStep3Tests(unittest.TestCase):
         self.assertEqual(types_by_item[items[1].id], "unknown")
         for item in items:
             record = view["verdicts"][str(item.id)]
-            self.assertEqual(record["verdict"], "new")
+            self.assertEqual(record["verdict"], "ask")
             self.assertIsNone(record["section"])
             self.assertIsNone(record["place"])
         self.assertEqual(view["places"], {})
@@ -392,7 +392,7 @@ class SortStep3Tests(unittest.TestCase):
         self.assertEqual(verdicts[str(items[0].id)]["verdict"], "same")
         self.assertEqual(verdicts[str(items[1].id)]["verdict"], "keep")
         self.assertEqual(verdicts[str(items[2].id)]["verdict"], "new")
-        self.assertEqual(verdicts[str(items[3].id)]["verdict"], "new")
+        self.assertEqual(verdicts[str(items[3].id)]["verdict"], "ask")
         for staying_id in (items[0].id, items[1].id):
             self.assertIsNone(verdicts[str(staying_id)]["place"])
         # The unresolved unknown/trainer card has no place either until answered.
@@ -403,6 +403,28 @@ class SortStep3Tests(unittest.TestCase):
         self.assertEqual(set(view["places"]), {"line:19:en"})
         self.assertNotIn("line:4:en", view["places"])
         self.assertNotIn("line:52:en", view["places"])
+
+    def test_staying_cards_leave_their_pockets_free(self):
+        stay = self.add_card("stay-free_en", "Stay Free Card", types=["Colorless"], dex_ids=[52])
+        self.add_owned(stay, slots=(5,))
+        relative = self.add_card("relative-free_en", "Relative Free Card", types=["Colorless"], dex_ids=[20])
+        self.add_owned(relative, binder=self.box)
+        new = self.add_card("going-free_en", "Going Free Card", types=["Colorless"], dex_ids=[19])
+
+        with_stay_job, with_stay_items = self.make_job([{"card": stay}, {"card": new}])
+        with_stay = self.begin(with_stay_job)
+        self.assertEqual(with_stay["verdicts"][str(with_stay_items[0].id)]["verdict"], "same")
+        self.assertIsNone(with_stay["verdicts"][str(with_stay_items[0].id)]["place"])
+        stay_place = with_stay["verdicts"][str(with_stay_items[1].id)]["place"]
+        self.assertIsNotNone(stay_place)
+        self.assertEqual(
+            self.client.post(f"/api/sort/jobs/{with_stay_job.id}/close").status_code, 200,
+        )
+
+        without_job, without_items = self.make_job([{"card": new}])
+        without = self.begin(without_job)
+        without_place = without["verdicts"][str(without_items[0].id)]["place"]
+        self.assertEqual(stay_place, without_place)
 
     def test_jobs_listing_returns_recent_scan_jobs(self):
         card = self.add_card("list-4_en", "List Card")

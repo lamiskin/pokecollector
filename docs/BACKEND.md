@@ -294,7 +294,7 @@ still exist but no new UI links to them.
 | PUT | `/api/sort/jobs/{job}/choices` | Merge answers; requires `rev`; invalid values 422; stale 409 |
 | POST | `/api/sort/jobs/{job}/plan` | Mark accepted spare pages and freeze tasks, or replan one `unit_key` |
 | POST | `/api/sort/jobs/{job}/ticks` | `{task_id, on, rev}` tick/untick in one transaction |
-| POST | `/api/sort/jobs/{job}/close` | Finish the sort; unticked cards stay in the starting binder |
+| POST | `/api/sort/jobs/{job}/close` | Finish the sort (`{}`), or stop it with `{stopped: true}` so it can be restarted from its saved state; unticked cards stay in the starting binder |
 
 Binder columns are `page_sections` (JSON map) and `sort_protected`; scan jobs
 store `sort_state`. Services: `card_sections` and bundled `evolution_lines.json`

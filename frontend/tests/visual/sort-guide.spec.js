@@ -359,7 +359,9 @@ function installSortApi(page, { duplicateQuestion = false } = {}) {
       return json(buildView())
     }
     if (path === '/api/sort/jobs/42/close' && method === 'POST') {
-      jobStatus = 'closed'
+      let body = {}
+      try { body = request.postDataJSON() || {} } catch { body = {} }
+      jobStatus = body.stopped ? 'stopped' : 'closed'
       rev += 1
       return json(buildView())
     }
@@ -473,6 +475,23 @@ test('Continue from an open conflict opens that sort without leftover block stat
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
 })
 
+test('scan list shows one photo and restart sort for a stopped sort', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page)
+  await page.route('**/api/sort/jobs', route => route.fulfill({
+    status: 200,
+    json: { jobs: [{ id: 42, total: 1, unresolved: 1, status: 'done', sort_status: 'stopped' }] },
+  }))
+  await page.goto('/sort')
+  await expect(page.getByText('1 photo')).toBeVisible()
+  await expect(page.getByText('1 photos')).toHaveCount(0)
+  await expect(page.getByText('Restart sort')).toBeVisible()
+})
+
 test('duplicate question shows the real card name and both pictures', async ({ page }) => {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'sort-demo-token')
@@ -499,6 +518,7 @@ test('Stop this sort confirms and returns to the sort setup from an early stage'
   await page.getByRole('button', { name: 'Stop this sort' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('No cards have been filed or moved.')
   await dialog.getByRole('button', { name: 'Stop this sort' }).click()
   await expect(page).toHaveURL(/\/sort$/)
   await expect(page.getByRole('heading', { name: 'Sort new cards' })).toBeVisible()
@@ -598,6 +618,12 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await emberAfterReload.focus()
   await page.keyboard.press('Space')
   await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByRole('button', { name: 'Stop this sort' }).click()
+  const filedDialog = page.getByRole('dialog')
+  await expect(filedDialog).toContainText('Cards you already ticked stay where they are')
+  await filedDialog.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await expect(page.getByText('This sort is finished. Cards you did not tick stayed in the starting binder, and ticks can no longer be undone from this list.').first()).toBeVisible()

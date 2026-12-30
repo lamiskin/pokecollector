@@ -106,12 +106,8 @@ def spare_markings(view, setup=None):
             choice = choices.get(str(record.get("item_id")))
             if isinstance(choice, dict) and isinstance(choice.get("accept_spare"), bool):
                 answers.append(choice["accept_spare"])
-        if result.get("duplicate_spare"):
-            if any(answers):
-                _plan_error(
-                    "sort_spare_duplicate",
-                    "That spare page is already offered for another section. Nothing was changed.",
-                )
+        if result.get("duplicate_spare") or result.get("lone"):
+            # An acceptance from before the layout/answer changed is outdated.
             continue
         if not answers:
             unanswered.append(unit_key_value)
@@ -600,7 +596,10 @@ def _unit_tasks(records, unit_key_value, context, world_state):
     elif multi_member and not (relative_in_pile or relative_kept):
         boxed_reason = "lone"
     elif place is None:
-        decision = _place_choice_for_unit(records, context["choices"])
+        decision = (
+            None if result.get("duplicate_spare")
+            else _place_choice_for_unit(records, context["choices"])
+        )
         boxed_reason = "declined" if decision == "declined" and spare else "full"
     if boxed_reason:
         return [
@@ -653,6 +652,15 @@ def _unit_tasks(records, unit_key_value, context, world_state):
             tasks.append(_box_task(record, unit_key_value, "full", context["setup"]))
             continue
         new_slot_for_member[member_key] = slot
+        if extra_place is not None:
+            _add_placement(
+                world_state,
+                binder_id=rec_place["binder_id"], page=rec_place["page"], slot=int(slot),
+                card_id=record.get("card_id"), section=unit.get("section"), shape=1,
+                unit_key_value=unit_key_value, member_key=member_key,
+                name=record.get("name"), lang=unit.get("lang"),
+                placement_id=f"planned-extra:{unit_key_value}:{record['item_id']}:{slot}",
+            )
         task_meta = unit_meta
         if extra_place is not None:
             task_meta = {
@@ -899,24 +907,27 @@ def _pocket_key(location):
         return None
 
 
+def _task_copy_id(task):
+    copy_snapshot = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+    return copy_snapshot.get("copy_id")
+
+
 def _repoint_swaps_at_moved_pockets(tasks):
-    """A swap of a copy a family move relocates targets the moved pocket."""
-    moved_to = {}
+    """A swap of a copy a family move relocates follows the moved copy."""
+    moved_by_copy = {}
     for task in tasks:
         if task.get("kind") != "move":
             continue
-        destination = task.get("to") or {}
-        source = task.get("from") or {}
-        if destination.get("kind") == "pocket" and source.get("kind") == "pocket":
-            key = _pocket_key(source)
-            if key is not None:
-                moved_to[key] = task
-    if not moved_to:
+        copy_id = _task_copy_id(task)
+        if copy_id:
+            moved_by_copy[str(copy_id)] = task
+    if not moved_by_copy:
         return
     for task in tasks:
         if task.get("kind") != "swap":
             continue
-        move = moved_to.get(_pocket_key(task.get("from")))
+        copy_id = _task_copy_id(task)
+        move = moved_by_copy.get(str(copy_id)) if copy_id else None
         if move is None:
             continue
         destination = copy.deepcopy(move.get("to") or {})
@@ -949,6 +960,7 @@ def order_plan_tasks(tasks):
     remaining = sorted(tasks, key=sort_key)
     freeing = defaultdict(list)
     placed_at = defaultdict(list)
+    moved_by_copy = defaultdict(list)
     for task in remaining:
         if task.get("kind") != "move":
             continue
@@ -959,6 +971,9 @@ def order_plan_tasks(tasks):
         destination_key = _pocket_key(task.get("to"))
         if destination_key is not None:
             placed_at[destination_key].append(task.get("id"))
+        copy_id = _task_copy_id(task)
+        if copy_id:
+            moved_by_copy[str(copy_id)].append(task.get("id"))
 
     def dependencies(task):
         deps = []
@@ -970,6 +985,9 @@ def order_plan_tasks(tasks):
             source_key = _pocket_key(task.get("from"))
             if source_key is not None:
                 deps.extend(move_id for move_id in placed_at.get(source_key, []) if move_id != task.get("id"))
+            copy_id = _task_copy_id(task)
+            if copy_id:
+                deps.extend(move_id for move_id in moved_by_copy.get(str(copy_id), []) if move_id != task.get("id"))
         return deps
 
     ordered = []
@@ -1103,7 +1121,16 @@ def replan_unit(db, user, setup, view, plan, unit_key):
     context = _plan_context(db, user, setup, view)
     world_state = context["world_state"]
     other_tasks = [task for task in tasks if task.get("unit_key") != unit_key]
-    _reserve_other_tasks(world_state, other_tasks)
+    old_unit_tasks = [task for task in tasks if task.get("unit_key") == unit_key]
+    old_move_copies = {
+        str(_task_copy_id(task)) for task in old_unit_tasks
+        if task.get("kind") == "move" and _task_copy_id(task)
+    }
+    reserve_tasks = [
+        task for task in other_tasks
+        if not (task.get("kind") == "swap" and str(_task_copy_id(task)) in old_move_copies)
+    ]
+    _reserve_other_tasks(world_state, reserve_tasks)
     new_tasks = []
     if str(unit_key).startswith("swap:"):
         item_id = str(unit_key).split(":", 1)[1]
@@ -1121,8 +1148,44 @@ def replan_unit(db, user, setup, view, plan, unit_key):
         if records:
             records = sorted(records, key=lambda record: (record.get("position") or 0, str(record.get("item_id"))))
             new_tasks.extend(_unit_tasks(records, unit_key, context, world_state))
+    new_move_copies = {
+        str(_task_copy_id(task)) for task in new_tasks
+        if task.get("kind") == "move" and _task_copy_id(task)
+    }
+    new_moves_by_copy = {
+        str(_task_copy_id(task)): task for task in new_tasks
+        if task.get("kind") == "move" and _task_copy_id(task)
+    }
+    linked_copy_ids = old_move_copies | new_move_copies
+    final_other = []
+    for task in other_tasks:
+        if task.get("kind") != "swap" or str(_task_copy_id(task)) not in linked_copy_ids:
+            final_other.append(task)
+            continue
+        move = new_moves_by_copy.get(str(_task_copy_id(task)))
+        if move is not None:
+            updated_swap = copy.deepcopy(task)
+            destination = copy.deepcopy(move.get("to") or {})
+            updated_swap["from"] = copy.deepcopy(destination)
+            updated_swap["to"] = copy.deepcopy(destination)
+            if isinstance(updated_swap.get("copy"), dict):
+                updated_swap["copy"]["location"] = copy.deepcopy(destination)
+            final_other.append(updated_swap)
+            continue
+        record = next(
+            (
+                entry for entry in (view.get("verdicts") or {}).values()
+                if str(entry.get("item_id")) == str(task.get("item_id"))
+            ),
+            None,
+        )
+        if record is not None:
+            rebuilt = _swap_task(record, context, world_state, unit_key_override=task.get("unit_key"))
+            final_other.extend(rebuilt)
+        else:
+            final_other.append(task)
     updated_plan = copy.deepcopy(plan)
-    updated_plan["tasks"] = order_plan_tasks(other_tasks + new_tasks)
+    updated_plan["tasks"] = order_plan_tasks(final_other + new_tasks)
     updated_plan["updated_at"] = datetime.datetime.utcnow().isoformat()
     return updated_plan
 
@@ -1200,6 +1263,7 @@ def annotate_plan(db, user, setup, plan, job_id=None):
             wishes_by_slot[(int(wish.binder_id), int(wish.page), int(wish.slot))] = wish
     freeing_slots = set()
     exact_swap_slots = set()
+    move_destinations_by_copy = defaultdict(set)
     for task in tasks:
         if task.get("kind") == "move":
             source = task.get("from") or {}
@@ -1210,6 +1274,10 @@ def annotate_plan(db, user, setup, plan, job_id=None):
                     ))
                 except (KeyError, TypeError, ValueError):
                     pass
+            copy_id = _task_copy_id(task)
+            destination_key = _pocket_key(task.get("to"))
+            if copy_id and destination_key is not None:
+                move_destinations_by_copy[str(copy_id)].add(destination_key)
         if task.get("kind") == "swap":
             source = task.get("from") or {}
             to = task.get("to") or {}
@@ -1239,8 +1307,14 @@ def annotate_plan(db, user, setup, plan, job_id=None):
         if task.get("kind") in {"move", "swap"} and copy_snapshot is not None:
             live_copy = copies_by_id.get(copy_snapshot.get("copy_id"))
             if live_copy is None or not _location_matches(live_copy.get("location"), task.get("from")):
-                changed = True
-                reason = reason or "card"
+                pending_destinations = move_destinations_by_copy.get(str(copy_snapshot.get("copy_id")), set())
+                pending_match = (
+                    task.get("kind") == "swap"
+                    and _pocket_key(task.get("from")) in pending_destinations
+                )
+                if not pending_match:
+                    changed = True
+                    reason = reason or "card"
         to = task.get("to") or {}
         to_kind = to.get("kind")
         if to_kind == "pocket":
@@ -1261,12 +1335,26 @@ def annotate_plan(db, user, setup, plan, job_id=None):
                 ):
                     changed = True
                     reason = reason or "pocket"
-                elif task.get("section") is not None and page not in marks_by_binder.get(binder_id, set()):
-                    changed = True
-                    reason = reason or "pocket"
                 else:
                     occupant = placements_by_slot.get((binder_id, page, slot))
-                    if (binder_id, page, slot) in exact_swap_slots:
+                    slot_key = (binder_id, page, slot)
+                    swap_copy_id = str(copy_snapshot.get("copy_id")) if copy_snapshot else None
+                    pending_move_here = bool(
+                        task.get("kind") == "swap"
+                        and swap_copy_id
+                        and slot_key in move_destinations_by_copy.get(swap_copy_id, set())
+                    )
+                    swap_in_place = task.get("kind") == "swap" and (
+                        slot_key in exact_swap_slots or pending_move_here
+                    )
+                    if (
+                        task.get("section") is not None
+                        and page not in marks_by_binder.get(binder_id, set())
+                        and not swap_in_place
+                    ):
+                        changed = True
+                        reason = reason or "pocket"
+                    elif task.get("kind") == "swap" and slot_key in exact_swap_slots:
                         expected = task.get("from") or {}
                         occupant_matches = bool(
                             occupant is not None
@@ -1281,12 +1369,14 @@ def annotate_plan(db, user, setup, plan, job_id=None):
                                 or str(occupant.get("binder_card_id")) == str(expected.get("binder_card_id"))
                             )
                         )
-                        if not occupant_matches:
+                        moved_here = pending_move_here and (occupant is None or slot_key in freeing_slots)
+                        if not (occupant_matches or moved_here):
                             changed = True
                             reason = reason or "pocket"
-                    elif occupant is not None and (binder_id, page, slot) not in freeing_slots:
-                        changed = True
-                        reason = reason or "pocket"
+                    elif occupant is not None and slot_key not in freeing_slots:
+                        if not pending_move_here:
+                            changed = True
+                            reason = reason or "pocket"
                 wish = wishes_by_slot.get((binder_id, page, slot)) if binder is not None else None
                 if wish is not None and not wish_matches_task_member(db, wish, task, slot=slot):
                     changed = True

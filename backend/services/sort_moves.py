@@ -730,10 +730,27 @@ def _live_unplaced_in_binder(db, item_id, binder_id, kind="hold"):
     return _location(kind, binder_id, row=row, placement=None)
 
 
-def _live_copy_location(db, item_id, expected, binders_by_id):
+def _live_copy_location(db, item_id, expected, binders_by_id, user_id=None):
     expected = dict(expected or {})
     kind = str(expected.get("kind") or "none")
     if kind == "none":
+        item = (
+            db.query(CollectionItem)
+            .filter(CollectionItem.id == int(item_id))
+            .populate_existing()
+            .first()
+        )
+        if item is None:
+            _conflict("sort_location_changed", "The old copy no longer exists.")
+        if user_id is not None:
+            allocated = collection_binder_allocation_counts(
+                db, user_id, [int(item_id)],
+            ).get(int(item_id), 0)
+            if int(item.quantity or 0) - int(allocated) < 1:
+                _conflict(
+                    "sort_location_changed",
+                    "The copy is no longer loose. Nothing was changed.",
+                )
         return {"kind": "none"}
     binder_id = expected.get("binder_id")
     binder = _binder_or_conflict(
@@ -983,7 +1000,9 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
         if item_id is None:
             _conflict("sort_task_missing", "This task has no owned copy.")
         expected_from = task.get("from") or copy_info.get("location") or {}
-        source = _live_copy_location(db, int(item_id), expected_from, binders_by_id)
+        source = _live_copy_location(
+            db, int(item_id), expected_from, binders_by_id, user_id=user_id,
+        )
         target = _target_location(
             db, task.get("to"), binders_by_id, required_section=task.get("section"),
         )
@@ -1010,7 +1029,9 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
                 "to": {"kind": "hold", "binder_id": int(hold_binder_id)},
             }
         else:
-            old_source = _live_copy_location(db, int(old_item_id), old_from, binders_by_id)
+            old_source = _live_copy_location(
+                db, int(old_item_id), old_from, binders_by_id, user_id=user_id,
+            )
             old_move = {
                 "item_id": int(old_item_id),
                 "from": old_source,

@@ -353,7 +353,7 @@ export default function SortStart() {
                     >
                       <span className="min-w-0">
                         <span className="block text-sm font-semibold text-text-primary">
-                          {fill(t('sortCards.start.jobMeta'), { count: job.total })}
+                          {fill(t(job.total === 1 ? 'sortCards.start.jobMetaOne' : 'sortCards.start.jobMeta'), { count: job.total })}
                         </span>
                         <span className="block text-xs text-text-secondary">
                           {fill(t('sortCards.start.jobUnresolved'), { count: job.unresolved })}
@@ -362,7 +362,9 @@ export default function SortStart() {
                       <span className="flex-shrink-0 text-xs font-semibold text-brand-red">
                         {job.sort_status === 'open'
                           ? t('sortCards.start.jobOpen')
-                          : t('sortCards.start.jobStart')}
+                          : job.sort_status === 'stopped'
+                            ? t('sortCards.start.jobRestart')
+                            : t('sortCards.start.jobStart')}
                       </span>
                     </button>
                   </li>

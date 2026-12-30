@@ -101,15 +101,42 @@ class RestoreUpgradesOldSchemaTests(unittest.TestCase):
         engine = create_engine(self.url)
         Session = sessionmaker(bind=engine, autoflush=False)
         upload = UploadFile(file=io.BytesIO(self.dump_bytes), filename="old.sql")
+        import database
+        from services import digital_sets
+
+        called = []
+
+        def spy(name, owner, attribute):
+            original = getattr(owner, attribute)
+
+            def wrapper(*args, **kwargs):
+                called.append(name)
+                return original(*args, **kwargs)
+
+            return patch.object(owner, attribute, side_effect=wrapper)
+
         with patch.object(backup_api, "DATABASE_URL", self.url), patch.object(
             backup_api, "BACKUP_DIR", self.temp_dir.name,
         ), patch.object(backup_api, "get_db_params", return_value=self.params), patch.object(
             backup_api, "_clear_idempotency_keys", return_value=None,
-        ), Session() as db:
+        ), spy("schema", database, "_run_migrations"), spy(
+            "card_ids", database, "migrate_card_ids"
+        ), spy("variants", database, "harden_collection_variant_constraints"), spy(
+            "legacy_binder", database, "migrate_legacy_collection_binder_entries"
+        ), spy("custom_owner", database, "migrate_custom_card_ownership"), spy(
+            "admin_settings", database, "migrate_admin_user_settings"
+        ), spy("digital", digital_sets, "refresh_digital_catalogue_flags"), Session() as db:
             result = asyncio.run(backup_api.restore_backup(
                 file=upload, current_user=SimpleNamespace(role="admin"), db=db,
             ))
         self.assertEqual(result["message"], "Database restored successfully")
+        self.assertIn("schema", called)
+        self.assertIn("card_ids", called)
+        self.assertIn("variants", called)
+        self.assertIn("legacy_binder", called)
+        self.assertIn("custom_owner", called)
+        self.assertIn("admin_settings", called)
+        self.assertIn("digital", called)
         columns = {col["name"] for col in inspect(engine).get_columns("binders")}
         self.assertIn("page_sections", columns)
         self.assertIn("sort_protected", columns)

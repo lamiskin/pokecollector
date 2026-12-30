@@ -579,9 +579,14 @@ function SortGuideInner() {
 
   async function stopSort() {
     if (closing) return
+    const items = Array.isArray(view?.items) ? view.items : []
+    const hasFiled = Boolean(view?.plan || view?.ticks && Object.keys(view.ticks).length)
+      || items.some(item => item?.resolved || item?.reviewOutcome?.result === 'added')
     const confirmed = await confirmDialog({
       title: tRef.current('sortCards.guide.stopTitle'),
-      message: tRef.current('sortCards.guide.stopConfirm'),
+      message: tRef.current(hasFiled
+        ? 'sortCards.guide.stopConfirmFiled'
+        : 'sortCards.guide.stopConfirmNothing'),
       confirmLabel: tRef.current('sortCards.guide.stopSort'),
       cancelLabel: tRef.current('sortCards.guide.back'),
     })
@@ -592,7 +597,7 @@ function SortGuideInner() {
     }
     setClosing(true)
     try {
-      await closeSortJob(jobId)
+      await closeSortJob(jobId, true)
       invalidateBinderState(queryClient)
       navigate('/sort')
     } catch (error) {
@@ -662,21 +667,23 @@ function SortGuideInner() {
               {closing ? t('sortCards.plan.finishing') : t('sortCards.guide.stopSort')}
             </button>
           ) : null}
-          <button
-            type="button"
-            className="btn-primary min-h-11"
-            onClick={() => {
-              setBlock(null)
-              setStarting(true)
-              beginSortJob(jobId).then(data => {
-                queryClient.setQueryData(['sort-job', jobId], data)
-                setStarting(false)
-              }).catch(() => setStarting(false))
-            }}
-          >
-            <RefreshCw size={15} aria-hidden />
-            {t('sortCards.guide.retry')}
-          </button>
+          {block.kind !== 'closed' ? (
+            <button
+              type="button"
+              className="btn-primary min-h-11"
+              onClick={() => {
+                setBlock(null)
+                setStarting(true)
+                beginSortJob(jobId).then(data => {
+                  queryClient.setQueryData(['sort-job', jobId], data)
+                  setStarting(false)
+                }).catch(() => setStarting(false))
+              }}
+            >
+              <RefreshCw size={15} aria-hidden />
+              {t('sortCards.guide.retry')}
+            </button>
+          ) : null}
         </div>
       </div>
     )

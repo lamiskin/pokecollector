@@ -113,9 +113,10 @@ for another member now occupies the target pocket, or the copy cap of 99 would b
 exceeded. Missing family members create normal (base form) or name (regional)
 wishes in their reserved pockets; owned members and protected copies are
 skipped. **Finish** closes the sort: unticked cards stay in the starting binder
-and ticks remain recorded but can no longer be undone from the list. Whole-pile
-undo, inserting pages, moving whole sections and offline sorting are not part of
-this feature.
+and ticks remain recorded but can no longer be undone from the list. **Stop this
+sort** stops it instead: the sort is listed again and can be restarted from its
+current choices, plan and ticks, or finished later. Whole-pile undo, inserting
+pages, moving whole sections and offline sorting are not part of this feature.
 
 ## Adding a set selection
 

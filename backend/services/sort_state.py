@@ -23,7 +23,7 @@ def normalize_sort_state(raw) -> dict | None:
     if raw.get("v") != SORT_STATE_VERSION:
         return None
     status = raw.get("status")
-    if status not in {"open", "closed"}:
+    if status not in {"open", "closed", "stopped"}:
         return None
     rev = raw.get("rev")
     if isinstance(rev, bool) or not isinstance(rev, int) or rev < 0:

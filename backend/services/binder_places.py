@@ -392,9 +392,10 @@ def _placement_matches_location(placement: dict, location) -> bool:
     return True
 
 
-def _spare_page(state, section) -> dict | None:
+def _spare_page(state, section, exclude_pages=None) -> dict | None:
     if not section:
         return None
+    exclude_pages = exclude_pages or set()
     binders_by_id = state["binders_by_id"]
     candidates = []
     for binder_id, binder in binders_by_id.items():
@@ -409,6 +410,8 @@ def _spare_page(state, section) -> dict | None:
         has_any_mark = bool(marks)
         rank = 0 if has_section else 1 if has_any_mark else 2
         for page in range(1, page_count + 1):
+            if (binder_id, page) in exclude_pages:
+                continue
             if marks.get(page) is not None:
                 continue
             if state["placements_by_page"].get((binder_id, page)):
@@ -558,6 +561,10 @@ def _candidate_groups(task, state):
                             })
                 if not valid:
                     continue
+                # Protected binders may take new cards, but existing copies are
+                # never moved into them.
+                if moves and binder.get("protected"):
+                    continue
                 if _moves_have_cycle(moves, placements):
                     continue
                 page_size = state["page_size"](binder_id, page)
@@ -590,12 +597,10 @@ def find_places(world: dict, units: list[dict]) -> dict:
         tasks.extend(_unit_tasks(unit))
 
     results = {}
-    spare_cache = {}
+    claimed_spares = set()
     for task in tasks:
         section = task.get("section")
-        if section not in spare_cache:
-            spare_cache[section] = _spare_page(state, section)
-        spare = spare_cache[section]
+        spare = _spare_page(state, section, exclude_pages=claimed_spares)
 
         blocking = []
         for card in task.get("blocking_cards") or []:
@@ -621,6 +626,8 @@ def find_places(world: dict, units: list[dict]) -> dict:
             if best is None or key < best[0]:
                 best = (key, binder_id, page, group, moves)
         if best is None:
+            if spare is not None:
+                claimed_spares.add((int(spare["binder_id"]), int(spare["page"])))
             results[task["id"]] = {
                 "place": None, "full": True, "blocked_by": None,
                 "spare": spare,
