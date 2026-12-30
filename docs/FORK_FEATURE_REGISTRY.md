@@ -75,6 +75,7 @@ Rules:
 | 15 | Non-blocking own-photo upload on scan add | `fork-only` | `fork-v1.67.1-10` |
 | 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
 | 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | `fork-v1.67.1-12` |
+| 18 | Sort new cards guided filing | `fork-only` | not released |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
@@ -565,6 +566,27 @@ Rules:
   `test_binder_layouts.py`; `frontend/src/utils/collectionLoose.test.js`,
   `tests/visual/bulk-removal.spec.js`, `tests/pwa/collection-unfiled.spec.js`,
   `tests/pwa/duplicates-where.spec.js`.
+
+### 18. Sort new cards guided filing
+
+- **Purpose:** Guide a pile of newly scanned cards through section/family
+  classification, comparison with owned copies, binder placement, a frozen tick
+  list and exact undo, with page sections, protection and room to grow.
+- **Upstream status:** `fork-only` — a complete fork feature behind the
+  off-by-default `sort_cards_enabled` setting; no upstream submission is
+  planned. Next: none.
+- **Fork source:** `personal/sort-new-cards`.
+- **Scope:** `api/sort_cards.py`, `services/sort_*.py`, `services/binder_places.py`,
+  `services/card_sections.py`, `api/settings.py`, binder/scan schema additions,
+  bundled evolution/name data, the `/sort` pages and `utils/sortCards.js`.
+- **Intentional behavior:** Off by default, with existing responses and screens
+  unchanged while off. When on, sort mode never writes Live scan setup or review
+  defaults. Moves are ticked one at a time through a single transactional move
+  primitive; untick restores exact rows and placements or refuses unchanged.
+- **Upstream overlap:** none.
+- **Evidence:** `test_sort_cards.py`, `test_sort_places.py`, `test_sort_step2.py`
+  through `test_sort_step6_postgres.py`, `test_sort_review_postgres.py`,
+  `test_existing_endpoints_postgres.py`; frontend sort unit and visual specs.
 
 ### 17. Same-origin Advanced Holo publisher in fork builds
 

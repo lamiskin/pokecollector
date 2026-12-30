@@ -20,6 +20,7 @@ import {
   resolveAndAddScanJobItem,
   resolveScanJobItem,
 } from '../api/client'
+import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { useSettings } from '../contexts/SettingsContext'
 import { fetchScanPhotoToKeep, useScanItemPhoto } from '../hooks/useScanItemPhoto'
 import {
@@ -295,8 +296,9 @@ function GuideFooter({ back, next, nextDisabled, nextLabel, note }) {
   )
 }
 
-export default function SortGuide() {
+function SortGuideInner() {
   const { t } = useSettings()
+  const confirmDialog = useConfirmDialog()
   const tRef = useRef(t)
   tRef.current = t
   const navigate = useNavigate()
@@ -557,7 +559,7 @@ export default function SortGuide() {
     }
   }
 
-  async function finishSort() {
+  async function finishSort({ navigateAfter = false } = {}) {
     if (closing || !view || view.status === 'closed') return
     setClosing(true)
     setTickError('')
@@ -565,8 +567,38 @@ export default function SortGuide() {
       const updated = await closeSortJob(jobId)
       queryClient.setQueryData(['sort-job', jobId], updated)
       invalidateBinderState(queryClient)
+      if (navigateAfter) navigate('/sort')
     } catch (error) {
-      setTickError(getApiErrorMessage(error, tRef.current('sortCards.plan.finishFailed')))
+      const message = getApiErrorMessage(error, tRef.current('sortCards.plan.finishFailed'))
+      setTickError(message)
+      toast.error(message)
+    } finally {
+      setClosing(false)
+    }
+  }
+
+  async function stopSort() {
+    if (closing) return
+    const confirmed = await confirmDialog({
+      title: tRef.current('sortCards.guide.stopTitle'),
+      message: tRef.current('sortCards.guide.stopConfirm'),
+      confirmLabel: tRef.current('sortCards.guide.stopSort'),
+      cancelLabel: tRef.current('sortCards.guide.back'),
+    })
+    if (!confirmed) return
+    if (view && view.status === 'closed') {
+      navigate('/sort')
+      return
+    }
+    setClosing(true)
+    try {
+      await closeSortJob(jobId)
+      invalidateBinderState(queryClient)
+      navigate('/sort')
+    } catch (error) {
+      const message = getApiErrorMessage(error, tRef.current('sortCards.plan.finishFailed'))
+      setTickError(message)
+      toast.error(message)
     } finally {
       setClosing(false)
     }
@@ -616,10 +648,20 @@ export default function SortGuide() {
     return (
       <div className="mx-auto max-w-xl space-y-3 py-6 text-center">
         <p role="alert" className="text-sm text-text-secondary">{message}</p>
-        <div className="flex justify-center gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           <Link to="/sort" className="btn-secondary min-h-11 justify-center">
             {t('sortCards.guide.backToSort')}
           </Link>
+          {block.kind !== 'closed' && block.kind !== 'not_found' ? (
+            <button
+              type="button"
+              disabled={closing}
+              className="btn-secondary min-h-11 text-brand-red"
+              onClick={() => void stopSort()}
+            >
+              {closing ? t('sortCards.plan.finishing') : t('sortCards.guide.stopSort')}
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn-primary min-h-11"
@@ -670,7 +712,9 @@ export default function SortGuide() {
   const items = Array.isArray(view.items) ? view.items : []
   const active = hasActiveSortItems(items)
   const processingDone = items.filter(item => ['done', 'failed'].includes(item?.status)).length
-  const currentStage = stage || initialSortStage(view, requestedStage)
+  const rawStage = stage || initialSortStage(view, requestedStage)
+  const hasPlan = Boolean(view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks))
+  const currentStage = hasPlan && rawStage !== 'list' && rawStage !== 'check' ? 'list' : rawStage
   const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
   const itemsById = new Map(items.map(entry => [entry.id, entry]))
   const placeResults = view.places && typeof view.places === 'object' ? view.places : {}
@@ -682,6 +726,8 @@ export default function SortGuide() {
   const placeQuestions = placeSortQuestions(view)
   const verdicts = sortVerdicts(view)
   const duplicateQuestions = sortQuestions(view, ['duplicate'])
+  const missingQuestions = sortQuestions(view, ['missing_card'])
+  const verdictsById = new Map(verdicts.map(record => [String(record.item_id), record]))
   const chooseCards = verdicts.filter(record => (
     record.reason !== 'duplicate'
     && !['finish', 'duplicate'].includes(record.question)
@@ -696,6 +742,16 @@ export default function SortGuide() {
         <ArrowLeft size={15} aria-hidden />
         {t('sortCards.guide.backToSort')}
       </Link>
+      {view.status !== 'closed' ? (
+        <button
+          type="button"
+          disabled={closing}
+          onClick={() => void stopSort()}
+          className="btn-ghost ml-auto min-h-11 px-3 text-xs text-brand-red"
+        >
+          {closing ? t('sortCards.plan.finishing') : t('sortCards.guide.stopSort')}
+        </button>
+      ) : null}
     </div>
   )
 
@@ -804,6 +860,38 @@ export default function SortGuide() {
             })}
           </div>
         )}
+        {missingQuestions.length > 0 ? (
+          <div className="space-y-3">
+            {missingQuestions.map(question => (
+              <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-3">
+                <div className="flex items-center gap-3">
+                  <PhotoThumb
+                    jobId={jobId}
+                    item={itemsById.get(question.item_id)}
+                    label={fill(t('sortCards.guide.photoNumber'), { number: Number(itemsById.get(question.item_id)?.position ?? 0) + 1 })}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-text-primary">{question.name}</p>
+                    <p className="text-xs text-text-secondary">{t('sortCards.guide.missingCardBody')}</p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Link to={`/scans/${jobId}`} className="btn-secondary min-h-11 flex-1 justify-center text-xs">
+                    {t('sortCards.guide.openReview')}
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void skipItem(itemsById.get(question.item_id))}
+                    className="btn-ghost min-h-11 flex-1 justify-center text-xs"
+                  >
+                    {saving ? t('sortCards.guide.skipping') : t('sortCards.guide.skipPhoto')}
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : null}
         <GuideFooter
           next={() => goStage(nextSortStage('which_card'))}
           nextDisabled={saving || stageBlocked(view, 'which_card')}
@@ -924,7 +1012,7 @@ export default function SortGuide() {
         />
 
         {duplicateQuestions.map(question => {
-          const record = verdicts[String(question.item_id)]
+          const record = verdictsById.get(String(question.item_id))
           return (
             <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
               <div>
@@ -940,7 +1028,7 @@ export default function SortGuide() {
               <div className="grid grid-cols-2 gap-2">
                 {(question.options || []).map(option => {
                   const item = itemsById.get(option.item_id)
-                  const optionRecord = verdicts[String(option.item_id)]
+                  const optionRecord = verdictsById.get(String(option.item_id))
                   return (
                     <div key={option.item_id} className="space-y-2 rounded-xl border border-border bg-bg-elevated p-2">
                       <NewCardArtwork
@@ -1116,7 +1204,7 @@ export default function SortGuide() {
                 <SortThumbnail
                   jobId={jobId}
                   item={itemsById.get(question.item_id)}
-                  record={verdicts[String(question.item_id)]}
+                  record={verdictsById.get(String(question.item_id))}
                 />
               </div>
               <div className="min-w-0 flex-1 space-y-1">
@@ -1160,7 +1248,7 @@ export default function SortGuide() {
               <SortThumbnail
                 jobId={jobId}
                 item={itemsById.get(question.item_id)}
-                record={verdicts[String(question.item_id)]}
+                record={verdictsById.get(String(question.item_id))}
               />
               <h2 className="min-w-0 flex-1 text-sm font-semibold text-text-primary">
                 {fill(t('sortCards.guide.sectionQuestion'), { name: question.name || t('sortCards.guide.newCard') })}
@@ -1272,7 +1360,7 @@ export default function SortGuide() {
         <StepHeader
           step={SORT_STAGE_STEP.check}
           title={t('sortCards.guide.checkTitle')}
-          subtitle={fill(t('sortCards.guide.checkSubtitle'), {
+          subtitle={fill(t(items.length === 1 ? 'sortCards.guide.checkSubtitleOne' : 'sortCards.guide.checkSubtitle'), {
             count: items.length,
             binder: holdName,
           })}
@@ -1332,7 +1420,7 @@ export default function SortGuide() {
         ) : null}
         <GuideFooter
           back={{
-            onClick: () => goStage(previousSortStage('check')),
+            onClick: () => (view.plan ? setStage('list') : goStage(previousSortStage('check'))),
             disabled: saving || filing,
           }}
           next={() => void putCardsAway()}
@@ -1363,7 +1451,7 @@ export default function SortGuide() {
         <StepHeader
           step={SORT_STAGE_STEP.list}
           title={t('sortCards.plan.title')}
-          subtitle={fill(t('sortCards.plan.subtitle'), { count: taskCount })}
+          subtitle={fill(t(taskCount === 1 ? 'sortCards.plan.subtitleOne' : 'sortCards.plan.subtitle'), { count: taskCount })}
         />
         <p className="rounded-xl border border-border bg-bg-card px-3 py-2 text-xs text-text-secondary">
           {closed
@@ -1479,4 +1567,9 @@ export default function SortGuide() {
   }
 
   return null
+}
+
+export default function SortGuide() {
+  const { jobId } = useParams()
+  return <SortGuideInner key={jobId} />
 }

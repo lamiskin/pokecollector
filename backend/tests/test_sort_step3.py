@@ -228,8 +228,8 @@ class SortStep3Tests(unittest.TestCase):
         resolved = self.answer(job, view, {str(items[0].id): {"decision": "keep_both"}})
         record = resolved["verdicts"][str(items[0].id)]
         self.assertEqual((record["verdict"], record["question"]), ("keep_both", None))
-        self.assertEqual(record["place"]["binder_id"], self.red.id)
-        self.assertEqual(record["place"]["page"], 1)
+        # Lone family cards wait in the Singles box, so the view does not promise a place.
+        self.assertIsNone(record["place"])
         self.assertIn("line:4:en", resolved["places"])
 
     def test_choose_copy_question_from_asked_to_resolved_uses_chosen_copy(self):
@@ -255,7 +255,10 @@ class SortStep3Tests(unittest.TestCase):
 
     def test_duplicate_question_from_asked_to_resolved_chooses_winner(self):
         card = self.add_card("dup-4_en", "Duplicate Card")
-        job, items = self.make_job([{"card": card}, {"card": card}])
+        job, items = self.make_job([
+            {"card": card, "capture": {"variant": "Holo", "condition": "MP"}},
+            {"card": card, "capture": {"variant": "Normal", "condition": "NM"}},
+        ])
         view = self.begin(job)
         duplicate = next(q for q in view["questions"] if q["type"] == "duplicate")
         self.assertEqual(set(duplicate["item_ids"]), {items[0].id, items[1].id})
@@ -269,7 +272,7 @@ class SortStep3Tests(unittest.TestCase):
         self.assertIsNone(resolved["verdicts"][str(items[0].id)]["place"])
         winner = resolved["verdicts"][str(items[1].id)]
         self.assertEqual((winner["verdict"], winner["question"]), ("new", None))
-        self.assertIsNotNone(winner["place"])
+        self.assertIsNone(winner["place"])
         self.assertIn("line:4:en", resolved["places"])
 
     def test_trainer_kind_and_unknown_section_questions_resolve(self):
@@ -324,6 +327,7 @@ class SortStep3Tests(unittest.TestCase):
         self.assertNotIn(str(items[0].id), view["verdicts"])
         self.assertIn(str(items[1].id), view["verdicts"])
         self.assertEqual(view["verdicts"][str(items[1].id)]["verdict"], "new")
+        self.assertIsNone(view["verdicts"][str(items[1].id)]["place"])
 
         bad_answers = [
             {"999999": {"decision": "swap"}},
@@ -358,7 +362,8 @@ class SortStep3Tests(unittest.TestCase):
         self.assertEqual(chosen["choices"]["_stage"], "choose")
         record = chosen["verdicts"][str(items[0].id)]
         self.assertEqual((record["card_id"], record["verdict"]), (card.id, "new"))
-        self.assertIsNotNone(record["place"])
+        # A lone family card waits for the plan's box rule; no place is promised.
+        self.assertIsNone(record["place"])
 
     # ── only cards going somewhere get a place / unit ────────────────────
 
@@ -392,16 +397,12 @@ class SortStep3Tests(unittest.TestCase):
             self.assertIsNone(verdicts[str(staying_id)]["place"])
         # The unresolved unknown/trainer card has no place either until answered.
         self.assertIsNone(verdicts[str(items[3].id)]["place"])
-        self.assertIsNotNone(verdicts[str(items[2].id)]["place"])
+        # A lone family card has no place promise either (the plan boxes it).
+        self.assertIsNone(verdicts[str(items[2].id)]["place"])
         # Only the going card's unit was sent to the finder.
         self.assertEqual(set(view["places"]), {"line:19:en"})
         self.assertNotIn("line:4:en", view["places"])
         self.assertNotIn("line:52:en", view["places"])
-        # Staying and kept cards did not reserve pockets on the page.
-        place = verdicts[str(items[2].id)]["place"]
-        self.assertEqual(place["binder_id"], self.red.id)
-        self.assertEqual(place["page"], 4)
-        self.assertEqual(place["slots"], [1, 2])
 
     def test_jobs_listing_returns_recent_scan_jobs(self):
         card = self.add_card("list-4_en", "List Card")

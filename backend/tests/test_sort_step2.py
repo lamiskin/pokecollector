@@ -174,7 +174,7 @@ class SortCompareTests(unittest.TestCase):
         worse = _new_facts("Rare", "Normal", "NM")
         self.assertEqual(better_new_copy(better, worse), "first")
         self.assertEqual(better_new_copy(worse, better), "second")
-        self.assertEqual(better_new_copy(better, dict(better)), "ask")
+        self.assertEqual(better_new_copy(better, dict(better)), "first")
 
     def test_actual_copies_finder_fix_room_counts_pairs_only_and_no_singles(self):
         def binder(binder_id, columns=4, rows=3, marks=None):
@@ -722,9 +722,8 @@ class SortSetupAndStateApiTests(unittest.TestCase):
         self.assertIn("places", body)
         verdict = body["verdicts"][str(scan_item.id)]
         self.assertEqual(verdict["verdict"], "new")
-        self.assertIsNotNone(verdict["place"])
-        self.assertEqual(verdict["place"]["binder_id"], self.red.id)
-        self.assertEqual(verdict["place"]["slots"], [1, 5, 9])
+        # A lone family card gets no place promise here: the plan boxes it.
+        self.assertIsNone(verdict["place"])
         self.assertEqual(verdict["unit_key"], "line:4:en")
         with self.Session() as db:
             stored = db.get(ScanJob, job.id)

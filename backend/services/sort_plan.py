@@ -23,7 +23,7 @@ def _plan_error(code, message, **extra):
     )
 
 
-def validate_filed_items(db, user, job, setup):
+def validate_filed_items(db, user, job, setup, only_item_ids=None):
     """Every non-skipped scan is added to the starting binder before planning."""
     items = (
         db.query(ScanJobItem)
@@ -31,6 +31,8 @@ def validate_filed_items(db, user, job, setup):
         .order_by(ScanJobItem.position.asc(), ScanJobItem.id.asc())
         .all()
     )
+    if only_item_ids is not None:
+        items = [item for item in items if int(item.id) in {int(value) for value in only_item_ids}]
     hold_id = setup.get("holdBinderId")
     hold_allocations = {}
     if hold_id is not None:
@@ -80,8 +82,11 @@ def validate_filed_items(db, user, job, setup):
         )
 
 
-def spare_markings(view):
+def spare_markings(view, setup=None):
     """Pages accepted for a full section; rejects an unanswered spare question."""
+    setup = setup or {}
+    hold_id = setup.get("holdBinderId")
+    box_id = setup.get("boxBinderId")
     choices = view.get("choices") if isinstance(view.get("choices"), dict) else {}
     places = view.get("places") if isinstance(view.get("places"), dict) else {}
     verdicts = view.get("verdicts") if isinstance(view.get("verdicts"), dict) else {}
@@ -101,18 +106,36 @@ def spare_markings(view):
             choice = choices.get(str(record.get("item_id")))
             if isinstance(choice, dict) and isinstance(choice.get("accept_spare"), bool):
                 answers.append(choice["accept_spare"])
+        if result.get("duplicate_spare"):
+            if any(answers):
+                _plan_error(
+                    "sort_spare_duplicate",
+                    "That spare page is already offered for another section. Nothing was changed.",
+                )
+            continue
         if not answers:
             unanswered.append(unit_key_value)
             continue
         if not any(answers):
             continue
         spare = result["spare"]
+        if (
+            (hold_id is not None and int(spare["binder_id"]) == int(hold_id))
+            or (box_id is not None and int(spare["binder_id"]) == int(box_id))
+        ):
+            _plan_error(
+                "sort_spare_not_allowed",
+                "The starting binder and Singles box cannot be used as a spare page.",
+            )
         mark_key = (
             int(spare["binder_id"]), int(spare["page"]),
             str(records[0].get("section")),
         )
         if mark_key in seen:
-            continue
+            _plan_error(
+                "sort_spare_duplicate",
+                "Two sections cannot use the same spare page. Nothing was changed.",
+            )
         seen.add(mark_key)
         marks.append({
             "binder_id": mark_key[0],
@@ -129,10 +152,15 @@ def spare_markings(view):
     return marks
 
 
-def mark_spare_pages(db, user, marks):
+def mark_spare_pages(db, user, marks, setup=None):
     """Mark the accepted spare pages on unprotected collection binders."""
     if not marks:
         return
+    setup = setup or {}
+    excluded_ids = {
+        int(value) for value in (setup.get("holdBinderId"), setup.get("boxBinderId"))
+        if value is not None
+    }
     binder_ids = sorted({int(mark["binder_id"]) for mark in marks})
     binders = (
         db.query(Binder)
@@ -144,6 +172,11 @@ def mark_spare_pages(db, user, marks):
     )
     by_id = {binder.id: binder for binder in binders}
     for mark in marks:
+        if int(mark["binder_id"]) in excluded_ids:
+            _plan_error(
+                "sort_spare_not_allowed",
+                "The starting binder and Singles box cannot be used as a spare page.",
+            )
         binder = by_id.get(int(mark["binder_id"]))
         if binder is None:
             continue
@@ -218,7 +251,11 @@ def _plan_context(db, user, setup, view):
     for copy_item in copies:
         card = cards.get(copy_item.get("card_id"))
         facts_by_copy[copy_item["copy_id"]] = classify(card) if card is not None else None
-    world = load_binder_world(db, user.id, box_binder_id=setup.get("boxBinderId"))
+    world = load_binder_world(
+        db, user.id,
+        box_binder_id=setup.get("boxBinderId"),
+        hold_binder_id=setup.get("holdBinderId"),
+    )
     marks_by_binder = {}
     for binder in world.get("binders", []):
         marks_by_binder[int(binder["id"])] = {
@@ -440,12 +477,108 @@ def _place_choice_for_unit(records, choices):
     return None
 
 
-def _unit_tasks(records, unit_key_value, context, world_state):
-    unit, selected = _build_unit(records, context)
+def _member_has_kept(context, line_id, lang, member_key):
+    if not line_id or not member_key:
+        return False
+    for copy_item in context["copies"]:
+        facts = context["facts_by_copy"].get(copy_item.get("copy_id"))
+        if facts is None or facts.line_id is None:
+            continue
+        if str(facts.line_id) != str(line_id) or copy_item.get("lang") != lang:
+            continue
+        if str(facts.member_key) != str(member_key):
+            continue
+        if _relative_kept(copy_item, context["marks_by_binder"], context["box_id"]):
+            return True
+    return False
+
+
+def _second_version_tasks(record, unit_key_value, context, world_state):
+    """A second printing of a member that already has a kept pocket: a single."""
+    lang = record.get("lang") or "en"
+    member_key = str(record.get("member_key") or record.get("card_id"))
+    unit = {
+        "id": f"{unit_key_value}#kept:{record['item_id']}",
+        "position": record.get("position") or 0,
+        "section": record.get("section"),
+        "lang": lang,
+        "line": None,
+        "line_id": None,
+        "member_key": member_key,
+        "cards": [{
+            "id": record.get("card_id"), "name": record.get("name"), "lang": lang,
+            "member_key": member_key, "is_new": True, "location": None,
+            "section": record.get("section"), "line_id": record.get("line_id"),
+        }],
+        "wanted": [],
+    }
     result = find_places(world_state, [unit]).get(unit["id"]) or {
         "place": None, "full": True, "blocked_by": None, "spare": None,
     }
+    place = result.get("place")
+    if result.get("blocked_by"):
+        return [_box_task(record, unit_key_value, "blocked", context["setup"])]
+    if place is None:
+        return [_box_task(record, unit_key_value, "full", context["setup"])]
+    slots = [int(slot) for slot in (place.get("slots") or [])]
+    member_slots = {str(key): int(slot) for key, slot in (place.get("member_slots") or {}).items()}
+    slot = member_slots.get(member_key)
+    if slot is None and slots:
+        slot = slots[0]
+    if slot is None:
+        return [_box_task(record, unit_key_value, "full", context["setup"])]
+    _add_placement(
+        world_state,
+        binder_id=place["binder_id"], page=place["page"], slot=int(slot),
+        card_id=record.get("card_id"), section=record.get("section"), shape=1,
+        unit_key_value=unit_key_value, member_key=member_key,
+        name=record.get("name"), lang=lang,
+        placement_id=f"planned-single:{unit_key_value}:{record['item_id']}",
+    )
+    return [{
+        "id": f"put:{record['item_id']}",
+        "unit_key": unit_key_value,
+        "kind": "put",
+        "item_id": record["item_id"],
+        "card_id": record.get("card_id"),
+        "card": _card_snapshot(record),
+        "to": {
+            "kind": "pocket", "binder_id": place["binder_id"],
+            "page": place["page"], "slot": int(slot),
+        },
+        "section": record.get("section"),
+        "shape": 1,
+        "reason": None,
+        "member_key": member_key,
+        "unit": {
+            "line_id": record.get("line_id"), "lang": lang, "is_family": False,
+            "member_slots": {member_key: int(slot)}, "slots": [int(slot)],
+            "binder_id": int(place["binder_id"]), "page": int(place["page"]),
+            "shape": 1, "present_members": [member_key],
+        },
+    }]
+
+
+def _unit_tasks(records, unit_key_value, context, world_state):
+    unit, selected = _build_unit(records, context)
     line = unit.get("line")
+    lang = unit.get("lang") or "en"
+    repeat_records = [
+        record for record in records
+        if line and _member_has_kept(context, line.get("id"), lang, record.get("member_key"))
+    ]
+    if repeat_records:
+        tasks = []
+        remaining = [record for record in records if record not in repeat_records]
+        if remaining:
+            tasks.extend(_unit_tasks(remaining, unit_key_value, context, world_state))
+        for record in repeat_records:
+            tasks.extend(_second_version_tasks(record, unit_key_value, context, world_state))
+        return tasks
+    results = find_places(world_state, [unit])
+    result = results.get(unit["id"]) or {
+        "place": None, "full": True, "blocked_by": None, "spare": None,
+    }
     multi_member = bool(line and len(line.get("members", [])) > 1)
     new_member_keys = {
         str(record["member_key"])
@@ -505,13 +638,32 @@ def _unit_tasks(records, unit_key_value, context, world_state):
     new_slot_for_member = {}
     for record in records:
         member_key = str(record.get("member_key") or record.get("card_id"))
-        slot = member_slots.get(member_key)
-        if slot is None and slots:
-            slot = next((entry for entry in slots if entry not in new_slot_for_member.values()), slots[0])
+        extra_result = results.get(f"{unit_key_value}#single:{record.get('card_id')}") or {}
+        extra_place = extra_result.get("place") if extra_result.get("place") is not None else None
+        rec_slots = [int(slot) for slot in ((extra_place or place).get("slots") or [])]
+        rec_member_slots = {
+            str(key): int(slot)
+            for key, slot in ((extra_place or place).get("member_slots") or {}).items()
+        }
+        rec_place = extra_place or place
+        slot = rec_member_slots.get(member_key)
+        if slot is None and rec_slots:
+            slot = next((entry for entry in rec_slots if entry not in new_slot_for_member.values()), rec_slots[0])
         if slot is None:
             tasks.append(_box_task(record, unit_key_value, "full", context["setup"]))
             continue
         new_slot_for_member[member_key] = slot
+        task_meta = unit_meta
+        if extra_place is not None:
+            task_meta = {
+                **unit_meta,
+                "is_family": False,
+                "member_slots": {member_key: int(slot)},
+                "slots": [int(slot)],
+                "binder_id": int(rec_place["binder_id"]),
+                "page": int(rec_place["page"]),
+                "shape": 1,
+            }
         tasks.append({
             "id": f"put:{record['item_id']}",
             "unit_key": unit_key_value,
@@ -521,14 +673,15 @@ def _unit_tasks(records, unit_key_value, context, world_state):
             "card": _card_snapshot(record),
             "to": {
                 "kind": "pocket",
-                "binder_id": place["binder_id"],
-                "page": place["page"],
+                "binder_id": rec_place["binder_id"],
+                "page": rec_place["page"],
                 "slot": slot,
             },
             "section": unit.get("section"),
-            "shape": shape,
+            "shape": 1 if extra_place is not None else shape,
             "reason": None,
-            "unit": unit_meta,
+            "member_key": member_key,
+            "unit": task_meta,
         })
     selected_by_member = {
         str(facts.member_key): (copy_item, facts)
@@ -737,8 +890,45 @@ def _swap_task(record, context, world_state, unit_key_override=None):
     return [task]
 
 
+def _pocket_key(location):
+    if not isinstance(location, dict) or location.get("kind") != "pocket":
+        return None
+    try:
+        return (int(location["binder_id"]), int(location["page"]), int(location["slot"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _repoint_swaps_at_moved_pockets(tasks):
+    """A swap of a copy a family move relocates targets the moved pocket."""
+    moved_to = {}
+    for task in tasks:
+        if task.get("kind") != "move":
+            continue
+        destination = task.get("to") or {}
+        source = task.get("from") or {}
+        if destination.get("kind") == "pocket" and source.get("kind") == "pocket":
+            key = _pocket_key(source)
+            if key is not None:
+                moved_to[key] = task
+    if not moved_to:
+        return
+    for task in tasks:
+        if task.get("kind") != "swap":
+            continue
+        move = moved_to.get(_pocket_key(task.get("from")))
+        if move is None:
+            continue
+        destination = copy.deepcopy(move.get("to") or {})
+        task["from"] = copy.deepcopy(destination)
+        task["to"] = copy.deepcopy(destination)
+        if isinstance(task.get("copy"), dict):
+            task["copy"]["location"] = copy.deepcopy(destination)
+
+
 def order_plan_tasks(tasks):
     """Base order: binder, page, pocket; moves freeing a pocket come first."""
+    _repoint_swaps_at_moved_pockets(tasks)
     def sort_key(task):
         to = task.get("to") or {}
         try:
@@ -758,27 +948,29 @@ def order_plan_tasks(tasks):
 
     remaining = sorted(tasks, key=sort_key)
     freeing = defaultdict(list)
+    placed_at = defaultdict(list)
     for task in remaining:
         if task.get("kind") != "move":
             continue
         source = task.get("from") or {}
-        if source.get("kind") != "pocket":
-            continue
-        try:
-            key = (int(source["binder_id"]), int(source["page"]), int(source["slot"]))
-        except (KeyError, TypeError, ValueError):
-            continue
-        freeing[key].append(task.get("id"))
+        key = _pocket_key(source)
+        if key is not None:
+            freeing[key].append(task.get("id"))
+        destination_key = _pocket_key(task.get("to"))
+        if destination_key is not None:
+            placed_at[destination_key].append(task.get("id"))
 
     def dependencies(task):
+        deps = []
         to = task.get("to") or {}
-        if to.get("kind") != "pocket":
-            return []
-        try:
-            key = (int(to["binder_id"]), int(to["page"]), int(to["slot"]))
-        except (KeyError, TypeError, ValueError):
-            return []
-        return [move_id for move_id in freeing.get(key, []) if move_id != task.get("id")]
+        key = _pocket_key(to)
+        if key is not None:
+            deps.extend(move_id for move_id in freeing.get(key, []) if move_id != task.get("id"))
+        if task.get("kind") == "swap":
+            source_key = _pocket_key(task.get("from"))
+            if source_key is not None:
+                deps.extend(move_id for move_id in placed_at.get(source_key, []) if move_id != task.get("id"))
+        return deps
 
     ordered = []
     placed = set()
@@ -967,7 +1159,11 @@ def annotate_plan(db, user, setup, plan, job_id=None):
     tasks = annotated.get("tasks")
     if not isinstance(tasks, list):
         return annotated
-    world = load_binder_world(db, user.id, box_binder_id=setup.get("boxBinderId"))
+    world = load_binder_world(
+        db, user.id,
+        box_binder_id=setup.get("boxBinderId"),
+        hold_binder_id=setup.get("holdBinderId"),
+    )
     binders_by_id = {int(binder["id"]): binder for binder in world.get("binders", [])}
     marks_by_binder = {}
     for binder in world.get("binders", []):

@@ -95,6 +95,11 @@ def _marked_section(binder: Binder, page: int):
     return section
 
 
+def _view_setup(db: Session, user: User) -> dict:
+    """Saved setup for read/close views, even when a binder has since broken."""
+    return load_saved_sort_setup(db, user.id) or normalize_sort_setup({})
+
+
 def _binder_payload(binder: Binder, placed: dict, wished: dict) -> dict:
     layout = _layout_payload(binder)
     pages = []
@@ -133,9 +138,13 @@ def get_sort_binders(
         .all()
     )
     placed, wished = _page_counts(db, current_user.id, [binder.id for binder in binders])
-    world = load_binder_world(db, current_user.id)
-    overview = room_overview(world, SECTIONS)
     saved = load_saved_sort_setup(db, current_user.id) or normalize_sort_setup({})
+    world = load_binder_world(
+        db, current_user.id,
+        box_binder_id=saved.get("boxBinderId"),
+        hold_binder_id=saved.get("holdBinderId"),
+    )
+    overview = room_overview(world, SECTIONS)
     box_id = saved.get("boxBinderId")
     box_binder = next((binder for binder in binders if box_id is not None and int(binder.id) == int(box_id)), None)
     return {
@@ -169,6 +178,17 @@ def patch_sort_binder(
 
     page_changes = {}
     if update.pages is not None:
+        saved = load_saved_sort_setup(db, current_user.id) or {}
+        if binder.id in {saved.get("holdBinderId"), saved.get("boxBinderId")} and any(
+            section is not None for section in update.pages.values()
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "sort_binder_in_use",
+                    "message": "The starting binder and Singles box cannot have marked pages.",
+                },
+            )
         layout = _layout_payload(binder)
         if layout is None:
             raise HTTPException(status_code=409, detail="Pages are off for this binder")
@@ -279,6 +299,20 @@ def _record_card_fields(card) -> dict:
         "images_small": getattr(card, "images_small", None),
         "images_large": getattr(card, "images_large", None),
     }
+
+
+def _duplicate_same_identity(card, other) -> bool:
+    """Supporters keep each printing; other sections compare by card name."""
+    if classify(card).section == "supporters" or classify(other).section == "supporters":
+        return str(getattr(card, "id", "")) == str(getattr(other, "id", ""))
+    return same_name(card, other)
+
+
+def _duplicate_group_key(entry: dict):
+    card = entry["card"]
+    if classify(card).section == "supporters":
+        return (card.lang, "printing", str(card.id))
+    return (card.lang, "name", same_name_key(card.name))
 
 
 CHOICE_STAGES = frozenset({"which_card", "finish", "choose", "place", "check", "list"})
@@ -442,7 +476,7 @@ def _validate_sort_choices(db: Session, user: User, job: ScanJob, setup: dict, s
                 bad("Unknown duplicate winner.")
             winner_choice = preview.get(str(winner)) if isinstance(preview.get(str(winner)), dict) else {}
             winner_card = _item_card(db, items_by_id[winner], winner_choice)
-            if card is None or winner_card is None or not same_name(card, winner_card):
+            if card is None or winner_card is None or not _duplicate_same_identity(card, winner_card):
                 bad("The duplicate winner is not the same card.")
         if value.get("decision") == "swap":
             if card is None:
@@ -489,6 +523,8 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
     )
 
     entries = []
+    missing_items = []
+    questions = []
     for item in items:
         outcome = item.review_outcome if isinstance(item.review_outcome, dict) else {}
         if outcome.get("result") == "dismissed":
@@ -498,6 +534,9 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         choice = choices.get(str(item.id)) if isinstance(choices.get(str(item.id)), dict) else {}
         card = _item_card(db, item, choice)
         if card is None:
+            if item.resolved or _is_auto_approved(item):
+                top = item.matches[0] if isinstance(item.matches, list) and item.matches and isinstance(item.matches[0], dict) else {}
+                missing_items.append((item, top.get("name") or outcome.get("name") or top.get("id") or "Unknown card"))
             continue
         capture = item.capture_defaults if isinstance(item.capture_defaults, dict) else None
         variant_override = choice.get("variant")
@@ -526,17 +565,16 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             "explicit_variant": explicit_variant,
             "condition": condition,
             "choice": choice,
+            "facts": classify(card),
         })
 
     # Two of the same new card in one pile: the better one continues, the
     # other stays in the starting binder; an unclear pair asks (unless answered).
     groups = {}
     for entry in entries:
-        key = (entry["card"].lang, same_name_key(entry["card"].name))
-        groups.setdefault(key, []).append(entry)
+        groups.setdefault(_duplicate_group_key(entry), []).append(entry)
     duplicate_stay_ids = set()
     duplicate_ask_ids = {}  # item_id -> duplicate question id
-    questions = []
     for group in groups.values():
         if len(group) < 2:
             continue
@@ -591,10 +629,38 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
 
     verdicts = {}
     units = {}
+    for item, name in missing_items:
+        question_id = f"missing_card:{item.id}"
+        questions.append({
+            "id": question_id,
+            "type": "missing_card",
+            "item_id": item.id,
+            "name": name,
+        })
+        verdicts[str(item.id)] = {
+            "item_id": item.id,
+            "position": item.position,
+            "card_id": None,
+            "name": name,
+            "lang": None,
+            "rarity": None,
+            "variant": None,
+            "condition": None,
+            "section": None,
+            "member_key": None,
+            "line_id": None,
+            "verdict": "missing",
+            "question": "missing_card",
+            "question_id": question_id,
+            "reason": "missing_card",
+            "unit_key": f"missing:{item.id}",
+            "copies": [],
+            "place": None,
+        }
     for entry in entries:
         item = entry["item"]
         card = entry["card"]
-        facts = classify(card)
+        facts = entry.get("facts") or classify(card)
         requested_section = entry["choice"].get("section")
         if facts.section is None and requested_section in SECTION_SET:
             facts = CardPlacementFacts(requested_section, facts.line_id, facts.member_key, None)
@@ -845,10 +911,78 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                     "location": None,
                 })
 
-    places = find_places(
-        load_binder_world(db, user.id, box_binder_id=setup.get("boxBinderId")),
-        list(units.values()),
-    ) if units else {}
+    world = load_binder_world(
+        db, user.id,
+        box_binder_id=setup.get("boxBinderId"),
+        hold_binder_id=setup.get("holdBinderId"),
+    )
+    places = find_places(world, list(units.values())) if units else {}
+    marks_by_binder = {
+        int(binder["id"]): {
+            int(page) for page, section in (binder.get("pages") or {}).items()
+            if section is not None
+        }
+        for binder in world.get("binders", [])
+    }
+    copy_card_ids = sorted({copy.get("card_id") for copy in copies_all if copy.get("card_id")})
+    copy_cards = {
+        card.id: card
+        for card in db.query(Card).filter(Card.id.in_(copy_card_ids)).all()
+    } if copy_card_ids else {}
+
+    def _relative_kept_copy(copy_item):
+        location = copy_item.get("location") if isinstance(copy_item.get("location"), dict) else {}
+        if location.get("kind") == "box":
+            return True
+        if setup.get("boxBinderId") is not None and location.get("binder_id") is not None:
+            try:
+                if int(location["binder_id"]) == int(setup["boxBinderId"]):
+                    return True
+            except (TypeError, ValueError):
+                pass
+        if location.get("kind") == "pocket" and location.get("binder_id") is not None:
+            try:
+                return int(location.get("page", 0)) in marks_by_binder.get(int(location["binder_id"]), set())
+            except (TypeError, ValueError):
+                return False
+        return False
+
+    def _unit_is_lone(unit_key_value, unit_records_for_key):
+        unit = units.get(unit_key_value)
+        line = unit.get("line") if isinstance(unit, dict) else None
+        if not line or len(line.get("members", [])) <= 1:
+            return False
+        new_keys = {
+            str(record.get("member_key"))
+            for record in unit_records_for_key
+            if record.get("member_key") is not None
+        }
+        if len(new_keys) > 1:
+            return False
+        lang = unit.get("lang") or "en"
+        for copy_item in copies_all:
+            if copy_item.get("lang") != lang:
+                continue
+            card = copy_cards.get(copy_item.get("card_id"))
+            if card is None:
+                continue
+            facts = classify(card)
+            if facts.line_id is None or str(facts.line_id) != str(unit.get("line_id")):
+                continue
+            if facts.member_key is None or str(facts.member_key) in new_keys:
+                continue
+            if _relative_kept_copy(copy_item):
+                return False
+        return True
+
+    unit_records = {}
+    for record in verdicts.values():
+        if record.get("verdict") in {"new", "keep_both"} and record.get("section") is not None:
+            unit_records.setdefault(record.get("unit_key"), []).append(record)
+    lone_units = {
+        key for key, records in unit_records.items()
+        if _unit_is_lone(key, records)
+    }
     for record in verdicts.values():
         if record.get("verdict") == "swap" and record.get("place") is not None:
             continue
@@ -856,17 +990,26 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             record["place"] = None
             continue
         unit_result = places.get(record.get("unit_key")) or {}
-        record["place"] = unit_result.get("place")
+        record["place"] = None if record.get("unit_key") in lone_units else unit_result.get("place")
 
     # A full section with a spare page asks once per unit whether to use it.
-    unit_records = {}
-    for record in verdicts.values():
-        if record.get("verdict") in {"new", "keep_both"} and record.get("section") is not None:
-            unit_records.setdefault(record.get("unit_key"), []).append(record)
-    for unit_key_value, records in unit_records.items():
+    offered_spares = set()
+    ordered_units = sorted(
+        unit_records.items(),
+        key=lambda pair: (
+            min(record.get("position") or 0 for record in pair[1]),
+            str(pair[0]),
+        ),
+    )
+    for unit_key_value, records in ordered_units:
         unit_result = places.get(unit_key_value) or {}
         if not unit_result.get("full") or not unit_result.get("spare"):
             continue
+        spare_key = (int(unit_result["spare"]["binder_id"]), int(unit_result["spare"]["page"]))
+        if spare_key in offered_spares:
+            unit_result["duplicate_spare"] = True
+            continue
+        offered_spares.add(spare_key)
         answered = any(
             isinstance(choices.get(str(record["item_id"]), {}).get("accept_spare"), bool)
             for record in records
@@ -926,7 +1069,7 @@ def begin_sort_job(
                 status_code=409,
                 detail={"code": "sort_job_closed", "message": "This sort has been closed."},
             )
-        setup = require_valid_sort_setup(db, current_user.id)
+        setup = _view_setup(db, current_user)
         return _sort_view(db, current_user, job, existing, setup)
     open_jobs = (
         db.query(ScanJob)
@@ -980,6 +1123,8 @@ def list_sort_jobs(
         if state is not None and state["status"] == "closed":
             continue
         unresolved = sum(1 for item in items if not item.resolved)
+        if unresolved == 0 and not (state is not None and state["status"] == "open"):
+            continue
         rows.append({
             "id": job.id,
             "created_at": job.created_at.isoformat() if job.created_at else None,
@@ -1000,7 +1145,7 @@ def get_sort_job(
 ):
     job = _own_job(db, job_id, current_user)
     state = _sort_job_state(job)
-    setup = require_valid_sort_setup(db, current_user.id)
+    setup = _view_setup(db, current_user)
     return _sort_view(db, current_user, job, state, setup)
 
 
@@ -1012,7 +1157,7 @@ def close_sort_job(
 ):
     job = _own_job(db, job_id, current_user, for_update=True)
     state = _sort_job_state(job)
-    setup = require_valid_sort_setup(db, current_user.id)
+    setup = _view_setup(db, current_user)
     if state["status"] == "closed":
         return _sort_view(db, current_user, job, state, setup)
     updated = copy.deepcopy(state)
@@ -1038,6 +1183,14 @@ def put_sort_choices(
         raise HTTPException(
             status_code=409,
             detail={"code": "sort_job_closed", "message": "This sort has been closed."},
+        )
+    if isinstance(state.get("plan"), dict):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "sort_plan_frozen",
+                "message": "The list is already made. Untick a card or find another place instead of changing answers.",
+            },
         )
     if body.rev != state["rev"]:
         raise HTTPException(
@@ -1140,7 +1293,31 @@ def plan_sort_job(
                 status_code=409,
                 detail={"code": "sort_plan_missing", "message": "Make the plan before finding another place."},
             )
-        validate_filed_items(db, current_user, job, setup)
+        unit_tasks = [
+            task for task in state["plan"].get("tasks", [])
+            if str(task.get("unit_key")) == str(unit_key)
+        ]
+        ticked = [
+            task for task in unit_tasks
+            if str(task.get("id")) in {str(key) for key in (state.get("ticks") or {})}
+        ]
+        if ticked:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "sort_unit_ticked",
+                    "message": "Untick this unit's cards before finding another place.",
+                },
+            )
+        unit_item_ids = {
+            int(task["item_id"]) for task in unit_tasks if task.get("item_id") is not None
+        }
+        if str(unit_key).startswith("swap:"):
+            try:
+                unit_item_ids.add(int(str(unit_key).split(":", 1)[1]))
+            except (TypeError, ValueError):
+                pass
+        validate_filed_items(db, current_user, job, setup, only_item_ids=unit_item_ids)
         view = _sort_view(db, current_user, job, state, setup)
         new_plan = replan_unit(db, current_user, setup, view, state["plan"], unit_key)
         updated = copy.deepcopy(state)
@@ -1170,9 +1347,9 @@ def plan_sort_job(
             },
         )
     validate_filed_items(db, current_user, job, setup)
-    marks = spare_markings(view)
+    marks = spare_markings(view, setup)
     if marks:
-        mark_spare_pages(db, current_user, marks)
+        mark_spare_pages(db, current_user, marks, setup)
         db.flush()
     plan = build_plan(db, current_user, setup, view)
     updated = copy.deepcopy(state)

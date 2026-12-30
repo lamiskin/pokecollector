@@ -91,8 +91,17 @@ describe('sort new cards helpers', () => {
     expect(stageBlocked(base, 'check')).toBe(false)
     const planned = { ...base, plan: { tasks: [{ id: 'put:1' }] } }
     expect(initialSortStage(planned)).toBe('list')
+    // A frozen plan resumes at the list even if a finish question reappears.
+    expect(initialSortStage({
+      ...planned, questions: [{ type: 'finish', item_id: 1 }],
+    })).toBe('list')
+    expect(initialSortStage({
+      ...planned, questions: [{ type: 'finish', item_id: 1 }],
+    }, 'finish')).toBe('list')
     expect(stageBlocked(planned, 'list')).toBe(false)
     expect(stageBlocked(base, 'list')).toBe(true)
+    expect(initialSortStage({ ...base, questions: [{ type: 'missing_card', item_id: 2 }] })).toBe('which_card')
+    expect(stageBlocked({ ...base, questions: [{ type: 'missing_card', item_id: 2 }] }, 'which_card')).toBe(true)
   })
 
   it('filing helpers add only unresolved scans once with the chosen binder, finish and condition', () => {

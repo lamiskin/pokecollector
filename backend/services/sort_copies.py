@@ -183,7 +183,12 @@ def load_owned_copies(
 
 
 def copies_for_card(copies: list[dict], card) -> list[dict]:
-    """Copies of the same card (language and name), wherever they are kept."""
+    """Copies of the same card (printing for Supporters), wherever they are kept."""
+    from services.card_sections import classify
+
+    if card is not None and classify(card).section == "supporters":
+        card_id = str(getattr(card, "id", ""))
+        return [copy for copy in copies if str(copy.get("card_id")) == card_id]
     lang = getattr(card, "lang", None)
     name = getattr(card, "name", None)
     return [

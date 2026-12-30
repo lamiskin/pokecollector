@@ -1,9 +1,4 @@
-import { mkdirSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-
-const SHOTS = '/tmp/opencode/sort-new-cards/shots-step5'
-const SHOTS6 = '/tmp/opencode/sort-new-cards/shots-step6'
-mkdirSync(SHOTS, { recursive: true })
 const FAKE_CAMERA = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']
 test.use({ permissions: ['camera'], launchOptions: { args: FAKE_CAMERA } })
 
@@ -43,7 +38,7 @@ function placeholderArt(label, color = '#b45309', tag = 'ART') {
     + `</svg>`
 }
 
-function installSortApi(page) {
+function installSortApi(page, { duplicateQuestion = false } = {}) {
   const choices = {}
   const api = { resolvedAdds: [], planCalls: [] }
   let plan = null
@@ -117,6 +112,11 @@ function installSortApi(page) {
     }
   }
 
+  if (duplicateQuestion) {
+    choices['102'] = { variant: 'Normal' }
+    items[0].recognized = { _agreement: { agrees: true, cardId: 'card-new_en' } }
+  }
+
   function buildView(withPlan = true) {
     const verdicts = {}
     const questions = []
@@ -187,6 +187,24 @@ function installSortApi(page) {
         place: {
           binder_id: 4, page: section === 'supporters' ? 3 : 4, slots: [1], moves: [],
         },
+      })
+    }
+    if (duplicateQuestion) {
+      verdicts['101'] = baseRecord(101, 'Ember Pup', {
+        card_id: 'card-new_en', verdict: 'ask', question: 'duplicate', reason: 'duplicate',
+      })
+      verdicts['104'] = baseRecord(104, 'Ember Pup', {
+        card_id: 'card-trainer_en', verdict: 'ask', question: 'duplicate', reason: 'duplicate',
+        images_small: '/api/images/card/card-new_en/small',
+        images_large: '/api/images/card/card-new_en/large',
+      })
+      questions.push({
+        id: 'duplicate:101', type: 'duplicate', item_id: 101, item_ids: [101, 104],
+        card_id: 'card-new_en',
+        options: [
+          { item_id: 101, variant: 'Normal', condition: 'NM' },
+          { item_id: 104, variant: 'Normal', condition: 'NM' },
+        ],
       })
     }
     return {
@@ -437,6 +455,55 @@ function installLiveApi(page, { sortEnabled, liveSetup = null, writes }) {
   })
 }
 
+test('Continue from an open conflict opens that sort without leftover block state', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page)
+  await page.route('**/api/sort/jobs/43/begin', route => route.fulfill({
+    status: 409,
+    json: { detail: { code: 'sort_open_exists', job_id: 42, message: 'Another sort is already open.' } },
+  }))
+  await page.goto('/sort/43')
+  await expect(page.getByRole('heading', { name: 'Another sort is open' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page).toHaveURL(/\/sort\/42$/)
+  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+})
+
+test('duplicate question shows the real card name and both pictures', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page, { duplicateQuestion: true })
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  const article = page.locator('article', { hasText: 'Another Ember Pup is in this pile' })
+  await expect(article).toBeVisible()
+  await expect(article.getByRole('img')).toHaveCount(2)
+})
+
+test('Stop this sort confirms and returns to the sort setup from an early stage', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page)
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Stop this sort' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Stop this sort' }).click()
+  await expect(page).toHaveURL(/\/sort$/)
+  await expect(page.getByRole('heading', { name: 'Sort new cards' })).toBeVisible()
+})
+
 test('sort setup and guided screens at 390px with demo data', async ({ page, isMobile }, testInfo) => {
   test.skip(!isMobile, 'Phone screenshots at 390px')
   await page.addInitScript(user => {
@@ -452,10 +519,10 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByLabel('Singles box')).toHaveValue('5')
   await expect(page.getByRole('button', { name: 'Reverse', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: '4 families' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('4 still to sort')).toBeVisible()
   await page.getByRole('button', { name: '8 families' }).click()
   await expect(page.getByRole('button', { name: '8 families' })).toHaveAttribute('aria-pressed', 'true')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: `${SHOTS}/01-sort-start-390.png`, fullPage: true })
 
   await page.getByRole('button', { name: 'Start scanning' }).click()
   await expect(page).toHaveURL(/\/scan\/live\?sort=1$/)
@@ -464,7 +531,6 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
   await expect(page.getByText('Step 2 of 6')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: `${SHOTS}/02-which-card-390.png`, fullPage: true })
 
   await page.getByRole('button', { name: /Ember Pup/ }).first().click()
   await expect(page.getByText('Every photo has a card.')).toBeVisible()
@@ -472,7 +538,6 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
 
   await expect(page.getByRole('heading', { name: 'Which finish are these?' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: `${SHOTS}/03-finish-390.png`, fullPage: true })
   await page.getByRole('button', { name: /^Reverse/ }).first().click()
   await expect(page.getByText('Every finish is clear.')).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
@@ -482,7 +547,6 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(compareCard.locator('img')).toHaveCount(2)
   await expect(compareCard.locator('img').first()).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: `${SHOTS}/04-choose-390.png`, fullPage: true })
   await compareCard.locator('button[aria-label^="Zoom image"]').first().click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.getByRole('button', { name: 'Close' }).click()
@@ -492,7 +556,6 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
 
   await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: `${SHOTS}/05-place-390.png`, fullPage: true })
   await page.getByRole('button', { name: 'Supporters' }).click()
   await expect(page.getByText(/Red Binder, page 3/)).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
@@ -502,7 +565,6 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   const putAway = page.getByRole('button', { name: 'Put them away' })
   await expect(putAway).toBeEnabled()
   await expect(page.getByText('All cards go into the starting binder first, then the list is frozen.')).toBeVisible()
-  await page.screenshot({ path: `${SHOTS}/06-check-390.png`, fullPage: true })
 
   await putAway.click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
@@ -511,18 +573,15 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByText('This changed')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Find another place' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: `${SHOTS}/07-plan-list-390.png`, fullPage: true })
 
   await page.getByRole('button', { name: 'Find another place' }).click()
   await expect(page.getByText('This changed')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Find another place' })).toHaveCount(0)
-  await page.screenshot({ path: `${SHOTS}/08-plan-replanned-390.png`, fullPage: true })
 
   const emberTask = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
   await emberTask.click()
   await expect(page.getByText('1 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
   await expect(emberTask).toHaveAttribute('aria-pressed', 'true')
-  await page.screenshot({ path: `${SHOTS}/09-plan-ticked-390.png`, fullPage: true })
 
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
@@ -532,7 +591,6 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   const trainerTask = page.locator('article', { hasText: 'Mystery Trainer' }).getByRole('button').first()
   await trainerTask.click()
   await expect(page.getByRole('alert')).toContainText('That pocket is no longer empty. Nothing was changed.')
-  await page.screenshot({ path: `${SHOTS}/10-plan-error-390.png`, fullPage: true })
 
   await emberAfterReload.click()
   await expect(page.getByText('0 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
@@ -545,7 +603,6 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByText('This sort is finished. Cards you did not tick stayed in the starting binder, and ticks can no longer be undone from this list.').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
   await expect(emberAfterReload).toBeDisabled()
-  await page.screenshot({ path: `${SHOTS}/11-plan-finished-390.png`, fullPage: true })
 })
 
 test('sort setup room selector at phone and desktop', async ({ page, isMobile }) => {
@@ -562,9 +619,6 @@ test('sort setup room selector at phone and desktop', async ({ page, isMobile })
   await page.getByRole('button', { name: '12 families' }).click()
   await expect(page.getByRole('button', { name: '12 families' })).toHaveAttribute('aria-pressed', 'true')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({
-    path: `${SHOTS6}/setup-room-${isMobile ? '390' : 'desktop'}.png`, fullPage: true,
-  })
 })
 
 test.describe('sort-mode Live scan', () => {
@@ -607,6 +661,8 @@ test.describe('sort-mode Live scan', () => {
     expect(stored.live).toBe(localLiveSetup)
     expect(stored.defaults).toBe(localDefaults)
     expect(writes.liveSetup).toBe(0)
+    await page.getByRole('button', { name: 'Change' }).click()
+    await expect(page).toHaveURL(/\/sort$/)
   })
 
   test('ordinary Live scan still saves setup and review defaults', async ({ page }) => {

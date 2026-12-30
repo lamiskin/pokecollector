@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 
@@ -35,6 +35,7 @@ export default function LiveScan() {
   const { t, settings, loaded: settingsLoaded } = useSettings()
   const status = useLiveScanStatus()
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const sortRequested = searchParams.get('sort') === '1'
   const sortModePending = sortRequested && !settingsLoaded
@@ -198,7 +199,7 @@ export default function LiveScan() {
               setAside: setAsideEnabled(session.setAside) ? session.setAside : null,
               duplicates: session.duplicates,
               finishBase: sortMode ? '/sort' : '/scans',
-              onChange: sortMode ? () => {} : () => setEditing(true),
+              onChange: sortMode ? () => navigate('/sort') : () => setEditing(true),
             }}
           />
         </Suspense>

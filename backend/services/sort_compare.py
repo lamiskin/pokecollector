@@ -69,21 +69,38 @@ def _condition_relation(new, old):
 
 
 def compare_new_to_owned(new_copy, owned_copy) -> str:
-    """Compare one new copy with one owned copy: swap, keep, same or ask."""
-    parts = [
-        _rarity_relation(_field(new_copy, "rarity"), _field(owned_copy, "rarity")),
-        _finish_relation(_field(new_copy, "variant"), _field(owned_copy, "variant")),
-        _condition_relation(_field(new_copy, "condition"), _field(owned_copy, "condition")),
-    ]
-    if any(part is None for part in parts):
+    """Compare one new copy with one owned copy: swap, keep, same or ask.
+
+    Rarity comes first, then finish (Holo > Reverse Holo > Normal), then
+    condition. A better rarity/finish wins even with a lesser finish, but a
+    worse condition still asks. Identical copies are the same.
+    """
+    rarity = _rarity_relation(_field(new_copy, "rarity"), _field(owned_copy, "rarity"))
+    finish = _finish_relation(_field(new_copy, "variant"), _field(owned_copy, "variant"))
+    condition = _condition_relation(_field(new_copy, "condition"), _field(owned_copy, "condition"))
+    if rarity is None:
         return "ask"
-    if all(part >= 0 for part in parts) and any(part > 0 for part in parts):
-        return "swap"
-    if all(part <= 0 for part in parts) and any(part < 0 for part in parts):
+    if rarity != 0:
+        if condition is None:
+            return "ask"
+        if rarity > 0:
+            return "ask" if condition < 0 else "swap"
         return "keep"
-    if all(part == 0 for part in parts):
-        return "same"
-    return "ask"
+    if finish is None:
+        return "ask"
+    if finish != 0:
+        if condition is None:
+            return "ask"
+        if finish > 0:
+            return "ask" if condition < 0 else "swap"
+        return "keep"
+    if condition is None:
+        return "ask"
+    if condition > 0:
+        return "swap"
+    if condition < 0:
+        return "keep"
+    return "same"
 
 
 def _copy_movable(copy) -> bool:
@@ -140,7 +157,7 @@ def verdict_for_copies(new_copy, owned_copies) -> dict:
 def better_new_copy(first, second) -> str:
     """Which of two new copies continues: ``first``, ``second`` or ``ask``."""
     result = compare_new_to_owned(first, second)
-    if result == "swap":
+    if result in {"swap", "same"}:
         return "first"
     if result == "keep":
         return "second"

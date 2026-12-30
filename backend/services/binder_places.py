@@ -401,6 +401,8 @@ def _spare_page(state, section) -> dict | None:
         parts = _layout_parts(binder.get("layout"))
         if not parts or binder.get("protected"):
             continue
+        if binder.get("box") or binder.get("hold"):
+            continue
         page_count = parts[0]
         marks = _effective_marks(binder)
         has_section = any(value == section for value in marks.values())
@@ -418,6 +420,38 @@ def _spare_page(state, section) -> dict | None:
         return None
     _rank, binder_id, page = min(candidates)
     return {"binder_id": binder_id, "page": page}
+
+
+def _moves_have_cycle(moves, placements):
+    """Whether these moves need each other's pockets in a loop."""
+    deps = {}
+    for index, move in enumerate(moves):
+        placement = placements.get(move.get("slot"))
+        if placement is None:
+            continue
+        for other_index, other in enumerate(moves):
+            if other_index == index:
+                continue
+            if _placement_matches_location(placement, other.get("from")):
+                deps[index] = other_index
+                break
+    visiting = set()
+    done = set()
+
+    def cycle(node):
+        if node in done:
+            return False
+        if node in visiting:
+            return True
+        visiting.add(node)
+        nxt = deps.get(node)
+        if nxt is not None and cycle(nxt):
+            return True
+        visiting.discard(node)
+        done.add(node)
+        return False
+
+    return any(cycle(node) for node in deps)
 
 
 def _candidate_groups(task, state):
@@ -523,6 +557,8 @@ def _candidate_groups(task, state):
                                 "slot": slot,
                             })
                 if not valid:
+                    continue
+                if _moves_have_cycle(moves, placements):
                     continue
                 page_size = state["page_size"](binder_id, page)
                 if page_size == category:
@@ -665,7 +701,7 @@ def room_overview(world: dict, sections) -> dict:
 # Database loader: builds the finder input for one owner in a fixed query count.
 # ---------------------------------------------------------------------------
 
-def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None) -> dict:
+def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hold_binder_id: int | None = None) -> dict:
     """Build the finder's plain-data input for the owner's collection binders."""
     from sqlalchemy import or_
     from sqlalchemy.orm import aliased
@@ -685,6 +721,7 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None) -> 
         {
             "id": binder.id,
             "box": box_binder_id is not None and int(binder.id) == int(box_binder_id),
+            "hold": hold_binder_id is not None and int(binder.id) == int(hold_binder_id),
             "protected": bool(binder.sort_protected),
             "layout": (
                 {

@@ -72,6 +72,34 @@ def get_db_params():
     return parse_database_url(DATABASE_URL)
 
 
+def _upgrade_restored_schema(params: dict | None = None) -> None:
+    """Bring a restored older dump up to the running code's schema."""
+    from sqlalchemy import create_engine, inspect
+    from sqlalchemy.engine import URL
+
+    from database import _run_migrations
+    from services.binder_layout_schema import migrate_binder_layout_schema
+
+    params = params or get_db_params()
+    if not params:
+        return
+    engine = create_engine(URL.create(
+        "postgresql+psycopg2",
+        username=params.get("user") or None,
+        password=params.get("password") or None,
+        host=params.get("host") or None,
+        port=int(params["port"]) if params.get("port") else None,
+        database=params.get("dbname") or None,
+    ))
+    try:
+        with engine.connect() as conn:
+            _run_migrations(conn)
+        if "binders" in set(inspect(engine).get_table_names()):
+            migrate_binder_layout_schema(engine)
+    finally:
+        engine.dispose()
+
+
 @router.get("/download")
 def download_backup(
     include: str = Query(
@@ -263,6 +291,7 @@ async def restore_backup(
                 )
             raise HTTPException(status_code=500, detail=detail)
 
+        await run_in_threadpool(_upgrade_restored_schema, params)
         await run_in_threadpool(_clear_idempotency_keys)
         return {"message": "Database restored successfully"}
 

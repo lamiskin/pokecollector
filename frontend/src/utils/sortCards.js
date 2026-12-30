@@ -116,6 +116,10 @@ export function placeSortQuestions(view) {
   return sortQuestions(view, SORT_PLACE_QUESTION_TYPES)
 }
 
+export function missingSortQuestions(view) {
+  return sortQuestions(view, ['missing_card'])
+}
+
 export function sortVerdicts(view) {
   return Object.values(view?.verdicts && typeof view.verdicts === 'object' ? view.verdicts : {})
 }
@@ -130,11 +134,12 @@ export function initialSortStage(view, requestedStage = null) {
   if (hasActiveSortItems(view.items)) return 'which_card'
   const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
   if (unsureSortItems(view.items, choices).length) return 'which_card'
+  if (view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks)) return 'list'
+  if (missingSortQuestions(view).length) return 'which_card'
   if (finishSortQuestions(view).length) return 'finish'
   if (chooseSortQuestions(view).length) return 'choose'
   if (placeSortQuestions(view).length) return 'place'
   if (requestedStage && SORT_STAGES.includes(requestedStage)) return requestedStage
-  if (view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks)) return 'list'
   const saved = choices._stage
   if (typeof saved === 'string' && SORT_STAGES.includes(saved)) return saved
   const needsChoice = sortVerdicts(view).some(verdict => (
@@ -148,7 +153,10 @@ export function stageBlocked(view, stage) {
   if (!view) return true
   if (hasActiveSortItems(view.items)) return true
   const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
-  if (stage === 'which_card') return unsureSortItems(view.items, choices).length > 0
+  if (stage === 'which_card') {
+    return unsureSortItems(view.items, choices).length > 0
+      || missingSortQuestions(view).length > 0
+  }
   if (stage === 'finish') return finishSortQuestions(view).length > 0
   if (stage === 'choose') return chooseSortQuestions(view).length > 0
   if (stage === 'place') return placeSortQuestions(view).length > 0
@@ -156,6 +164,7 @@ export function stageBlocked(view, stage) {
     return finishSortQuestions(view).length > 0
       || chooseSortQuestions(view).length > 0
       || placeSortQuestions(view).length > 0
+      || missingSortQuestions(view).length > 0
       || unsureSortItems(view.items, choices).length > 0
   }
   if (stage === 'list') {

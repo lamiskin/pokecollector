@@ -1,8 +1,4 @@
-import { mkdirSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-
-const SHOTS6 = '/tmp/opencode/sort-new-cards/shots-step6'
-mkdirSync(SHOTS6, { recursive: true })
 
 function makeBinder({ id, name, color, pages, columns = 4, rows = 3, protected: isProtected = false }) {
   const layout = pages ? { page_count: pages, rows, columns } : null
@@ -195,7 +191,6 @@ test('sections screen marks pages, batches taps, toggles protection, restores on
     await expect(page16).toBeEnabled()
   }
 
-  await page.screenshot({ path: testInfo.outputPath('sections-grass.png'), fullPage: true })
 })
 
 test('section labels fit at 390px without truncating Supporters', async ({ page, isMobile }) => {
@@ -215,7 +210,6 @@ test('section labels fit at 390px without truncating Supporters', async ({ page,
   expect(fit.text).toBe('Supporters')
   expect(fit.overflow).not.toBe('ellipsis')
   expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth + 1)
-  await page.screenshot({ path: '/tmp/opencode/sort-new-cards/shots-step4/09-sections-supporters-390.png', fullPage: true })
 })
 
 test('sections screen demo states for screenshots and 500-page grid', async ({ page, isMobile }, testInfo) => {
@@ -223,19 +217,15 @@ test('sections screen demo states for screenshots and 500-page grid', async ({ p
   const fixture = await install(page)
   await page.goto('/sort/sections')
   await expect(page.getByText('40 pages, 4 × 3')).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('sections-red-390.png'), fullPage: true })
   const protection = page.getByRole('button', { name: /Never swap cards out of this binder/ })
   await protection.click()
   await expect(protection).toHaveAttribute('aria-pressed', 'true')
-  await page.screenshot({ path: testInfo.outputPath('sections-protected-390.png'), fullPage: true })
   await page.getByRole('button', { name: /^Shoebox/ }).click()
   await expect(page.getByText('Pages are off for this binder.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Open binder settings' })).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('sections-pages-off-390.png'), fullPage: true })
   await page.getByRole('button', { name: /^Blue Binder/ }).click()
   await expect(page.getByText('20 pages, 3 × 3')).toBeVisible()
   await page.getByRole('button', { name: 'Water', exact: true }).click()
-  await page.screenshot({ path: testInfo.outputPath('sections-blue-390.png'), fullPage: true })
   await expect.poll(() => fixture.writes.length).toBe(1)
 
   const big = await install(page, { binderCount: 500 })
@@ -253,16 +243,9 @@ test('room to grow offers a spare page and add binder opens the create form', as
   await expect.poll(() => fixture.writes.length).toBe(1)
   expect(fixture.writes[0].body).toEqual({ pages: { 14: 'grass' } })
 
-  await page.screenshot({
-    path: `${SHOTS6}/sections-room-${isMobile ? '390' : 'desktop'}.png`, fullPage: true,
-  })
-
   await install(page, { noSpare: true })
   await page.goto('/sort/sections')
   await expect(page.getByText('No spare pages left in any binder. When a type fills up, its new cards wait in Shoebox.')).toBeVisible()
-  await page.screenshot({
-    path: `${SHOTS6}/sections-no-spare-${isMobile ? '390' : 'desktop'}.png`, fullPage: true,
-  })
   const addBinder = page.getByRole('link', { name: 'Add a binder' })
   await expect(addBinder).toHaveAttribute('href', '/binders?new=1')
   await addBinder.click()
