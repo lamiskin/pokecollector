@@ -38,7 +38,7 @@ function placeholderArt(label, color = '#b45309', tag = 'ART') {
     + `</svg>`
 }
 
-function installSortApi(page, { duplicateQuestion = false } = {}) {
+function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false } = {}) {
   const choices = {}
   const api = { resolvedAdds: [], planCalls: [] }
   let plan = null
@@ -342,10 +342,10 @@ function installSortApi(page, { duplicateQuestion = false } = {}) {
     }
     if (path === '/api/sort/jobs/42/ticks' && method === 'POST') {
       const body = request.postDataJSON() || {}
-      if (body.task_id === 'put:104' && body.on) {
+      if (!allowAllTicks && body.task_id === 'put:104' && body.on) {
         return json({ detail: { code: 'pocket_taken', message: 'That pocket is no longer empty. Nothing was changed.' } }, 409)
       }
-      if (!body.on && body.task_id === 'swap:103') {
+      if (!allowAllTicks && !body.on && body.task_id === 'swap:103') {
         return json({ detail: { code: 'old_location_taken', message: 'The old place for a card is no longer free. Nothing was changed.' } }, 409)
       }
       if (body.on) {
@@ -492,6 +492,59 @@ test('scan list shows one photo and restart sort for a stopped sort', async ({ p
   await expect(page.getByText('Restart sort')).toBeVisible()
 })
 
+async function openSortList(page, options = {}) {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page, options)
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await page.getByRole('button', { name: /Ember Pup/ }).first().click()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Which finish are these?' })).toBeVisible()
+  await page.getByRole('button', { name: /^Reverse/ }).first().click()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  const compareCard = page.locator('article', { hasText: 'Compare Card' })
+  await compareCard.getByRole('button', { name: 'Put the new one in' }).click()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Supporters' }).click()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
+  await page.getByRole('button', { name: 'Put them away' }).click()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+}
+
+test('Finish confirms when any card is unticked', async ({ page }) => {
+  await openSortList(page)
+  const emberTask = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
+  await emberTask.click()
+  await expect(page.getByText('1 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('Some cards are not ticked.')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+})
+
+test('Finish does not confirm when every card is ticked', async ({ page }) => {
+  await openSortList(page, { allowAllTicks: true })
+  for (const name of ['Ember Pup', 'Finish Friend', 'Compare Card', 'Mystery Trainer']) {
+    await page.locator('article', { hasText: name }).getByRole('button').first().click()
+  }
+  await expect(page.getByText('4 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+})
+
 test('duplicate question shows the real card name and both pictures', async ({ page }) => {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'sort-demo-token')
@@ -626,6 +679,8 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
   await expect(page.getByText('This sort is finished. Cards you did not tick stayed in the starting binder, and ticks can no longer be undone from this list.').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
   await expect(emberAfterReload).toBeDisabled()

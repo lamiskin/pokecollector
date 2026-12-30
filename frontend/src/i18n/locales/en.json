@@ -3379,6 +3379,8 @@
       "finished": "Finished",
       "finishedNote": "This sort is finished. Cards you did not tick stayed in the starting binder, and ticks can no longer be undone from this list.",
       "finishNote": "Unticked cards stay in the starting binder.",
+      "finishConfirmTitle": "Finish this sort?",
+      "finishConfirmMessage": "Some cards are not ticked. Unticked cards stay in the starting binder.",
       "tickFailed": "That card could not be moved. Nothing was changed.",
       "untickFailed": "That card could not be put back. Nothing was changed.",
       "finishFailed": "This sort could not be finished. Try again.",

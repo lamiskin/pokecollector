@@ -855,7 +855,7 @@ def _swap_task(record, context, world_state, unit_key_override=None):
     elif multi_member and not relative_kept:
         task["to"] = {"kind": "box", "binder_id": context["box_id"]}
         task["reason"] = "lone"
-    elif place is None:
+    elif place is None or place.get("moves"):
         task["to"] = {"kind": "box", "binder_id": context["box_id"]}
         task["reason"] = "full"
     else:
@@ -1034,19 +1034,14 @@ def _swap_records(view, only_unit_key=None):
     return sorted(records, key=lambda record: (record.get("position") or 0, str(record.get("item_id"))))
 
 
-def _reserve_other_tasks(world_state, tasks):
-    for task in tasks:
-        if task.get("kind") == "move":
-            continue
-        to = task.get("to") or {}
-        if to.get("kind") != "pocket":
-            continue
+def _reserve_other_tasks(world_state, tasks, ticked_ids=None):
+    ticked_ids = {str(key) for key in (ticked_ids or ())}
+
+    def reserve(binder_id, page, slot, *, section, shape, unit_key, placement_id, card_id):
         try:
-            binder_id = int(to["binder_id"])
-            page = int(to["page"])
-            slot = int(to["slot"])
-        except (KeyError, TypeError, ValueError):
-            continue
+            binder_id, page, slot = int(binder_id), int(page), int(slot)
+        except (TypeError, ValueError):
+            return
         exists = any(
             int(placement.get("binder_id")) == binder_id
             and int(placement.get("page")) == page
@@ -1054,17 +1049,40 @@ def _reserve_other_tasks(world_state, tasks):
             for placement in world_state.get("placements", [])
         )
         if exists:
-            continue
+            return
         _add_placement(
             world_state,
             binder_id=binder_id, page=page, slot=slot,
-            card_id=f"__reserved__:{task.get('id')}",
-            section=task.get("section"),
-            shape=max(1, int(task.get("shape") or 1)),
-            unit_key_value=task.get("unit_key"), member_key=None,
+            card_id=card_id,
+            section=section,
+            shape=max(1, int(shape or 1)),
+            unit_key_value=unit_key, member_key=None,
             name="Reserved", lang="en",
-            placement_id=f"planned-reserved:{task.get('id')}",
+            placement_id=placement_id,
         )
+
+    for task in tasks:
+        task_id = str(task.get("id"))
+        to = task.get("to") or {}
+        if to.get("kind") == "pocket":
+            reserve(
+                to.get("binder_id"), to.get("page"), to.get("slot"),
+                section=task.get("section"), shape=task.get("shape"),
+                unit_key=task.get("unit_key"),
+                placement_id=f"planned-reserved:{task.get('id')}",
+                card_id=f"__reserved__:{task.get('id')}",
+            )
+        unit = task.get("unit") if isinstance(task.get("unit"), dict) else None
+        if unit is None or task_id in ticked_ids:
+            continue
+        for slot in unit.get("slots") or []:
+            reserve(
+                unit.get("binder_id"), unit.get("page"), slot,
+                section=task.get("section"), shape=1,
+                unit_key=task.get("unit_key"),
+                placement_id=f"planned-reserved-unit:{task_id}:{slot}",
+                card_id=f"__reserved-unit__:{task_id}:{slot}",
+            )
 
 
 def build_plan(db, user, setup, view, only_unit_key=None, existing_plan=None):
@@ -1076,7 +1094,10 @@ def build_plan(db, user, setup, view, only_unit_key=None, existing_plan=None):
             task for task in existing_plan.get("tasks", [])
             if task.get("unit_key") != only_unit_key
         ]
-        _reserve_other_tasks(world_state, other_tasks)
+        _reserve_other_tasks(
+            world_state, other_tasks,
+            ticked_ids=set((view.get("ticks") or {}).keys()),
+        )
         units = _unit_record_groups(view, only_unit_key=only_unit_key)
         swap_records = _swap_records(view, only_unit_key=only_unit_key)
         if only_unit_key.startswith("swap:") and not swap_records:
@@ -1130,7 +1151,10 @@ def replan_unit(db, user, setup, view, plan, unit_key):
         task for task in other_tasks
         if not (task.get("kind") == "swap" and str(_task_copy_id(task)) in old_move_copies)
     ]
-    _reserve_other_tasks(world_state, reserve_tasks)
+    _reserve_other_tasks(
+        world_state, reserve_tasks,
+        ticked_ids=set((view.get("ticks") or {}).keys()),
+    )
     new_tasks = []
     if str(unit_key).startswith("swap:"):
         item_id = str(unit_key).split(":", 1)[1]

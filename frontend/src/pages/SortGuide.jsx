@@ -561,6 +561,18 @@ function SortGuideInner() {
 
   async function finishSort({ navigateAfter = false } = {}) {
     if (closing || !view || view.status === 'closed') return
+    const planTasks = Array.isArray(view.plan?.tasks) ? view.plan.tasks : []
+    const ticks = view.ticks && typeof view.ticks === 'object' ? view.ticks : {}
+    const unticked = planTasks.filter(task => !Object.prototype.hasOwnProperty.call(ticks, String(task.id)))
+    if (unticked.length > 0) {
+      const confirmed = await confirmDialog({
+        title: tRef.current('sortCards.plan.finishConfirmTitle'),
+        message: tRef.current('sortCards.plan.finishConfirmMessage'),
+        confirmLabel: tRef.current('sortCards.plan.finish'),
+        cancelLabel: tRef.current('common.cancel'),
+      })
+      if (!confirmed) return
+    }
     setClosing(true)
     setTickError('')
     try {

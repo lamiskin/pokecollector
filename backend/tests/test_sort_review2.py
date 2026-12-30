@@ -840,6 +840,119 @@ class SortReview2Tests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before, seed)
         return {task["from"].get("kind") for task in tasks if task["kind"] == "swap"}
 
+    def test_reserve_other_tasks_reserves_a_pending_move_target(self):
+        from services.sort_plan import _reserve_other_tasks
+
+        world = {"placements": []}
+        _reserve_other_tasks(world, [{
+            "id": "move:1",
+            "kind": "move",
+            "unit_key": "line:37:en",
+            "section": "fire",
+            "shape": 2,
+            "to": {"kind": "pocket", "binder_id": 1, "page": 2, "slot": 5},
+        }])
+        self.assertTrue(any(
+            int(placement["binder_id"]) == 1
+            and int(placement["page"]) == 2
+            and int(placement["slot"]) == 5
+            for placement in world["placements"]
+        ))
+
+    def test_replan_reserves_pending_move_targets_and_unit_slots(self):
+        self.disable_default_red()
+        red = self.add_binder("Red R3", 1, {"1": "fire"})
+        charizard = self.add_card("r3-charizard_en", "Charizard", dex_ids=[6])
+        self.place_owned(charizard, self.box)
+        vulpix = self.add_card("r3-vulpix_en", "Vulpix", dex_ids=[37])
+        self.place_owned(vulpix, self.box)
+        charmander = self.add_card("r3-charmander_en", "Charmander", dex_ids=[4])
+        ninetales = self.add_card("r3-ninetales_en", "Ninetales", dex_ids=[38])
+        torkoal = self.add_card("r3-torkoal_en", "Torkoal", dex_ids=[324])
+        job, _ = self.make_job([charmander, ninetales, torkoal])
+        view = self.begin(job)
+        self.file(job, view)
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        plan_view = planned.json()
+        torkoal_task = next(
+            task for task in plan_view["plan"]["tasks"]
+            if (task.get("card") or {}).get("name") == "Torkoal"
+        )
+        target = torkoal_task["to"]
+        self.assertEqual(target["kind"], "pocket")
+        squatter = self.add_card("r3-squatter_en", "Squatter", types=["Fire"])
+        self.place_owned(squatter, red, page=target["page"], slot=target["slot"])
+        replanned = self.plan(job, torkoal_task["unit_key"])
+        self.assertEqual(replanned.status_code, 200, replanned.text)
+        tasks = replanned.json()["plan"]["tasks"]
+        targets = [
+            (int(task["to"]["binder_id"]), int(task["to"]["page"]), int(task["to"]["slot"]))
+            for task in tasks
+            if task.get("kind") != "swap" and (task.get("to") or {}).get("kind") == "pocket"
+        ]
+        self.assertEqual(len(targets), len(set(targets)), tasks)
+        for task in tasks:
+            if task.get("kind") == "swap" or (task.get("to") or {}).get("kind") != "pocket":
+                continue
+            to = task["to"]
+            key = (int(to["binder_id"]), int(to["page"]), int(to["slot"]))
+            for other in tasks:
+                if other is task or str(other.get("unit_key")) == str(task.get("unit_key")):
+                    continue
+                unit = other.get("unit") if isinstance(other.get("unit"), dict) else {}
+                if (
+                    int(unit.get("binder_id", -1)) == key[0]
+                    and int(unit.get("page", -1)) == key[1]
+                    and key[2] in {int(slot) for slot in (unit.get("slots") or [])}
+                ):
+                    self.fail(f"{task['id']} takes another unit's reserved slot: {other['id']}")
+        self.tick_all(job, replanned.json())
+
+    def _loose_swap_plan(self, seats):
+        self.tearDown()
+        self.setUp()
+        self.disable_default_red()
+        red = self.add_binder("Red Eevee", 2, {"1": "colorless", "2": "colorless"})
+        for index, (name, dex, page, slot) in enumerate(seats):
+            card = self.add_card(
+                f"eevee-seat-{index}_en", name, dex_ids=[dex], types=["Colorless"],
+            )
+            self.place_owned(card, red, page=page, slot=slot)
+        old = self.add_card(
+            "eevee-old_en", "Eevee", dex_ids=[133], types=["Colorless"], rarity="Common",
+        )
+        self.place_owned(old)  # loose, no binder
+        new = self.add_card(
+            "eevee-new_en", "Eevee", dex_ids=[133], types=["Colorless"], rarity="Ultra Rare",
+        )
+        job, _ = self.make_job([new])
+        view = self.begin(job)
+        record = view["verdicts"][str(view["items"][0]["id"])]
+        self.assertEqual(record["verdict"], "swap")
+        self.file(job, view)
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        plan_view = planned.json()
+        swap = next(task for task in plan_view["plan"]["tasks"] if task["kind"] == "swap")
+        return job, plan_view, swap
+
+    def test_loose_swap_with_needed_moves_goes_to_box(self):
+        job, plan_view, swap = self._loose_swap_plan([
+            ("Light Eevee", 133, 1, 2),
+            ("Espeon", 196, 1, 3),
+            ("Vaporeon", 134, 1, 6),
+            ("Flareon", 136, 1, 10),
+        ])
+        self.assertEqual(swap["to"]["kind"], "box")
+        self.assertEqual(swap["reason"], "full")
+        self.tick_all(job, plan_view)
+
+    def test_loose_swap_with_free_pocket_stays_in_the_pocket(self):
+        job, plan_view, swap = self._loose_swap_plan([("Vaporeon", 134, 1, 2)])
+        self.assertEqual(swap["to"]["kind"], "pocket")
+        self.tick_all(job, plan_view)
+
     def test_seeded_fuzzer_covers_shared_pockets_ticks_changed_and_untick(self):
         swap_from = set()
         for seed in range(12):
