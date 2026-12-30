@@ -276,6 +276,36 @@ so time-zone conversion cannot move a release into the preceding month.
 | DELETE | `/api/binders/{binder_id}/entries/{binder_card_id}` | Remove binder entry |
 | DELETE | `/api/binders/{binder_id}/cards/{card_id}` | Remove card from binder |
 
+### Sort new cards (off by default)
+
+`api/sort_cards.py` (prefix `/api/sort`) is enabled in the UI only by the
+per-user `sort_cards_enabled` setting (default `false`). With it off, existing
+binder, layout, collection and public payloads are unchanged; the sort routes
+still exist but no new UI links to them.
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/api/sort/binders` | Collection binders with pages/free counts, plus `room`, `spares`, `roomTarget` and `boxBinderName` for the Room to grow overview |
+| PATCH | `/api/sort/binders/{id}` | Merge page section marks (`pages: {"1": "fire"}` / `null`) and/or `protected` |
+| GET / PUT | `/api/sort/setup` | Saved per-user setup `{holdBinderId, boxBinderId, variant, condition, room}`; re-checked on use; room is 4, 8 or 12 |
+| GET | `/api/sort/jobs` | Recent scan jobs for the sort landing list |
+| POST | `/api/sort/jobs/{job}/begin` | Create or resume the one open sort state on `scan_jobs.sort_state` |
+| GET | `/api/sort/jobs/{job}` | Items, verdicts, questions, places, frozen plan, ticks, `rev` |
+| PUT | `/api/sort/jobs/{job}/choices` | Merge answers; requires `rev`; invalid values 422; stale 409 |
+| POST | `/api/sort/jobs/{job}/plan` | Mark accepted spare pages and freeze tasks, or replan one `unit_key` |
+| POST | `/api/sort/jobs/{job}/ticks` | `{task_id, on, rev}` tick/untick in one transaction |
+| POST | `/api/sort/jobs/{job}/close` | Finish the sort (`{}`), or stop it with `{stopped: true}` so it can be restarted from its saved state; unticked cards stay in the starting binder |
+
+Binder columns are `page_sections` (JSON map) and `sort_protected`; scan jobs
+store `sort_state`. Services: `card_sections` and bundled `evolution_lines.json`
+(classifier/family data), `binder_places` (pure finder and `room`/`room_overview`),
+`sort_compare`, `sort_copies`, `sort_setup`, `sort_state`, `sort_plan` and
+`sort_moves`. `sort_moves` holds the single `move_one_copy` primitive, exact
+before/after snapshots, wish rules and untick validation. Tick locking order is
+user allocation lock → job row → binders by id → collection rows; every refusal
+rolls back with nothing changed. Regional-member catalogue lookups are narrowed
+in SQL (species name / dex id) rather than loading a whole language catalogue.
+
 #### Effect-mapped printing details
 
 The authoritative contract is [Published effects and Printing details](HOLO_EFFECT_SELECTION.md).
@@ -624,6 +654,8 @@ endpoint exposes user settings or collection data.
   `collection_item_id`
 - `target_size`, when present, is 20, 40, or 60
 - `is_public` applies to collection Binders and Decks exposed through public profiles
+- `page_sections` marks pages for Sort new cards (`null`/absent means unmarked);
+  `sort_protected` keeps the binder’s cards owned without swapping them out
 - Allocation services enforce one shared owned-copy capacity across physical
   Binders and Real Decks
 
@@ -718,6 +750,7 @@ The API in `backend/api/settings.py` routes `ADMIN_ONLY_KEYS` to the global stor
   - `scan_diagnostics_enabled`
   - `prefer_own_card_photos`
   - `set_overview_filters`
+  - `sort_cards_enabled` (default `false`)
   - `hidden_set_ids`
   - `portfolio_display_mode`
   - provider-specific request timeouts, custom-model selections, capability

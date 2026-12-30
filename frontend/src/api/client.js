@@ -31,6 +31,18 @@ const api = axios.create({
 })
 
 // Physical binder layouts return complete, revisioned snapshots after every write.
+export const getSortBinders = () => api.get('/sort/binders').then(r => r.data)
+export const patchSortBinder = (id, data) => api.patch(`/sort/binders/${id}`, data).then(r => r.data)
+export const getSortSetup = () => api.get('/sort/setup').then(r => r.data)
+export const saveSortSetup = setup => api.put('/sort/setup', setup).then(r => r.data)
+export const getSortJobs = () => api.get('/sort/jobs').then(r => r.data)
+export const beginSortJob = jobId => api.post(`/sort/jobs/${jobId}/begin`).then(r => r.data)
+export const getSortJob = jobId => api.get(`/sort/jobs/${jobId}`).then(r => r.data)
+export const putSortChoices = (jobId, rev, choices) => api.put(`/sort/jobs/${jobId}/choices`, { rev, choices }).then(r => r.data)
+export const createSortPlan = (jobId, unitKey = null) => api.post(`/sort/jobs/${jobId}/plan`, unitKey ? { unit_key: unitKey } : {}).then(r => r.data)
+export const postSortTick = (jobId, taskId, on, rev) => api.post(`/sort/jobs/${jobId}/ticks`, { task_id: taskId, on, rev }).then(r => r.data)
+export const closeSortJob = (jobId, stopped = false) => api.post(`/sort/jobs/${jobId}/close`, stopped ? { stopped: true } : undefined).then(r => r.data)
+// Physical binder layouts return complete, revisioned snapshots after every write.
 export const getBinderLayout = id => api.get(`/binders/${id}/layout`, { headers: { 'Cache-Control': 'no-cache' } }).then(r => r.data)
 export const previewBinderLayout = (id, data) => api.post(`/binders/${id}/layout/preview`, data).then(r => r.data)
 export const saveBinderLayout = (id, data) => api.put(`/binders/${id}/layout`, data).then(r => r.data)

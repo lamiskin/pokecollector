@@ -308,6 +308,7 @@ export default function Settings() {
   const [scanDiagnosticsDeleting, setScanDiagnosticsDeleting] = useState(false)
   const [geminiFallbackSaving, setGeminiFallbackSaving] = useState(false)
   const [thinkingFallbackSaving, setThinkingFallbackSaving] = useState(false)
+  const [sortCardsSaving, setSortCardsSaving] = useState(false)
   const [cacheClearing, setCacheClearing] = useState(false)
   const [cacheClearResult, setCacheClearResult] = useState(null)
   const [cardPhotosDeleting, setCardPhotosDeleting] = useState(false)
@@ -672,6 +673,18 @@ export default function Settings() {
     }
   }
 
+  const handleSortCardsToggle = async (enabled) => {
+    setSortCardsSaving(true)
+    try {
+      await updateSettings({ sort_cards_enabled: enabled ? 'true' : 'false' })
+      toast.success(t('settings.saved'))
+    } catch {
+      toast.error(t('settings.saveFailed'))
+    } finally {
+      setSortCardsSaving(false)
+    }
+  }
+
   const handleDeleteCardPhotos = async () => {
     const confirmed = await confirmDialog({
       title: t('common.delete'),
@@ -832,6 +845,7 @@ export default function Settings() {
   const thinkingFallbackEnabled = settings.scanner_thinking_fallback === 'true'
   const preferOwnCardPhotos = settings.prefer_own_card_photos === 'true'
   const holoEffectsEnabled = settings.holo_effects_enabled === 'true'
+  const sortCardsEnabled = settings.sort_cards_enabled === 'true'
 
   const usernameMutation = useMutation({
     mutationFn: (username) => changeUsername(username),
@@ -1361,6 +1375,17 @@ export default function Settings() {
                   value={holoEffectsEnabled}
                   label={t('settings.holoEffects')}
                   onChange={handleHoloEffectsToggle}
+                />
+              </SettingsRow>
+              <SettingsRow
+                label={t('sortCards.settingsLabel')}
+                description={t('sortCards.settingsDesc')}
+              >
+                <Toggle
+                  value={sortCardsEnabled}
+                  label={t('sortCards.settingsLabel')}
+                  onChange={handleSortCardsToggle}
+                  disabled={sortCardsSaving}
                 />
               </SettingsRow>
               <SettingsRow

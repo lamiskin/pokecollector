@@ -54,6 +54,11 @@ Key architectural decisions:
 - **Request/response contracts in `schemas.py`.** Pydantic `BaseModel` classes
   with `orm_mode` (`Config`) mirror the ORM for create/update/response shapes;
   endpoints do not expose raw ORM objects.
+- **Sort new cards (opt-in).** `api/sort_cards.py` and `services/sort_*.py`
+  classify new scans, compare them with owned copies, freeze a task plan and
+  tick/untick real copies atomically. Binder marks live in `binders.page_sections`
+  and `binders.sort_protected`; sort state lives on `scan_jobs.sort_state`.
+  Off by default (`sort_cards_enabled=false`) and invisible to existing payloads.
 - **Optional physical layouts.** `Binder` stores numbered-side/grid metadata and
   undo state; `BinderPlacement` references a reserved `BinderCard` membership for
   each occupied pocket. `services/binder_layout_schema.py` applies the fail-fast

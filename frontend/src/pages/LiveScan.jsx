@@ -1,9 +1,9 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 
-import { getBinders, saveLiveScanSetup } from '../api/client'
+import { getBinders, getSortSetup, saveLiveScanSetup } from '../api/client'
 import LiveScanSetup from '../components/LiveScanSetup'
 import { useSettings } from '../contexts/SettingsContext'
 import { useLiveScanStatus } from '../hooks/useLiveScanStatus'
@@ -19,6 +19,7 @@ import { ownedCueEnabled } from '../utils/ownedCue'
 import { setAsideEnabled } from '../utils/setAside'
 import { SCAN_CONDITIONS, readScanDefaults, writeScanDefaults } from '../utils/scanDefaults'
 import { CARD_VARIANTS } from '../utils/cardVariants'
+import { buildSortLiveSession, normalizeSortSetup, sortSetupReady } from '../utils/sortCards'
 
 // The capture page itself, in its live mode: one capture implementation for the
 // lab and for Live scan (docs/FORK_LIVE_CAPTURE_PLAN.md, phase 1).
@@ -31,36 +32,62 @@ const Spinner = () => (
 )
 
 export default function LiveScan() {
-  const { t } = useSettings()
+  const { t, settings, loaded: settingsLoaded } = useSettings()
   const status = useLiveScanStatus()
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const sortRequested = searchParams.get('sort') === '1'
+  const sortModePending = sortRequested && !settingsLoaded
+  const sortMode = sortRequested && !sortModePending && settings.sort_cards_enabled === 'true'
+  // Sort mode must never touch Live scan's saved setup or review defaults.
+  const liveSetupEnabled = status.available && !(sortRequested && (sortModePending || sortMode))
   // The remembered answers, from the server so every device starts from the same.
-  const remembered = useLiveScanSetup(status.available)
+  const remembered = useLiveScanSetup(liveSetupEnabled)
+  const sortSetupQuery = useQuery({
+    queryKey: ['sort-setup'],
+    queryFn: getSortSetup,
+    enabled: sortMode,
+    retry: false,
+  })
   const { data: binderData, isLoading: bindersLoading } = useQuery({
     queryKey: ['binders'],
     queryFn: () => getBinders().then(r => r.data),
   })
   const binders = Array.isArray(binderData) ? binderData : []
-  const [session, setSession] = useState(null)
+  const [liveSession, setLiveSession] = useState(null)
+  const [sortSession, setSortSession] = useState(null)
   const [editing, setEditing] = useState(false)
 
+  useEffect(() => {
+    if (!sortMode || !sortSetupQuery.data) return
+    setSortSession(current => current || buildSortLiveSession(
+      normalizeSortSetup(sortSetupQuery.data),
+      { lang: readLiveScanSetup().lang },
+    ))
+  }, [sortMode, sortSetupQuery.data])
+
   const initial = useMemo(() => (
-    session
-      ? { binderId: session.binderId, lang: session.lang, condition: session.condition, variant: session.variant, owned: session.owned, setAside: session.setAside, duplicates: session.duplicates, setHint: session.setHint, setHintName: session.setHintName }
+    liveSession
+      ? { binderId: liveSession.binderId, lang: liveSession.lang, condition: liveSession.condition, variant: liveSession.variant, owned: liveSession.owned, setAside: liveSession.setAside, duplicates: liveSession.duplicates, setHint: liveSession.setHint, setHintName: liveSession.setHintName }
       : initialSheetValues({
         setup: remembered.setup || readLiveScanSetup(),
         scanDefaults: readScanDefaults(),
         binderIds: bindersLoading ? null : binders.map(binder => binder.id),
       })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [session, bindersLoading, binderData, remembered.setup])
+  ), [liveSession, bindersLoading, binderData, remembered.setup])
 
   // The header's finish and condition pickers: changed mid-sitting, they
   // apply to the cards captured from now on (each capture records its own).
   const changeQuick = patch => {
-    const next = { ...session, ...patch }
+    if (sortMode) {
+      setSortSession(current => ({ ...(current || {}), ...patch }))
+      return
+    }
+    const next = { ...liveSession, ...patch }
     writeScanDefaults(scanDefaultsForSession(readScanDefaults(), next))
-    setSession(next)
+    setLiveSession(next)
   }
 
   const apply = values => {
@@ -73,11 +100,13 @@ export default function LiveScan() {
     // The finish and condition become the review page's defaults for this
     // session's cards; "mixed" leaves them to review.
     writeScanDefaults(scanDefaultsForSession(readScanDefaults(), values))
-    setSession({ ...values, owned: saved.owned, setAside: saved.setAside, duplicates: saved.duplicates })
+    setLiveSession({ ...values, owned: saved.owned, setAside: saved.setAside, duplicates: saved.duplicates })
     setEditing(false)
   }
 
+  if (sortModePending) return <Spinner />
   if (status.loading || bindersLoading || remembered.loading) return <Spinner />
+  if (sortMode && sortSetupQuery.isLoading) return <Spinner />
   if (!status.available) {
     return (
       <div className="mx-auto max-w-xl space-y-3 px-4 py-6">
@@ -87,8 +116,23 @@ export default function LiveScan() {
       </div>
     )
   }
+  if (sortMode && (sortSetupQuery.isError || !sortSetupReady(sortSetupQuery.data))) {
+    return (
+      <div className="mx-auto max-w-xl space-y-3 px-4 py-6">
+        <h1 className="text-xl font-semibold text-text-primary">{t('sortCards.start.title')}</h1>
+        <p className="text-sm text-text-secondary">{t('sortCards.guide.setupNeeded')}</p>
+        <Link className="btn-primary inline-flex min-h-11" to="/sort">
+          {t('sortCards.guide.backToSort')}
+        </Link>
+      </div>
+    )
+  }
 
-  const binder = session ? binders.find(entry => String(entry.id) === session.binderId) || null : null
+  const session = sortMode ? sortSession : liveSession
+  if (sortMode && !session) return <Spinner />
+  const binder = session
+    ? binders.find(entry => String(entry.id) === session.binderId) || null
+    : null
   const summary = session ? [
     binder ? t('liveScan.into').replace('{name}', binder.name) : t('liveScan.collectionOnly'),
     ...(session.setHint ? [t('liveScan.setHintChip').replace('{name}', session.setHintName || session.setHint)] : []),
@@ -99,15 +143,15 @@ export default function LiveScan() {
 
   return (
     <>
-      {!session || editing ? (
+      {!sortMode && (!liveSession || editing) ? (
         <div className="mx-auto max-w-xl px-4 pt-6">
           <LiveScanSetup
             key={editing ? 'edit' : 'start'}
             binders={binders}
             initial={initial}
-            editing={Boolean(session)}
+            editing={Boolean(liveSession)}
             onSubmit={apply}
-            onCancel={session ? () => setEditing(false) : null}
+            onCancel={liveSession ? () => setEditing(false) : null}
             identityLanguages={status.identityLanguages}
           />
         </div>
@@ -116,7 +160,11 @@ export default function LiveScan() {
         <Suspense fallback={<Spinner />}>
           <LiveScanCapture
             liveSession={{
-              binderId: binder ? binder.id : null,
+              binderId: binder
+                ? binder.id
+                : (sortMode && sortSetupQuery.data?.holdBinderId != null
+                  ? Number(sortSetupQuery.data.holdBinderId)
+                  : null),
               summary,
               controls: (
                 <>
@@ -150,7 +198,8 @@ export default function LiveScan() {
               // Set-aside rules: judged on the same live name, with their own facts request.
               setAside: setAsideEnabled(session.setAside) ? session.setAside : null,
               duplicates: session.duplicates,
-              onChange: () => setEditing(true),
+              finishBase: sortMode ? '/sort' : '/scans',
+              onChange: sortMode ? () => navigate('/sort') : () => setEditing(true),
             }}
           />
         </Suspense>

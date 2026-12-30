@@ -49,6 +49,8 @@ def migrate_binder_layout_schema(target_engine):
             "layout_first_page_single": "BOOLEAN NOT NULL DEFAULT false",
             "layout_revision": "INTEGER NOT NULL DEFAULT 0",
             "layout_undo": "JSON",
+            "page_sections": "JSON",
+            "sort_protected": "BOOLEAN NOT NULL DEFAULT false",
             "show_wishes": "BOOLEAN NOT NULL DEFAULT true",
         }.items():
             if name not in existing:

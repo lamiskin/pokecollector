@@ -1,0 +1,792 @@
+import { expect, test } from '@playwright/test'
+const FAKE_CAMERA = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']
+test.use({ permissions: ['camera'], launchOptions: { args: FAKE_CAMERA } })
+
+const USER = { id: 1, username: 'demo', role: 'editor', is_active: true, must_change_password: false }
+const SETUP = {
+  holdBinderId: 3, boxBinderId: 5, variant: 'Reverse Holo', condition: 'NM', room: 4,
+}
+const BINDERS = [
+  { id: 3, name: 'Hold Binder', color: '#22c55e', layout: null, protected: false, pages: [] },
+  { id: 5, name: 'Singles Box', color: '#eab308', layout: null, protected: false, pages: [] },
+  {
+    id: 4, name: 'Red Binder', color: '#ef1515', protected: false,
+    layout: { page_count: 4, rows: 3, columns: 4 },
+    pages: Array.from({ length: 4 }, (_, index) => ({
+      page: index + 1,
+      section: index === 0 ? 'fire' : index === 1 ? 'water' : index === 2 ? 'supporters' : 'items',
+      placed: 0, wished: 0,
+    })),
+  },
+]
+
+const CANDIDATES = {
+  'card-new_en': { id: 'card-new_en', name: 'Ember Pup', set: 'Demo Set', number: '001', tcg_card_id: 'card-new' },
+  'card-alt_en': { id: 'card-alt_en', name: 'Ember Pup Alt', set: 'Demo Set', number: '002', tcg_card_id: 'card-alt' },
+}
+
+function placeholderArt(label, color = '#b45309', tag = 'ART') {
+  const safe = String(label || 'Card').replace(/[<>&]/g, '')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350" viewBox="0 0 250 350">`
+    + `<rect width="250" height="350" rx="16" fill="#111827"/>`
+    + `<rect x="12" y="12" width="226" height="326" rx="12" fill="${color}"/>`
+    + `<rect x="28" y="72" width="194" height="160" rx="10" fill="#f8fafc" opacity="0.92"/>`
+    + `<circle cx="125" cy="152" r="46" fill="${color}" opacity="0.75"/>`
+    + `<text x="125" y="48" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#fff">${tag}</text>`
+    + `<text x="125" y="278" text-anchor="middle" font-family="sans-serif" font-size="19" font-weight="700" fill="#fff">${safe}</text>`
+    + `<text x="125" y="306" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#fff">placeholder artwork</text>`
+    + `</svg>`
+}
+
+function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false } = {}) {
+  const choices = {}
+  const api = { resolvedAdds: [], planCalls: [] }
+  let plan = null
+  let ticks = {}
+  let jobStatus = 'open'
+  let rev = 1
+  let holdBinderId = SETUP.holdBinderId
+  let boxBinderId = SETUP.boxBinderId
+  const candidatesById = CANDIDATES
+  const copyFinish = {
+    copy_id: 'placement:old', item_id: 11, card_id: 'card-finish_en',
+    variant: 'Normal', condition: 'NM', rarity: 'Rare', movable: true,
+    name: 'Finish Friend', lang: 'en', images_small: '/api/images/card/card-finish_en/small',
+    images_large: '/api/images/card/card-finish_en/large', has_scan_photo: true,
+    location: {
+      kind: 'pocket', binder_id: 4, binder_name: 'Red Binder', page: 2, slot: 3,
+      placement_id: 'old', binder_card_id: 20,
+    },
+  }
+  const copyCompare = {
+    copy_id: 'placement:compare', item_id: 12, card_id: 'card-compare_en',
+    variant: 'Normal', condition: 'NM', rarity: 'Rare', movable: true,
+    name: 'Compare Card', lang: 'en', images_small: '/api/images/card/card-compare_en/small',
+    images_large: '/api/images/card/card-compare_en/large', has_scan_photo: false,
+    location: {
+      kind: 'pocket', binder_id: 4, binder_name: 'Red Binder', page: 2, slot: 5,
+      placement_id: 'compare', binder_card_id: 21,
+    },
+  }
+  const items = [
+    {
+      id: 101, position: 0, status: 'done', resolved: false,
+      matches: [CANDIDATES['card-new_en'], CANDIDATES['card-alt_en']],
+      recognized: {}, reviewOutcome: null, confirmedCardId: null,
+      captureDefaults: { variant: 'Normal', condition: 'NM' }, has_image: true,
+    },
+    {
+      id: 102, position: 1, status: 'done', resolved: false,
+      matches: [{ id: 'card-finish_en', name: 'Finish Friend', set: 'Demo Set', number: '003', tcg_card_id: 'card-finish' }],
+      recognized: { _agreement: { agrees: true, cardId: 'card-finish_en' } },
+      reviewOutcome: null, confirmedCardId: null,
+      captureDefaults: { condition: 'NM' }, has_image: true,
+    },
+    {
+      id: 103, position: 2, status: 'done', resolved: false,
+      matches: [{ id: 'card-compare_en', name: 'Compare Card', set: 'Demo Set', number: '004', tcg_card_id: 'card-compare' }],
+      recognized: { _agreement: { agrees: true, cardId: 'card-compare_en' } },
+      reviewOutcome: null, confirmedCardId: null,
+      captureDefaults: { variant: 'Reverse Holo', condition: 'HP' }, has_image: true,
+    },
+    {
+      id: 104, position: 3, status: 'done', resolved: false,
+      matches: [{ id: 'card-trainer_en', name: 'Mystery Trainer', set: 'Demo Set', number: '005', tcg_card_id: 'card-trainer' }],
+      recognized: { _agreement: { agrees: true, cardId: 'card-trainer_en' } },
+      reviewOutcome: null, confirmedCardId: null,
+      captureDefaults: { variant: 'Normal', condition: 'NM' }, has_image: true,
+    },
+  ]
+
+  function baseRecord(id, name, extra = {}) {
+    const cardId = `card-${id}_en`
+    return {
+      item_id: id, position: items.find(item => item.id === id)?.position ?? 0,
+      card_id: cardId, tcg_card_id: `card-${id}`, name, lang: 'en', rarity: 'Rare',
+      variant: 'Normal', condition: 'NM', section: 'fire', member_key: String(id),
+      images_small: `/api/images/card/${cardId}/small`,
+      images_large: `/api/images/card/${cardId}/large`,
+      verdict: 'new', question: null, question_id: null, reason: null,
+      unit_key: `card:${cardId}`, chosen_copy: null, copies: [], place: null,
+      ...extra,
+    }
+  }
+
+  if (duplicateQuestion) {
+    choices['102'] = { variant: 'Normal' }
+    items[0].recognized = { _agreement: { agrees: true, cardId: 'card-new_en' } }
+  }
+
+  function buildView(withPlan = true) {
+    const verdicts = {}
+    const questions = []
+    const chosenCardId = choices['101']?.card_id
+    if (chosenCardId && candidatesById[chosenCardId]) {
+      verdicts['101'] = baseRecord(101, candidatesById[chosenCardId].name, {
+        card_id: chosenCardId,
+        place: { binder_id: 4, page: 1, slots: [1], moves: [] },
+      })
+    }
+    if (!choices['102']?.variant) {
+      verdicts['102'] = baseRecord(102, 'Finish Friend', {
+        card_id: 'card-finish_en', verdict: 'ask', question: 'finish', copies: [copyFinish],
+      })
+      questions.push({
+        id: 'finish:102', type: 'finish', item_id: 102, card_id: 'card-finish_en',
+        options: [
+          { variant: 'Normal', verdict: 'same' },
+          { variant: 'Reverse Holo', verdict: 'swap' },
+        ],
+      })
+    } else {
+      verdicts['102'] = baseRecord(102, 'Finish Friend', {
+        card_id: 'card-finish_en', verdict: 'swap', copies: [copyFinish],
+        chosen_copy: copyFinish.copy_id,
+        place: {
+          source: 'swap', copy_id: copyFinish.copy_id, location: copyFinish.location,
+          binder_id: 4, page: 2, slot: 3, slots: [3], moves: [],
+        },
+      })
+    }
+    const decision = choices['103']?.decision
+    if (!decision) {
+      verdicts['103'] = baseRecord(103, 'Compare Card', {
+        card_id: 'card-compare_en', verdict: 'ask', question: 'compare',
+        copies: [copyCompare],
+      })
+      questions.push({
+        id: 'compare:103', type: 'compare', item_id: 103, card_id: 'card-compare_en',
+        copy_id: copyCompare.copy_id,
+      })
+    } else {
+      const record = baseRecord(103, 'Compare Card', {
+        card_id: 'card-compare_en', verdict: decision, copies: [copyCompare],
+      })
+      if (decision === 'swap') {
+        record.place = {
+          source: 'swap', copy_id: copyCompare.copy_id, location: copyCompare.location,
+          binder_id: 4, page: 2, slot: 5, slots: [5], moves: [],
+        }
+      } else if (decision === 'keep_both') {
+        record.place = { binder_id: 4, page: 1, slots: [2], moves: [] }
+      }
+      verdicts['103'] = record
+    }
+    const section = choices['104']?.section
+    if (!section) {
+      verdicts['104'] = baseRecord(104, 'Mystery Trainer', {
+        card_id: 'card-trainer_en', verdict: 'new', question: 'trainer_kind', section: null,
+      })
+      questions.push({
+        id: 'section:104', type: 'trainer_kind', item_id: 104,
+        card_id: 'card-trainer_en', name: 'Mystery Trainer',
+      })
+    } else {
+      verdicts['104'] = baseRecord(104, 'Mystery Trainer', {
+        card_id: 'card-trainer_en', verdict: 'new', section,
+        place: {
+          binder_id: 4, page: section === 'supporters' ? 3 : 4, slots: [1], moves: [],
+        },
+      })
+    }
+    if (duplicateQuestion) {
+      verdicts['101'] = baseRecord(101, 'Ember Pup', {
+        card_id: 'card-new_en', verdict: 'ask', question: 'duplicate', reason: 'duplicate',
+      })
+      verdicts['104'] = baseRecord(104, 'Ember Pup', {
+        card_id: 'card-trainer_en', verdict: 'ask', question: 'duplicate', reason: 'duplicate',
+        images_small: '/api/images/card/card-new_en/small',
+        images_large: '/api/images/card/card-new_en/large',
+      })
+      questions.push({
+        id: 'duplicate:101', type: 'duplicate', item_id: 101, item_ids: [101, 104],
+        card_id: 'card-new_en',
+        options: [
+          { item_id: 101, variant: 'Normal', condition: 'NM' },
+          { item_id: 104, variant: 'Normal', condition: 'NM' },
+        ],
+      })
+    }
+    return {
+      job_id: 42, status: jobStatus, rev, choices: { ...choices },
+      items, verdicts, questions, places: {}, plan: withPlan ? plan : null, ticks: { ...ticks },
+    }
+  }
+
+  function cardSnapshot(record) {
+    return {
+      id: record.card_id, card_id: record.card_id, tcg_card_id: record.tcg_card_id,
+      item_id: record.item_id, name: record.name, lang: record.lang,
+      rarity: record.rarity, variant: record.variant, condition: record.condition,
+      images_small: record.images_small, images_large: record.images_large,
+    }
+  }
+
+  function buildTasks(view, replanUnit = null) {
+    const records = [view.verdicts['101'], view.verdicts['102'], view.verdicts['103'], view.verdicts['104']].filter(Boolean)
+    const tasks = []
+    for (const record of records) {
+      const place = record.place
+      if (!place) continue
+      const card = cardSnapshot(record)
+      if (place.source === 'swap' && record.copies?.[0]) {
+        const copy = record.copies[0]
+        const unitKey = `swap:${record.item_id}`
+        const targetSlot = replanUnit === unitKey ? (Number(place.slot) === 3 ? 6 : 4) : Number(place.slot)
+        tasks.push({
+          id: `swap:${record.item_id}`, unit_key: unitKey, kind: 'swap', item_id: record.item_id,
+          card_id: record.card_id, card, copy, from: copy.location,
+          old_to: { kind: 'hold', binder_id: 3 },
+          to: {
+            kind: 'pocket', binder_id: place.binder_id, page: place.page, slot: targetSlot,
+            placement_id: copy.location.placement_id, binder_card_id: copy.location.binder_card_id,
+          },
+          section: record.section, shape: 1,
+          changed: record.item_id === 103 && replanUnit !== unitKey,
+          changed_reason: record.item_id === 103 && replanUnit !== unitKey ? 'pocket' : null,
+        })
+      } else {
+        const unitKey = record.unit_key
+        const targetSlot = replanUnit === unitKey ? 2 : Number(place.slots?.[0] || 1)
+        tasks.push({
+          id: `put:${record.item_id}`, unit_key: unitKey, kind: 'put', item_id: record.item_id,
+          card_id: record.card_id, card,
+          to: { kind: 'pocket', binder_id: place.binder_id, page: place.page, slot: targetSlot },
+          section: record.section, shape: 1, changed: false, changed_reason: null,
+        })
+      }
+    }
+    return tasks
+  }
+
+  function mergeChoices(changes) {
+    for (const [key, value] of Object.entries(changes || {})) {
+      if (value === null) {
+        delete choices[key]
+      } else if (value && typeof value === 'object' && choices[key] && typeof choices[key] === 'object') {
+        choices[key] = { ...choices[key], ...value }
+      } else {
+        choices[key] = value
+      }
+    }
+  }
+
+  page.on('pageerror', error => console.error('PAGEERROR', error))
+
+  return page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    const json = (body, status = 200) => route.fulfill({ status, json: body })
+    if (!path.startsWith('/api/')) return route.continue()
+    if (path === '/api/auth/mode') return json({ multi_user: true, locked: false })
+    if (path === '/api/auth/me') return json(USER)
+    if (path === '/api/settings/') {
+      return json({
+        language: 'en', price_primary: 'trend', currency: 'EUR',
+        sort_cards_enabled: 'true', holo_effects_enabled: 'false', debug_mode: 'false',
+      })
+    }
+    if (path === '/api/profile/') return json({ feature_enabled: false })
+    if (path === '/api/settings/tcgdex-filter-languages') return json(['en'])
+    if (path === '/api/pokedex/species') return json([])
+    if (path === '/api/live-scan/status') {
+      return json({ live_scan: true, identity: false, identity_languages: [], catalogues: {} })
+    }
+    if (path.startsWith('/api/images/card/')) {
+      const cardId = decodeURIComponent(path.split('/')[4] || '')
+      return route.fulfill({
+        status: 200,
+        contentType: 'image/svg+xml',
+        body: placeholderArt(cardId.replace(/_en$/, ''), '#7c3aed', 'CATALOGUE'),
+      })
+    }
+    if (/^\/api\/collection\/\d+\/photo$/.test(path)) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'image/svg+xml',
+        body: placeholderArt('Your copy', '#0f766e', 'YOUR PHOTO'),
+      })
+    }
+    if (/^\/api\/cards\/recognize\/jobs\/42\/items\/\d+\/image$/.test(path)) {
+      const itemId = Number(path.split('/')[7])
+      const item = items.find(entry => entry.id === itemId)
+      const name = item?.matches?.[0]?.name || `Photo ${itemId}`
+      return route.fulfill({
+        status: 200,
+        contentType: 'image/svg+xml',
+        body: placeholderArt(name, '#b45309', 'SCAN PHOTO'),
+      })
+    }
+    if (path === '/api/sort/binders') return json({ binders: BINDERS })
+    if (path === '/api/sort/setup' && method === 'GET') {
+      return json({ ...SETUP, holdBinderId, boxBinderId })
+    }
+    if (path === '/api/sort/setup' && method === 'PUT') {
+      const body = request.postDataJSON()
+      holdBinderId = body.holdBinderId
+      boxBinderId = body.boxBinderId
+      return json({ ...SETUP, ...body })
+    }
+    if (path === '/api/sort/jobs' && method === 'GET') {
+      return json({ jobs: [{ id: 42, total: 4, unresolved: 4, status: 'done', sort_status: null }] })
+    }
+    if (path === '/api/sort/jobs/42/begin' && method === 'POST') return json(buildView())
+    if (path === '/api/sort/jobs/42' && method === 'GET') return json(buildView())
+    if (path === '/api/sort/jobs/42/choices' && method === 'PUT') {
+      const body = request.postDataJSON()
+      if (body.rev !== rev) return json({ detail: { code: 'stale_rev', rev } }, 409)
+      mergeChoices(body.choices)
+      rev += 1
+      return json(buildView())
+    }
+    if (path === '/api/sort/jobs/42/ticks' && method === 'POST') {
+      const body = request.postDataJSON() || {}
+      if (!allowAllTicks && body.task_id === 'put:104' && body.on) {
+        return json({ detail: { code: 'pocket_taken', message: 'That pocket is no longer empty. Nothing was changed.' } }, 409)
+      }
+      if (!allowAllTicks && !body.on && body.task_id === 'swap:103') {
+        return json({ detail: { code: 'old_location_taken', message: 'The old place for a card is no longer free. Nothing was changed.' } }, 409)
+      }
+      if (body.on) {
+        ticks = { ...ticks, [body.task_id]: { task_id: body.task_id, on: true, at: '2026-12-30T08:00:00' } }
+      } else if (ticks[body.task_id]) {
+        const next = { ...ticks }
+        delete next[body.task_id]
+        ticks = next
+      }
+      rev += 1
+      return json(buildView())
+    }
+    if (path === '/api/sort/jobs/42/close' && method === 'POST') {
+      let body = {}
+      try { body = request.postDataJSON() || {} } catch { body = {} }
+      jobStatus = body.stopped ? 'stopped' : 'closed'
+      rev += 1
+      return json(buildView())
+    }
+    if (path === '/api/sort/jobs/42/plan' && method === 'POST') {
+      let body = {}
+      try { body = request.postDataJSON() || {} } catch { body = {} }
+      api.planCalls.push(body.unit_key || null)
+      const base = buildView(false)
+      if (!plan) {
+        plan = { v: 1, holdBinderId: 3, boxBinderId: 5, tasks: buildTasks(base) }
+      } else if (body.unit_key) {
+        const tasks = plan.tasks.map(task => (
+          task.unit_key === body.unit_key
+            ? { ...task, to: { ...task.to, slot: Math.max(1, Number(task.to.slot) - 1) }, changed: false, changed_reason: null }
+            : task
+        ))
+        if (tasks.some(task => task.unit_key === body.unit_key) && body.unit_key.startsWith('swap:')) {
+          plan = { ...plan, tasks }
+        } else {
+          const rebuilt = buildTasks(base, body.unit_key)
+          plan = { ...plan, tasks: rebuilt }
+        }
+      }
+      rev += 1
+      return json(buildView())
+    }
+    if (/^\/api\/cards\/recognize\/jobs\/42\/items\/\d+\/resolve-and-add$/.test(path) && method === 'POST') {
+      const id = Number(path.split('/').slice(-2)[0])
+      const body = request.postDataJSON() || {}
+      const item = items.find(entry => entry.id === id)
+      if (item?.resolved) return json({ detail: 'This scan has already been handled.' }, 409)
+      if (item) item.resolved = true
+      api.resolvedAdds.push({ id, body })
+      const verdict = buildView(false).verdicts[String(id)] || {}
+      return json({
+        item: { ...(item || { id }), resolved: true },
+        collection_item: {
+          id: 900 + id,
+          card_id: verdict.card_id,
+          has_scan_photo: false,
+          card: verdict.card_id ? cardSnapshot(verdict) : null,
+        },
+        binder_allocation: { binder_id: body.binder_id, allocated: 1, reason: null },
+      })
+    }
+    if (/^\/api\/cards\/recognize\/jobs\/42\/items\/\d+\/resolve$/.test(path)) {
+      const id = Number(path.split('/').slice(-2)[0])
+      const item = items.find(entry => entry.id === id)
+      if (item) {
+        item.resolved = true
+        item.reviewOutcome = { result: 'dismissed' }
+      }
+      return json({ id })
+    }
+    return json({})
+  })
+}
+
+function installLiveApi(page, { sortEnabled, liveSetup = null, writes }) {
+  return page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    const json = (body, status = 200) => route.fulfill({ status, json: body })
+    if (!path.startsWith('/api/')) return route.continue()
+    if (path === '/api/auth/mode') return json({ multi_user: true, locked: false })
+    if (path === '/api/auth/me') return json(USER)
+    if (path === '/api/settings/') {
+      return json({
+        language: 'en', price_primary: 'trend', currency: 'EUR',
+        sort_cards_enabled: sortEnabled ? 'true' : 'false',
+        holo_effects_enabled: 'false', debug_mode: 'false',
+      })
+    }
+    if (path === '/api/profile/') return json({ feature_enabled: false })
+    if (path === '/api/settings/tcgdex-filter-languages') return json(['en'])
+    if (path === '/api/pokedex/species') return json([])
+    if (path === '/api/live-scan/status') {
+      return json({ live_scan: true, identity: false, identity_languages: [], catalogues: {} })
+    }
+    if (path === '/api/live-scan/queue-cards') return json({ cards: [] })
+    if (path === '/api/live-scan/preview-crop') return route.fulfill({ status: 204, body: '' })
+    if (path === '/api/live-scan/setup' && method === 'GET') return json({ setup: liveSetup })
+    if (path === '/api/live-scan/setup' && method === 'PUT') {
+      writes.liveSetup += 1
+      return json({ setup: request.postDataJSON()?.setup || {} })
+    }
+    if (path === '/api/sort/setup') return json(SETUP)
+    if (path === '/api/binders/' || path === '/api/sets/') {
+      return json([{ id: 3, name: 'Hold Binder', binder_type: 'collection' }])
+    }
+    return json({})
+  })
+}
+
+test('Continue from an open conflict opens that sort without leftover block state', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page)
+  await page.route('**/api/sort/jobs/43/begin', route => route.fulfill({
+    status: 409,
+    json: { detail: { code: 'sort_open_exists', job_id: 42, message: 'Another sort is already open.' } },
+  }))
+  await page.goto('/sort/43')
+  await expect(page.getByRole('heading', { name: 'Another sort is open' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page).toHaveURL(/\/sort\/42$/)
+  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+})
+
+test('scan list shows one photo and restart sort for a stopped sort', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page)
+  await page.route('**/api/sort/jobs', route => route.fulfill({
+    status: 200,
+    json: { jobs: [{ id: 42, total: 1, unresolved: 1, status: 'done', sort_status: 'stopped' }] },
+  }))
+  await page.goto('/sort')
+  await expect(page.getByText('1 photo')).toBeVisible()
+  await expect(page.getByText('1 photos')).toHaveCount(0)
+  await expect(page.getByText('Restart sort')).toBeVisible()
+})
+
+async function openSortList(page, options = {}) {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page, options)
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await page.getByRole('button', { name: /Ember Pup/ }).first().click()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Which finish are these?' })).toBeVisible()
+  await page.getByRole('button', { name: /^Reverse/ }).first().click()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  const compareCard = page.locator('article', { hasText: 'Compare Card' })
+  await compareCard.getByRole('button', { name: 'Put the new one in' }).click()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Supporters' }).click()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
+  await page.getByRole('button', { name: 'Put them away' }).click()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+}
+
+test('Finish confirms when any card is unticked', async ({ page }) => {
+  await openSortList(page)
+  const emberTask = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
+  await emberTask.click()
+  await expect(page.getByText('1 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('Some cards are not ticked.')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+})
+
+test('Finish does not confirm when every card is ticked', async ({ page }) => {
+  await openSortList(page, { allowAllTicks: true })
+  for (const name of ['Ember Pup', 'Finish Friend', 'Compare Card', 'Mystery Trainer']) {
+    await page.locator('article', { hasText: name }).getByRole('button').first().click()
+  }
+  await expect(page.getByText('4 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+})
+
+test('duplicate question shows the real card name and both pictures', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page, { duplicateQuestion: true })
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  const article = page.locator('article', { hasText: 'Another Ember Pup is in this pile' })
+  await expect(article).toBeVisible()
+  await expect(article.getByRole('img')).toHaveCount(2)
+})
+
+test('Stop this sort confirms and returns to the sort setup from an early stage', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page)
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Stop this sort' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('No cards have been filed or moved.')
+  await dialog.getByRole('button', { name: 'Stop this sort' }).click()
+  await expect(page).toHaveURL(/\/sort$/)
+  await expect(page.getByRole('heading', { name: 'Sort new cards' })).toBeVisible()
+})
+
+test('sort setup and guided screens at 390px with demo data', async ({ page, isMobile }, testInfo) => {
+  test.skip(!isMobile, 'Phone screenshots at 390px')
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page)
+
+  await page.goto('/sort')
+  await expect(page.getByRole('heading', { name: 'Sort new cards' })).toBeVisible()
+  await expect(page.getByLabel('Every card starts in')).toHaveValue('3')
+  await expect(page.getByLabel('Singles box')).toHaveValue('5')
+  await expect(page.getByRole('button', { name: 'Reverse', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '4 families' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('4 still to sort')).toBeVisible()
+  await page.getByRole('button', { name: '8 families' }).click()
+  await expect(page.getByRole('button', { name: '8 families' })).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+  await page.getByRole('button', { name: 'Start scanning' }).click()
+  await expect(page).toHaveURL(/\/scan\/live\?sort=1$/)
+
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await expect(page.getByText('Step 2 of 6')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+  await page.getByRole('button', { name: /Ember Pup/ }).first().click()
+  await expect(page.getByText('Every photo has a card.')).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Which finish are these?' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.getByRole('button', { name: /^Reverse/ }).first().click()
+  await expect(page.getByText('Every finish is clear.')).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  const compareCard = page.locator('article', { hasText: 'Compare Card' })
+  await expect(compareCard.locator('img')).toHaveCount(2)
+  await expect(compareCard.locator('img').first()).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await compareCard.locator('button[aria-label^="Zoom image"]').first().click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.getByRole('button', { name: 'Close' }).click()
+  await compareCard.getByRole('button', { name: 'Put the new one in' }).click()
+  await expect(compareCard.getByRole('button', { name: 'Put the new one in' })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Continue' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.getByRole('button', { name: 'Supporters' }).click()
+  await expect(page.getByText(/Red Binder, page 3/)).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  const putAway = page.getByRole('button', { name: 'Put them away' })
+  await expect(putAway).toBeEnabled()
+  await expect(page.getByText('All cards go into the starting binder first, then the list is frozen.')).toBeVisible()
+
+  await putAway.click()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+  await expect(page.getByText('Tap a card after putting it away. Tap again to undo.')).toBeVisible()
+  await expect(page.getByText('0 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await expect(page.getByText('This changed')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Find another place' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+  await page.getByRole('button', { name: 'Find another place' }).click()
+  await expect(page.getByText('This changed')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Find another place' })).toHaveCount(0)
+
+  const emberTask = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
+  await emberTask.click()
+  await expect(page.getByText('1 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await expect(emberTask).toHaveAttribute('aria-pressed', 'true')
+
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+  const emberAfterReload = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
+  await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'true')
+
+  const trainerTask = page.locator('article', { hasText: 'Mystery Trainer' }).getByRole('button').first()
+  await trainerTask.click()
+  await expect(page.getByRole('alert')).toContainText('That pocket is no longer empty. Nothing was changed.')
+
+  await emberAfterReload.click()
+  await expect(page.getByText('0 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'false')
+  await emberAfterReload.focus()
+  await page.keyboard.press('Space')
+  await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByRole('button', { name: 'Stop this sort' }).click()
+  const filedDialog = page.getByRole('dialog')
+  await expect(filedDialog).toContainText('Cards you already ticked stay where they are')
+  await filedDialog.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page.getByText('This sort is finished. Cards you did not tick stayed in the starting binder, and ticks can no longer be undone from this list.').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+  await expect(emberAfterReload).toBeDisabled()
+})
+
+test('sort setup room selector at phone and desktop', async ({ page, isMobile }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page)
+  await page.goto('/sort')
+  await expect(page.getByRole('heading', { name: 'Sort new cards' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Room to grow' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '4 families' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: '12 families' }).click()
+  await expect(page.getByRole('button', { name: '12 families' })).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test.describe('sort-mode Live scan', () => {
+  test.setTimeout(90_000)
+
+  test('sort mode leaves saved Live scan setup and review defaults byte-identical, including header pickers', async ({ page }) => {
+    const localLiveSetup = JSON.stringify({
+      binderId: '7', lang: 'ja',
+      owned: { levels: ['exact'], scope: 'lists', binderIds: ['7'] },
+      setAside: { minValue: 15, artists: ['Ken Sugimori'] },
+      duplicates: 'species',
+    })
+    const localDefaults = JSON.stringify({ revision: 5, condition: 'LP', variant: 'Holo', lang: 'ja' })
+    const writes = { liveSetup: 0 }
+    await page.addInitScript(({ user, liveSetup, defaults }) => {
+      localStorage.setItem('token', 'sort-live-token')
+      localStorage.setItem('user', JSON.stringify(user))
+      localStorage.setItem('app_language', 'en')
+      localStorage.setItem('live-scan-setup-v1', liveSetup)
+      localStorage.setItem('scan-defaults', defaults)
+    }, { user: USER, liveSetup: localLiveSetup, defaults: localDefaults })
+    await installLiveApi(page, { sortEnabled: true, liveSetup: { lang: 'ja', binderId: '7' }, writes })
+
+    await page.goto('/scan/live?sort=1')
+    await expect(page.getByRole('button', { name: 'Capture', exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole('button', { name: 'Start scanning' })).toHaveCount(0)
+    const finish = page.getByLabel('Finish', { exact: true })
+    const condition = page.getByLabel('Condition', { exact: true })
+    await expect(finish).toHaveValue('Reverse Holo')
+    await expect(condition).toHaveValue('NM')
+    await finish.selectOption('Holo')
+    await condition.selectOption('LP')
+    await expect(finish).toHaveValue('Holo')
+    await expect(condition).toHaveValue('LP')
+
+    const stored = await page.evaluate(() => ({
+      live: localStorage.getItem('live-scan-setup-v1'),
+      defaults: localStorage.getItem('scan-defaults'),
+    }))
+    expect(stored.live).toBe(localLiveSetup)
+    expect(stored.defaults).toBe(localDefaults)
+    expect(writes.liveSetup).toBe(0)
+    await page.getByRole('button', { name: 'Change' }).click()
+    await expect(page).toHaveURL(/\/sort$/)
+  })
+
+  test('ordinary Live scan still saves setup and review defaults', async ({ page }) => {
+    const localLiveSetup = JSON.stringify({ binderId: '', lang: 'en' })
+    const localDefaults = JSON.stringify({ revision: 0 })
+    const writes = { liveSetup: 0 }
+    await page.addInitScript(({ user, liveSetup, defaults }) => {
+      localStorage.setItem('token', 'ordinary-live-token')
+      localStorage.setItem('user', JSON.stringify(user))
+      localStorage.setItem('app_language', 'en')
+      localStorage.setItem('live-scan-setup-v1', liveSetup)
+      localStorage.setItem('scan-defaults', defaults)
+    }, { user: USER, liveSetup: localLiveSetup, defaults: localDefaults })
+    await installLiveApi(page, { sortEnabled: true, liveSetup: null, writes })
+
+    await page.goto('/scan/live')
+    await expect(page.getByRole('button', { name: 'Start scanning' })).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Start scanning' }).click()
+    await expect(page.getByRole('button', { name: 'Capture', exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect.poll(() => writes.liveSetup).toBeGreaterThanOrEqual(1)
+    const storedAfterStart = await page.evaluate(() => ({
+      live: localStorage.getItem('live-scan-setup-v1'),
+      defaults: JSON.parse(localStorage.getItem('scan-defaults') || '{}'),
+    }))
+    expect(storedAfterStart.live).not.toBe(localLiveSetup)
+    const revision = storedAfterStart.defaults.revision || 0
+    expect(revision).toBeGreaterThan(0)
+    await page.getByLabel('Finish', { exact: true }).selectOption('Holo')
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scan-defaults') || '{}').variant)).toBe('Holo')
+    const finalDefaults = await page.evaluate(() => JSON.parse(localStorage.getItem('scan-defaults') || '{}'))
+    expect(finalDefaults.revision).toBeGreaterThan(revision)
+  })
+
+  test('switch off: /scan/live?sort=1 behaves like ordinary Live scan', async ({ page }) => {
+    const writes = { liveSetup: 0 }
+    await page.addInitScript(user => {
+      localStorage.setItem('token', 'off-live-token')
+      localStorage.setItem('user', JSON.stringify(user))
+      localStorage.setItem('app_language', 'en')
+    }, USER)
+    await installLiveApi(page, { sortEnabled: false, liveSetup: null, writes })
+    await page.goto('/scan/live?sort=1')
+    await expect(page.getByRole('button', { name: 'Start scanning' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('button', { name: 'Capture', exact: true })).toHaveCount(0)
+  })
+})

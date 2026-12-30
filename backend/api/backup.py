@@ -72,6 +72,93 @@ def get_db_params():
     return parse_database_url(DATABASE_URL)
 
 
+def _upgrade_restored_schema(params: dict | None = None) -> None:
+    """Run every startup schema upgrade on a restored dump."""
+    from sqlalchemy import create_engine, inspect
+    from sqlalchemy.engine import URL
+    from sqlalchemy.orm import sessionmaker
+
+    import database
+    from models import Setting
+    from services.auth_policy import load_auth_policy
+    from services.binder_layout_schema import migrate_binder_layout_schema
+    from services.digital_sets import refresh_digital_catalogue_flags
+
+    params = params or get_db_params()
+    if not params:
+        return
+    engine = create_engine(URL.create(
+        "postgresql+psycopg2",
+        username=params.get("user") or None,
+        password=params.get("password") or None,
+        host=params.get("host") or None,
+        port=int(params["port"]) if params.get("port") else None,
+        database=params.get("dbname") or None,
+    ))
+    old_session_factory = database.SessionLocal
+    database.SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    try:
+        with engine.connect() as conn:
+            database._run_migrations(conn)
+        tables = set(inspect(engine).get_table_names())
+        enable_oidc_schema = load_auth_policy().oidc is not None
+        if enable_oidc_schema and "users" in tables:
+            database.migrate_oidc_auth_schema(engine)
+            database.migrate_oidc_transaction_schema(engine)
+        if "binders" in tables:
+            migrate_binder_layout_schema(engine)
+        if "cards" in tables:
+            try:
+                database.migrate_card_ids()
+            except Exception:
+                logger.exception("Restored card id migration failed")
+        if "collection" in tables:
+            database.harden_collection_variant_constraints(engine)
+        if {"binders", "binder_cards", "collection"} <= tables:
+            try:
+                database.migrate_legacy_collection_binder_entries()
+            except Exception:
+                logger.exception("Restored binder entry migration failed")
+        if {"cards", "users"} <= tables:
+            try:
+                database.migrate_custom_card_ownership()
+            except Exception:
+                logger.exception("Restored custom card ownership migration failed")
+        db = database.SessionLocal()
+        try:
+            if "settings" in tables:
+                for key, value in database.DEFAULT_SETTINGS.items():
+                    existing = db.query(Setting).filter(Setting.key == key).first()
+                    if not existing:
+                        if key == "tcgdex_sync_languages":
+                            value = database._normalize_tcgdex_sync_languages(
+                                os.environ.get("TCGDEX_SYNC_LANGUAGES", value)
+                            )
+                        db.add(Setting(key=key, value=str(value)))
+                db.commit()
+            if {"sets", "cards"} <= tables:
+                try:
+                    refresh_digital_catalogue_flags(db)
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    logger.warning("Restored digital catalogue flag refresh failed", exc_info=True)
+            if {"settings", "users"} <= tables:
+                try:
+                    database.migrate_admin_user_settings(db)
+                except Exception:
+                    db.rollback()
+                    logger.exception("Restored user settings migration failed")
+        except Exception:
+            db.rollback()
+            logger.exception("Restored default settings migration failed")
+        finally:
+            db.close()
+    finally:
+        database.SessionLocal = old_session_factory
+        engine.dispose()
+
+
 @router.get("/download")
 def download_backup(
     include: str = Query(
@@ -263,6 +350,7 @@ async def restore_backup(
                 )
             raise HTTPException(status_code=500, detail=detail)
 
+        await run_in_threadpool(_upgrade_restored_schema, params)
         await run_in_threadpool(_clear_idempotency_keys)
         return {"message": "Database restored successfully"}
 

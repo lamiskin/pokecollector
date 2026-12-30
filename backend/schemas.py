@@ -494,6 +494,30 @@ class BinderPrintOptimizationApply(BaseModel):
     selected_binder_card_ids: Optional[List[int]] = None
 
 
+class SortBinderPatch(BaseModel):
+    pages: Optional[Dict[str, Optional[str]]] = None
+    protected: Optional[bool] = None
+
+
+class SortChoicesUpdate(BaseModel):
+    rev: int = Field(ge=0)
+    choices: Dict[str, Any] = Field(default_factory=dict)
+
+
+class SortPlanRequest(BaseModel):
+    unit_key: Optional[str] = None
+
+
+class SortTickUpdate(BaseModel):
+    task_id: str
+    on: bool
+    rev: int = Field(ge=0)
+
+
+class SortCloseRequest(BaseModel):
+    stopped: bool = False
+
+
 class BinderResponse(BaseModel):
     id: int
     name: str

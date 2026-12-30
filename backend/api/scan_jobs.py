@@ -1282,12 +1282,10 @@ def list_scan_jobs(
         return {"jobs": [_job_payload(db, job) for job in jobs]}
     jobs = (
         db.query(ScanJob)
-        .join(ScanJobItem, ScanJobItem.job_id == ScanJob.id)
         .filter(
             ScanJob.user_id == current_user.id,
-            ScanJobItem.resolved.is_(False),
+            ScanJob.items.any(ScanJobItem.resolved.is_(False)),
         )
-        .distinct()
         .order_by(ScanJob.created_at.desc())
         .limit(50)
         .all()

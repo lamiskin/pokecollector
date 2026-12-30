@@ -199,6 +199,7 @@ class RestoreBackupTests(unittest.IsolatedAsyncioTestCase):
             patch.object(backup_api, "BACKUP_DIR", self.temp_dir.name),
             patch.object(backup_api, "get_db_params", return_value=self.params),
             run_patch,
+            patch.object(backup_api, "_upgrade_restored_schema", return_value=None),
         )
 
     def _remaining_files(self):
@@ -214,8 +215,8 @@ class RestoreBackupTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(Path(command[command.index("-f") + 1]).is_file())
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        backup_dir, params, run = self._patches(complete)
-        with backup_dir, params, run:
+        backup_dir, params, run, upgrade = self._patches(complete)
+        with backup_dir, params, run, upgrade:
             result = await backup_api.restore_backup(upload, current_user=self.admin, db=Mock())
 
         self.assertEqual(result, {"message": "Database restored successfully"})
@@ -228,8 +229,8 @@ class RestoreBackupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_restore_error_removes_temporary_upload(self):
         completed = subprocess.CompletedProcess([], 1, "", "broken SQL")
-        backup_dir, params, run = self._patches(completed)
-        with backup_dir, params, run, self.assertRaises(HTTPException) as raised:
+        backup_dir, params, run, upgrade = self._patches(completed)
+        with backup_dir, params, run, upgrade, self.assertRaises(HTTPException) as raised:
             await backup_api.restore_backup(ChunkedUpload(b"broken"), current_user=self.admin, db=Mock())
 
         self.assertEqual(raised.exception.status_code, 500)
@@ -237,24 +238,24 @@ class RestoreBackupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_restore_timeout_removes_temporary_upload(self):
         timeout = subprocess.TimeoutExpired("psql", 120)
-        backup_dir, params, run = self._patches(timeout)
-        with backup_dir, params, run, self.assertRaises(HTTPException) as raised:
+        backup_dir, params, run, upgrade = self._patches(timeout)
+        with backup_dir, params, run, upgrade, self.assertRaises(HTTPException) as raised:
             await backup_api.restore_backup(ChunkedUpload(b"SELECT 1;"), current_user=self.admin, db=Mock())
 
         self.assertEqual(raised.exception.detail, "Restore timed out")
         self.assertEqual(self._remaining_files(), [])
 
     async def test_missing_psql_removes_temporary_upload(self):
-        backup_dir, params, run = self._patches(FileNotFoundError())
-        with backup_dir, params, run, self.assertRaises(HTTPException) as raised:
+        backup_dir, params, run, upgrade = self._patches(FileNotFoundError())
+        with backup_dir, params, run, upgrade, self.assertRaises(HTTPException) as raised:
             await backup_api.restore_backup(ChunkedUpload(b"SELECT 1;"), current_user=self.admin, db=Mock())
 
         self.assertEqual(raised.exception.detail, "psql not found")
         self.assertEqual(self._remaining_files(), [])
 
     async def test_empty_restore_is_rejected_without_running_psql(self):
-        backup_dir, params, run = self._patches(subprocess.CompletedProcess([], 0, "", ""))
-        with backup_dir, params, run as run_mock, self.assertRaises(HTTPException) as raised:
+        backup_dir, params, run, upgrade = self._patches(subprocess.CompletedProcess([], 0, "", ""))
+        with backup_dir, params, run, upgrade as run_mock, self.assertRaises(HTTPException) as raised:
             await backup_api.restore_backup(ChunkedUpload(b""), current_user=self.admin, db=Mock())
 
         self.assertEqual(raised.exception.status_code, 400)
@@ -269,8 +270,8 @@ class RestoreBackupTests(unittest.IsolatedAsyncioTestCase):
 
         for include, refused in (("collection", True), ("images,cards", True), ("full", False), ("full,images", False)):
             with self.subTest(include=include):
-                backup_dir, params, run = self._patches(fake_run)
-                with backup_dir, params, run as run_mock:
+                backup_dir, params, run, upgrade = self._patches(fake_run)
+                with backup_dir, params, run, upgrade as run_mock:
                     response = backup_api.download_backup(include=include, current_user=self.admin)
                     self.assertIn("_export_" if refused else "_backup_", response.filename)
                     upload = ChunkedUpload(Path(response.path).read_bytes(), chunk_size=4096)
@@ -289,8 +290,8 @@ class RestoreBackupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_dependency_failure_explains_older_exports(self):
         failed = subprocess.CompletedProcess([], 1, "", "ERROR: cannot drop table cards because other objects depend on it")
-        backup_dir, params, run = self._patches(failed)
-        with backup_dir, params, run, self.assertLogs("api.backup", "ERROR") as logs, \
+        backup_dir, params, run, upgrade = self._patches(failed)
+        with backup_dir, params, run, upgrade, self.assertLogs("api.backup", "ERROR") as logs, \
                 self.assertRaises(HTTPException) as raised:
             await backup_api.restore_backup(ChunkedUpload(b"SELECT 1;"), current_user=self.admin, db=Mock())
         self.assertIn("only full backups can", raised.exception.detail)
@@ -311,8 +312,8 @@ class RestoreBackupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_interrupted_upload_removes_partial_file(self):
         upload = InterruptedUpload(b"SELECT 1;", chunk_size=3)
-        backup_dir, params, run = self._patches(subprocess.CompletedProcess([], 0, "", ""))
-        with backup_dir, params, run as run_mock, self.assertRaises(OSError):
+        backup_dir, params, run, upgrade = self._patches(subprocess.CompletedProcess([], 0, "", ""))
+        with backup_dir, params, run, upgrade as run_mock, self.assertRaises(OSError):
             await backup_api.restore_backup(upload, current_user=self.admin, db=Mock())
 
         run_mock.assert_not_called()

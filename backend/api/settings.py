@@ -91,6 +91,7 @@ logger = logging.getLogger(__name__)
 PHOTO_PREFERENCE_SETTING_KEY = "prefer_own_card_photos"
 HOLO_EFFECTS_SETTING_KEY = "holo_effects_enabled"
 OFFLINE_COLLECTION_SETTING_KEY = "offline_collection_enabled"
+SORT_CARDS_ENABLED_SETTING_KEY = "sort_cards_enabled"
 
 MANAGED_SCANNER_KEYS = {
     *SCANNER_API_KEY_SETTINGS.values(),
@@ -140,6 +141,10 @@ DEDICATED_ENDPOINT_KEYS = {
     "live_scan_setup": {
         "label": "Live scan setup",
         "endpoint": "/api/live-scan/setup",
+    },
+    "sort_cards_setup": {
+        "label": "Sort new cards setup",
+        "endpoint": "/api/sort/setup",
     },
 }
 
@@ -193,6 +198,7 @@ DEFAULT_SETTINGS = {
     PHOTO_PREFERENCE_SETTING_KEY: "false",
     HOLO_EFFECTS_SETTING_KEY: "true",
     OFFLINE_COLLECTION_SETTING_KEY: "false",
+    SORT_CARDS_ENABLED_SETTING_KEY: "false",
     SCANNER_GEMINI_FALLBACK_SETTING_KEY: "false",
     SCANNER_THINKING_FALLBACK_SETTING_KEY: "false",
 }
@@ -223,6 +229,7 @@ def _coerce_setting_value(key: str, value) -> str:
         "cross_language_image_fallback", DIGITAL_SETS_SETTING_KEY,
         PUBLIC_PROFILES_SETTING_KEY, SCAN_DIAGNOSTICS_SETTING_KEY,
         PHOTO_PREFERENCE_SETTING_KEY, HOLO_EFFECTS_SETTING_KEY, OFFLINE_COLLECTION_SETTING_KEY,
+        SORT_CARDS_ENABLED_SETTING_KEY,
         SCANNER_GEMINI_FALLBACK_SETTING_KEY, SCANNER_THINKING_FALLBACK_SETTING_KEY,
     }:
         return "true" if str(value).lower() in {"true", "1", "yes", "on"} else "false"

@@ -8,6 +8,7 @@ from sqlalchemy.orm import joinedload
 from models import Binder, BinderPlacement, BinderCard, BinderWish, Card, CollectionItem, OpenWish
 from services.binder_allocations import collection_binder_allocation_counts, stored_binder_quantity
 from services.card_facts import PRICE_FIELDS
+from services.card_match import same_name as _same_name
 from services.card_mechanics import is_normal_card
 from services.pokedex import normalize_dex_ids, pokedex_by_id
 
@@ -65,12 +66,6 @@ def restore_wish(db, binder_id, values):
 
 def clear_wishes(db, binder_id):
     db.query(BinderWish).filter(BinderWish.binder_id == binder_id).delete(synchronize_session="fetch")
-
-
-def _same_name(card, other):
-    def key(value):
-        return (value or "").replace("\u2019", "'").strip().casefold()
-    return card.lang == other.lang and key(card.name) == key(other.name)
 
 
 def _main_species(card):
