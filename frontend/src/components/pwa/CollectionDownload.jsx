@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSettings } from '../../contexts/SettingsContext'
 import { useConfirmDialog } from '../../contexts/ConfirmDialogContext'
 import { useAutomaticCollection } from '../../offline/AutomaticCollectionProvider'
+import { Toggle } from '../ui/SettingsControls'
 
 export default function CollectionDownload() {
   const { t, updateSettings, loaded, downloadPreferencePending } = useSettings()
@@ -41,12 +42,10 @@ export default function CollectionDownload() {
         : state.phase === 'clearing' ? 'clearing'
           : !state.enabled ? state.phase === 'disabled' ? 'disabled' : 'clearing' : 'waiting'
   return <section className="card space-y-3" data-testid="collection-offline-download" aria-busy={state.phase === 'downloading'}>
-    <label className="flex items-center justify-between gap-4 font-semibold">
+    <div className="flex min-h-11 items-center justify-between gap-4 font-semibold">
       <span>{t('offlineCollection.automatic')}</span>
-      <input type="checkbox" role="switch" className="h-5 w-10 accent-brand-red"
-        checked={state.enabled} disabled={saving || !loaded}
-        onChange={event => toggle(event.target.checked)} />
-    </label>
+      <Toggle value={state.enabled} onChange={toggle} label={t('offlineCollection.automatic')} disabled={saving || !loaded} />
+    </div>
     <p className="text-sm text-text-muted">{t('offlineCollection.automaticDescription')}</p>
     <p role="status" aria-live="polite" className="text-sm text-text-muted">
       {state.phase === 'downloading' && state.total !== undefined

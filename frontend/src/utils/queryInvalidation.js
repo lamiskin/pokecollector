@@ -11,7 +11,7 @@ export function invalidateTcgdexFilterLanguages(queryClient) {
 
 /** Refresh every view of binder contents, slots and wanted cards. */
 export function invalidateBinderState(queryClient) {
-  for (const key of ['binder-layout', 'binder-cards', 'binders', 'card-locations', 'binder-wishes', 'duplicates']) queryClient.invalidateQueries({ queryKey: [key] })
+  for (const key of ['binder-layout', 'binder-cards', 'binders', 'card-locations', 'binder-wishes', 'duplicates', 'sort-binders']) queryClient.invalidateQueries({ queryKey: [key] })
 }
 
 /** Refresh every cached card-tile view affected by a collection/wishlist mutation. */

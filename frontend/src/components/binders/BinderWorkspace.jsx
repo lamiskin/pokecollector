@@ -15,7 +15,46 @@ import { binderLocationHref, binderMessage, fittedPageWidth, nextEmptySlot, next
 import { resolveCardImageUrl } from '../../utils/imageUrl'
 import { showsOwnPhoto, useCollectionPhotoUrl } from '../CollectionCardImage'
 import { useSettings } from '../../contexts/SettingsContext'
+import { SORT_SECTION_COLORS, sortSectionLabel } from '../../utils/sortSections'
 import './binder-layout.css'
+
+function fillText(template, values) {
+  return String(template).replace(/\{(\w+)\}/g, (match, key) => (
+    values[key] === undefined ? match : values[key]
+  ))
+}
+
+function SectionLabel({ t, section, onOpenSections }) {
+  const color = SORT_SECTION_COLORS[section] || '#9e9e9e'
+  const name = sortSectionLabel(t, section) || section
+  const style = { borderColor: color, backgroundColor: `${color}1f` }
+  const content = <>
+    <span className="binder-section-label-dot h-[7px] w-[7px] flex-none rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
+    <span className="binder-section-label-text min-w-0 truncate">{name}</span>
+  </>
+  if (onOpenSections) {
+    return (
+      <button
+        type="button"
+        className="binder-section-label relative inline-flex min-w-0 max-w-[60%] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-semibold leading-tight text-text-primary"
+        style={style}
+        aria-label={fillText(t('sortCards.binderPages.changeLabel'), { section: name })}
+        onClick={onOpenSections}
+      >
+        <span className="absolute left-0 right-0 top-1/2 h-11 -translate-y-1/2" aria-hidden="true" />
+        {content}
+      </button>
+    )
+  }
+  return (
+    <span
+      className="binder-section-label inline-flex min-w-0 max-w-[60%] items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-semibold leading-tight text-text-primary"
+      style={style}
+    >
+      {content}
+    </span>
+  )
+}
 
 // Keyboard movement inside the destination grid mirrors the pockets themselves,
 // so a chooser opened from the keyboard never needs the mouse.
@@ -50,7 +89,7 @@ export function BinderSelectionBar({ t, selected, readOnly = false, busy, trayIn
   </div>
 }
 
-export function BinderPage({ number, layout, wishes = [], placements, entries, selected, highlight, dragTarget, saved, dragging, arranging, canFill = false, busy, readOnly, filter, onActivate, onDragStart, onDragEnd, onPointerDragStart, onDragTarget, onDrop, t }) {
+export function BinderPage({ number, layout, wishes = [], placements, entries, selected, highlight, dragTarget, saved, dragging, arranging, canFill = false, busy, readOnly, filter, section, onOpenSections, onActivate, onDragStart, onDragEnd, onPointerDragStart, onDragTarget, onDrop, t }) {
   const pageRef = useRef(null)
   const slots = Array.from({ length: layout.rows * layout.columns }, (_, i) => i + 1)
   const occupied = new Map(placements.filter(p => p.page === number).map(p => [p.slot, p]))
@@ -63,6 +102,7 @@ export function BinderPage({ number, layout, wishes = [], placements, entries, s
   return <section className="binder-page min-w-0" aria-label={binderMessage(t, 'page', { page: number })}>
     <div className="binder-page-head">
       <h3 className="binder-page-title">{binderMessage(t, 'page', { page: number })}</h3>
+      {section && <SectionLabel t={t} section={section} onOpenSections={onOpenSections} />}
       <span className="binder-page-count">{occupied.size} / {slots.length}</span>
     </div>
     <div className="binder-page-meter" aria-hidden="true"><span style={{ width: `${slots.length ? (occupied.size / slots.length) * 100 : 0}%` }} /></div>
@@ -135,6 +175,7 @@ function DestinationGrid({ t, page, layout, wishes, placements, entries, selecte
   </div>
 }
 
+const EMPTY_SECTIONS = new Map()
 const TRAY_LARGE_KEY = 'pokecollector.binderTray.largeImages'
 const FIT_KEY = 'pokecollector.binder.fit'
 const TOAST_ID = 'binder-layout'
@@ -154,7 +195,7 @@ function TrayZoom({ entry, readOnly, onClose }) {
   return <ImageZoomOverlay src={(own && photo) || resolveCardImageUrl(card, 'large')} alt={entry.name} onClose={onClose} />
 }
 
-export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, onFill, onWish, onClearWish, wishlistOffer, fillItems = [], moveRequest, onMoveRequestDone, controlsSlot, t, accent }) {
+export default function BinderWorkspace({ snapshot, readOnly = false, binderId, handle, onOpen, onEdit, onMove, onUndo, onRemove, onFill, onWish, onClearWish, wishlistOffer, fillItems = [], moveRequest, onMoveRequestDone, controlsSlot, t, accent, pageSections = EMPTY_SECTIONS, onOpenSections }) {
   const [params, setParams] = useSearchParams()
   const [page, setPage] = useState(() => Number(params.get('page')) || 1)
   const [arranging, setArranging] = useState(false)
@@ -659,7 +700,7 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     {!readOnly && !arranging && snapshot.placed_count === 0 && snapshot.unplaced_count > 0 && <p className="binder-empty-state">{t('binderLayout.emptyBinder')}</p>}
     <div className="grid items-start gap-4" style={{ gridTemplateColumns: sideTray ? `minmax(0,1fr) ${trayWidth}px` : 'minmax(0,1fr)' }}>
       <div ref={spreadRef} style={fitting ? { width: '100%', maxWidth: `${spreadWidth}px`, marginInline: 'auto' } : undefined} className={`binder-spread gap-3 ${spreadSingle ? 'binder-spread-single' : spread ? 'grid grid-cols-2' : 'grid grid-cols-1'}`}>
-        {pages.map(number => <div key={number} className="binder-page-reveal"><BinderPage number={number} layout={layout} wishes={wishes} placements={placements} entries={entries} selected={selected} highlight={highlighted} dragTarget={pointerTarget || dragOver} saved={savedPocket} dragging={dragging} arranging={arranging} canFill={Boolean(onFill) && !readOnly} busy={busy} readOnly={readOnly} filter={filter} onActivate={activate} onDragStart={startDrag} onDragEnd={endDrag} onPointerDragStart={startPointerDrag} onDragTarget={markDragTarget} onDrop={(page, slot) => { place({ page, slot }); endDrag() }} t={t} /></div>)}
+        {pages.map(number => <div key={number} className="binder-page-reveal"><BinderPage number={number} layout={layout} wishes={wishes} placements={placements} entries={entries} selected={selected} highlight={highlighted} dragTarget={pointerTarget || dragOver} saved={savedPocket} dragging={dragging} arranging={arranging} canFill={Boolean(onFill) && !readOnly} busy={busy} readOnly={readOnly} filter={filter} section={pageSections.get(number)} onOpenSections={onOpenSections ? () => onOpenSections(number) : undefined} onActivate={activate} onDragStart={startDrag} onDragEnd={endDrag} onPointerDragStart={startPointerDrag} onDragTarget={markDragTarget} onDrop={(page, slot) => { place({ page, slot }); endDrag() }} t={t} /></div>)}
       </div>
       <section
         className={`binder-tray rounded-2xl border border-border bg-bg-card p-3 space-y-3 ${fitTray ? 'flex flex-col' : ''} ${trayTargeted ? 'binder-tray-drop' : ''}`}
@@ -710,8 +751,10 @@ export default function BinderWorkspace({ snapshot, readOnly = false, binderId, 
     <Modal isOpen={overview} onClose={() => setOverview(false)} title={t('binderLayout.overview')} size="xl">
       <div className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4 lg:grid-cols-6">{pageOptions.map(number => {
         const count = placements.filter(p => p.page === number).length
+        const section = pageSections.get(number)
         return <button key={number} className={`binder-overview-page min-h-20 ${pages.includes(number) ? 'binder-overview-page-active' : ''}`} aria-pressed={pages.includes(number)} onClick={() => { navigatePage(number); setOverview(false) }}>
           <span className="flex items-baseline justify-between gap-2"><span className="text-sm font-semibold">{binderMessage(t, 'page', { page: number })}</span><span className="text-xs tabular-nums text-text-secondary">{count} / {pageSlotCount}</span></span>
+          {section && <span className="mt-1 flex min-w-0"><SectionLabel t={t} section={section} /></span>}
           <span className="binder-page-meter mt-2"><span style={{ width: `${pageSlotCount ? (count / pageSlotCount) * 100 : 0}%` }} /></span>
           <span className="mt-2 block"><BinderMiniGrid number={number} layout={layout} wishes={wishes} placements={placements} entries={entryById} readOnly={readOnly} /></span>
         </button>

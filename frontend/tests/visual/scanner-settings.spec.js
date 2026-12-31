@@ -420,7 +420,7 @@ test('lets only an administrator test and save a custom model', async ({ page })
   await page.goto('/settings')
 
   await page.getByText('Advanced model', { exact: true }).click()
-  await page.getByLabel('Use a custom model').check()
+  await page.getByRole('button', { name: 'Use a custom model' }).click()
   await page.getByRole('textbox', { name: 'Model' }).fill('future-vision-model')
   await page.getByRole('button', { name: 'Test and save' }).click()
 
@@ -447,7 +447,7 @@ test('does not offer an untested custom model save bypass', async ({ page }) => 
   await page.goto('/settings')
 
   await page.getByText('Advanced model', { exact: true }).click()
-  await page.getByLabel('Use a custom model').check()
+  await page.getByRole('button', { name: 'Use a custom model' }).click()
   await page.getByRole('textbox', { name: 'Model' }).fill('untested-model')
   await page.getByRole('button', { name: 'Test and save' }).click()
 

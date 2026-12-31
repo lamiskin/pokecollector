@@ -9,6 +9,7 @@ import { useOutbox } from '../../offline/useOutbox'
 import { isStandalone } from '../../offline/capabilities'
 import { ageWarning } from '../../offline/durability'
 import { readLastSynced } from '../../offline/syncToasts'
+import { Toggle } from '../ui/SettingsControls'
 
 const MIB = 1024 * 1024
 
@@ -97,16 +98,14 @@ export function SyncControls() {
           {running ? <Loader2 size={15} className="motion-safe:animate-spin" aria-hidden /> : <RefreshCw size={15} aria-hidden />}
           {t('sync.syncNow')}
         </button>
-        <label className="flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={autoSync}
-            onChange={event => outbox.setAutoSync(event.target.checked).catch(() => {})}
-            className="h-4 w-4 accent-brand-red"
+        <div className="flex min-h-11 items-center gap-2 text-sm text-text-secondary">
+          <span>{t('sync.autoSync')}</span>
+          <Toggle
+            value={Boolean(autoSync)}
+            onChange={next => outbox.setAutoSync(next).catch(() => {})}
+            label={t('sync.autoSync')}
           />
-          {t('sync.autoSync')}
-        </label>
+        </div>
       </div>
       {!autoSync && <p className="text-xs text-yellow">{t('sync.autoSyncPaused')}</p>}
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">

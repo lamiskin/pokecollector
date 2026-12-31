@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { expandSummaryGroups, openSummaryViaMenu } from './fixtures/phoneReview.js'
+import { expandSummaryGroups, isPhone, openSummaryViaMenu } from './fixtures/phoneReview.js'
 
 // Focused checks for the scan and Card Lists UX fixes:
 // 1. load failures are not empty states, and Retry recovers;
@@ -354,7 +354,7 @@ function autoAddJob() {
   }
 }
 
-test('Add all says what it will save and updates with the include-owned switch', async ({ page }) => {
+test('Add all says what it will save and updates with the include-owned switch', async ({ page }, testInfo) => {
   test.setTimeout(90_000)
   await initSession(page)
   const items = autoAddJob().items
@@ -417,7 +417,11 @@ test('Add all says what it will save and updates with the include-owned switch',
   const summary = page.locator('#scan-auto-summary')
   await expect(summary).toHaveText('Will save 3 NM, 1 LP · 2 Holo, 2 default finish · Sitting binder')
 
-  await page.getByRole('checkbox', { name: /Include cards I already own in Auto-approved/ }).check()
+  const includeOwned = isPhone(testInfo)
+    ? page.getByRole('checkbox', { name: /Include cards I already own in Auto-approved/ })
+    : page.getByRole('button', { name: 'Include cards I already own in Auto-approved' })
+  if (isPhone(testInfo)) await includeOwned.check()
+  else await includeOwned.click()
   await expect(auto.getByRole('heading', { name: 'Auto-approved (5)' })).toBeVisible()
   await expect(summary).toHaveText('Will save 4 NM, 1 LP · 3 default finish, 2 Holo · Sitting binder')
 

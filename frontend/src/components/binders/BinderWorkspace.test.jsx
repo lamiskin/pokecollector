@@ -72,6 +72,31 @@ describe('physical pages', () => {
     expect(markup).toContain('data-printing=""')
     expect(markup).not.toContain('data-scan-photo')
   })
+  it('renders the same header when a page has no section', () => {
+    const markup = renderToStaticMarkup(createElement(BinderPage, props))
+    expect(markup).toContain('<div class="binder-page-head"><h3 class="binder-page-title">Page 2</h3><span class="binder-page-count">1 / 9</span></div>')
+    expect(markup).not.toContain('binder-section-label')
+  })
+  it('shows a section label as a plain span or a named change button', () => {
+    const labelT = key => ({
+      'binderLayout.location': 'Page {page} · Slot {slot}',
+      'binderLayout.page': 'Page {page}',
+      'binderLayout.emptySlot': 'Empty slot',
+      'sortCards.sections.fire': 'Fire',
+      'sortCards.binderPages.changeLabel': 'Section: {section}. Change',
+    }[key] || key)
+    const span = renderToStaticMarkup(createElement(BinderPage, { ...props, t: labelT, section: 'fire' }))
+    expect(span).toMatch(/binder-section-label-text[^>]*">Fire/)
+    expect(span).not.toContain('aria-label="Section: Fire. Change"')
+    const button = renderToStaticMarkup(createElement(BinderPage, {
+      ...props,
+      t: labelT,
+      section: 'fire',
+      onOpenSections() {},
+    }))
+    expect(button).toContain('aria-label="Section: Fire. Change"')
+    expect(button).toMatch(/<button type="button" class="binder-section-label\b/)
+  })
 })
 const barT = key => ({
   'binderLayout.selection': 'Selected card actions',

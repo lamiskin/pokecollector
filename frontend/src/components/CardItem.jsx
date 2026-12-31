@@ -28,6 +28,7 @@ import PrintingDetailBadges from './PrintingDetailBadges'
 import PrintingDetailSelector from './PrintingDetailSelector'
 import ProductSourceList from './ProductSourceList'
 import ActionErrorNotice, { productLinkErrorNotice } from './ActionErrorNotice'
+import { Toggle } from './ui/SettingsControls'
 
 const POKEMON_TYPES = ['Fire', 'Water', 'Grass', 'Lightning', 'Psychic', 'Fighting', 'Darkness', 'Metal', 'Dragon', 'Colorless', 'Fairy', 'Stellar']
 
@@ -220,18 +221,13 @@ export function CustomCardModal({ onClose, onCreated, sets: setsProp = [], autoA
                 <input type="text" required placeholder={t('cardSearch.customNamePlaceholder')} value={name}
                   onChange={(e) => setName(e.target.value)} className="input" />
               </div>
-              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-bg-card p-3">
-                <input
-                  type="checkbox"
-                  checked={isSharedTemplate}
-                  onChange={(event) => setIsSharedTemplate(event.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-brand-red"
-                />
+              <div className="flex min-h-11 items-start justify-between gap-3 rounded-xl border border-border bg-bg-card p-3">
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold text-text-primary">{t('cardSearch.shareAsTemplate')}</span>
                   <span className="block text-xs text-text-muted">{t('cardSearch.shareAsTemplateHelp')}</span>
                 </span>
-              </label>
+                <Toggle value={isSharedTemplate} onChange={setIsSharedTemplate} label={t('cardSearch.shareAsTemplate')} />
+              </div>
               <div>
                 <label className="text-xs text-text-secondary mb-1 block">{t('common.set')}</label>
                 <select className="select" value={setChoice} onChange={(e) => setSetChoice(e.target.value)}>
