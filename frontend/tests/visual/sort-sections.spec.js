@@ -83,13 +83,44 @@ const SPARES = {
   colorless: { binder_id: 3, page: 28 },
 }
 
-async function install(page, { binderCount = null, failNext = false, noSpare = false } = {}) {
+async function install(page, {
+  binderCount = null,
+  failNext = false,
+  noSpare = false,
+  withOptions = false,
+  options: initialOptions = null,
+  failOptions = false,
+} = {}) {
   const state = demoState()
   if (binderCount) {
     state.addBinder(makeBinder({ id: 9, name: 'Big Binder', color: '#8b5cf6', pages: binderCount, columns: 4, rows: 3 }))
   }
+  const defaultOptions = () => ({
+    special: { enabled: false, ex: true, rare: true, art: true, ace: true, pikachu: true, holo: true },
+    character: false,
+  })
+  const options = initialOptions
+    ? {
+      ...defaultOptions(),
+      ...initialOptions,
+      special: { ...defaultOptions().special, ...(initialOptions.special || {}) },
+    }
+    : defaultOptions()
+  const offeredSections = () => {
+    const list = [
+      'grass', 'fire', 'water', 'lightning', 'psychic', 'fighting',
+      'darkness', 'metal', 'dragon', 'colorless',
+    ]
+    list.push(options.special.enabled ? 'special' : 'ex')
+    list.push('supporters', 'items', 'tools', 'stadiums', 'energy')
+    if (options.character) list.push('character')
+    return list
+  }
   const writes = []
+  const optionWrites = []
+  const order = []
   let fail = failNext
+  let failOption = failOptions
   await page.addInitScript(() => {
     localStorage.setItem('token', 'synthetic-test-token')
     localStorage.setItem('app_language', 'en')
@@ -107,12 +138,28 @@ async function install(page, { binderCount = null, failNext = false, noSpare = f
         spares: noSpare ? {} : SPARES,
         roomTarget: 4,
         boxBinderName: 'Shoebox',
+        ...(withOptions ? { sections: offeredSections(), options } : {}),
       })
     }
     if (path === '/api/collection/unfiled-summary') return json({ copies: 0, value: 0 })
+    if (path === '/api/sort/setup/options' && request.method() === 'PATCH') {
+      const body = request.postDataJSON()
+      order.push('options')
+      optionWrites.push(body)
+      if (failOption) {
+        failOption = false
+        return json({ detail: 'Placeholder failure' }, 500)
+      }
+      if (body.special && typeof body.special === 'object') {
+        options.special = { ...options.special, ...body.special }
+      }
+      if (body.character !== undefined) options.character = Boolean(body.character)
+      return json(options)
+    }
     if (path.startsWith('/api/sort/binders/') && request.method() === 'PATCH') {
       const id = Number(path.split('/').pop())
       const body = request.postDataJSON()
+      order.push('binder')
       writes.push({ id, body })
       if (fail) {
         fail = false
@@ -135,7 +182,10 @@ async function install(page, { binderCount = null, failNext = false, noSpare = f
     if (path === '/api/pokedex/species') return json([])
     return json([])
   })
-  return { state, writes, setFail: value => { fail = value } }
+  return {
+    state, writes, optionWrites, order, options,
+    setFail: value => { fail = value },
+  }
 }
 
 test('sections screen marks pages, batches taps, toggles protection, restores on error and disables offline', async ({ page, isMobile }, testInfo) => {
@@ -253,4 +303,107 @@ test('room to grow offers a spare page and add binder opens the create form', as
   if (isMobile) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
+})
+
+test('options off shows no sub-options and keeps the original sections', async ({ page }) => {
+  await install(page, { withOptions: true })
+  await page.goto('/sort/sections')
+  const specialToggle = page.getByRole('button', { name: 'Keep special cards separate' })
+  await expect(specialToggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: 'Give Character Pokémon their own section' }))
+    .toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: 'ACE SPEC' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Ask about other holos' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Special cards', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'ex, V', exact: true })).toBeVisible()
+})
+
+test('without sections or options the screen looks as it does today', async ({ page }) => {
+  await install(page)
+  await page.goto('/sort/sections')
+  await expect(page.getByRole('heading', { name: 'Binder sections' })).toBeVisible()
+  await expect(page.getByText('Keep special cards separate')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Grass', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ex, V', exact: true })).toBeVisible()
+})
+
+test('turning on special cards saves only that key, shows sub-options and updates the sections', async ({ page }) => {
+  const fixture = await install(page, { withOptions: true })
+  await page.goto('/sort/sections')
+  const specialToggle = page.getByRole('button', { name: 'Keep special cards separate' })
+  await specialToggle.click()
+  await expect.poll(() => fixture.optionWrites.length).toBe(1)
+  expect(fixture.optionWrites[0]).toEqual({ special: { enabled: true } })
+  await expect(specialToggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'ACE SPEC' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pikachu Rare' })).toBeVisible()
+  await expect(page.getByText('Pages marked ex, V are used for Special cards while this is on.')).toBeVisible()
+  await expect(page.getByText('No pages are set aside for this yet. New cards will ask for a page or wait in Shoebox.')).toBeVisible()
+  await expect(page.getByText('Changes apply from your next sort.')).toBeVisible()
+  const specialSection = page.getByRole('button', { name: 'Special cards', exact: true })
+  await expect(specialSection).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ex, V', exact: true })).toHaveCount(0)
+  await specialSection.click()
+  const page14 = page.locator('button[aria-label^="Page 14,"]')
+  await page14.click()
+  await expect.poll(() => fixture.writes.length).toBe(1)
+  expect(fixture.writes[0].body).toEqual({ pages: { 14: 'special' } })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('a failed option save puts the toggle back', async ({ page }) => {
+  const fixture = await install(page, { withOptions: true, failOptions: true })
+  await page.goto('/sort/sections')
+  const specialToggle = page.getByRole('button', { name: 'Keep special cards separate' })
+  await specialToggle.click()
+  await expect.poll(() => fixture.optionWrites.length).toBe(1)
+  await expect(specialToggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByText('The change could not be saved. Your earlier marks are back.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ACE SPEC' })).toHaveCount(0)
+})
+
+test('character toggle saves only the character key and offers its section', async ({ page }) => {
+  const fixture = await install(page, { withOptions: true })
+  await page.goto('/sort/sections')
+  await page.getByRole('button', { name: 'Give Character Pokémon their own section' }).click()
+  await expect.poll(() => fixture.optionWrites.length).toBe(1)
+  expect(fixture.optionWrites[0]).toEqual({ character: true })
+  await expect(page.getByRole('button', { name: 'Character Pokémon', exact: true })).toBeVisible()
+  await expect(page.getByText('No pages are set aside for this yet. New cards will ask for a page or wait in Shoebox.')).toBeVisible()
+})
+
+test('each sub-option change saves only the changed key', async ({ page }) => {
+  const fixture = await install(page, { withOptions: true })
+  await page.goto('/sort/sections')
+  await page.getByRole('button', { name: 'Keep special cards separate' }).click()
+  await expect.poll(() => fixture.optionWrites.length).toBe(1)
+  const holoToggle = page.getByRole('button', { name: 'Ask about other holos' })
+  await expect(holoToggle).toHaveAttribute('aria-pressed', 'true')
+  await holoToggle.click()
+  await expect.poll(() => fixture.optionWrites.length).toBe(2)
+  expect(fixture.optionWrites[1]).toEqual({ special: { holo: false } })
+  await expect(holoToggle).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('pending page marks save before an option change', async ({ page }) => {
+  const fixture = await install(page, { withOptions: true })
+  await page.goto('/sort/sections')
+  await page.locator('button[aria-label^="Page 14,"]').click()
+  await page.getByRole('button', { name: 'Keep special cards separate' }).click()
+  await expect.poll(() => fixture.optionWrites.length).toBe(1)
+  await expect.poll(() => fixture.writes.length).toBe(1)
+  expect(fixture.order[0]).toBe('binder')
+  expect(fixture.order[1]).toBe('options')
+  expect(fixture.writes[0].body).toEqual({ pages: { 14: 'grass' } })
+})
+
+test('selecting the first offered section when the old one is no longer offered', async ({ page }) => {
+  const fixture = await install(page, { withOptions: true })
+  await page.goto('/sort/sections')
+  await page.getByRole('button', { name: 'ex, V', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'ex, V', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Keep special cards separate' }).click()
+  await expect.poll(() => fixture.optionWrites.length).toBe(1)
+  await expect(page.getByRole('button', { name: 'Special cards', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Grass', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })

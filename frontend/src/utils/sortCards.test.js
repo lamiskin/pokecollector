@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   buildSortLiveSession,
   groupPlanTasks,
+  holoSortQuestions,
   initialSortStage,
   normalizeSortSetup,
+  placeSortQuestions,
   sortFilingPayload,
   sortItemsToFile,
   sortSetupPayload,
@@ -21,6 +23,19 @@ const setup = {
 }
 
 describe('sort new cards helpers', () => {
+  it('keeps option keys out of the sort setup payload', () => {
+    const payload = sortSetupPayload({
+      ...setup,
+      special: { enabled: true, ex: true, rare: true, art: true, ace: true, pikachu: true, holo: true },
+      character: true,
+    })
+    expect(payload).toEqual({
+      holdBinderId: 3, boxBinderId: 5, variant: 'Reverse Holo', condition: 'NM', room: 8,
+    })
+    expect(Object.keys(payload)).not.toContain('special')
+    expect(Object.keys(payload)).not.toContain('character')
+  })
+
   it('normalises the setup and builds a sort-mode Live scan session without touching Live scan setup', () => {
     expect(normalizeSortSetup({})).toEqual({
       holdBinderId: null, boxBinderId: null, variant: '', condition: 'NM', room: 4,
@@ -102,6 +117,39 @@ describe('sort new cards helpers', () => {
     expect(stageBlocked(base, 'list')).toBe(true)
     expect(initialSortStage({ ...base, questions: [{ type: 'missing_card', item_id: 2 }] })).toBe('which_card')
     expect(stageBlocked({ ...base, questions: [{ type: 'missing_card', item_id: 2 }] }, 'which_card')).toBe(true)
+  })
+
+  it('orders finish, then holo, then choose questions and treats an open holo question like finish', () => {
+    const base = { items: [], choices: {}, verdicts: {}, questions: [] }
+    const finish = { type: 'finish', item_id: 1 }
+    const holo = { id: 'holo', type: 'holo', item_id: 1, item_ids: [1, 2] }
+    const compare = { type: 'compare', item_id: 1 }
+    const all = { ...base, questions: [finish, holo, compare] }
+    expect(holoSortQuestions(all)).toEqual([holo])
+    expect(initialSortStage({ ...all, questions: [finish, holo, compare] })).toBe('finish')
+    expect(initialSortStage({ ...base, questions: [holo, compare] })).toBe('finish')
+    expect(initialSortStage({ ...base, questions: [compare] })).toBe('choose')
+    expect(stageBlocked({ ...base, questions: [holo] }, 'finish')).toBe(true)
+    expect(stageBlocked({ ...base, questions: [holo] }, 'check')).toBe(true)
+    // Answered holos leave no open question, so the stage is no longer blocked.
+    expect(stageBlocked({ ...base, questions: [] }, 'finish')).toBe(false)
+    expect(stageBlocked({ ...base, questions: [] }, 'check')).toBe(false)
+    // Control: without holos the stages behave exactly as before.
+    expect(stageBlocked({ ...base, questions: [compare] }, 'finish')).toBe(false)
+    expect(initialSortStage({ ...base, questions: [] }, 'check')).toBe('check')
+  })
+
+  it('blocks place on an unanswered colour question and not on an answered one', () => {
+    const base = { items: [], choices: {}, verdicts: {}, questions: [] }
+    const colour = {
+      id: 'colour:7', type: 'colour', item_id: 7, item_ids: [7, 8],
+      unit_key: 'unit:7', name: 'Mystery Mon', sections: ['fire', 'water'],
+    }
+    const view = { ...base, questions: [colour] }
+    expect(placeSortQuestions(view)).toEqual([colour])
+    expect(initialSortStage(view)).toBe('place')
+    expect(stageBlocked(view, 'place')).toBe(true)
+    expect(stageBlocked({ ...base, questions: [] }, 'place')).toBe(false)
   })
 
   it('filing helpers add only unresolved scans once with the chosen binder, finish and condition', () => {

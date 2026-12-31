@@ -3197,7 +3197,25 @@
       "items": "Items",
       "tools": "Tools",
       "stadiums": "Stadiums",
-      "energy": "Energy"
+      "energy": "Energy",
+      "special": "Special cards",
+      "character": "Character Pokémon"
+    },
+    "options": {
+      "special": "Keep special cards separate",
+      "specialDesc": "Your ordinary copy stays with its family.",
+      "specialEx": "ex, V, GX and similar",
+      "specialRare": "Double, Ultra, Hyper and Secret rares",
+      "specialArt": "Illustration and Special illustration rares",
+      "specialAce": "ACE SPEC",
+      "specialPikachu": "Pikachu Rare",
+      "specialHolo": "Ask about other holos",
+      "specialHoloDesc": "After scanning, pick which holos are special. Reverse holos are not included.",
+      "character": "Give Character Pokémon their own section",
+      "characterDesc": "Pokémon with an owner, such as Hop's or Team Rocket's.",
+      "noPages": "No pages are set aside for this yet. New cards will ask for a page or wait in {box}.",
+      "exNote": "Pages marked ex, V are used for Special cards while this is on.",
+      "note": "Changes apply from your next sort."
     },
     "start": {
       "title": "Sort new cards",
@@ -3364,7 +3382,12 @@
       "continueOpen": "Continue",
       "finishOpen": "Finish that one",
       "closedTitle": "This sort is closed.",
-      "notFound": "This scan could not be found."
+      "notFound": "This scan could not be found.",
+      "holoTitle": "Which holos are special?",
+      "holoBody": "Tick the ones for Special cards. The rest are filed as usual.",
+      "colourTitle": "Which colour is {name}?",
+      "colourBody": "The card list has no colour for it. Its family will be kept together under this one.",
+      "colourFirst": "Choose a colour first"
     },
     "plan": {
       "title": "Put the cards away",
