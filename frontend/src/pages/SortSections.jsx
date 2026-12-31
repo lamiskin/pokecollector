@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { getSortBinders, patchSortBinder } from '../api/client'
+import { getSortBinders, patchSortBinder, patchSortOptions } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import BinderPageMarker from '../components/sort/BinderPageMarker'
+import SortSectionOptions from '../components/sort/SortSectionOptions'
 import { SORT_SECTIONS, SORT_SECTION_COLORS, sortSectionLabel } from '../utils/sortSections'
 
 const ROOM_SECTIONS = SORT_SECTIONS.slice(0, 10)
@@ -38,6 +39,9 @@ export default function SortSections() {
   const [loadFailed, setLoadFailed] = useState(false)
   const [selectedBinderId, setSelectedBinderId] = useState(null)
   const [selectedSection, setSelectedSection] = useState('grass')
+  const [sections, setSections] = useState(SORT_SECTIONS)
+  const [options, setOptions] = useState(null)
+  const [savingOptions, setSavingOptions] = useState(false)
   const [online, setOnline] = useState(() => (
     typeof navigator === 'undefined' ? true : navigator.onLine !== false
   ))
@@ -46,7 +50,7 @@ export default function SortSections() {
   const mountedRef = useRef(true)
   const serverRef = useRef(new Map())
   const pendingRef = useRef(new Map())
-  const inflightRef = useRef(new Set())
+  const inflightRef = useRef(new Map())
   const timersRef = useRef(new Map())
 
   async function load(silent = false) {
@@ -58,6 +62,12 @@ export default function SortSections() {
       if (!mountedRef.current) return
       serverRef.current = new Map(list.map(binder => [binder.id, binder]))
       setBinders(list)
+      const offered = Array.isArray(data?.sections) ? data.sections : SORT_SECTIONS
+      setSections(offered)
+      setSelectedSection(previous => (
+        offered.includes(previous) ? previous : (offered[0] || SORT_SECTIONS[0])
+      ))
+      setOptions(data?.options && typeof data.options === 'object' ? data.options : null)
       setRoomInfo({
         room: data?.room && typeof data.room === 'object' ? data.room : {},
         spares: data?.spares && typeof data.spares === 'object' ? data.spares : {},
@@ -131,7 +141,9 @@ export default function SortSections() {
       }
       return
     }
-    inflightRef.current.add(binderId)
+    let release = () => {}
+    const gate = new Promise(resolve => { release = resolve })
+    inflightRef.current.set(binderId, gate)
     try {
       const updated = await patchSortBinder(binderId, payload)
       queryClient.invalidateQueries({ queryKey: ['sort-binders'] })
@@ -152,7 +164,50 @@ export default function SortSections() {
       }
     } finally {
       inflightRef.current.delete(binderId)
+      release()
       if (pendingRef.current.has(binderId)) scheduleFlush(binderId, 0)
+    }
+  }
+
+  async function flushPendingMarks() {
+    for (const handle of timersRef.current.values()) clearTimeout(handle)
+    timersRef.current.clear()
+    if (!onlineRef.current) return
+    while (pendingRef.current.size > 0 || inflightRef.current.size > 0) {
+      for (const binderId of Array.from(pendingRef.current.keys())) {
+        if (!inflightRef.current.has(binderId)) void flushBinder(binderId)
+      }
+      if (inflightRef.current.size === 0) break
+      await Promise.all(Array.from(inflightRef.current.values()))
+    }
+  }
+
+  function mergeOptionPatch(current, patch) {
+    const next = { ...(current || {}) }
+    if (patch.character !== undefined) next.character = patch.character
+    if (patch.special && typeof patch.special === 'object') {
+      next.special = { ...(current?.special || {}), ...patch.special }
+    }
+    return next
+  }
+
+  async function updateOption(patch) {
+    if (!options || savingOptions || !onlineRef.current) return
+    const previous = options
+    setSavingOptions(true)
+    setOptions(mergeOptionPatch(previous, patch))
+    try {
+      await flushPendingMarks()
+      await patchSortOptions(patch)
+      queryClient.invalidateQueries({ queryKey: ['sort-binders'] })
+      await load(true)
+    } catch {
+      if (mountedRef.current) {
+        setOptions(previous)
+        toast.error(tRef.current('sortCards.failed'))
+      }
+    } finally {
+      if (mountedRef.current) setSavingOptions(false)
     }
   }
 
@@ -305,6 +360,16 @@ export default function SortSections() {
         </div>
       ) : currentBinder && (
         <>
+          <SortSectionOptions
+            t={t}
+            options={options}
+            binders={binders}
+            boxName={boxName}
+            saving={savingOptions}
+            disabled={!online}
+            onChange={patch => void updateOption(patch)}
+          />
+
           <div className="space-y-2">
             <p className="text-[11px] font-black uppercase tracking-[0.18em] text-text-muted">
               {t('sortCards.binder')}
@@ -362,7 +427,7 @@ export default function SortSections() {
             <BinderPageMarker
               t={t}
               binder={currentBinder}
-              sections={SORT_SECTIONS}
+              sections={sections}
               selectedSection={selectedSection}
               onSelectSection={setSelectedSection}
               onTogglePage={page => togglePage(currentBinder, page)}

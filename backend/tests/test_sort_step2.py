@@ -589,6 +589,11 @@ class SortSetupAndStateApiTests(unittest.TestCase):
         self.assertEqual(empty, {
             "holdBinderId": None, "boxBinderId": None,
             "variant": None, "condition": "NM", "room": 4,
+            "special": {
+                "enabled": False, "ex": True, "rare": True, "art": True,
+                "ace": True, "pikachu": True, "holo": True,
+            },
+            "character": False,
         })
         normalized = normalize_sort_setup({
             "holdBinderId": "5", "boxBinderId": 6, "variant": "Holo",
@@ -597,6 +602,11 @@ class SortSetupAndStateApiTests(unittest.TestCase):
         self.assertEqual(normalized, {
             "holdBinderId": 5, "boxBinderId": 6, "variant": "Holo",
             "condition": "LP", "room": 8,
+            "special": {
+                "enabled": False, "ex": True, "rare": True, "art": True,
+                "ace": True, "pikachu": True, "holo": True,
+            },
+            "character": False,
         })
         bad = normalize_sort_setup({
             "holdBinderId": True, "boxBinderId": "-2", "variant": "Sparkle",
@@ -624,6 +634,11 @@ class SortSetupAndStateApiTests(unittest.TestCase):
         self.assertEqual(saved.json(), {
             "holdBinderId": self.hold.id, "boxBinderId": self.box.id,
             "variant": "Normal", "condition": "NM", "room": 8,
+            "special": {
+                "enabled": False, "ex": True, "rare": True, "art": True,
+                "ace": True, "pikachu": True, "holo": True,
+            },
+            "character": False,
         })
         self.assertEqual(client.get("/api/sort/setup").json()["room"], 8)
         # Another collector has no saved setup.

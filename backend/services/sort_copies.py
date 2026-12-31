@@ -12,6 +12,8 @@ from sqlalchemy import or_
 
 from services.binder_allocations import stored_binder_quantity
 from services.card_match import same_name_values
+from services.card_sections import card_facts
+from services.sort_rules import DEFAULT_RULES, pool
 
 MOVABLE_KINDS = frozenset({"pocket", "not_placed", "none", "box"})
 
@@ -182,22 +184,88 @@ def load_owned_copies(
     return copies
 
 
-def copies_for_card(copies: list[dict], card, section: str | None = None) -> list[dict]:
-    """Copies of the same card (printing for Supporters), wherever they are kept."""
-    from services.card_sections import classify
+def special_pages(world: dict, rules=DEFAULT_RULES) -> set[tuple[int, int]]:
+    """Pages whose effective mark is Special while the Special rules are on."""
+    if not rules.special_on:
+        return set()
+    pages: set[tuple[int, int]] = set()
+    for binder in world.get("binders", []) or []:
+        try:
+            binder_id = int(binder.get("id"))
+        except (TypeError, ValueError):
+            continue
+        for raw_page, mark in (binder.get("pages") or {}).items():
+            if mark != "special":
+                continue
+            try:
+                pages.add((binder_id, int(raw_page)))
+            except (TypeError, ValueError):
+                continue
+    return pages
 
-    resolved_section = section if section is not None else (
-        classify(card).section if card is not None else None
-    )
-    if card is not None and resolved_section == "supporters":
-        card_id = str(getattr(card, "id", ""))
-        return [copy for copy in copies if str(copy.get("card_id")) == card_id]
+
+def facts_for_copies(db, copies, rules=DEFAULT_RULES, special_pages=()) -> dict:
+    """Card facts for every owned copy, from one card query."""
+    from models import Card
+
+    special_set = set()
+    for entry in special_pages or ():
+        try:
+            special_set.add((int(entry[0]), int(entry[1])))
+        except (TypeError, ValueError, IndexError):
+            continue
+    card_ids = {
+        str(copy.get("card_id")) for copy in copies or ()
+        if copy.get("card_id") is not None
+    }
+    cards = {}
+    if card_ids:
+        cards = {
+            str(card.id): card
+            for card in db.query(Card).filter(Card.id.in_(sorted(card_ids))).all()
+        }
+    result = {}
+    for copy in copies or ():
+        card = cards.get(str(copy.get("card_id")))
+        if card is None:
+            result[copy.get("copy_id")] = None
+            continue
+        location = copy.get("location") if isinstance(copy.get("location"), dict) else {}
+        on_special_page = False
+        if location.get("binder_id") is not None and location.get("page") is not None:
+            try:
+                on_special_page = (
+                    int(location["binder_id"]), int(location["page"])
+                ) in special_set
+            except (TypeError, ValueError):
+                on_special_page = False
+        result[copy.get("copy_id")] = card_facts(
+            card, rules, special=on_special_page,
+        )
+    return result
+
+
+def copies_for_card(copies: list[dict], card, facts, facts_by_copy: dict) -> list[dict]:
+    """Copies of the same card in the same pool, wherever they are kept."""
+    new_pool = pool(facts)
+    section = getattr(facts, "section", None)
+    card_id = str(getattr(card, "id", ""))
     lang = getattr(card, "lang", None)
     name = getattr(card, "name", None)
-    return [
-        copy for copy in copies
-        if same_name_values(copy.get("lang"), copy.get("name"), lang, name)
-    ]
+    matches = []
+    for copy in copies or ():
+        copy_facts = (facts_by_copy or {}).get(copy.get("copy_id"))
+        if pool(copy_facts) != new_pool:
+            continue
+        if new_pool == "special-printing" or section == "supporters":
+            same_identity = str(copy.get("card_id")) == card_id
+        else:
+            same_identity = same_name_values(
+                copy.get("lang"), copy.get("name"), lang, name,
+            )
+        if same_identity:
+            matches.append(copy)
+    return matches
 
 
 def find_copy(copies: list[dict], copy_id: str | None) -> dict | None:

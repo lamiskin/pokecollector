@@ -7,6 +7,7 @@ from PokeAPI CSV data). Japanese fallback names come from species_names_ja.json.
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
@@ -20,11 +21,12 @@ from services.pokedex_forms import (
     _normalize,
     classify_pokedex_entries,
 )
+from services.sort_rules import DEFAULT_RULES, SortRules, special_kind
 
 SECTIONS = (
     "grass", "fire", "water", "lightning", "psychic", "fighting",
     "darkness", "metal", "dragon", "colorless", "ex", "supporters",
-    "items", "tools", "stadiums", "energy",
+    "items", "tools", "stadiums", "energy", "character", "special",
 )
 SECTION_SET = frozenset(SECTIONS)
 
@@ -57,6 +59,7 @@ class CardPlacementFacts:
     line_id: str | None = None
     member_key: str | None = None
     reason: str | None = None
+    special_kind: str | None = None
 
 
 def _normalize_text(value) -> str:
@@ -233,6 +236,60 @@ def _trainer_section(trainer_type) -> str | None:
 
 def classify(card) -> CardPlacementFacts:
     """Return the section and family facts for one card, without queries."""
+    return card_facts(card)
+
+
+@lru_cache(maxsize=1)
+def _japanese_species_prefixes() -> tuple[str, ...]:
+    names = {
+        unicodedata.normalize("NFKC", name)
+        for name in load_species_names_ja().values()
+        if name
+    }
+    return tuple(sorted(names, key=len, reverse=True))
+
+
+def owner_name(name) -> str | None:
+    """The owner part of a card name such as "Hop's Zacian" or ホップのザシアン.
+
+    Handles English ``'s`` names and Japanese ``の`` names. German and French
+    owner names are not supported.
+    """
+    text = (
+        unicodedata.normalize("NFKC", str(name or ""))
+        .replace("\u2019", "'")
+        .strip()
+    )
+    if not text:
+        return None
+    match = re.match(r"^(.+?)'s\s+(.+)$", text)
+    if match:
+        owner = match.group(1).strip()
+        rest = match.group(2).strip()
+        if owner and _match_name_entry_key(rest, None):
+            return owner
+    prefixes = _japanese_species_prefixes()
+    for index, character in enumerate(text):
+        if character != "の" or index == 0:
+            continue
+        after = text[index + 1:]
+        if any(after.startswith(species) for species in prefixes):
+            before = text[:index].strip()
+            if before:
+                return before
+    return None
+
+
+def card_facts(card, rules: SortRules = DEFAULT_RULES, *, special=False) -> CardPlacementFacts:
+    """Section and family facts under the sort rules; never rewrites a mark."""
+    if special and rules.special_on:
+        return CardPlacementFacts(
+            "special",
+            special_kind=special_kind(card, rules) or "holo",
+        )
+    kind = special_kind(card, rules)
+    if kind:
+        return CardPlacementFacts("special", special_kind=kind)
     supertype = _normalize_text(getattr(card, "supertype", None))
     if supertype in _ENERGY_TYPES:
         return CardPlacementFacts("energy")
@@ -242,29 +299,33 @@ def classify(card) -> CardPlacementFacts:
             return CardPlacementFacts(section)
         return CardPlacementFacts(None, reason="trainer_kind")
     if supertype and supertype not in _POKEMON_TYPES:
-        # An unrecognised supertype cannot safely be placed.
         return CardPlacementFacts(None, reason="unknown")
-
-    name = getattr(card, "name", None)
     if not is_normal_card(card):
         return CardPlacementFacts("ex")
-
+    name = getattr(card, "name", None)
+    if rules.character and owner_name(name):
+        return CardPlacementFacts("character")
     tcg_card_id = getattr(card, "tcg_card_id", None)
     dex_ids = getattr(card, "dex_ids", None)
     entry_key = _entry_key_for_dex_ids(name, dex_ids, tcg_card_id)
+    line = None
+    member_key = None
+    reason = None
     if entry_key:
         line, member_key = _line_for_entry_key(entry_key)
-        if line is not None:
-            return CardPlacementFacts(line["section"], str(line["id"]), member_key)
-
-    matched_key = _match_name_entry_key(name, tcg_card_id)
-    if matched_key:
-        line, member_key = _line_for_entry_key(matched_key)
-        if line is not None:
+    if line is None:
+        matched_key = _match_name_entry_key(name, tcg_card_id)
+        if matched_key:
+            line, member_key = _line_for_entry_key(matched_key)
+            if line is not None:
+                reason = "name"
+    if line is not None:
+        section = _section_from_types(getattr(card, "types", None))
+        if section is None:
             return CardPlacementFacts(
-                line["section"], str(line["id"]), member_key, reason="name",
+                None, str(line["id"]), member_key, reason="colour",
             )
-
+        return CardPlacementFacts(section, str(line["id"]), member_key, reason=reason)
     section = _section_from_types(getattr(card, "types", None))
     if section:
         return CardPlacementFacts(section)

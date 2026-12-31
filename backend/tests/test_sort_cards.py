@@ -133,8 +133,11 @@ class SortClassifyTests(unittest.TestCase):
                     self.assertEqual(facts.section, "ex")
                 else:
                     self.assertEqual(facts.line_id, expected_line)
-                    self.assertEqual(facts.reason, "name")
-        self.assertEqual(classify(_make_card("Galarian Meowth", dex_ids=[], types=None, tcg_card_id=None)).section, "metal")
+                    self.assertIsNone(facts.section)
+                    self.assertEqual(facts.reason, "colour")
+        galarian = classify(_make_card("Galarian Meowth", dex_ids=[], types=None, tcg_card_id=None))
+        self.assertIsNone(galarian.section)
+        self.assertEqual(galarian.reason, "colour")
 
     def test_type_fallback_and_unknown(self):
         facts = classify(_make_card("Placeholder", dex_ids=[], types=["Fire"], tcg_card_id=None))
