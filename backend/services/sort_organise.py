@@ -16,7 +16,7 @@ from sqlalchemy import or_
 
 from models import Binder, BinderCard, BinderWish, Card, UserSetting
 from services.binder_allocations import stored_binder_quantity
-from services.binder_places import load_binder_world, unit_key
+from services.binder_places import ORDERED_MARK, load_binder_world, unit_key
 from services.card_match import same_name_key
 from services.card_sections import (
     SECTIONS,
@@ -41,7 +41,7 @@ from services.sort_state import new_sort_state, normalize_sort_state
 
 SORT_ORGANISE_STATE_KEY = "sort_organise_state"
 LEFT_REASON_ORDER = (
-    "full", "blocked", "better", "unknown", "colour", "no_pages", "not_chosen",
+    "full", "ordered", "blocked", "better", "unknown", "colour", "no_pages", "not_chosen",
 )
 _TYPE_SECTIONS = frozenset(TYPE_SECTIONS)
 
@@ -116,7 +116,7 @@ def _sections_from_binders(binders, rules) -> set[str]:
             if not 1 <= page <= page_count:
                 continue
             effective = effective_mark(mark, rules)
-            if effective:
+            if effective and effective != ORDERED_MARK:
                 sections.add(str(effective))
     return sections
 
@@ -176,7 +176,7 @@ def organise_sections(db, user, rules) -> list[dict]:
             if not 1 <= page <= page_count:
                 continue
             effective = effective_mark(mark, rules)
-            if effective:
+            if effective and effective != ORDERED_MARK:
                 counts[str(effective)].add((int(binder.id), page))
     order = list(SECTIONS) + sorted(section for section in counts if section not in SECTIONS)
     return [
@@ -864,7 +864,16 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         if binder_id is None or int(binder_id) not in chosen_binders:
             continue
         if not copy_item.get("movable"):
-            left_entries.append(_left_entry(copy_item, "blocked"))
+            try:
+                page_mark = pages_by_binder.get(int(binder_id), {}).get(int(location.get("page", 0)))
+            except (TypeError, ValueError):
+                page_mark = None
+            reason = (
+                "ordered"
+                if location.get("reason") == "ordered" or page_mark == ORDERED_MARK
+                else "blocked"
+            )
+            left_entries.append(_left_entry(copy_item, reason))
             continue
         if copy_id in settled_ids:
             continue
@@ -1012,6 +1021,8 @@ def plan_organise(db, user, setup: dict, request) -> dict:
     context["setup"] = setup
     context["box_id"] = box_id
     context["hold_id"] = hold_id
+    context["organise"] = True
+    context["organise_left"] = []
     world_state = context["world_state"]
     raw_tasks = []
     records_by_copy = {}
@@ -1094,6 +1105,8 @@ def plan_organise(db, user, setup: dict, request) -> dict:
             unit=None,
             task_id=f"organise:{copy_id}",
         ))
+
+    left_entries.extend(context.get("organise_left") or [])
 
     # 10. after: another task's card currently sits in this task's target pocket.
     source_slots = defaultdict(list)
