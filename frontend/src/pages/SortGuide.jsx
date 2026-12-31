@@ -45,20 +45,7 @@ import {
   unsureSortItems,
   SORT_STAGE_STEP,
 } from '../utils/sortCards'
-
-const SECTIONS = [
-  'grass', 'fire', 'water', 'lightning', 'psychic', 'fighting',
-  'darkness', 'metal', 'dragon', 'colorless', 'ex', 'supporters',
-  'items', 'tools', 'stadiums', 'energy',
-]
-
-const SECTION_COLORS = {
-  grass: '#66bb6a', fire: '#ff6b35', water: '#4fc3f7', lightning: '#fdd835',
-  psychic: '#ce93d8', fighting: '#ff7043', darkness: '#78909c',
-  metal: '#b0bec5', dragon: '#9575cd', colorless: '#9e9e9e',
-  ex: '#ff6b9d', supporters: '#14b8a6', items: '#5b8def',
-  tools: '#38bdf8', stadiums: '#8fae3c', energy: '#b0b4c0',
-}
+import { SORT_SECTIONS, SORT_SECTION_COLORS, sortSectionLabel } from '../utils/sortSections'
 
 function fill(template, values) {
   return String(template).replace(/\{(\w+)\}/g, (match, key) => (
@@ -73,10 +60,6 @@ function finishLabel(t, value) {
     Holo: t('sortCards.start.finishHolo'),
     'First Edition': t('sortCards.start.finishFirstEdition'),
   }[value] || t('sortCards.start.finishMixed')
-}
-
-function sectionLabel(t, key) {
-  return key ? t(`sortCards.sections.${key}`) : '–'
 }
 
 function binderName(t, bindersById, binderId) {
@@ -1230,7 +1213,7 @@ function SortGuideInner() {
                 <h2 className="text-sm font-semibold text-text-primary">{t('sortCards.guide.spareTitle')}</h2>
                 <p className="text-xs text-text-secondary">
                   {fill(t('sortCards.guide.spareBody'), {
-                    section: sectionLabel(t, question.section),
+                    section: sortSectionLabel(t, question.section) || '–',
                   })}
                 </p>
               </div>
@@ -1278,7 +1261,7 @@ function SortGuideInner() {
               role="group"
               aria-label={fill(t('sortCards.guide.sectionQuestion'), { name: question.name || '' })}
             >
-              {SECTIONS.map(key => (
+              {SORT_SECTIONS.map(key => (
                 <button
                   key={key}
                   type="button"
@@ -1290,10 +1273,10 @@ function SortGuideInner() {
                 >
                   <span
                     className="h-2.5 w-2.5 flex-shrink-0 rounded-sm"
-                    style={{ background: SECTION_COLORS[key] }}
+                    style={{ background: SORT_SECTION_COLORS[key] }}
                     aria-hidden="true"
                   />
-                  <span className="min-w-0 flex-1 break-words leading-tight">{sectionLabel(t, key)}</span>
+                  <span className="min-w-0 flex-1 break-words leading-tight">{sortSectionLabel(t, key)}</span>
                 </button>
               ))}
             </div>
