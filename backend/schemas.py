@@ -495,8 +495,9 @@ class BinderPrintOptimizationApply(BaseModel):
 
 
 class SortBinderPatch(BaseModel):
-    pages: Optional[Dict[str, Optional[str]]] = None
+    pages: Optional[Dict[str, Any]] = None
     protected: Optional[bool] = None
+    ordered: Optional[Any] = None
 
 
 class SortChoicesUpdate(BaseModel):

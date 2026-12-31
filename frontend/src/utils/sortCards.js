@@ -13,7 +13,7 @@ export const SORT_STAGE_STEP = Object.freeze({
 })
 export const SORT_ACTIVE_STATUSES = new Set(['pending', 'processing', 'retrying'])
 export const SORT_CHOOSE_QUESTION_TYPES = new Set(['compare', 'keep_both', 'choose_copy', 'duplicate'])
-export const SORT_PLACE_QUESTION_TYPES = new Set(['trainer_kind', 'unknown', 'spare', 'colour'])
+export const SORT_PLACE_QUESTION_TYPES = new Set(['trainer_kind', 'unknown', 'spare', 'colour', 'ordered_slot'])
 
 const positiveId = value => {
   if (typeof value === 'boolean') return null

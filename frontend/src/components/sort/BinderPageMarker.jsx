@@ -1,4 +1,7 @@
-import { SORT_SECTION_COLORS, sortSectionLabel } from '../../utils/sortSections'
+import {
+  ORDERED_SECTION, SORT_SECTION_COLORS, orderedRangeLabel, orderedSection,
+  sortSectionLabel,
+} from '../../utils/sortSections'
 
 function fill(template, values) {
   return String(template).replace(/\{(\w+)\}/g, (match, key) => (
@@ -22,6 +25,8 @@ export default function BinderPageMarker({
   const totalPockets = layout.rows * layout.columns
   const unmarkedCount = pages.filter(page => !page.section).length
   const sectionLabel = key => sortSectionLabel(t, key) || '–'
+  const orderedInfo = orderedSection(binder)
+  const orderedChip = orderedInfo ? orderedRangeLabel(orderedInfo) : ''
 
   return (
     <>
@@ -72,7 +77,9 @@ export default function BinderPageMarker({
               : free === 0
                 ? t('sortCards.full')
                 : fill(t('sortCards.free'), { count: free })
-            const pageSectionText = marked ? sectionLabel(page.section) : t('sortCards.unmarked')
+            const pageSectionText = marked
+              ? (page.section === ORDERED_SECTION && orderedChip ? orderedChip : sectionLabel(page.section))
+              : t('sortCards.unmarked')
             const ariaLabel = fill(t('sortCards.pageAria'), {
               page: page.page,
               section: pageSectionText,
@@ -97,9 +104,15 @@ export default function BinderPageMarker({
                 } : undefined}
               >
                 <span className="text-[17px] font-bold leading-tight text-text-primary">{page.page}</span>
-                <span className="w-full truncate text-[10px] leading-tight text-text-secondary">
-                  {marked ? sectionLabel(page.section) : '–'}
-                </span>
+                {marked && page.section === ORDERED_SECTION && orderedChip ? (
+                  <span className="mt-0.5 max-w-full truncate rounded-full border border-border bg-bg-elevated px-1 text-[9px] leading-tight text-text-secondary">
+                    {orderedChip}
+                  </span>
+                ) : (
+                  <span className="w-full truncate text-[10px] leading-tight text-text-secondary">
+                    {marked ? sectionLabel(page.section) : '–'}
+                  </span>
+                )}
                 <span className="w-full truncate text-[10px] leading-tight text-text-muted">
                   {status}
                 </span>

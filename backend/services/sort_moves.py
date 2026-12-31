@@ -778,7 +778,15 @@ def _live_unplaced_in_binder(db, item_id, binder_id, kind="hold"):
     return _location(kind, binder_id, row=row, placement=None)
 
 
-def _live_copy_location(db, item_id, expected, binders_by_id, user_id=None):
+def _page_is_ordered(binder, page):
+    marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
+    mark = marks.get(str(page))
+    if mark is None:
+        mark = marks.get(page)
+    return mark == "ordered"
+
+
+def _live_copy_location(db, item_id, expected, binders_by_id, user_id=None, *, allow_ordered=False):
     expected = dict(expected or {})
     kind = str(expected.get("kind") or "none")
     if kind == "none":
@@ -850,6 +858,8 @@ def _live_copy_location(db, item_id, expected, binders_by_id, user_id=None):
             _conflict("sort_location_changed", "The card is no longer where the plan expects it.")
         if expected.get("binder_card_id") is not None and int(row.id) != int(expected["binder_card_id"]):
             _conflict("sort_location_changed", "The card is no longer where the plan expects it.")
+        if _page_is_ordered(binder, placement.page) and not allow_ordered:
+            _conflict("sort_ordered", "Cards in an ordered section cannot be moved out.")
         return _location("pocket", binder_id, row=row, placement=placement)
     if kind in {"box", "not_placed"}:
         if not rows:
@@ -888,9 +898,14 @@ def _target_location(db, to_location, binders_by_id, *, allow_occupied_by=None, 
             _conflict("sort_target_missing", "The destination page no longer exists.")
         if slot < 1 or slot > int(binder.layout_rows) * int(binder.layout_columns):
             _conflict("sort_target_missing", "The destination pocket no longer exists.")
+        marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
+        marked = marks.get(str(page)) if marks.get(str(page)) is not None else marks.get(page)
+        if marked == "ordered" and required_section != "ordered":
+            _conflict(
+                "sort_page_unmarked",
+                "That page is no longer marked for this section. Nothing was changed.",
+            )
         if required_section is not None:
-            marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
-            marked = marks.get(str(page)) if marks.get(str(page)) is not None else marks.get(page)
             if effective_mark(marked, rules) != required_section:
                 _conflict(
                     "sort_page_unmarked",
@@ -1082,8 +1097,13 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
                 "to": {"kind": "hold", "binder_id": int(hold_binder_id)},
             }
         else:
+            allow_ordered = bool(
+                isinstance(task.get("ordered"), dict)
+                and task["ordered"].get("upgrade")
+            )
             old_source = _live_copy_location(
                 db, int(old_item_id), old_from, binders_by_id, user_id=user_id,
+                allow_ordered=allow_ordered,
             )
             old_move = {
                 "item_id": int(old_item_id),

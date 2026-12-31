@@ -14,7 +14,10 @@ from schemas import (
     SortPlanRequest, SortTickUpdate,
 )
 from services.binder_allocations import lock_user_card_allocations
-from services.binder_places import find_places, load_binder_world, room_overview, unit_key
+from services.binder_places import (
+    ORDERED_MARK, _ordered_payload, find_places, load_binder_world,
+    normalize_ordered, ordered_card_target, room_overview, unit_key,
+)
 from services.binder_wishes import CONDITION_ORDER
 from services.card_match import same_name, same_name_key
 from services.card_sections import (
@@ -139,6 +142,9 @@ def _binder_payload(binder: Binder, placed: dict, wished: dict, rules=DEFAULT_RU
         "layout": layout,
         "protected": bool(binder.sort_protected),
         "pages": pages,
+        "ordered": normalize_ordered(
+            _marks(binder), layout["page_count"] if layout else 0,
+        ),
     }
 
 
@@ -173,15 +179,18 @@ def get_sort_binders(
     marked = {
         section for binder in binders
         for section in _marks(binder).values()
-        if section is not None
+        if isinstance(section, str)
     }
+    offered_sections = available_sections(rules, marked)
+    if ORDERED_MARK not in offered_sections:
+        offered_sections.append(ORDERED_MARK)
     return {
         "binders": [_binder_payload(binder, placed, wished, rules) for binder in binders],
         "room": {section: values["room"] for section, values in overview.items()},
         "spares": {section: values["spare"] for section, values in overview.items()},
         "roomTarget": saved.get("room", 4),
         "boxBinderName": box_binder.name if box_binder is not None else "",
-        "sections": available_sections(rules, marked),
+        "sections": offered_sections,
         "options": {
             "special": saved.get("special"),
             "character": saved.get("character"),
@@ -212,9 +221,17 @@ def patch_sort_binder(
     saved = load_saved_sort_setup(db, current_user.id) or normalize_sort_setup({})
     rules = rules_from_options(saved)
     page_changes = {}
+    ordered_payload = _ordered_payload(update.ordered) if update.ordered is not None else None
+    ordered_cleared = (
+        "ordered" in getattr(update, "model_fields_set", set())
+        and update.ordered is None
+    )
     if update.pages is not None:
+        mark_values = [
+            value for key, value in update.pages.items() if key != "_ordered"
+        ]
         if binder.id in {saved.get("holdBinderId"), saved.get("boxBinderId")} and any(
-            section is not None for section in update.pages.values()
+            section is not None for section in mark_values
         ):
             raise HTTPException(
                 status_code=409,
@@ -227,17 +244,25 @@ def patch_sort_binder(
         if layout is None:
             raise HTTPException(status_code=409, detail="Pages are off for this binder")
         for raw_page, raw_section in update.pages.items():
+            if raw_page == "_ordered":
+                payload = _ordered_payload(raw_section)
+                if payload is not None:
+                    ordered_payload = payload
+                continue
             try:
                 page = int(str(raw_page))
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=422, detail="Invalid page number") from exc
             if str(raw_page).strip() != str(page) or page < 1 or page > layout["page_count"]:
                 raise HTTPException(status_code=422, detail="Page is outside this binder")
-            if raw_section is not None and raw_section not in SECTION_SET:
-                raise HTTPException(status_code=422, detail="Unknown section")
+            if raw_section is not None:
+                if not isinstance(raw_section, str):
+                    continue
+                if raw_section not in SECTION_SET and raw_section != ORDERED_MARK:
+                    raise HTTPException(status_code=422, detail="Unknown section")
             page_changes[page] = raw_section
 
-    if page_changes:
+    if page_changes or ordered_payload is not None or ordered_cleared:
         merged = dict(_marks(binder))
         for page, section in page_changes.items():
             key = str(page)
@@ -245,6 +270,16 @@ def patch_sort_binder(
                 merged.pop(key, None)
             else:
                 merged[key] = section
+        has_ordered_pages = any(
+            key != "_ordered" and value == ORDERED_MARK
+            for key, value in merged.items()
+        )
+        if not has_ordered_pages:
+            merged.pop("_ordered", None)
+        elif ordered_cleared:
+            merged.pop("_ordered", None)
+        elif ordered_payload is not None:
+            merged["_ordered"] = ordered_payload
         binder.page_sections = merged
     if update.protected is not None:
         binder.sort_protected = bool(update.protected)
@@ -565,8 +600,9 @@ CHOICE_STAGES = frozenset({"which_card", "finish", "choose", "place", "check", "
 CHOICE_DECISIONS = frozenset({"swap", "keep", "keep_both"})
 CHOICE_FIELDS = frozenset({
     "card_id", "variant", "condition", "copy_id", "decision", "duplicate_winner", "section",
-    "accept_spare", "special",
+    "accept_spare", "special", "ordered_action",
 })
+ORDERED_ACTIONS = frozenset({"hold", "after", "skip"})
 
 
 def _is_auto_approved(item: ScanJobItem) -> bool:
@@ -719,6 +755,8 @@ def _validate_sort_choices(db: Session, user: User, job: ScanJob, setup: dict, s
             bad("special must be true or false.")
         if "accept_spare" in value and value["accept_spare"] is not None and not isinstance(value["accept_spare"], bool):
             bad("accept_spare must be true or false.")
+        if value.get("ordered_action") is not None and value["ordered_action"] not in ORDERED_ACTIONS:
+            bad("Unknown ordered choice.")
         if value.get("decision") is not None and value["decision"] not in CHOICE_DECISIONS:
             bad("Unknown decision.")
         if value.get("card_id") is not None:
@@ -911,6 +949,8 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
     verdicts = {}
     units = {}
     colour_questions = {}
+    ordered_b4_rows = []
+    ordered_claimed = set()
     for item, name in missing_items:
         question_id = f"missing_card:{item.id}"
         questions.append({
@@ -1224,6 +1264,149 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             pending["item_ids"].append(item_id)
 
         if verdict in {"new", "keep_both"} and facts.section is not None:
+            choice_value = entry["choice"] if isinstance(entry["choice"], dict) else {}
+            ordered_action = choice_value.get("ordered_action")
+            if ordered_action not in ORDERED_ACTIONS:
+                ordered_action = None
+            ordered_card = {
+                "id": card.id,
+                "card_id": card.id,
+                "name": card.name,
+                "lang": card.lang or "en",
+                "member_key": facts.member_key,
+                "section": facts.section,
+                "rarity": card.rarity,
+                "variant": record.get("variant"),
+                "condition": entry["condition"],
+            }
+            ordered_status = ordered_card_target(
+                world, ordered_card, action=ordered_action, claimed=ordered_claimed,
+            )
+            ordered_kind = ordered_status.get("status")
+            if ordered_kind in {"place", "after", "upgrade", "hold", "ask", "skip"}:
+                if ordered_kind in {"place", "after"}:
+                    record["place"] = {
+                        "binder_id": ordered_status["binder_id"],
+                        "page": ordered_status["page"],
+                        "slot": ordered_status["slot"],
+                        "slots": [ordered_status["slot"]],
+                        "moves": [],
+                        "ordered": {
+                            "dex": ordered_status.get("dex"),
+                            "label": ordered_status.get("label"),
+                        },
+                    }
+                    record["ordered"] = {
+                        "dex": ordered_status.get("dex"),
+                        "label": ordered_status.get("label"),
+                        "binder_id": ordered_status["binder_id"],
+                        "page": ordered_status["page"],
+                        "slot": ordered_status["slot"],
+                        "action": ordered_kind,
+                    }
+                    ordered_claimed.add((
+                        int(ordered_status["binder_id"]),
+                        int(ordered_status["page"]),
+                        int(ordered_status["slot"]),
+                    ))
+                    world.setdefault("placements", []).append({
+                        "binder_id": ordered_status["binder_id"],
+                        "page": ordered_status["page"],
+                        "slot": ordered_status["slot"],
+                        "placement_id": None,
+                        "binder_card_id": None,
+                        "card_id": card.id,
+                        "section": facts.section,
+                        "shape": 1,
+                        "unit_key": entry_unit_key,
+                        "member_key": facts.member_key,
+                        "name": card.name,
+                        "lang": card.lang or "en",
+                        "rarity": card.rarity,
+                        "variant": record.get("variant"),
+                        "condition": entry["condition"],
+                    })
+                elif ordered_kind == "upgrade":
+                    occupant = ordered_status.get("occupant") or {}
+                    ordered_copy = next((
+                        copy_item for copy_item in copies_all
+                        if isinstance(copy_item.get("location"), dict)
+                        and copy_item["location"].get("kind") == "pocket"
+                        and int(copy_item["location"].get("binder_id", -1)) == int(ordered_status["binder_id"])
+                        and int(copy_item["location"].get("page", -1)) == int(ordered_status["page"])
+                        and int(copy_item["location"].get("slot", -1)) == int(ordered_status["slot"])
+                    ), None)
+                    if ordered_copy is not None:
+                        record["chosen_copy"] = ordered_copy.get("copy_id")
+                        record["place"] = _swap_place(ordered_copy)
+                    record["ordered"] = {
+                        "dex": ordered_status.get("dex"),
+                        "label": ordered_status.get("label"),
+                        "binder_id": ordered_status["binder_id"],
+                        "page": ordered_status["page"],
+                        "slot": ordered_status["slot"],
+                        "upgrade": True,
+                        "occupant_card_id": occupant.get("card_id"),
+                    }
+                    ordered_claimed.add((
+                        int(ordered_status["binder_id"]),
+                        int(ordered_status["page"]),
+                        int(ordered_status["slot"]),
+                    ))
+                elif ordered_kind == "hold":
+                    record["place"] = None
+                    record["ordered"] = {
+                        "dex": ordered_status.get("dex"),
+                        "label": ordered_status.get("label"),
+                        "binder_id": ordered_status["binder_id"],
+                        "page": ordered_status["page"],
+                        "slot": ordered_status["slot"],
+                        "action": "hold",
+                    }
+                    record["ordered_action"] = "hold"
+                elif ordered_kind == "ask":
+                    record["place"] = None
+                    record["ordered"] = {
+                        "dex": ordered_status.get("dex"),
+                        "label": ordered_status.get("label"),
+                        "binder_id": ordered_status["binder_id"],
+                        "page": ordered_status["page"],
+                        "slot": ordered_status["slot"],
+                        "action": None,
+                    }
+                if ordered_kind in {"ask", "hold", "after", "skip"}:
+                    after_preview = None
+                    if ordered_kind == "after":
+                        after_preview = {
+                            "binder_id": ordered_status["binder_id"],
+                            "page": ordered_status["page"],
+                            "slot": ordered_status["slot"],
+                        }
+                    else:
+                        preview = ordered_card_target(
+                            world, ordered_card, action="after", claimed=ordered_claimed,
+                        )
+                        if preview.get("status") == "after":
+                            after_preview = {
+                                "binder_id": preview["binder_id"],
+                                "page": preview["page"],
+                                "slot": preview["slot"],
+                            }
+                    ordered_b4_rows.append({
+                        "item_id": item_id,
+                        "card_id": card.id,
+                        "name": card.name,
+                        "section": facts.section,
+                        "dex": ordered_status.get("dex"),
+                        "label": ordered_status.get("label"),
+                        "binder_id": ordered_status.get("binder_id"),
+                        "page": ordered_status.get("page"),
+                        "slot": ordered_status.get("slot"),
+                        "chosen": ordered_action,
+                        "after": after_preview,
+                    })
+                if ordered_kind != "skip":
+                    continue
             lang = card.lang or "en"
             if facts.line_id:
                 line = evolution_lines_by_id().get(str(facts.line_id))
@@ -1270,6 +1453,15 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
 
     for question in colour_questions.values():
         questions.append(question)
+
+    if ordered_b4_rows and any(row["chosen"] is None for row in ordered_b4_rows):
+        questions.append({
+            "id": "ordered_slot",
+            "type": "ordered_slot",
+            "item_id": ordered_b4_rows[0]["item_id"],
+            "item_ids": [row["item_id"] for row in ordered_b4_rows],
+            "rows": ordered_b4_rows,
+        })
 
     places = find_places(world, list(units.values())) if units else {}
     marks_by_binder = {
@@ -1326,7 +1518,11 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
 
     unit_records = {}
     for record in verdicts.values():
-        if record.get("verdict") in {"new", "keep_both"} and record.get("section") is not None:
+        if (
+            record.get("verdict") in {"new", "keep_both"}
+            and record.get("section") is not None
+            and record.get("ordered") is None
+        ):
             unit_records.setdefault(record.get("unit_key"), []).append(record)
     lone_units = {
         key for key, records in unit_records.items()
@@ -1337,6 +1533,8 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             places[key]["lone"] = True
     for record in verdicts.values():
         if record.get("verdict") == "swap" and record.get("place") is not None:
+            continue
+        if record.get("ordered") is not None:
             continue
         if record.get("verdict") not in {"new", "keep_both"}:
             record["place"] = None
