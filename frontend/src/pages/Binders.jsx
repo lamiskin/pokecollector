@@ -400,7 +400,7 @@ export default function Binders() {
             const uniqueCount = binder.unique_card_count || 0
             const showUniqueCount = uniqueCount > 0 && uniqueCount !== totalCount
             return (
-              <div key={binder.id}>
+              <div key={binder.id} className={editingId === binder.id ? 'col-span-full md:col-span-2' : undefined}>
                 {editingId === binder.id ? (
                   <div className="card">
                     <BinderForm initial={binder}
