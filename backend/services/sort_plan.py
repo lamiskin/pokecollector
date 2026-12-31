@@ -1413,6 +1413,12 @@ def annotate_plan(db, user, setup, plan, job_id=None):
             if binder is None or binder.get("protected") or not _layout_or_collection_box(db, user, box_id):
                 changed = True
                 reason = reason or "pocket"
+        elif to_kind == "hold":
+            hold_id = to.get("binder_id")
+            binder = binders_by_id.get(int(hold_id)) if hold_id is not None else None
+            if binder is None:
+                changed = True
+                reason = reason or "pocket"
         elif to_kind == "not_placed":
             binder = binders_by_id.get(int(to.get("binder_id"))) if to.get("binder_id") is not None else None
             if binder is None:

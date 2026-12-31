@@ -146,6 +146,10 @@ DEDICATED_ENDPOINT_KEYS = {
         "label": "Sort new cards setup",
         "endpoint": "/api/sort/setup",
     },
+    "sort_organise_state": {
+        "label": "Organise my cards list",
+        "endpoint": "/api/sort/organise",
+    },
 }
 
 
@@ -276,9 +280,18 @@ def _get_user_settings(db: Session, user_id: int) -> dict:
             result[row.key] = row.value
 
     # Resolve Telegram separately so server credentials never enter the response.
-    for row in db.query(UserSetting).filter(UserSetting.user_id == user_id).all():
-        if row.key not in MANAGED_SCANNER_KEYS and row.key not in DEDICATED_ENDPOINT_KEYS:
-            result[row.key] = row.value
+    # Dedicated-endpoint rows (including the possibly multi-megabyte organise
+    # list) are excluded in SQL so opening settings never loads them.
+    excluded_keys = sorted(set(MANAGED_SCANNER_KEYS) | set(DEDICATED_ENDPOINT_KEYS))
+    for row in (
+        db.query(UserSetting)
+        .filter(
+            UserSetting.user_id == user_id,
+            UserSetting.key.notin_(excluded_keys),
+        )
+        .all()
+    ):
+        result[row.key] = row.value
 
     for key in (TOKEN_KEY, CHAT_ID_KEY, *INTERNAL_SETTING_KEYS):
         result.pop(key, None)

@@ -926,7 +926,7 @@ def _task_item_ids(db, user_id, job_id, task, plan):
     if copy_info and copy_info.get("item_id") is not None:
         ids.add(int(copy_info["item_id"]))
     item_id = task.get("item_id")
-    if item_id is not None:
+    if item_id is not None and job_id is not None:
         scan_item = (
             db.query(ScanJobItem)
             .filter(ScanJobItem.id == int(item_id), ScanJobItem.job_id == int(job_id))
@@ -1014,6 +1014,8 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
         item_id = task.get("item_id")
         if item_id is None:
             _conflict("sort_task_missing", "This task has no scanned card.")
+        if job_id is None:
+            _conflict("sort_task_missing", "This task is not part of a scan.")
         scan_item = (
             db.query(ScanJobItem)
             .filter(ScanJobItem.id == int(item_id), ScanJobItem.job_id == int(job_id))
@@ -1264,7 +1266,7 @@ def _touched_binders_from_moves(moves, extra=()):
     return touched
 
 
-def apply_tick(db, user_id: int, job_id: int, state: dict, setup: dict, task: dict, on: bool) -> tuple[dict, bool]:
+def apply_tick(db, user_id: int, job_id: int | None, state: dict, setup: dict, task: dict, on: bool) -> tuple[dict, bool]:
     """Apply one tick or untick inside the caller's locked transaction.
 
     The caller takes the user allocation lock and job row lock first. This
@@ -1315,7 +1317,7 @@ def apply_tick(db, user_id: int, job_id: int, state: dict, setup: dict, task: di
             )
             moves.append(record)
         created_wishes = []
-        if str(task.get("kind") or "") == "put":
+        if str(task.get("kind") or "") == "put" or task.get("make_wishes") is True:
             created_wishes = create_unit_wishes(db, user_id, task, rules)
         touched = _touched_binders_from_moves(moves, extra=(plan.get("holdBinderId"), plan.get("boxBinderId")))
         _bump_touched_binders(db, binders_by_id, touched)
