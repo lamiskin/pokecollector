@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import copy
 
+from services.sort_rules import DEFAULT_RULES, SortRules, rules_to_state
+
 SORT_STATE_VERSION = 1
 
 
-def new_sort_state() -> dict:
+def new_sort_state(rules=None) -> dict:
+    selected = rules if isinstance(rules, SortRules) else DEFAULT_RULES
     return {
         "v": SORT_STATE_VERSION,
         "status": "open",
@@ -14,6 +17,7 @@ def new_sort_state() -> dict:
         "choices": {},
         "plan": None,
         "ticks": {},
+        "rules": rules_to_state(selected),
     }
 
 
@@ -30,6 +34,7 @@ def normalize_sort_state(raw) -> dict | None:
         return None
     choices = raw.get("choices")
     ticks = raw.get("ticks")
+    rules = raw.get("rules")
     return {
         "v": SORT_STATE_VERSION,
         "status": status,
@@ -37,6 +42,7 @@ def normalize_sort_state(raw) -> dict | None:
         "choices": copy.deepcopy(choices) if isinstance(choices, dict) else {},
         "plan": copy.deepcopy(raw.get("plan")),
         "ticks": copy.deepcopy(ticks) if isinstance(ticks, dict) else {},
+        "rules": copy.deepcopy(rules) if isinstance(rules, dict) else None,
     }
 
 
