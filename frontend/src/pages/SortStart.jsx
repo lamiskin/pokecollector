@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Loader2, Play, Sparkles } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Loader2, Play, Sparkles } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import {
   getApiErrorMessage,
+  getOrganise,
   getSortBinders,
   getSortJobs,
   getSortSetup,
@@ -74,6 +75,11 @@ export default function SortStart() {
     queryFn: getSortJobs,
     retry: false,
   })
+  const organiseQuery = useQuery({
+    queryKey: ['sort-organise'],
+    queryFn: getOrganise,
+    retry: false,
+  })
 
   useEffect(() => {
     if (setupQuery.data) setValues(normalizeSortSetup(setupQuery.data))
@@ -129,6 +135,23 @@ export default function SortStart() {
         <h1 className="text-xl font-bold text-text-primary">{t('sortCards.start.title')}</h1>
         <p className="text-sm text-text-secondary">{t('sortCards.start.subtitle')}</p>
       </header>
+
+      <Link
+        to="/sort/organise"
+        className="flex min-h-16 items-center justify-between gap-3 rounded-2xl border border-border bg-bg-card p-4 transition-colors hover:border-text-muted"
+      >
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-text-primary">
+            {t(organiseQuery.data?.open
+              ? 'sortCards.organise.continue'
+              : 'sortCards.organise.startTitle')}
+          </span>
+          <span className="block text-xs text-text-secondary">
+            {t('sortCards.organise.startSubtitle')}
+          </span>
+        </span>
+        <ChevronRight size={18} className="flex-shrink-0 text-text-muted" aria-hidden />
+      </Link>
 
       {loading ? (
         <div className="space-y-3" role="status" aria-label={t('sortCards.start.loading')}>
