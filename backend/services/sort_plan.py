@@ -11,9 +11,10 @@ from sqlalchemy import or_
 from models import Binder, BinderCard, BinderWish, Card, ScanJobItem
 from services.binder_allocations import stored_binder_quantity
 from services.binder_places import find_places, load_binder_world
-from services.card_sections import classify, evolution_lines_by_id
-from services.sort_copies import load_owned_copies
+from services.card_sections import evolution_lines_by_id
+from services.sort_copies import facts_for_copies, load_owned_copies, special_pages
 from services.sort_moves import wish_matches_task_member
+from services.sort_rules import rules_of
 
 
 def _plan_error(code, message, **extra):
@@ -230,27 +231,21 @@ def _card_snapshot(record):
 
 
 def _plan_context(db, user, setup, view):
+    rules = rules_of(setup)
     copies = load_owned_copies(
         db, user.id,
         start_binder_id=setup.get("holdBinderId"),
         box_binder_id=setup.get("boxBinderId"),
     )
     copies_by_id = {copy_item["copy_id"]: copy_item for copy_item in copies}
-    card_ids = {copy_item["card_id"] for copy_item in copies if copy_item.get("card_id")}
-    cards = {}
-    if card_ids:
-        cards = {
-            card.id: card
-            for card in db.query(Card).filter(Card.id.in_(card_ids)).all()
-        }
-    facts_by_copy = {}
-    for copy_item in copies:
-        card = cards.get(copy_item.get("card_id"))
-        facts_by_copy[copy_item["copy_id"]] = classify(card) if card is not None else None
     world = load_binder_world(
         db, user.id,
         box_binder_id=setup.get("boxBinderId"),
         hold_binder_id=setup.get("holdBinderId"),
+        rules=rules,
+    )
+    facts_by_copy = facts_for_copies(
+        db, copies, rules, special_pages(world, rules),
     )
     marks_by_binder = {}
     for binder in world.get("binders", []):
@@ -1246,10 +1241,12 @@ def annotate_plan(db, user, setup, plan, job_id=None):
     tasks = annotated.get("tasks")
     if not isinstance(tasks, list):
         return annotated
+    rules = rules_of(setup)
     world = load_binder_world(
         db, user.id,
         box_binder_id=setup.get("boxBinderId"),
         hold_binder_id=setup.get("holdBinderId"),
+        rules=rules,
     )
     binders_by_id = {int(binder["id"]): binder for binder in world.get("binders", [])}
     marks_by_binder = {}
@@ -1272,6 +1269,9 @@ def annotate_plan(db, user, setup, plan, job_id=None):
         box_binder_id=setup.get("boxBinderId"),
     )
     copies_by_id = {copy_item["copy_id"]: copy_item for copy_item in copies}
+    facts_by_copy = facts_for_copies(
+        db, copies, rules, special_pages(world, rules),
+    )
     items_by_id = {}
     if job_id is not None:
         items = db.query(ScanJobItem).filter(ScanJobItem.job_id == job_id).all()
@@ -1402,7 +1402,9 @@ def annotate_plan(db, user, setup, plan, job_id=None):
                             changed = True
                             reason = reason or "pocket"
                 wish = wishes_by_slot.get((binder_id, page, slot)) if binder is not None else None
-                if wish is not None and not wish_matches_task_member(db, wish, task, slot=slot):
+                if wish is not None and not wish_matches_task_member(
+                    db, wish, task, slot=slot, rules=rules,
+                ):
                     changed = True
                     reason = reason or "wish"
         elif to_kind == "box":

@@ -16,10 +16,11 @@ from collections import defaultdict
 
 from services.card_sections import (
     SECTIONS,
-    classify,
+    card_facts,
     evolution_lines_by_id,
     plain_species_name,
 )
+from services.sort_rules import DEFAULT_RULES, effective_mark
 
 EMPTY = "empty"
 MIXED = "mixed"
@@ -708,7 +709,10 @@ def room_overview(world: dict, sections) -> dict:
 # Database loader: builds the finder input for one owner in a fixed query count.
 # ---------------------------------------------------------------------------
 
-def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hold_binder_id: int | None = None) -> dict:
+def load_binder_world(
+    db, user_id: int, *, box_binder_id: int | None = None,
+    hold_binder_id: int | None = None, rules=DEFAULT_RULES,
+) -> dict:
     """Build the finder's plain-data input for the owner's collection binders."""
     from sqlalchemy import or_
     from sqlalchemy.orm import aliased
@@ -724,8 +728,24 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hol
         .order_by(Binder.id)
         .all()
     )
-    world_binders = [
-        {
+    world_binders = []
+    pages_by_binder = {}
+    for binder in binders:
+        raw_pages = binder.page_sections if isinstance(binder.page_sections, dict) else {}
+        effective_pages = {}
+        by_page = {}
+        for raw_page, section in raw_pages.items():
+            if section is None:
+                continue
+            try:
+                page = int(raw_page)
+            except (TypeError, ValueError):
+                continue
+            mark = effective_mark(section, rules)
+            effective_pages[raw_page] = mark
+            by_page[page] = mark
+        pages_by_binder[int(binder.id)] = by_page
+        world_binders.append({
             "id": binder.id,
             "box": box_binder_id is not None and int(binder.id) == int(box_binder_id),
             "hold": hold_binder_id is not None and int(binder.id) == int(hold_binder_id),
@@ -739,11 +759,18 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hol
                 if binder.layout_pages and binder.layout_rows and binder.layout_columns
                 else None
             ),
-            "pages": dict(binder.page_sections or {}),
-        }
-        for binder in binders
-    ]
+            "pages": effective_pages,
+        })
     binder_ids = [binder.id for binder in binders]
+    special_page_set = set()
+    if rules.special_on:
+        for binder in world_binders:
+            for raw_page, mark in (binder.get("pages") or {}).items():
+                if mark == "special":
+                    try:
+                        special_page_set.add((int(binder["id"]), int(raw_page)))
+                    except (TypeError, ValueError):
+                        continue
 
     placement_rows = []
     if binder_ids:
@@ -751,10 +778,10 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hol
             db.query(
                 BinderPlacement.id, BinderPlacement.binder_card_id,
                 BinderPlacement.binder_id, BinderPlacement.page, BinderPlacement.slot,
-                BinderCard.card_id,
+                BinderCard.collection_item_id, BinderCard.card_id,
                 Card.name, Card.supertype, Card.trainer_type, Card.types,
                 Card.dex_ids, Card.pokedex_entry_ids, Card.suffix, Card.stage,
-                Card.tcg_card_id, Card.lang, Card.is_custom,
+                Card.tcg_card_id, Card.rarity, Card.lang, Card.is_custom,
             )
             .join(BinderCard, BinderCard.id == BinderPlacement.binder_card_id)
             .join(Card, Card.id == BinderCard.card_id)
@@ -771,7 +798,7 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hol
                 wish_card.name, wish_card.supertype, wish_card.trainer_type,
                 wish_card.types, wish_card.dex_ids, wish_card.pokedex_entry_ids,
                 wish_card.suffix, wish_card.stage, wish_card.tcg_card_id,
-                wish_card.lang, wish_card.is_custom,
+                wish_card.rarity, wish_card.lang, wish_card.is_custom,
             )
             .outerjoin(wish_card, wish_card.id == BinderWish.card_id)
             .filter(BinderWish.binder_id.in_(binder_ids))
@@ -782,7 +809,8 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hol
         db.query(
             Card.name, Card.supertype, Card.trainer_type, Card.types,
             Card.dex_ids, Card.pokedex_entry_ids, Card.suffix, Card.stage,
-            Card.tcg_card_id, Card.lang, Card.is_custom,
+            Card.tcg_card_id, Card.rarity, Card.lang, Card.is_custom,
+            CollectionItem.id, CollectionItem.quantity,
         )
         .join(CollectionItem, CollectionItem.card_id == Card.id)
         .filter(CollectionItem.user_id == user_id, CollectionItem.quantity > 0)
@@ -794,15 +822,31 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hol
             (
                 self.name, self.supertype, self.trainer_type, self.types,
                 self.dex_ids, self.pokedex_entry_ids, self.suffix, self.stage,
-                self.tcg_card_id, self.lang, self.is_custom,
+                self.tcg_card_id, self.rarity, self.lang, self.is_custom,
             ) = row
             self.id = None
+
+    special_owned_counts = defaultdict(int)
+    if special_page_set:
+        for row in placement_rows:
+            collection_item_id = row[5]
+            if collection_item_id is None:
+                continue
+            try:
+                key = (int(row[2]), int(row[3]))
+            except (TypeError, ValueError):
+                continue
+            if key in special_page_set:
+                special_owned_counts[int(collection_item_id)] += 1
 
     owned_by_unit = defaultdict(set)
     owned_lines_by_lang = defaultdict(set)
     for row in owned_rows:
-        card = _Fields(row)
-        facts = classify(card)
+        card = _Fields(row[:12])
+        item_id, quantity = row[12], row[13]
+        if int(quantity or 0) > 0 and special_owned_counts.get(int(item_id), 0) >= int(quantity):
+            continue
+        facts = card_facts(card, rules)
         if facts.line_id and facts.member_key:
             owned_by_unit[(facts.line_id, card.lang)].add(str(facts.member_key))
             owned_lines_by_lang[card.lang].add(facts.line_id)
@@ -821,15 +865,24 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hol
 
     placements = []
     for row in placement_rows:
-        placement_id, binder_card_id, binder_id, page, slot, card_id = row[:6]
-        card = _Fields(row[6:])
+        (
+            placement_id, binder_card_id, binder_id, page, slot,
+            collection_item_id, card_id,
+        ) = row[:7]
+        card = _Fields(row[7:])
         card.id = card_id
-        facts = classify(card)
+        page_mark = pages_by_binder.get(int(binder_id), {}).get(int(page))
+        on_special_page = rules.special_on and page_mark == "special"
+        facts = card_facts(card, rules, special=on_special_page)
+        section = facts.section
+        if section is None and facts.line_id is not None:
+            section = page_mark
         unit, shape = shape_and_unit(facts, card.lang, facts.member_key, card_id)
         placements.append({
             "binder_id": binder_id, "page": page, "slot": slot,
             "placement_id": placement_id, "binder_card_id": binder_card_id,
-            "card_id": card_id, "section": facts.section, "shape": shape,
+            "collection_item_id": collection_item_id,
+            "card_id": card_id, "section": section, "shape": shape,
             "unit_key": unit, "member_key": facts.member_key,
             "name": card.name, "lang": card.lang,
         })
@@ -839,24 +892,22 @@ def load_binder_world(db, user_id: int, *, box_binder_id: int | None = None, hol
         binder_id, page, slot, card_id, dex_id = row[:5]
         card_fields = row[5:]
         neutral_family = card_id is None
+        page_mark = pages_by_binder.get(int(binder_id), {}).get(int(page))
+        section = page_mark
         if card_id is not None and card_fields[0] is not None:
             card = _Fields(card_fields)
             card.id = card_id
-            facts = classify(card)
+            facts = card_facts(card, rules)
             lang = card.lang
             member_key = facts.member_key
-            section = facts.section
             line = evolution_lines_by_id().get(str(facts.line_id)) if facts.line_id else None
         else:
             lang = "en"
             member_key = str(dex_id) if dex_id is not None else None
-            section = None
             line = None
             if member_key:
                 from services.card_sections import _line_for_entry_key
                 line, member_key = _line_for_entry_key(member_key)
-                if line:
-                    section = line["section"]
             facts = None
         family_line = None
         if line:

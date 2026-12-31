@@ -236,42 +236,7 @@ def _trainer_section(trainer_type) -> str | None:
 
 def classify(card) -> CardPlacementFacts:
     """Return the section and family facts for one card, without queries."""
-    supertype = _normalize_text(getattr(card, "supertype", None))
-    if supertype in _ENERGY_TYPES:
-        return CardPlacementFacts("energy")
-    if supertype in _TRAINER_TYPES:
-        section = _trainer_section(getattr(card, "trainer_type", None))
-        if section:
-            return CardPlacementFacts(section)
-        return CardPlacementFacts(None, reason="trainer_kind")
-    if supertype and supertype not in _POKEMON_TYPES:
-        # An unrecognised supertype cannot safely be placed.
-        return CardPlacementFacts(None, reason="unknown")
-
-    name = getattr(card, "name", None)
-    if not is_normal_card(card):
-        return CardPlacementFacts("ex")
-
-    tcg_card_id = getattr(card, "tcg_card_id", None)
-    dex_ids = getattr(card, "dex_ids", None)
-    entry_key = _entry_key_for_dex_ids(name, dex_ids, tcg_card_id)
-    if entry_key:
-        line, member_key = _line_for_entry_key(entry_key)
-        if line is not None:
-            return CardPlacementFacts(line["section"], str(line["id"]), member_key)
-
-    matched_key = _match_name_entry_key(name, tcg_card_id)
-    if matched_key:
-        line, member_key = _line_for_entry_key(matched_key)
-        if line is not None:
-            return CardPlacementFacts(
-                line["section"], str(line["id"]), member_key, reason="name",
-            )
-
-    section = _section_from_types(getattr(card, "types", None))
-    if section:
-        return CardPlacementFacts(section)
-    return CardPlacementFacts(None, reason="unknown")
+    return card_facts(card)
 
 
 @lru_cache(maxsize=1)

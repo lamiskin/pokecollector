@@ -17,7 +17,8 @@ from sqlalchemy import String, cast, func, or_
 
 from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionItem, ScanJobItem
 from services.binder_allocations import collection_binder_allocation_counts, stored_binder_quantity
-from services.card_sections import classify, evolution_lines_by_id, plain_species_name
+from services.card_sections import card_facts, evolution_lines_by_id, plain_species_name
+from services.sort_rules import DEFAULT_RULES, effective_mark, rules_of
 
 
 class SortMoveError(Exception):
@@ -493,22 +494,68 @@ def _live_wish(db, binder_id, page, slot):
     )
 
 
-def _owned_member_keys(db, user_id: int, line_id) -> set[str]:
-    cards = (
-        db.query(Card)
+def _special_pages_for_user(db, user_id: int, rules=DEFAULT_RULES) -> set[tuple[int, int]]:
+    if not rules.special_on:
+        return set()
+    binders = (
+        db.query(Binder)
+        .filter(
+            Binder.user_id == user_id,
+            or_(Binder.binder_type == "collection", Binder.binder_type.is_(None)),
+        )
+        .all()
+    )
+    pages: set[tuple[int, int]] = set()
+    for binder in binders:
+        marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
+        for raw_page, mark in marks.items():
+            if mark is None or effective_mark(mark, rules) != "special":
+                continue
+            try:
+                pages.add((int(binder.id), int(raw_page)))
+            except (TypeError, ValueError):
+                continue
+    return pages
+
+
+def _owned_member_keys(
+    db, user_id: int, line_id, rules=DEFAULT_RULES, special_pages=None,
+) -> set[str]:
+    rows = (
+        db.query(Card, CollectionItem.id, CollectionItem.quantity)
         .join(CollectionItem, CollectionItem.card_id == Card.id)
         .filter(CollectionItem.user_id == user_id, CollectionItem.quantity > 0)
         .all()
     )
+    if special_pages is None:
+        special_pages = _special_pages_for_user(db, user_id, rules)
+    special_counts = defaultdict(int)
+    if special_pages and rows:
+        item_ids = [int(row[1]) for row in rows]
+        placements = (
+            db.query(BinderCard.collection_item_id, BinderPlacement.binder_id, BinderPlacement.page)
+            .join(BinderPlacement, BinderPlacement.binder_card_id == BinderCard.id)
+            .filter(BinderCard.collection_item_id.in_(item_ids))
+            .all()
+        )
+        for collection_item_id, binder_id, page in placements:
+            try:
+                key = (int(binder_id), int(page))
+            except (TypeError, ValueError):
+                continue
+            if key in special_pages:
+                special_counts[int(collection_item_id)] += 1
     keys = set()
-    for card in cards:
-        facts = classify(card)
+    for card, collection_item_id, quantity in rows:
+        if int(quantity or 0) > 0 and special_counts.get(int(collection_item_id), 0) >= int(quantity):
+            continue
+        facts = card_facts(card, rules)
         if facts.line_id is not None and str(facts.line_id) == str(line_id) and facts.member_key is not None:
             keys.add(str(facts.member_key))
     return keys
 
 
-def _catalogue_card_for_member(db, member_key: str, line_id, lang: str):
+def _catalogue_card_for_member(db, member_key: str, line_id, lang: str, rules=DEFAULT_RULES):
     """Find one catalogue card for a regional member with a bounded SQL filter."""
     base = str(member_key).split(":", 1)[0]
     filters = []
@@ -533,7 +580,7 @@ def _catalogue_card_for_member(db, member_key: str, line_id, lang: str):
         .all()
     )
     for card in cards:
-        facts = classify(card)
+        facts = card_facts(card, rules)
         if (
             facts.line_id is not None
             and str(facts.line_id) == str(line_id)
@@ -544,9 +591,9 @@ def _catalogue_card_for_member(db, member_key: str, line_id, lang: str):
     return None
 
 
-def _wish_for_member(db, member_key: str, line_id, lang: str) -> dict | None:
+def _wish_for_member(db, member_key: str, line_id, lang: str, rules=DEFAULT_RULES) -> dict | None:
     if ":" in str(member_key):
-        card = _catalogue_card_for_member(db, str(member_key), line_id, lang)
+        card = _catalogue_card_for_member(db, str(member_key), line_id, lang, rules)
         if card is None:
             return None
         return {"card_id": card.id, "dex_id": None, "rule": "name"}
@@ -595,15 +642,15 @@ def _task_unit_identity(task):
     return (str(line_id) if line_id is not None else None), lang
 
 
-def _card_wish_matches_member(db, wish, member_key):
+def _card_wish_matches_member(db, wish, member_key, rules=DEFAULT_RULES):
     card = db.query(Card).filter(Card.id == str(wish.card_id)).first()
     if card is None or bool(card.is_custom):
         return False
-    facts = classify(card)
+    facts = card_facts(card, rules)
     return facts.member_key is not None and str(facts.member_key) == str(member_key)
 
 
-def wish_matches_task_member(db, wish, task, slot=None):
+def wish_matches_task_member(db, wish, task, slot=None, rules=DEFAULT_RULES):
     """Whether this pocket wish is for the member this task places there."""
     if wish is None:
         return True
@@ -615,7 +662,7 @@ def wish_matches_task_member(db, wish, task, slot=None):
     line_id, lang = _task_unit_identity(task)
     key = str(member_key)
     if ":" in key:
-        target = _wish_for_member(db, key, line_id, lang)
+        target = _wish_for_member(db, key, line_id, lang, rules)
         if target is None or not target.get("card_id"):
             return False
         target_id = str(target["card_id"])
@@ -626,7 +673,7 @@ def wish_matches_task_member(db, wish, task, slot=None):
     if not base.isdigit():
         return False
     if wish.card_id is not None:
-        return _card_wish_matches_member(db, wish, key)
+        return _card_wish_matches_member(db, wish, key, rules)
     return (
         wish.dex_id is not None
         and int(wish.dex_id) == int(base)
@@ -634,7 +681,7 @@ def wish_matches_task_member(db, wish, task, slot=None):
     )
 
 
-def create_unit_wishes(db, user_id: int, task: dict) -> list[dict]:
+def create_unit_wishes(db, user_id: int, task: dict, rules=DEFAULT_RULES) -> list[dict]:
     """Create wishes for missing members in the empty pockets of a placed family."""
     unit = task.get("unit")
     if not isinstance(unit, dict) or not unit.get("is_family"):
@@ -647,7 +694,8 @@ def create_unit_wishes(db, user_id: int, task: dict) -> list[dict]:
     present = {str(key) for key in (unit.get("present_members") or [])}
     if line_id is None or binder_id is None or page is None or not member_slots:
         return []
-    owned = _owned_member_keys(db, user_id, line_id)
+    special_pages = _special_pages_for_user(db, user_id, rules)
+    owned = _owned_member_keys(db, user_id, line_id, rules, special_pages=special_pages)
     created = []
     for member_key, raw_slot in sorted(member_slots.items(), key=lambda pair: (int(pair[1]), str(pair[0]))):
         key = str(member_key)
@@ -667,7 +715,7 @@ def create_unit_wishes(db, user_id: int, task: dict) -> list[dict]:
             continue
         if _live_wish(db, binder_id, page, slot) is not None:
             continue
-        target = _wish_for_member(db, key, line_id, lang)
+        target = _wish_for_member(db, key, line_id, lang, rules)
         if target is None:
             continue
         wish = BinderWish(
@@ -821,7 +869,7 @@ def _live_copy_location(db, item_id, expected, binders_by_id, user_id=None):
     _conflict("sort_location_changed", "The card is no longer where the plan expects it.")
 
 
-def _target_location(db, to_location, binders_by_id, *, allow_occupied_by=None, required_section=None):
+def _target_location(db, to_location, binders_by_id, *, allow_occupied_by=None, required_section=None, rules=DEFAULT_RULES):
     to_location = dict(to_location or {})
     kind = str(to_location.get("kind") or "none")
     binder_id = to_location.get("binder_id")
@@ -843,7 +891,7 @@ def _target_location(db, to_location, binders_by_id, *, allow_occupied_by=None, 
         if required_section is not None:
             marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
             marked = marks.get(str(page)) if marks.get(str(page)) is not None else marks.get(page)
-            if marked != required_section:
+            if effective_mark(marked, rules) != required_section:
                 _conflict(
                     "sort_page_unmarked",
                     "That page is no longer marked for this section. Nothing was changed.",
@@ -951,8 +999,9 @@ def _unit_wishes_present(task):
     return False
 
 
-def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, items_by_id):
+def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, items_by_id, rules=None):
     kind = str(task.get("kind") or "")
+    rules = rules if rules is not None else rules_of(setup)
     hold_binder_id = plan.get("holdBinderId")
     if hold_binder_id is None:
         hold_binder_id = setup.get("holdBinderId")
@@ -988,6 +1037,7 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
         item_id, source = new_item_location()
         target = _target_location(
             db, task.get("to"), binders_by_id, required_section=task.get("section"),
+            rules=rules,
         )
         return [{"item_id": item_id, "from": source, "to": target}]
     if kind == "box":
@@ -1005,6 +1055,7 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
         )
         target = _target_location(
             db, task.get("to"), binders_by_id, required_section=task.get("section"),
+            rules=rules,
         )
         return [{"item_id": int(item_id), "from": source, "to": target}]
     if kind == "swap":
@@ -1066,6 +1117,7 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
         else:
             target = _target_location(
                 db, target_plan, binders_by_id, required_section=task.get("section"),
+                rules=rules,
             )
         new_move = {"item_id": int(new_item_id), "from": new_source, "to": target}
         return [old_move, new_move]
@@ -1219,6 +1271,7 @@ def apply_tick(db, user_id: int, job_id: int, state: dict, setup: dict, task: di
     function locks binders by id, then collection rows, checks everything
     under those locks, and returns (new_state, changed).
     """
+    rules = rules_of(setup)
     updated = copy.deepcopy(state)
     plan = updated.get("plan") if isinstance(updated.get("plan"), dict) else {}
     ticks = dict(updated.get("ticks") or {})
@@ -1233,6 +1286,7 @@ def apply_tick(db, user_id: int, job_id: int, state: dict, setup: dict, task: di
     if on:
         instructions = _tick_instructions(
             db, user_id, job_id, task, setup, plan, binders_by_id, items_by_id,
+            rules=rules,
         )
         # A pocket wish may only be dropped for the member this task places.
         for instruction in instructions:
@@ -1240,7 +1294,7 @@ def apply_tick(db, user_id: int, job_id: int, state: dict, setup: dict, task: di
             if target.get("kind") == "pocket":
                 wish = _live_wish(db, target["binder_id"], target["page"], target["slot"])
                 if wish is not None and not wish_matches_task_member(
-                    db, wish, task, slot=target.get("slot"),
+                    db, wish, task, slot=target.get("slot"), rules=rules,
                 ):
                     _conflict(
                         "wish_conflict",
@@ -1262,7 +1316,7 @@ def apply_tick(db, user_id: int, job_id: int, state: dict, setup: dict, task: di
             moves.append(record)
         created_wishes = []
         if str(task.get("kind") or "") == "put":
-            created_wishes = create_unit_wishes(db, user_id, task)
+            created_wishes = create_unit_wishes(db, user_id, task, rules)
         touched = _touched_binders_from_moves(moves, extra=(plan.get("holdBinderId"), plan.get("boxBinderId")))
         _bump_touched_binders(db, binders_by_id, touched)
         now = _utcnow()

@@ -248,8 +248,8 @@ class SortCardFactsTests(unittest.TestCase):
         card = make_card(
             "Meloetta", dex_ids=[648], types=["Psychic"], rarity="Rare",
         )
-        # The bundled line data says colorless; classify still reads it.
-        self.assertEqual(classify(card).section, "colorless")
+        # classify now shares card_facts, which reads the card colour.
+        self.assertEqual(classify(card).section, "psychic")
         facts = card_facts(card)
         self.assertEqual((facts.section, facts.line_id, facts.member_key),
                          ("psychic", "648", "648"))
