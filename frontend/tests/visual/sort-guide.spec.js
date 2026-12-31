@@ -790,3 +790,239 @@ test.describe('sort-mode Live scan', () => {
     await expect(page.getByRole('button', { name: 'Capture', exact: true })).toHaveCount(0)
   })
 })
+
+async function installCaseApi(page, { build, initialChoices = {} }) {
+  const state = {
+    choices: { ...initialChoices },
+    choicesWrites: [],
+    rev: 1,
+  }
+  const makeView = () => ({
+    job_id: 42,
+    status: 'open',
+    rev: state.rev,
+    choices: { ...state.choices },
+    items: [],
+    verdicts: {},
+    questions: [],
+    places: {},
+    plan: null,
+    ticks: {},
+    ...build(state.choices),
+  })
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    const json = (body, status = 200) => route.fulfill({ status, json: body })
+    if (!path.startsWith('/api/')) return route.continue()
+    if (path === '/api/auth/mode') return json({ multi_user: true, locked: false })
+    if (path === '/api/auth/me') return json(USER)
+    if (path === '/api/settings/') {
+      return json({
+        language: 'en', price_primary: 'trend', currency: 'EUR',
+        sort_cards_enabled: 'true', holo_effects_enabled: 'false', debug_mode: 'false',
+      })
+    }
+    if (path === '/api/profile/') return json({ feature_enabled: false })
+    if (path === '/api/settings/tcgdex-filter-languages') return json(['en'])
+    if (path === '/api/pokedex/species') return json([])
+    if (path === '/api/live-scan/status') {
+      return json({ live_scan: true, identity: false, identity_languages: [], catalogues: {} })
+    }
+    if (path.startsWith('/api/images/card/')) {
+      const cardId = decodeURIComponent(path.split('/')[4] || '')
+      return route.fulfill({
+        status: 200,
+        contentType: 'image/svg+xml',
+        body: placeholderArt(cardId.replace(/_en$/, ''), '#7c3aed', 'CATALOGUE'),
+      })
+    }
+    if (/^\/api\/cards\/recognize\/jobs\/42\/items\/\d+\/image$/.test(path)) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'image/svg+xml',
+        body: placeholderArt('Scan photo', '#b45309', 'SCAN PHOTO'),
+      })
+    }
+    if (path === '/api/sort/binders') return json({ binders: [] })
+    if (path === '/api/sort/setup' && method === 'GET') {
+      return json({ holdBinderId: 3, boxBinderId: 5, variant: 'Reverse Holo', condition: 'NM', room: 4 })
+    }
+    if (path === '/api/sort/jobs' && method === 'GET') return json({ jobs: [] })
+    if (path === '/api/sort/jobs/42/begin' && method === 'POST') return json(makeView())
+    if (path === '/api/sort/jobs/42' && method === 'GET') return json(makeView())
+    if (path === '/api/sort/jobs/42/choices' && method === 'PUT') {
+      const body = request.postDataJSON()
+      state.choicesWrites.push(body.choices)
+      for (const [key, value] of Object.entries(body.choices || {})) {
+        if (key === '_stage') state.choices[key] = value
+        else state.choices[key] = { ...(state.choices[key] || {}), ...value }
+      }
+      state.rev += 1
+      return json(makeView())
+    }
+    return json({})
+  })
+  return state
+}
+
+function caseRecord(id, name) {
+  const cardId = `card-${name.toLowerCase().replace(/\s+/g, '-')}_en`
+  return {
+    item_id: id, card_id: cardId, tcg_card_id: cardId,
+    name, lang: 'en', rarity: 'Rare', variant: 'Holo', condition: 'NM',
+    images_small: `/api/images/card/${cardId}/small`,
+    images_large: `/api/images/card/${cardId}/large`,
+    verdict: 'new', question: null, section: null, copies: [], place: null,
+    unit_key: `card:${cardId}`,
+  }
+}
+
+test('holo list sends every holo answer in one request', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const first = caseRecord(1, 'Ember Pup')
+  const second = caseRecord(2, 'Aqua Sprite')
+  const item = (id, position) => ({
+    id, position, status: 'done', resolved: true, has_image: false,
+  })
+  const fixture = await installCaseApi(page, {
+    build: choices => {
+      const answers = [1, 2].map(id => (
+        choices[String(id)]?.special === true ? true
+          : choices[String(id)]?.special === false ? false : null
+      ))
+      const allDecided = answers.every(value => value === true || value === false)
+      return {
+        items: [item(1, 0), item(2, 1)],
+        verdicts: { 1: first, 2: second },
+        questions: allDecided
+          ? []
+          : [{ id: 'holo', type: 'holo', item_id: 1, item_ids: [1, 2] }],
+        holos: [
+          { item_id: 1, special: answers[0] },
+          { item_id: 2, special: answers[1] },
+        ],
+      }
+    },
+  })
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which holos are special?' })).toBeVisible()
+  await expect(page.getByText('Tick the ones for Special cards. The rest are filed as usual.')).toBeVisible()
+  const firstRow = page.getByRole('button', { name: /Ember Pup/ })
+  const secondRow = page.getByRole('button', { name: /Aqua Sprite/ })
+  await expect(firstRow).toHaveAttribute('aria-pressed', 'false')
+  await expect(secondRow).toHaveAttribute('aria-pressed', 'false')
+  await firstRow.click()
+  await expect(firstRow).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect.poll(() => fixture.choicesWrites.length).toBe(1)
+  expect(fixture.choicesWrites[0]).toEqual({
+    1: { special: true },
+    2: { special: false },
+  })
+  await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
+})
+
+test('reloading while the holo question is open returns to the holo list', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const first = caseRecord(1, 'Ember Pup')
+  const second = caseRecord(2, 'Aqua Sprite')
+  const item = (id, position) => ({
+    id, position, status: 'done', resolved: true, has_image: false,
+  })
+  await installCaseApi(page, {
+    initialChoices: { 1: { special: true } },
+    build: choices => ({
+      items: [item(1, 0), item(2, 1)],
+      verdicts: { 1: first, 2: second },
+      questions: [{ id: 'holo', type: 'holo', item_id: 2, item_ids: [1, 2] }],
+      holos: [
+        { item_id: 1, special: choices['1']?.special ?? null },
+        { item_id: 2, special: choices['2']?.special ?? null },
+      ],
+    }),
+  })
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which holos are special?' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Ember Pup/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /Aqua Sprite/ })).toHaveAttribute('aria-pressed', 'false')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Which holos are special?' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Ember Pup/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /Aqua Sprite/ })).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('colour question offers its ten colours and answers its item_id', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const colours = [
+    'grass', 'fire', 'water', 'lightning', 'psychic',
+    'fighting', 'darkness', 'metal', 'dragon', 'colorless',
+  ]
+  const record = caseRecord(7, 'Mystery Mon')
+  const fixture = await installCaseApi(page, {
+    build: choices => {
+      const section = choices['7']?.section
+      return {
+        items: [
+          { id: 7, position: 0, status: 'done', resolved: true, has_image: false },
+          { id: 8, position: 1, status: 'done', resolved: true, has_image: false },
+        ],
+        verdicts: {
+          7: {
+            ...record,
+            section: section || null,
+            question: section ? null : 'colour',
+            place: section ? { binder_id: 4, page: 1, slots: [1], moves: [] } : null,
+          },
+        },
+        questions: section
+          ? []
+          : [{
+            id: 'colour:7', type: 'colour', item_id: 7, item_ids: [7, 8],
+            unit_key: 'unit:7', name: 'Mystery Mon', sections: colours,
+          }],
+      }
+    },
+  })
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which colour is Mystery Mon?' })).toBeVisible()
+  await expect(page.getByText('The card list has no colour for it. Its family will be kept together under this one.')).toBeVisible()
+  await expect(page.getByText('Choose a colour first')).toBeVisible()
+  const group = page.getByRole('group', { name: 'Which colour is Mystery Mon?' })
+  await expect(group.getByRole('button')).toHaveCount(10)
+  await expect(group.getByRole('button', { name: 'Fire' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await group.getByRole('button', { name: 'Fire' }).click()
+  await expect.poll(() => fixture.choicesWrites.length).toBe(1)
+  expect(fixture.choicesWrites[0]).toEqual({ 7: { section: 'fire' } })
+})
+
+test('unknown section question offers the job sections', async ({ page }) => {
+  const record = {
+    ...caseRecord(9, 'Mystery Item'),
+    question: 'unknown',
+    verdict: 'new',
+  }
+  await installCaseApi(page, {
+    build: () => ({
+      items: [{ id: 9, position: 0, status: 'done', resolved: true, has_image: false }],
+      verdicts: { 9: record },
+      questions: [{ id: 'unknown:9', type: 'unknown', item_id: 9, name: 'Mystery Item' }],
+      sections: ['fire', 'water'],
+    }),
+  })
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which section is Mystery Item?' })).toBeVisible()
+  const group = page.getByRole('group', { name: 'Which section is Mystery Item?' })
+  await expect(group.getByRole('button')).toHaveCount(2)
+  await expect(group.getByRole('button', { name: 'Fire' })).toBeVisible()
+  await expect(group.getByRole('button', { name: 'Water' })).toBeVisible()
+})

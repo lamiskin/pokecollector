@@ -13,7 +13,7 @@ export const SORT_STAGE_STEP = Object.freeze({
 })
 export const SORT_ACTIVE_STATUSES = new Set(['pending', 'processing', 'retrying'])
 export const SORT_CHOOSE_QUESTION_TYPES = new Set(['compare', 'keep_both', 'choose_copy', 'duplicate'])
-export const SORT_PLACE_QUESTION_TYPES = new Set(['trainer_kind', 'unknown', 'spare'])
+export const SORT_PLACE_QUESTION_TYPES = new Set(['trainer_kind', 'unknown', 'spare', 'colour'])
 
 const positiveId = value => {
   if (typeof value === 'boolean') return null
@@ -108,6 +108,10 @@ export function finishSortQuestions(view) {
   return sortQuestions(view, ['finish'])
 }
 
+export function holoSortQuestions(view) {
+  return sortQuestions(view, ['holo'])
+}
+
 export function chooseSortQuestions(view) {
   return sortQuestions(view, SORT_CHOOSE_QUESTION_TYPES)
 }
@@ -137,6 +141,7 @@ export function initialSortStage(view, requestedStage = null) {
   if (view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks)) return 'list'
   if (missingSortQuestions(view).length) return 'which_card'
   if (finishSortQuestions(view).length) return 'finish'
+  if (holoSortQuestions(view).length) return 'finish'
   if (chooseSortQuestions(view).length) return 'choose'
   if (placeSortQuestions(view).length) return 'place'
   if (requestedStage && SORT_STAGES.includes(requestedStage)) return requestedStage
@@ -157,11 +162,14 @@ export function stageBlocked(view, stage) {
     return unsureSortItems(view.items, choices).length > 0
       || missingSortQuestions(view).length > 0
   }
-  if (stage === 'finish') return finishSortQuestions(view).length > 0
+  if (stage === 'finish') {
+    return finishSortQuestions(view).length > 0 || holoSortQuestions(view).length > 0
+  }
   if (stage === 'choose') return chooseSortQuestions(view).length > 0
   if (stage === 'place') return placeSortQuestions(view).length > 0
   if (stage === 'check') {
     return finishSortQuestions(view).length > 0
+      || holoSortQuestions(view).length > 0
       || chooseSortQuestions(view).length > 0
       || placeSortQuestions(view).length > 0
       || missingSortQuestions(view).length > 0

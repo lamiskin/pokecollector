@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Modal from '../ui/Modal'
 import BinderPageMarker from './BinderPageMarker'
-import { getApiErrorMessage, patchSortBinder } from '../../api/client'
+import { getApiErrorMessage, getSortBinders, patchSortBinder } from '../../api/client'
 import { SORT_SECTIONS, pageSectionMap } from '../../utils/sortSections'
 
 function fill(template, values) {
@@ -18,14 +18,27 @@ export default function BinderSectionsDialog({ t, binder, startPage = 1, onClose
     ...binder,
     pages: (Array.isArray(binder.pages) ? binder.pages : []).map(page => ({ ...page })),
   }))
+  const sortBindersQuery = useQuery({
+    queryKey: ['sort-binders'],
+    queryFn: getSortBinders,
+    enabled: false,
+  })
+  const cachedSections = sortBindersQuery.data?.sections
+  const sections = Array.isArray(cachedSections) ? cachedSections : SORT_SECTIONS
   const [selectedSection, setSelectedSection] = useState(() => (
-    pageSectionMap(binder).get(Number(startPage)) || SORT_SECTIONS[0]
+    pageSectionMap(binder).get(Number(startPage)) || sections[0]
   ))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [online, setOnline] = useState(() => (
     typeof navigator === 'undefined' ? true : navigator.onLine !== false
   ))
+
+  useEffect(() => {
+    if (!sections.includes(selectedSection)) {
+      setSelectedSection(sections[0] || SORT_SECTIONS[0])
+    }
+  }, [sections, selectedSection])
 
   useEffect(() => {
     const updateOnline = () => {
@@ -126,7 +139,7 @@ export default function BinderSectionsDialog({ t, binder, startPage = 1, onClose
         <BinderPageMarker
           t={t}
           binder={draft}
-          sections={SORT_SECTIONS}
+          sections={sections}
           selectedSection={selectedSection}
           onSelectSection={selectSection}
           onTogglePage={togglePage}

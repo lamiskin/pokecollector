@@ -10,6 +10,7 @@ export const SORT_SECTION_COLORS = {
   metal: '#b0bec5', dragon: '#9575cd', colorless: '#9e9e9e',
   ex: '#ff6b9d', supporters: '#14b8a6', items: '#5b8def',
   tools: '#38bdf8', stadiums: '#8fae3c', energy: '#b0b4c0',
+  special: '#facc15', character: '#f472b6',
 }
 
 export function sortSectionLabel(t, key) {

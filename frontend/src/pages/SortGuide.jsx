@@ -94,6 +94,7 @@ function locationText(t, bindersById, location) {
 }
 
 function placeText(t, bindersById, record, { places = {}, choices = {}, boxName = '', holdName = '' } = {}) {
+  if (record?.question === 'colour') return t('sortCards.guide.colourFirst')
   const place = record?.place
   if (record?.verdict === 'swap') {
     const location = place?.location
@@ -303,6 +304,7 @@ function SortGuideInner() {
   const [ticking, setTicking] = useState(null)
   const [closing, setClosing] = useState(false)
   const [replanning, setReplanning] = useState(null)
+  const [holoTicks, setHoloTicks] = useState({})
 
   useEffect(() => {
     if (!validJobId) {
@@ -367,6 +369,15 @@ function SortGuideInner() {
   ), [bindersQuery.data])
   const setup = setupQuery.data || {}
   const holdName = binderName(t, bindersById, setup.holdBinderId)
+
+  useEffect(() => {
+    const entries = Array.isArray(view?.holos) ? view.holos : []
+    const next = {}
+    for (const entry of entries) {
+      if (entry && entry.item_id != null) next[entry.item_id] = entry.special === true
+    }
+    setHoloTicks(next)
+  }, [view?.rev, jobId])
 
   useEffect(() => {
     if (view && stage === null) setStage(initialSortStage(view, requestedStage))
@@ -497,6 +508,26 @@ function SortGuideInner() {
       setFiling(false)
       setFilingProgress(null)
     }
+  }
+
+  async function continueHolos() {
+    if (saving || !view) return
+    const entries = (Array.isArray(view.holos) ? view.holos : [])
+      .filter(entry => entry && entry.item_id != null)
+    const nextStage = nextSortStage('finish')
+    const allDecided = entries.every(entry => entry.special === true || entry.special === false)
+    const unchanged = entries.every(entry => (
+      (holoTicks[entry.item_id] === true) === (entry.special === true)
+    ))
+    if (allDecided && unchanged) {
+      setStage(nextStage)
+      return
+    }
+    const choices = {}
+    for (const entry of entries) {
+      choices[String(entry.item_id)] = { special: holoTicks[entry.item_id] === true }
+    }
+    await submitChoices(choices, nextStage)
   }
 
   async function findAnotherPlace(task) {
@@ -904,15 +935,66 @@ function SortGuideInner() {
   }
 
   if (currentStage === 'finish') {
+    const holoEntries = (Array.isArray(view.holos) ? view.holos : [])
+      .filter(entry => entry && entry.item_id != null)
+    const showHoloList = finishQuestions.length === 0 && holoEntries.length > 0
     return (
       <div className="mx-auto max-w-xl space-y-4 pb-6">
         {backToSort}
         <StepHeader
           step={SORT_STAGE_STEP.finish}
-          title={t('sortCards.guide.finishTitle')}
-          subtitle={t('sortCards.guide.finishSubtitle')}
+          title={showHoloList ? t('sortCards.guide.holoTitle') : t('sortCards.guide.finishTitle')}
+          subtitle={showHoloList ? t('sortCards.guide.holoBody') : t('sortCards.guide.finishSubtitle')}
         />
-        {finishQuestions.length === 0 ? (
+        {showHoloList ? (
+          <div className="space-y-2">
+            {holoEntries.map(holo => {
+              const itemId = holo.item_id
+              const record = verdictsById.get(String(itemId))
+              const item = itemsById.get(itemId)
+              const name = record?.name || t('sortCards.guide.newCard')
+              const meta = [record?.set || record?.set_name, record?.rarity]
+                .filter(Boolean)
+                .join(' · ')
+              const ticked = holoTicks[itemId] === true
+              return (
+                <button
+                  key={itemId}
+                  type="button"
+                  aria-pressed={ticked}
+                  disabled={saving}
+                  onClick={() => setHoloTicks(previous => ({
+                    ...previous,
+                    [itemId]: previous[itemId] !== true,
+                  }))}
+                  className={`flex min-h-[64px] w-full items-center gap-3 rounded-2xl border p-2 text-left transition-colors disabled:opacity-60 ${
+                    ticked
+                      ? 'border-green bg-green/10'
+                      : 'border-border bg-bg-card hover:border-text-muted'
+                  }`}
+                >
+                  <SortThumbnail jobId={jobId} item={item} record={record} />
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span className="block break-words text-sm font-semibold text-text-primary">
+                      {name}
+                    </span>
+                    {meta ? (
+                      <span className="block truncate text-xs text-text-secondary">{meta}</span>
+                    ) : null}
+                  </span>
+                  <span
+                    className={`grid h-11 w-11 flex-shrink-0 place-items-center rounded-xl border-2 transition-colors ${
+                      ticked ? 'border-green bg-green text-white' : 'border-border'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {ticked ? <Check size={22} /> : null}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        ) : finishQuestions.length === 0 ? (
           <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
             {t('sortCards.guide.finishEmpty')}
           </p>
@@ -965,14 +1047,25 @@ function SortGuideInner() {
             })}
           </div>
         )}
-        <GuideFooter
-          back={{
-            onClick: () => goStage(previousSortStage('finish')),
-            disabled: saving,
-          }}
-          next={() => goStage(nextSortStage('finish'))}
-          nextDisabled={saving || stageBlocked(view, 'finish')}
-        />
+        {showHoloList ? (
+          <GuideFooter
+            back={{
+              onClick: () => goStage(previousSortStage('finish')),
+              disabled: saving,
+            }}
+            next={() => void continueHolos()}
+            nextDisabled={saving}
+          />
+        ) : (
+          <GuideFooter
+            back={{
+              onClick: () => goStage(previousSortStage('finish')),
+              disabled: saving,
+            }}
+            next={() => goStage(nextSortStage('finish'))}
+            nextDisabled={saving || stageBlocked(view, 'finish')}
+          />
+        )}
       </div>
     )
   }
@@ -1199,89 +1292,109 @@ function SortGuideInner() {
           title={t('sortCards.guide.placeTitle')}
           subtitle={t('sortCards.guide.placeSubtitle')}
         />
-        {placeQuestions.map(question => question.type === 'spare' ? (
-          <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
-            <div className="flex gap-3">
-              <div className="w-20 flex-shrink-0">
+        {placeQuestions.map(question => {
+          if (question.type === 'spare') {
+            return (
+              <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
+                <div className="flex gap-3">
+                  <div className="w-20 flex-shrink-0">
+                    <SortThumbnail
+                      jobId={jobId}
+                      item={itemsById.get(question.item_id)}
+                      record={verdictsById.get(String(question.item_id))}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <h2 className="text-sm font-semibold text-text-primary">{t('sortCards.guide.spareTitle')}</h2>
+                    <p className="text-xs text-text-secondary">
+                      {fill(t('sortCards.guide.spareBody'), {
+                        section: sortSectionLabel(t, question.section) || '–',
+                      })}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void submitChoices({
+                      [String(question.item_id)]: { accept_spare: true },
+                    })}
+                    className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs font-semibold text-text-primary hover:border-text-muted disabled:opacity-50"
+                  >
+                    {fill(t('sortCards.guide.useSpare'), {
+                      binder: binderName(t, bindersById, question.spare?.binder_id),
+                      page: question.spare?.page,
+                    })}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void submitChoices({
+                      [String(question.item_id)]: { accept_spare: false },
+                    })}
+                    className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
+                  >
+                    {fill(t('sortCards.guide.keepInBox'), { box: boxName })}
+                  </button>
+                </div>
+              </article>
+            )
+          }
+          const isColour = question.type === 'colour'
+          const offered = Array.isArray(view.sections) ? view.sections : SORT_SECTIONS
+          const buttons = isColour
+            ? (Array.isArray(question.sections) ? question.sections : offered)
+            : offered
+          const title = isColour
+            ? fill(t('sortCards.guide.colourTitle'), {
+              name: question.name || t('sortCards.guide.newCard'),
+            })
+            : fill(t('sortCards.guide.sectionQuestion'), {
+              name: question.name || t('sortCards.guide.newCard'),
+            })
+          return (
+            <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
+              <div className="flex items-center gap-3">
                 <SortThumbnail
                   jobId={jobId}
                   item={itemsById.get(question.item_id)}
                   record={verdictsById.get(String(question.item_id))}
                 />
+                <h2 className="min-w-0 flex-1 text-sm font-semibold text-text-primary">
+                  {title}
+                </h2>
               </div>
-              <div className="min-w-0 flex-1 space-y-1">
-                <h2 className="text-sm font-semibold text-text-primary">{t('sortCards.guide.spareTitle')}</h2>
-                <p className="text-xs text-text-secondary">
-                  {fill(t('sortCards.guide.spareBody'), {
-                    section: sortSectionLabel(t, question.section) || '–',
-                  })}
-                </p>
+              {isColour ? (
+                <p className="text-xs text-text-secondary">{t('sortCards.guide.colourBody')}</p>
+              ) : null}
+              <div
+                className="grid grid-cols-2 min-[360px]:grid-cols-3 gap-1.5"
+                role="group"
+                aria-label={title}
+              >
+                {buttons.map(key => (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void submitChoices({
+                      [String(question.item_id)]: { section: key },
+                    })}
+                    className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-border bg-bg-elevated px-1.5 py-1.5 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
+                  >
+                    <span
+                      className="h-2.5 w-2.5 flex-shrink-0 rounded-sm"
+                      style={{ background: SORT_SECTION_COLORS[key] }}
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 flex-1 break-words leading-tight">{sortSectionLabel(t, key)}</span>
+                  </button>
+                ))}
               </div>
-            </div>
-            <div className="grid gap-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void submitChoices({
-                  [String(question.item_id)]: { accept_spare: true },
-                })}
-                className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs font-semibold text-text-primary hover:border-text-muted disabled:opacity-50"
-              >
-                {fill(t('sortCards.guide.useSpare'), {
-                  binder: binderName(t, bindersById, question.spare?.binder_id),
-                  page: question.spare?.page,
-                })}
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void submitChoices({
-                  [String(question.item_id)]: { accept_spare: false },
-                })}
-                className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
-              >
-                {fill(t('sortCards.guide.keepInBox'), { box: boxName })}
-              </button>
-            </div>
-          </article>
-        ) : (
-          <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
-            <div className="flex items-center gap-3">
-              <SortThumbnail
-                jobId={jobId}
-                item={itemsById.get(question.item_id)}
-                record={verdictsById.get(String(question.item_id))}
-              />
-              <h2 className="min-w-0 flex-1 text-sm font-semibold text-text-primary">
-                {fill(t('sortCards.guide.sectionQuestion'), { name: question.name || t('sortCards.guide.newCard') })}
-              </h2>
-            </div>
-            <div
-              className="grid grid-cols-2 min-[360px]:grid-cols-3 gap-1.5"
-              role="group"
-              aria-label={fill(t('sortCards.guide.sectionQuestion'), { name: question.name || '' })}
-            >
-              {SORT_SECTIONS.map(key => (
-                <button
-                  key={key}
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void submitChoices({
-                    [String(question.item_id)]: { section: key },
-                  })}
-                  className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl border border-border bg-bg-elevated px-1.5 py-1.5 text-left text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
-                >
-                  <span
-                    className="h-2.5 w-2.5 flex-shrink-0 rounded-sm"
-                    style={{ background: SORT_SECTION_COLORS[key] }}
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0 flex-1 break-words leading-tight">{sortSectionLabel(t, key)}</span>
-                </button>
-              ))}
-            </div>
-          </article>
-        ))}
+            </article>
+          )
+        })}
 
         {placeCards.length === 0 && placeQuestions.length === 0 ? (
           <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
