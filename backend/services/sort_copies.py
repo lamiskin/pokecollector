@@ -40,6 +40,12 @@ def _location_for(binder, placement, binder_card_id, box_binder_id=None):
         location["placement_id"] = placement.id
         location["page"] = placement.page
         location["slot"] = placement.slot
+        marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
+        mark = marks.get(str(placement.page))
+        if mark is None:
+            mark = marks.get(placement.page)
+        if mark == "ordered":
+            location["reason"] = "ordered"
     return location
 
 
@@ -81,6 +87,7 @@ def load_owned_copies(
         db.query(
             BinderCard.id, BinderCard.collection_item_id, BinderCard.required_quantity,
             Binder.id, Binder.name, Binder.binder_type, Binder.sort_protected,
+            Binder.page_sections,
         )
         .join(Binder, Binder.id == BinderCard.binder_id)
         .filter(
@@ -115,11 +122,12 @@ def load_owned_copies(
         allocations_by_item[row.collection_item_id].append(row)
 
     class _Binder:
-        def __init__(self, binder_id, name, binder_type, sort_protected):
+        def __init__(self, binder_id, name, binder_type, sort_protected, page_sections=None):
             self.id = binder_id
             self.name = name
             self.binder_type = binder_type
             self.sort_protected = sort_protected
+            self.page_sections = page_sections
 
     copies: list[dict] = []
     for item in item_rows:
@@ -140,13 +148,13 @@ def load_owned_copies(
         for allocation in allocations_by_item.get(item.id, []):
             (
                 binder_card_id, _collection_item_id, required_quantity,
-                binder_id, binder_name, binder_type, sort_protected,
+                binder_id, binder_name, binder_type, sort_protected, page_sections,
             ) = allocation
             quantity_for_entry = stored_binder_quantity(required_quantity)
             allocated_total += quantity_for_entry
             if start_binder_id is not None and int(binder_id) == int(start_binder_id):
                 continue
-            binder = _Binder(binder_id, binder_name, binder_type, sort_protected)
+            binder = _Binder(binder_id, binder_name, binder_type, sort_protected, page_sections)
             entry_placements = placements_by_entry.get(binder_card_id, [])
             for index, placement in enumerate(entry_placements):
                 if index >= quantity_for_entry:
@@ -159,7 +167,10 @@ def load_owned_copies(
                     **base,
                     "copy_id": f"placement:{placement.id}",
                     "location": location,
-                    "movable": location["kind"] in MOVABLE_KINDS,
+                    "movable": (
+                        location["kind"] in MOVABLE_KINDS
+                        and location.get("reason") != "ordered"
+                    ),
                 })
             placed = min(len(entry_placements), quantity_for_entry)
             for index in range(max(quantity_for_entry - placed, 0)):
@@ -171,7 +182,10 @@ def load_owned_copies(
                     **base,
                     "copy_id": f"binder-card:{binder_card_id}:unplaced:{index + 1}",
                     "location": location,
-                    "movable": location["kind"] in MOVABLE_KINDS,
+                    "movable": (
+                        location["kind"] in MOVABLE_KINDS
+                        and location.get("reason") != "ordered"
+                    ),
                 })
         loose = max(quantity - allocated_total, 0)
         for index in range(loose):

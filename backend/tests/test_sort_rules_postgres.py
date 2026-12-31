@@ -218,6 +218,109 @@ class SortRulesPostgresTests(unittest.TestCase):
         self.assertEqual(unticked.status_code, 200, unticked.text)
         self.assertEqual(self._snapshot(), before)
 
+    def test_pg_ordered_section_places_in_dex_slot_and_ticks(self):
+        ordered = Binder(
+            name="Red Ordered", user_id=self.user.id, binder_type="collection",
+            layout_pages=4, layout_rows=3, layout_columns=4,
+            page_sections={
+                "1": "ordered", "2": "ordered",
+                "_ordered": {"dex": [1, 151], "label": "Demo Run"},
+            },
+        )
+        self.db.add(ordered)
+        self.db.flush()
+        card = Card(
+            id="pg-ordered_en", tcg_card_id="pg-ordered",
+            name="PG Ordered", supertype="Pokémon", trainer_type=None,
+            types=["Fire"], dex_ids=[4], pokedex_entry_ids=None, suffix=None,
+            stage=None, lang="en", is_custom=False, rarity="Common",
+        )
+        self.db.add(card)
+        self.db.flush()
+        now = datetime.datetime.utcnow()
+        job = ScanJob(
+            user_id=self.user.id, status="done", binder_id=self.hold.id,
+            created_at=now, updated_at=now,
+            expires_at=now + datetime.timedelta(days=14),
+        )
+        self.db.add(job)
+        self.db.flush()
+        item = ScanJobItem(
+            job_id=job.id, user_id=self.user.id, position=0, status="done",
+            byte_size=100,
+            matches=[{
+                "id": card.id, "tcg_card_id": card.tcg_card_id, "name": card.name,
+            }],
+            recognized={"_agreement": {"agrees": True, "cardId": card.id}},
+            capture_defaults={"variant": "Normal", "condition": "NM"},
+        )
+        self.db.add(item)
+        self.db.flush()
+        collection = CollectionItem(
+            user_id=self.user.id, card_id=card.id, quantity=1,
+            variant="Normal", condition="NM", lang="en",
+        )
+        self.db.add(collection)
+        self.db.flush()
+        allocation = BinderCard(
+            binder_id=self.hold.id, card_id=card.id,
+            collection_item_id=collection.id, required_quantity=1,
+        )
+        self.db.add(allocation)
+        self.db.flush()
+        item.resolved = True
+        item.confirmed_card_id = card.id
+        item.review_outcome = {
+            "result": "added", "group": "autoApproved", "cardId": card.id,
+            "name": card.name, "options": {},
+            "undo": {
+                "collection": {
+                    "item_id": collection.id, "quantity": 1, "created": True,
+                    "card_id": card.id, "variant": "Normal", "condition": "NM",
+                    "lang": "en", "purchase_price": None, "printing_details": [],
+                },
+                "binder": {
+                    "binder_id": self.hold.id, "binder_card_id": allocation.id,
+                    "allocated": 1,
+                },
+            },
+        }
+        self.db.commit()
+        begun = self.client.post(f"/api/sort/jobs/{job.id}/begin")
+        self.assertEqual(begun.status_code, 200, begun.text)
+        view = begun.json()
+        record = view["verdicts"][str(item.id)]
+        self.assertEqual(record["verdict"], "new")
+        self.assertEqual(record["ordered"]["label"], "Demo Run")
+        self.assertEqual(
+            (record["place"]["binder_id"], record["place"]["page"], record["place"]["slot"]),
+            (ordered.id, 1, 4),
+        )
+        planned = self.client.post(f"/api/sort/jobs/{job.id}/plan", json={})
+        self.assertEqual(planned.status_code, 200, planned.text)
+        tasks = planned.json()["plan"]["tasks"]
+        self.assertEqual(len(tasks), 1)
+        task = tasks[0]
+        self.assertEqual(task["section"], "ordered")
+        self.assertEqual(task["ordered"]["label"], "Demo Run")
+        self.assertEqual(
+            (task["to"]["binder_id"], task["to"]["page"], task["to"]["slot"]),
+            (ordered.id, 1, 4),
+        )
+        ticked = self.client.post(
+            f"/api/sort/jobs/{job.id}/ticks",
+            json={"task_id": task["id"], "on": True, "rev": planned.json()["rev"]},
+        )
+        self.assertEqual(ticked.status_code, 200, ticked.text)
+        self.db.expire_all()
+        pocket = self.db.query(BinderPlacement).filter(
+            BinderPlacement.binder_id == ordered.id,
+            BinderPlacement.page == 1,
+            BinderPlacement.slot == 4,
+        ).one()
+        placed_row = self.db.get(BinderCard, pocket.binder_card_id)
+        self.assertEqual(placed_row.collection_item_id, collection.id)
+
 
 if __name__ == "__main__":
     unittest.main()

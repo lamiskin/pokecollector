@@ -41,12 +41,13 @@ const REASON_KEYS = {
   blocked: 'sortCards.organise.preview.reasonBlocked',
   better: 'sortCards.organise.preview.reasonBetter',
   unknown: 'sortCards.organise.preview.reasonUnknown',
+  ordered: 'sortCards.organise.preview.reasonOrdered',
   colour: 'sortCards.organise.preview.reasonUnknown',
   no_pages: 'sortCards.organise.preview.reasonNoPages',
   not_chosen: 'sortCards.organise.preview.reasonNotChosen',
 }
 
-const REASON_ORDER = ['full', 'blocked', 'better', 'unknown', 'no_pages', 'not_chosen']
+const REASON_ORDER = ['full', 'blocked', 'better', 'unknown', 'ordered', 'no_pages', 'not_chosen']
 
 const SLOT_STYLES = {
   new: 'border-brand-red bg-brand-red/10',

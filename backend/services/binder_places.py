@@ -20,13 +20,314 @@ from services.card_sections import (
     evolution_lines_by_id,
     plain_species_name,
 )
-from services.sort_rules import DEFAULT_RULES, effective_mark
+from services.sort_rules import DEFAULT_RULES, TYPE_SECTIONS, effective_mark
 
 EMPTY = "empty"
 MIXED = "mixed"
 SINGLE = "single"
 PAIR = "pair"
 COLUMN = "column"
+
+ORDERED_MARK = "ordered"
+ORDERED_DEX_MIN = 1
+ORDERED_DEX_MAX = 1025
+ORDERED_LABEL_MAX = 40
+
+
+def _ordered_payload(raw):
+    """Validate the `_ordered` payload (range and label) on its own."""
+    if not isinstance(raw, dict):
+        return None
+    dex = raw.get("dex")
+    if not isinstance(dex, (list, tuple)) or len(dex) != 2:
+        return None
+    raw_from, raw_to = dex
+    if isinstance(raw_from, bool) or isinstance(raw_to, bool):
+        return None
+    if not isinstance(raw_from, int) or not isinstance(raw_to, int):
+        return None
+    if not (ORDERED_DEX_MIN <= raw_from <= raw_to <= ORDERED_DEX_MAX):
+        return None
+    label = raw.get("label")
+    label = label.strip()[:ORDERED_LABEL_MAX] if isinstance(label, str) else ""
+    return {"dex": [raw_from, raw_to], "label": label}
+
+
+def normalize_ordered(raw, page_count):
+    """Read the ordered-section payload from a binder's page_sections map.
+
+    `raw` is the whole page-sections mapping: flat `"ordered"` marks decide
+    which pages are ordered, `_ordered` only carries the dex range and label.
+    Invalid or missing input returns None; extra entries are ignored.
+    """
+    if not isinstance(raw, dict):
+        return None
+    try:
+        page_count = int(page_count)
+    except (TypeError, ValueError):
+        return None
+    if page_count < 1:
+        return None
+    pages = []
+    for raw_page, mark in raw.items():
+        if raw_page == "_ordered" or mark != ORDERED_MARK:
+            continue
+        try:
+            page = int(raw_page)
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= page <= page_count:
+            continue
+        pages.append(page)
+    pages = sorted(set(pages))
+    if not pages:
+        return None
+    payload = _ordered_payload(raw.get("_ordered"))
+    if payload is None:
+        return None
+    return {"pages": pages, "dex": payload["dex"], "label": payload["label"]}
+
+
+def ordered_pages(binder: dict) -> list[int]:
+    """Pages marked ordered on a world binder (flat marks are the truth)."""
+    return sorted(
+        page for page, mark in _effective_marks(binder).items()
+        if mark == ORDERED_MARK
+    )
+
+
+def ordered_section(binder: dict) -> dict | None:
+    """The binder's ordered section: flat pages plus its validated range."""
+    pages = ordered_pages(binder)
+    if not pages:
+        return None
+    info = binder.get("ordered")
+    payload = _ordered_payload(info) if isinstance(info, dict) else None
+    if payload is None:
+        return None
+    parts = _layout_parts(binder.get("layout"))
+    page_count = parts[0] if parts else 0
+    pages = [page for page in pages if 1 <= page <= page_count]
+    if not pages:
+        return None
+    return {"pages": pages, "dex": payload["dex"], "label": payload["label"]}
+
+
+def ordered_slot_for_dex(binder: dict, dex):
+    """The pocket for one dex number in a binder's ordered section, or None."""
+    section = ordered_section(binder)
+    if section is None:
+        return None
+    if isinstance(dex, bool) or not isinstance(dex, int):
+        return None
+    from_dex, to_dex = section["dex"]
+    if not from_dex <= dex <= to_dex:
+        return None
+    parts = _layout_parts(binder.get("layout"))
+    if not parts:
+        return None
+    _page_count, rows, columns = parts
+    per_page = rows * columns
+    pages = section["pages"]
+    start = dex - from_dex
+    if start >= len(pages) * per_page:
+        return None
+    return {
+        "binder_id": int(binder["id"]),
+        "page": pages[start // per_page],
+        "slot": start % per_page + 1,
+        "dex": dex,
+        "label": section["label"],
+        "pages": list(pages),
+    }
+
+
+def _card_dex_number(card: dict):
+    member_key = card.get("member_key")
+    if member_key is not None:
+        base = str(member_key).split(":", 1)[0]
+        if base.isdigit():
+            return int(base)
+    dex = card.get("dex")
+    if isinstance(dex, int) and not isinstance(dex, bool):
+        return dex
+    dex_ids = card.get("dex_ids")
+    if isinstance(dex_ids, (list, tuple)) and dex_ids:
+        try:
+            value = int(dex_ids[0])
+        except (TypeError, ValueError):
+            return None
+        return value
+    return None
+
+
+def _placement_same_card(occupant: dict, card: dict) -> bool:
+    new_id = card.get("id") if card.get("id") is not None else card.get("card_id")
+    if occupant.get("card_id") is not None and new_id is not None:
+        if str(occupant.get("card_id")) == str(new_id):
+            return True
+    from services.card_match import same_name_values
+
+    return bool(same_name_values(
+        occupant.get("lang"), occupant.get("name"),
+        card.get("lang"), card.get("name"),
+    ))
+
+
+def _card_compare_fields(card: dict) -> dict:
+    return {
+        "rarity": card.get("rarity"),
+        "variant": card.get("variant"),
+        "condition": card.get("condition"),
+    }
+
+
+def _slot_maps(world: dict):
+    placements_by_page = defaultdict(dict)
+    wishes_by_page = defaultdict(dict)
+    for record in world.get("placements", []) or []:
+        try:
+            placements_by_page[(int(record["binder_id"]), int(record["page"]))][int(record["slot"])] = record
+        except (KeyError, TypeError, ValueError):
+            continue
+    for record in world.get("wishes", []) or []:
+        try:
+            wishes_by_page[(int(record["binder_id"]), int(record["page"]))][int(record["slot"])] = record
+        except (KeyError, TypeError, ValueError):
+            continue
+    return placements_by_page, wishes_by_page
+
+
+def _after_ordered_slot(
+    binder: dict, ordered_pages_list, section, placements_by_page,
+    wishes_by_page, claimed, binder_id,
+):
+    parts = _layout_parts(binder.get("layout"))
+    if not parts:
+        return None
+    page_count, rows, columns = parts
+    total = rows * columns
+    marks = _effective_marks(binder)
+    last = max(ordered_pages_list)
+    for page in range(last + 1, page_count + 1):
+        if marks.get(page) != section:
+            continue
+        for slot in range(1, total + 1):
+            if (binder_id, page, slot) in claimed:
+                continue
+            if slot in placements_by_page.get((binder_id, page), {}):
+                continue
+            if slot in wishes_by_page.get((binder_id, page), {}):
+                continue
+            return {"page": page, "slot": slot}
+    return None
+
+
+def _ordered_taken(world, binder, info, base, occupant, section, action, claimed,
+                   placements_by_page, wishes_by_page):
+    if action not in {"hold", "after", "skip"}:
+        return {"status": "ask", **base, "occupant": dict(occupant or {})}
+    if action == "skip":
+        return {"status": "skip", **base, "occupant": dict(occupant or {})}
+    if action == "after":
+        after = _after_ordered_slot(
+            binder, info["pages"], section, placements_by_page,
+            wishes_by_page, claimed, int(binder["id"]),
+        )
+        if after is not None:
+            return {
+                "status": "after",
+                "binder_id": int(binder["id"]),
+                "page": after["page"],
+                "slot": after["slot"],
+                "dex": base["dex"],
+                "label": base["label"],
+                "pages": base["pages"],
+                "occupant": None,
+            }
+    return {"status": "hold", **base, "occupant": dict(occupant or {})}
+
+
+def ordered_card_target(world: dict, card: dict, *, action=None, claimed=None) -> dict:
+    """Resolve the ordered-section outcome for one new card.
+
+    `card` carries id/card_id, name, lang, member_key (or dex/dex_ids),
+    section, rarity, variant and condition. `action` is the collector's B4
+    answer: hold, after or skip (None while unanswered). `claimed` holds
+    pockets already reserved by earlier cards in the same view.
+    """
+    section = card.get("section")
+    if section not in TYPE_SECTIONS:
+        return {"status": "none"}
+    dex = _card_dex_number(card)
+    if dex is None:
+        return {"status": "none"}
+    claimed = set(claimed or ())
+    placements_by_page, wishes_by_page = _slot_maps(world)
+    binders = sorted(
+        (binder for binder in (world.get("binders", []) or []) if isinstance(binder, dict)),
+        key=lambda binder: int(binder.get("id", 0)),
+    )
+    for binder in binders:
+        info = ordered_section(binder)
+        if info is None:
+            continue
+        from_dex, to_dex = info["dex"]
+        if not from_dex <= dex <= to_dex:
+            continue
+        parts = _layout_parts(binder.get("layout"))
+        if not parts:
+            return {"status": "none"}
+        _page_count, rows, columns = parts
+        per_page = rows * columns
+        pages = info["pages"]
+        start = dex - from_dex
+        binder_id = int(binder["id"])
+        if start >= len(pages) * per_page:
+            base = {
+                "binder_id": binder_id, "page": None, "slot": None,
+                "dex": dex, "label": info["label"], "pages": list(pages),
+            }
+            return _ordered_taken(
+                world, binder, info, base, None, section, action, claimed,
+                placements_by_page, wishes_by_page,
+            )
+        page = pages[start // per_page]
+        slot = start % per_page + 1
+        base = {
+            "binder_id": binder_id, "page": page, "slot": slot,
+            "dex": dex, "label": info["label"], "pages": list(pages),
+        }
+        if (binder_id, page, slot) in claimed:
+            return _ordered_taken(
+                world, binder, info, base, {"card_id": None}, section, action, claimed,
+                placements_by_page, wishes_by_page,
+            )
+        occupant = placements_by_page.get((binder_id, page), {}).get(slot)
+        wish = wishes_by_page.get((binder_id, page), {}).get(slot)
+        if occupant is None and wish is not None:
+            wish_member = wish.get("member_key")
+            card_member = card.get("member_key")
+            if wish_member is not None and (
+                card_member is None or str(wish_member) != str(card_member)
+            ):
+                occupant = {"card_id": None, "name": None, "wish": True}
+        if occupant is None:
+            return {"status": "place", **base, "occupant": None}
+        if _placement_same_card(occupant, card):
+            from services.sort_compare import compare_new_to_owned
+
+            result = compare_new_to_owned(
+                _card_compare_fields(card), _card_compare_fields(occupant),
+            )
+            if result == "swap":
+                return {"status": "upgrade", **base, "occupant": dict(occupant)}
+            return {"status": "none"}
+        return _ordered_taken(
+            world, binder, info, base, occupant, section, action, claimed,
+            placements_by_page, wishes_by_page,
+        )
+    return {"status": "none"}
 
 
 def unit_key(line_id, lang, card_id=None):
@@ -148,13 +449,16 @@ def _location_reason(location, binders_by_id) -> str | None:
             return "unmarked"
         if binder.get("box"):
             return None
-        if binder.get("protected"):
-            return "protected"
         parts = _layout_parts(binder.get("layout"))
         if not parts:
             return "unmarked"
         page = int(location.get("page", 0))
-        if page in _effective_marks(binder):
+        marks = _effective_marks(binder)
+        if marks.get(page) == ORDERED_MARK:
+            return "ordered"
+        if binder.get("protected"):
+            return "protected"
+        if page in marks:
             return None
         return "unmarked"
     return "unmovable"
@@ -471,9 +775,11 @@ def _candidate_groups(task, state):
             continue
         page_count, rows, columns = parts
         marks = _effective_marks(binder)
+        if task.get("section") == ORDERED_MARK:
+            continue
         marked_pages = [
             page for page in range(1, page_count + 1)
-            if marks.get(page) == task["section"]
+            if marks.get(page) == task["section"] and marks.get(page) != ORDERED_MARK
         ]
         if not marked_pages:
             continue
@@ -745,21 +1051,25 @@ def load_binder_world(
             effective_pages[raw_page] = mark
             by_page[page] = mark
         pages_by_binder[int(binder.id)] = by_page
+        layout = (
+            {
+                "page_count": binder.layout_pages,
+                "rows": binder.layout_rows,
+                "columns": binder.layout_columns,
+            }
+            if binder.layout_pages and binder.layout_rows and binder.layout_columns
+            else None
+        )
         world_binders.append({
             "id": binder.id,
             "box": box_binder_id is not None and int(binder.id) == int(box_binder_id),
             "hold": hold_binder_id is not None and int(binder.id) == int(hold_binder_id),
             "protected": bool(binder.sort_protected),
-            "layout": (
-                {
-                    "page_count": binder.layout_pages,
-                    "rows": binder.layout_rows,
-                    "columns": binder.layout_columns,
-                }
-                if binder.layout_pages and binder.layout_rows and binder.layout_columns
-                else None
-            ),
+            "layout": layout,
             "pages": effective_pages,
+            "ordered": normalize_ordered(
+                raw_pages, layout["page_count"] if layout else 0,
+            ),
         })
     binder_ids = [binder.id for binder in binders]
     special_page_set = set()
@@ -782,9 +1092,11 @@ def load_binder_world(
                 Card.name, Card.supertype, Card.trainer_type, Card.types,
                 Card.dex_ids, Card.pokedex_entry_ids, Card.suffix, Card.stage,
                 Card.tcg_card_id, Card.rarity, Card.lang, Card.is_custom,
+                CollectionItem.variant, CollectionItem.condition,
             )
             .join(BinderCard, BinderCard.id == BinderPlacement.binder_card_id)
             .join(Card, Card.id == BinderCard.card_id)
+            .outerjoin(CollectionItem, CollectionItem.id == BinderCard.collection_item_id)
             .filter(BinderPlacement.binder_id.in_(binder_ids))
             .all()
         )
@@ -869,7 +1181,7 @@ def load_binder_world(
             placement_id, binder_card_id, binder_id, page, slot,
             collection_item_id, card_id,
         ) = row[:7]
-        card = _Fields(row[7:])
+        card = _Fields(row[7:19])
         card.id = card_id
         page_mark = pages_by_binder.get(int(binder_id), {}).get(int(page))
         on_special_page = rules.special_on and page_mark == "special"
@@ -885,6 +1197,7 @@ def load_binder_world(
             "card_id": card_id, "section": section, "shape": shape,
             "unit_key": unit, "member_key": facts.member_key,
             "name": card.name, "lang": card.lang,
+            "rarity": card.rarity, "variant": row[19], "condition": row[20],
         })
 
     wishes = []

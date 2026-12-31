@@ -68,6 +68,11 @@ function binderName(t, bindersById, binderId) {
 
 function locationText(t, bindersById, location) {
   if (!location || !location.kind) return t('sortCards.guide.copyNoBinder')
+  if (location.reason === 'ordered') {
+    return fill(t('sortCards.guide.copyOrdered'), {
+      binder: binderName(t, bindersById, location.binder_id),
+    })
+  }
   if (location.kind === 'pocket') {
     return fill(t('sortCards.guide.copyPage'), {
       page: location.page,
@@ -95,7 +100,34 @@ function locationText(t, bindersById, location) {
 
 function placeText(t, bindersById, record, { places = {}, choices = {}, boxName = '', holdName = '' } = {}) {
   if (record?.question === 'colour') return t('sortCards.guide.colourFirst')
+  const ordered = record?.ordered
   const place = record?.place
+  if (ordered && ordered.upgrade) {
+    return fill(t('sortCards.guide.placeOrderedUpgrade'), {
+      label: ordered.label || `${ordered.dex}`,
+      binder: binderName(t, bindersById, ordered.binder_id),
+      page: ordered.page,
+      slot: ordered.slot,
+    })
+  }
+  if (ordered && ordered.action === 'hold') {
+    return fill(t('sortCards.guide.placeOrderedHold'), {
+      binder: holdName || boxName,
+    })
+  }
+  if (ordered && !place && ordered.action !== 'hold') {
+    return fill(t('sortCards.guide.placeOrderedAsk'), {
+      label: ordered.label || `${ordered.dex}`,
+    })
+  }
+  if (ordered && place) {
+    return fill(t('sortCards.guide.placeOrdered'), {
+      label: ordered.label || `${ordered.dex}`,
+      binder: binderName(t, bindersById, place.binder_id),
+      page: place.page,
+      slot: place.slot ?? (place.slots || [])[0],
+    })
+  }
   if (record?.verdict === 'swap') {
     const location = place?.location
     if (!location || !location.kind || location.kind === 'none') {
@@ -167,6 +199,25 @@ function taskTargetText(t, bindersById, task) {
 }
 
 function planTaskText(t, bindersById, task, { holdName = '', boxName = '' } = {}) {
+  if (task?.ordered && task.kind === 'swap' && task.ordered.upgrade) {
+    const to = task.to || {}
+    return fill(t('sortCards.plan.taskOrderedUpgrade'), {
+      label: task.ordered.label || `${task.ordered.dex}`,
+      binder: binderName(t, bindersById, to.binder_id),
+      page: to.page,
+      slot: to.slot,
+      hold: holdName,
+    })
+  }
+  if (task?.ordered && task.kind === 'put') {
+    const to = task.to || {}
+    return fill(t('sortCards.plan.taskOrdered'), {
+      label: task.ordered.label || `${task.ordered.dex}`,
+      binder: binderName(t, bindersById, to.binder_id),
+      page: to.page,
+      slot: to.slot,
+    })
+  }
   if (task?.kind === 'swap') {
     return fill(t('sortCards.plan.taskSwap'), {
       to: taskTargetText(t, bindersById, task),
@@ -1293,6 +1344,66 @@ function SortGuideInner() {
           subtitle={t('sortCards.guide.placeSubtitle')}
         />
         {placeQuestions.map(question => {
+          if (question.type === 'ordered_slot') {
+            return (
+              <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
+                <div className="space-y-1">
+                  <h2 className="text-sm font-semibold text-text-primary">{t('sortCards.guide.orderedTitle')}</h2>
+                  <p className="text-xs text-text-secondary">{t('sortCards.guide.orderedBody')}</p>
+                </div>
+                <div className="space-y-2">
+                  {(question.rows || []).map(row => (
+                    <div key={row.item_id} className="space-y-2 rounded-xl border border-border bg-bg-elevated p-2">
+                      <div className="flex gap-2">
+                        <SortThumbnail
+                          jobId={jobId}
+                          item={itemsById.get(row.item_id)}
+                          record={verdictsById.get(String(row.item_id))}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="break-words text-sm font-semibold text-text-primary">{row.name}</p>
+                          <p className="text-xs text-text-secondary">
+                            {fill(t('sortCards.guide.orderedRowSlot'), {
+                              label: row.label || `${row.dex}`,
+                              page: row.page ?? '—',
+                              slot: row.slot ?? '—',
+                            })}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2">
+                        {['hold', 'after', 'skip'].map(action => (
+                          <button
+                            key={action}
+                            type="button"
+                            disabled={saving}
+                            aria-pressed={row.chosen === action}
+                            onClick={() => void submitChoices({
+                              [String(row.item_id)]: { ordered_action: action },
+                            })}
+                            className={`min-h-11 rounded-xl border px-2 py-2 text-xs font-semibold disabled:opacity-50 ${
+                              row.chosen === action
+                                ? 'border-brand-red bg-brand-red/10 text-text-primary'
+                                : 'border-border bg-bg-card text-text-secondary hover:border-text-muted'
+                            }`}
+                          >
+                            {action === 'hold'
+                              ? t('sortCards.guide.orderedHold')
+                              : action === 'after'
+                                ? t('sortCards.guide.orderedAfter')
+                                : t('sortCards.guide.orderedSkip')}
+                          </button>
+                        ))}
+                      </div>
+                      {row.chosen === 'after' && !row.after ? (
+                        <p className="text-[11px] text-text-muted">{t('sortCards.guide.orderedAfterUnavailable')}</p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </article>
+            )
+          }
           if (question.type === 'spare') {
             return (
               <article key={question.id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">

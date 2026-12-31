@@ -5,8 +5,12 @@ import toast from 'react-hot-toast'
 import { getSortBinders, patchSortBinder, patchSortOptions } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import BinderPageMarker from '../components/sort/BinderPageMarker'
+import OrderedSectionPanel from '../components/sort/OrderedSectionPanel'
 import SortSectionOptions from '../components/sort/SortSectionOptions'
-import { SORT_SECTIONS, SORT_SECTION_COLORS, sortSectionLabel } from '../utils/sortSections'
+import {
+  ORDERED_LABEL_MAX, ORDERED_SECTION, SORT_SECTIONS, SORT_SECTION_COLORS,
+  normalizeOrderedRange, orderedPages, sortSectionLabel,
+} from '../utils/sortSections'
 
 const ROOM_SECTIONS = SORT_SECTIONS.slice(0, 10)
 
@@ -24,7 +28,20 @@ function applyPending(binder, entry) {
       : page
   ))
   const protectedValue = entry.protected !== undefined ? entry.protected : binder.protected
-  return { ...binder, pages, protected: protectedValue }
+  const orderedValue = entry.ordered !== undefined ? entry.ordered : binder.ordered
+  return { ...binder, pages, protected: protectedValue, ordered: orderedValue }
+}
+
+function orderedDraftFrom(binder) {
+  return {
+    label: binder?.ordered?.label || '',
+    from: binder?.ordered?.dex?.[0] ?? '',
+    to: binder?.ordered?.dex?.[1] ?? '',
+  }
+}
+
+function emptyEntry() {
+  return { pages: new Map(), protected: undefined, ordered: undefined }
 }
 
 export default function SortSections() {
@@ -42,6 +59,7 @@ export default function SortSections() {
   const [sections, setSections] = useState(SORT_SECTIONS)
   const [options, setOptions] = useState(null)
   const [savingOptions, setSavingOptions] = useState(false)
+  const [orderedDrafts, setOrderedDrafts] = useState({})
   const [online, setOnline] = useState(() => (
     typeof navigator === 'undefined' ? true : navigator.onLine !== false
   ))
@@ -132,6 +150,12 @@ export default function SortSections() {
     if (Object.keys(pages).length) payload.pages = pages
     if (entry.protected !== undefined && Boolean(server.protected) !== Boolean(entry.protected)) {
       payload.protected = Boolean(entry.protected)
+    }
+    if (
+      entry.ordered !== undefined
+      && JSON.stringify(server.ordered ?? null) !== JSON.stringify(entry.ordered ?? null)
+    ) {
+      payload.ordered = entry.ordered
     }
     if (!Object.keys(payload).length) {
       if (mountedRef.current) {
@@ -259,18 +283,53 @@ export default function SortSections() {
 
   function updatePage(binderId, page, section) {
     if (!onlineRef.current) return
-    setBinders(previous => previous.map(binder => (
-      binder.id === binderId
+    const binder = binders.find(item => item.id === binderId)
+    const pagesAfter = (binder?.pages || []).map(item => (
+      item.page === page ? { ...item, section } : item
+    ))
+    const hasOrdered = pagesAfter.some(item => item.section === ORDERED_SECTION)
+    setBinders(previous => previous.map(item => (
+      item.id === binderId
         ? {
-          ...binder,
-          pages: binder.pages.map(item => (
-            item.page === page ? { ...item, section } : item
+          ...item,
+          pages: item.pages.map(pageItem => (
+            pageItem.page === page ? { ...pageItem, section } : pageItem
           )),
+          ...(hasOrdered ? {} : { ordered: null }),
         }
-        : binder
+        : item
     )))
-    const entry = pendingRef.current.get(binderId) || { pages: new Map(), protected: undefined }
+    const entry = pendingRef.current.get(binderId) || emptyEntry()
     entry.pages.set(page, section)
+    if (!hasOrdered) {
+      entry.ordered = null
+      setOrderedDrafts(previous => {
+        const next = { ...previous }
+        delete next[binderId]
+        return next
+      })
+    }
+    pendingRef.current.set(binderId, entry)
+    scheduleFlush(binderId)
+  }
+
+  function updateOrdered(binderId, patch) {
+    if (!onlineRef.current) return
+    const currentBinder = binders.find(item => item.id === binderId)
+    const current = orderedDrafts[binderId] || orderedDraftFrom(currentBinder)
+    const next = { ...current, ...patch }
+    setOrderedDrafts(previous => ({ ...previous, [binderId]: next }))
+    const range = normalizeOrderedRange(next.from, next.to)
+    if (!range) return
+    const ordered = {
+      dex: range,
+      label: String(next.label || '').trim().slice(0, ORDERED_LABEL_MAX),
+    }
+    setBinders(previous => previous.map(item => (
+      item.id === binderId ? { ...item, ordered } : item
+    )))
+    const entry = pendingRef.current.get(binderId) || emptyEntry()
+    entry.ordered = ordered
     pendingRef.current.set(binderId, entry)
     scheduleFlush(binderId)
   }
@@ -295,7 +354,7 @@ export default function SortSections() {
         }
         : item
     )))
-    const entry = pendingRef.current.get(binder.id) || { pages: new Map(), protected: undefined }
+    const entry = pendingRef.current.get(binder.id) || emptyEntry()
     for (const page of unmarked) entry.pages.set(page.page, selectedSection)
     pendingRef.current.set(binder.id, entry)
     scheduleFlush(binder.id)
@@ -306,7 +365,7 @@ export default function SortSections() {
     setBinders(previous => previous.map(binder => (
       binder.id === binderId ? { ...binder, protected: value } : binder
     )))
-    const entry = pendingRef.current.get(binderId) || { pages: new Map(), protected: undefined }
+    const entry = pendingRef.current.get(binderId) || emptyEntry()
     entry.protected = value
     pendingRef.current.set(binderId, entry)
     scheduleFlush(binderId)
@@ -432,6 +491,15 @@ export default function SortSections() {
               onSelectSection={setSelectedSection}
               onTogglePage={page => togglePage(currentBinder, page)}
               onMarkAll={() => markAll(currentBinder)}
+              disabled={!online}
+            />
+          )}
+
+          {layout && orderedPages(currentBinder).length > 0 && (
+            <OrderedSectionPanel
+              t={t}
+              value={orderedDrafts[currentBinder.id] || orderedDraftFrom(currentBinder)}
+              onChange={patch => updateOrdered(currentBinder.id, patch)}
               disabled={!online}
             />
           )}

@@ -10,11 +10,13 @@ from sqlalchemy import or_
 
 from models import Binder, BinderCard, BinderWish, Card, ScanJobItem
 from services.binder_allocations import stored_binder_quantity
-from services.binder_places import find_places, load_binder_world
+from services.binder_places import (
+    find_places, load_binder_world, ordered_card_target,
+)
 from services.card_sections import evolution_lines_by_id
 from services.sort_copies import facts_for_copies, load_owned_copies, special_pages
 from services.sort_moves import wish_matches_task_member
-from services.sort_rules import rules_of
+from services.sort_rules import TYPE_SECTIONS, rules_of
 
 
 def _plan_error(code, message, **extra):
@@ -550,7 +552,138 @@ def _second_version_tasks(record, unit_key_value, context, world_state):
     }]
 
 
-def _unit_tasks(records, unit_key_value, context, world_state):
+def _ordered_record_card(record):
+    return {
+        "id": record.get("card_id"),
+        "card_id": record.get("card_id"),
+        "name": record.get("name"),
+        "lang": record.get("lang") or "en",
+        "member_key": record.get("member_key"),
+        "section": record.get("section"),
+        "rarity": record.get("rarity"),
+        "variant": record.get("variant"),
+        "condition": record.get("condition"),
+    }
+
+
+def _ordered_action(record, context):
+    choices = context.get("choices") if isinstance(context.get("choices"), dict) else {}
+    item_id = record.get("item_id")
+    if item_id is None:
+        return None
+    choice = choices.get(str(item_id))
+    if not isinstance(choice, dict):
+        return None
+    action = choice.get("ordered_action")
+    return action if action in {"hold", "after", "skip"} else None
+
+
+def _copy_at_pocket(copies, binder_id, page, slot):
+    for copy_item in copies or ():
+        location = copy_item.get("location") if isinstance(copy_item.get("location"), dict) else {}
+        if location.get("kind") != "pocket":
+            continue
+        try:
+            if (
+                int(location.get("binder_id", -1)) == int(binder_id)
+                and int(location.get("page", -1)) == int(page)
+                and int(location.get("slot", -1)) == int(slot)
+            ):
+                return copy_item
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _record_organise_left(record, context, reason):
+    copies_by_id = context.get("copies_by_id") if isinstance(context.get("copies_by_id"), dict) else {}
+    copy_item = copies_by_id.get(str(record.get("item_id")))
+    if copy_item is None:
+        copy_item = {
+            "copy_id": record.get("item_id"),
+            "card_id": record.get("card_id"),
+            "name": record.get("name"),
+            "location": record.get("location") or {"kind": "none"},
+        }
+    context.setdefault("organise_left", []).append({
+        "reason": reason,
+        "copy_id": copy_item.get("copy_id"),
+        "card_id": copy_item.get("card_id"),
+        "name": copy_item.get("name"),
+        "location": copy.deepcopy(copy_item.get("location") or {"kind": "none"}),
+    })
+
+
+def _ordered_tasks_for_record(record, status, unit_key_value, context, world_state):
+    kind = status.get("status")
+    organise = bool(context.get("organise"))
+    item_id = record.get("item_id")
+    member_key = str(record.get("member_key") or record.get("card_id") or "")
+    if kind in {"hold", "ask"}:
+        if organise:
+            _record_organise_left(record, context, "ordered")
+        return []
+    if kind == "upgrade":
+        if organise:
+            _record_organise_left(record, context, "ordered")
+            return []
+        occupant = status.get("occupant") or {}
+        copy_item = _copy_at_pocket(
+            context.get("copies") or [],
+            status.get("binder_id"), status.get("page"), status.get("slot"),
+        )
+        if copy_item is None:
+            return []
+        swap_record = {**record, "chosen_copy": copy_item.get("copy_id")}
+        tasks = _swap_task(
+            swap_record, context, world_state,
+            unit_key_override=unit_key_value,
+        )
+        for task in tasks:
+            if task.get("kind") == "swap":
+                task["ordered"] = {
+                    "dex": status.get("dex"),
+                    "label": status.get("label"),
+                    "upgrade": True,
+                }
+        return tasks
+    if kind not in {"place", "after"}:
+        return []
+    section = "ordered" if kind == "place" else record.get("section")
+    task = {
+        "id": f"put:{item_id}",
+        "unit_key": unit_key_value,
+        "kind": "put",
+        "item_id": item_id,
+        "card_id": record.get("card_id"),
+        "card": _card_snapshot(record),
+        "to": {
+            "kind": "pocket",
+            "binder_id": int(status["binder_id"]),
+            "page": int(status["page"]),
+            "slot": int(status["slot"]),
+        },
+        "section": section,
+        "shape": 1,
+        "reason": None,
+        "member_key": member_key,
+        "ordered": {
+            "dex": status.get("dex"),
+            "label": status.get("label"),
+        },
+    }
+    _add_placement(
+        world_state,
+        binder_id=status["binder_id"], page=status["page"], slot=status["slot"],
+        card_id=record.get("card_id"), section=record.get("section"), shape=1,
+        unit_key_value=unit_key_value, member_key=member_key,
+        name=record.get("name"), lang=record.get("lang") or "en",
+        placement_id=f"planned-ordered:{unit_key_value}:{item_id}",
+    )
+    return [task]
+
+
+def _unit_tasks_plain(records, unit_key_value, context, world_state):
     unit, selected = _build_unit(records, context)
     line = unit.get("line")
     lang = unit.get("lang") or "en"
@@ -784,6 +917,27 @@ def _unit_tasks(records, unit_key_value, context, world_state):
             placement_id=f"planned-reserved:{unit_key_value}:{slot}",
         )
     return tasks
+
+
+def _unit_tasks(records, unit_key_value, context, world_state):
+    """Ordered rules first (one card per pocket), then ordinary unit tasks."""
+    ordered_tasks = []
+    remaining = []
+    for record in records:
+        card = _ordered_record_card(record)
+        action = _ordered_action(record, context)
+        status = ordered_card_target(world_state, card, action=action)
+        if status.get("status") in {"place", "after", "upgrade", "hold", "ask"}:
+            ordered_tasks.extend(_ordered_tasks_for_record(
+                record, status, unit_key_value, context, world_state,
+            ))
+        else:
+            remaining.append(record)
+    if not remaining:
+        return ordered_tasks
+    return ordered_tasks + _unit_tasks_plain(
+        remaining, unit_key_value, context, world_state,
+    )
 
 
 def _swap_task(record, context, world_state, unit_key_override=None):
