@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, computed_field, field_validator, model_validator
 from typing import Optional, List, Any, Literal, Dict, Annotated
 from datetime import datetime, date
 from services.collection_variants import CollectionVariant
@@ -516,6 +516,27 @@ class SortTickUpdate(BaseModel):
 
 class SortCloseRequest(BaseModel):
     stopped: bool = False
+
+
+class SortOrganiseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    binder_ids: List[StrictInt] = Field(default_factory=list)
+    sections: List[str] = Field(default_factory=list)
+    special_copy_ids: List[str] = Field(default_factory=list)
+    answers: Dict[str, str] = Field(default_factory=dict)
+    add_wishes: StrictBool = True
+
+
+class SortOrganiseTickUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: str
+    on: StrictBool
+    rev: int = Field(ge=0)
+
+
+class SortOrganiseFinishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rev: int = Field(ge=0)
 
 
 class SortSpecialOptionsPatch(BaseModel):

@@ -294,7 +294,7 @@ async def debug_request_logging(request: Request, call_next):
     return response
 
 # Include routers
-from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, push, releases, live_scan_crops, live_scan_witness, live_scan, sort_cards
+from api import auth, cards, collection, sets, wishlist, binders, decks, dashboard, analytics, sync, products, trades, export, backup, settings, images, social, pokedex, public, profile, scan_jobs, community, push, releases, live_scan_crops, live_scan_witness, live_scan, sort_cards, sort_organise
 from api.github import router as github_router
 from api.recognize import router as recognize_router
 
@@ -325,6 +325,7 @@ app.include_router(github_router, prefix="/api/github", tags=["github"])
 app.include_router(community.router, prefix="/api/community", tags=["community"])
 app.include_router(push.router, prefix="/api/push", tags=["push"])
 app.include_router(sort_cards.router, prefix="/api/sort", tags=["sort"])
+app.include_router(sort_organise.router, prefix="/api/sort/organise", tags=["sort"])
 
 
 # Live scan (docs/FORK_LIVE_CAPTURE_PLAN.md): status, identification, the

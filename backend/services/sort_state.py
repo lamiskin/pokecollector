@@ -35,7 +35,7 @@ def normalize_sort_state(raw) -> dict | None:
     choices = raw.get("choices")
     ticks = raw.get("ticks")
     rules = raw.get("rules")
-    return {
+    normalized = {
         "v": SORT_STATE_VERSION,
         "status": status,
         "rev": rev,
@@ -44,6 +44,9 @@ def normalize_sort_state(raw) -> dict | None:
         "ticks": copy.deepcopy(ticks) if isinstance(ticks, dict) else {},
         "rules": copy.deepcopy(rules) if isinstance(rules, dict) else None,
     }
+    if "source" in raw:
+        normalized["source"] = copy.deepcopy(raw.get("source"))
+    return normalized
 
 
 def merge_choices(state: dict, changes: dict) -> dict:

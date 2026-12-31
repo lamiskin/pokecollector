@@ -541,6 +541,13 @@ export default function SortSections() {
           <p className="text-xs text-text-secondary">{t('sortCards.note')}</p>
         </>
       )}
+
+      <Link
+        to="/sort/organise"
+        className="flex min-h-11 items-center justify-center rounded-xl border border-border bg-bg-card px-3 text-xs font-semibold text-brand-red transition-colors hover:border-text-muted"
+      >
+        {t('sortCards.organise.sectionsLink')}
+      </Link>
     </div>
   )
 }
