@@ -692,7 +692,7 @@ test('deck comparison presents card deltas and compact mobile-safe sections', as
   const ownershipSection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Collection & Deck checks' }) })
   await expect(ownershipSection.locator('[data-deck-pair="left"]').first()).toBeVisible()
   await expect(ownershipSection.locator('[data-deck-pair="right"]').first()).toBeVisible()
-  await page.getByLabel('Show unchanged').check()
+  await page.getByRole('button', { name: 'Show unchanged' }).click()
   await page.getByLabel('Key card').selectOption('Visual card 1')
   const keyCardRow = page.locator('[data-comparison-metric="key-card"]')
   await expect(keyCardRow).toContainText('Opening 7')

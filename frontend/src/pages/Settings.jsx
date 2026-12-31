@@ -2153,14 +2153,10 @@ function UsersTab({ t, queryClient }) {
             )}
           </div>
           {(!editingUser || (formPassword && editingUser.id !== currentUser?.id)) && (
-            <label className="flex items-center gap-2 text-sm text-text-primary">
-              <input
-                type="checkbox"
-                checked={formForceChange}
-                onChange={(e) => setFormForceChange(e.target.checked)}
-              />
+            <div className="flex min-h-11 items-center justify-between gap-2 text-sm text-text-primary">
               <span>{t('settings.users.forcePasswordChange')}</span>
-            </label>
+              <Toggle value={formForceChange} onChange={setFormForceChange} label={t('settings.users.forcePasswordChange')} />
+            </div>
           )}
           <div className="flex gap-3 pt-2">
             <button type="button" onClick={() => setShowModal(false)} className="btn-ghost flex-1">{t('common.cancel')}</button>

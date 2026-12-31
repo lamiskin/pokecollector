@@ -12,6 +12,7 @@ import {
   DEFAULT_SCANNER_REQUEST_TIMEOUT_SECONDS,
   SCANNER_REQUEST_TIMEOUT_OPTIONS,
 } from '../utils/scannerTimeout'
+import { Toggle } from './ui/SettingsControls'
 
 
 export default function ScannerSettingsCard({ t }) {
@@ -237,18 +238,17 @@ export default function ScannerSettingsCard({ t }) {
             </summary>
             <div className="pt-3 space-y-3">
               <p className="text-[11px] text-text-muted">{t('settings.scannerAdvancedModelDesc')}</p>
-              <label className="flex items-center gap-2 text-xs text-text-primary">
-                <input
-                  type="checkbox"
-                  checked={usingCustomModel}
-                  onChange={event => changeDraft(() => {
-                    const enabled = event.target.checked
+              <div className="flex min-h-11 items-center justify-between gap-2 text-xs text-text-primary">
+                <span>{t('settings.scannerUseCustomModel')}</span>
+                <Toggle
+                  value={usingCustomModel}
+                  onChange={enabled => changeDraft(() => {
                     setUsingCustomModel(enabled)
                     setModel(enabled ? (selected.custom_model || '') : selected.default_model)
                   })}
+                  label={t('settings.scannerUseCustomModel')}
                 />
-                {t('settings.scannerUseCustomModel')}
-              </label>
+              </div>
               {usingCustomModel && (
                 <label className="block">
                   <span className="text-xs font-semibold text-text-primary">{t('settings.scannerModel')}</span>
