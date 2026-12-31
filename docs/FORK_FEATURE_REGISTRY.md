@@ -68,14 +68,14 @@ Rules:
 | 6 | Unmatched scan becomes a card without leaving review | `upstream-candidate` | `fork-v1.58.4-1` |
 | 7 | Scanner decision, quality and review UX | `upstream-candidate` | `fork-v1.57.9-1`, changes to `fork-v1.62.1-2` |
 | 9 | Instance isolation and deployment | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-10` |
-| 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.57.9-11` |
+| 10 | Release pipeline and CI gates | `fork-only` | `fork-v1.55.1-2`, changes to `fork-v1.67.1-14` |
 | 11 | Live scan: camera capture into the scan queue | `upstream-candidate` | `fork-v1.62.1-2` |
 | 12 | Kept Live scan photo recoloured to the catalogue image | `fork-only` | `fork-v1.62.1-2` |
 | 14 | Reviewed scan summary and retention | `upstream-candidate` | `fork-v1.67.1-9`, retention in `fork-v1.67.1-10` |
 | 15 | Non-blocking own-photo upload on scan add | `fork-only` | `fork-v1.67.1-10` |
 | 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
 | 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | `fork-v1.67.1-12` |
-| 18 | Sort new cards guided filing | `fork-only` | not released |
+| 18 | Sort new cards guided filing | `fork-only` | `fork-v1.67.1-13`, changes to `fork-v1.67.1-14` |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
@@ -586,7 +586,17 @@ Rules:
 - **Upstream overlap:** none.
 - **Evidence:** `test_sort_cards.py`, `test_sort_places.py`, `test_sort_step2.py`
   through `test_sort_step6_postgres.py`, `test_sort_review_postgres.py`,
-  `test_existing_endpoints_postgres.py`; frontend sort unit and visual specs.
+  `test_existing_endpoints_postgres.py`, `test_sort_rules.py`,
+  `test_sort_rules_flow.py`, `test_sort_ordered.py`, `test_sort_organise.py`
+  (plus their PostgreSQL suites); frontend sort unit and visual specs
+  including `sort-organise.spec.js` and `sort-ordered.spec.js`.
+- **Changes in fork-v1.67.1-14:** sections are chosen by the colour printed
+  on the card (families follow the earliest owned stage; missing colours
+  ask once per sort); optional Special cards and Character Pokémon sections,
+  each off by default, with a once-per-pile holo tick list; ordered
+  "never pull" page sections with a Pokédex range; a one-off Organise my
+  cards pass over existing cards with a preview and a one-move-per-tick
+  list; sections settable and visible inside a binder.
 
 ### 17. Same-origin Advanced Holo publisher in fork builds
 
