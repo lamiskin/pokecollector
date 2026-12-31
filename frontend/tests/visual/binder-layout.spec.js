@@ -903,7 +903,8 @@ test('Fit width keeps Not placed readable, and the controls sit beside Layout se
   // Let the button colours finish changing.
   await page.waitForTimeout(400)
   await page.screenshot({ path: testInfo.outputPath('fit-width.png') })
-  const middle = async name => { const box = await page.getByRole('button', { name, exact: true }).boundingBox(); return box.y + box.height / 2 }
+  // NaN while a control is briefly detached mid-transition: the poll retries instead of erroring.
+  const middle = async name => { const box = await page.getByRole('button', { name, exact: true }).boundingBox(); return box ? box.y + box.height / 2 : NaN }
   const row = await middle('Layout settings')
   for (const name of ['Fit page', 'Fit width', 'Arrange', 'Undo']) expect(Math.abs(await middle(name) - row)).toBeLessThan(2)
   // Below the wide layout they return to the toolbar.

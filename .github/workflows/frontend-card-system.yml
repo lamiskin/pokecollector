@@ -4,31 +4,50 @@ on:
   pull_request:
     paths:
       - frontend/**
-      - docs/CARD_SYSTEM.md
-      - docs/FRONTEND.md
-      - CONTRIBUTING.md
+      - '!frontend/**/codemap.md'
       - .github/workflows/frontend-card-system.yml
   push:
     branches:
       - main
     paths:
       - frontend/**
-      - docs/CARD_SYSTEM.md
-      - docs/FRONTEND.md
-      - CONTRIBUTING.md
+      - '!frontend/**/codemap.md'
       - .github/workflows/frontend-card-system.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push to a pull request replaces its older run. Every other run keeps its
+# own group, so each commit on main is still validated.
+concurrency:
+  group: frontend-card-system-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  card-system:
+  suite:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      # Let every suite report, even after another one has failed.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "unit, build and harness", suite: static, browsers: chromium webkit }
+          - { name: visual 1/4, suite: visual, shard: 1/4, browsers: chromium }
+          - { name: visual 2/4, suite: visual, shard: 2/4, browsers: chromium }
+          - { name: visual 3/4, suite: visual, shard: 3/4, browsers: chromium }
+          - { name: visual 4/4, suite: visual, shard: 4/4, browsers: chromium }
+          - { name: PWA 1/3, suite: pwa, shard: 1/3, browsers: chromium webkit }
+          - { name: PWA 2/3, suite: pwa, shard: 2/3, browsers: chromium webkit }
+          - { name: PWA 3/3, suite: pwa, shard: 3/3, browsers: chromium webkit }
     defaults:
       run:
         working-directory: frontend
     steps:
+      # Fetch the SHA, not the ref: a pull request's merge ref can move while
+      # shards are queued, and every shard must test the same commit.
       - name: Checkout repository
         shell: bash
         working-directory: .
@@ -39,7 +58,7 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           auth_header="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
           echo "::add-mask::${auth_header}"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: Basic ${auth_header}" fetch --force origin "${GITHUB_REF}"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: Basic ${auth_header}" fetch --force origin "${GITHUB_SHA}"
           git checkout --detach FETCH_HEAD
 
       - name: Show Node.js toolchain
@@ -51,22 +70,41 @@ jobs:
         run: npm ci
 
       - name: Run translation and unit tests
+        if: matrix.suite == 'static'
         run: npm test
 
       - name: Build production frontend
+        if: matrix.suite == 'static'
         run: npm run build
 
-      - name: Install visual-test browsers
-        run: npx playwright install --with-deps chromium webkit
+      - name: Install test browsers
+        run: npx playwright install --with-deps ${{ matrix.browsers }}
 
       - name: Run Chromium harness checks
+        if: matrix.suite == 'static'
         run: npm run test:browser-checks
 
-      - name: Run desktop and mobile visual regression tests
-        run: npm run test:visual
-
       - name: Run WebKit card-list regression test
+        if: matrix.suite == 'static'
         run: npm run test:visual:webkit
 
-      - name: Run PWA service-worker tests (Chromium)
-        run: npm run test:pwa
+      - name: Run desktop and mobile visual regression tests
+        if: matrix.suite == 'visual'
+        run: npm run test:visual -- --shard=${{ matrix.shard }}
+
+      - name: Run PWA tests
+        if: matrix.suite == 'pwa'
+        run: npm run test:pwa -- --shard=${{ matrix.shard }}
+
+  # Keeps the check name the merge flow looks for.
+  card-system:
+    needs: suite
+    # A skipped job would read as passing, so always run and check the result.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every suite to pass
+        env:
+          SUITE_RESULT: ${{ needs.suite.result }}
+        run: test "${SUITE_RESULT}" = success
