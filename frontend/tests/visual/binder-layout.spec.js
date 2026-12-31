@@ -545,10 +545,10 @@ test('the first-page option reaches preview and save without returning any copy 
 
   await page.getByRole('button', { name: 'Layout settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Layout settings' })
-  const toggle = settings.getByLabel('Start page 1 on its own')
-  await expect(toggle).not.toBeChecked()
-  await toggle.check()
-  await expect(toggle).toBeChecked()
+  const toggle = settings.getByRole('button', { name: 'Start page 1 on its own' })
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
   await settings.getByRole('button', { name: 'Preview changes' }).click()
   await expect(settings).toContainText('All existing card locations will be preserved.')
   expect(fixture.previews.at(-1)).toMatchObject({ page_count: 4, first_page_single: true })
@@ -557,8 +557,8 @@ test('the first-page option reaches preview and save without returning any copy 
   expect(fixture.writes.at(-1)).toMatchObject({ page_count: 4, first_page_single: true, confirmed_unplace_ids: [] })
 
   await page.getByRole('button', { name: 'Layout settings' }).click()
-  await expect(settings.getByLabel('Start page 1 on its own')).toBeChecked()
-  await settings.getByLabel('Start page 1 on its own').uncheck()
+  await expect(settings.getByRole('button', { name: 'Start page 1 on its own' })).toHaveAttribute('aria-pressed', 'true')
+  await settings.getByRole('button', { name: 'Start page 1 on its own' }).click()
   await settings.getByRole('button', { name: 'Preview changes' }).click()
   await expect(settings).toContainText('All existing card locations will be preserved.')
   expect(fixture.previews.at(-1)).toMatchObject({ first_page_single: false })
@@ -566,6 +566,47 @@ test('the first-page option reaches preview and save without returning any copy 
   await expect(page.locator('section.binder-page')).toHaveCount(2)
   await expect(page.locator('section[aria-label="Page 2"]')).toBeVisible()
   expect(fixture.writes.at(-1)).toMatchObject({ first_page_single: false })
+})
+
+test('turning physical pages off hides page settings and turning it back on keeps their values', async ({ page }) => {
+  await install(page, { pageCount: 6, columns: 4, firstPageSingle: true })
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Layout settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Layout settings' })
+  const enabled = settings.getByRole('button', { name: 'Use physical pages and slots' })
+  await expect(enabled).toHaveAttribute('aria-pressed', 'true')
+  await expect(settings.getByLabel('Number of pages')).toHaveValue('6')
+  await expect(settings.getByLabel('Slots per page')).toHaveValue('4')
+  await expect(settings.getByRole('button', { name: 'Start page 1 on its own' })).toHaveAttribute('aria-pressed', 'true')
+
+  await enabled.click()
+  await expect(enabled).toHaveAttribute('aria-pressed', 'false')
+  await expect(settings.getByLabel('Number of pages')).toHaveCount(0)
+  await expect(settings.getByLabel('Slots per page')).toHaveCount(0)
+  await expect(settings.getByRole('button', { name: 'Start page 1 on its own' })).toHaveCount(0)
+  await expect(settings.getByText('Each numbered page is one visible side, not a double-sided sheet. Slots run left to right, top to bottom on every page.')).toHaveCount(0)
+
+  await enabled.click()
+  await expect(enabled).toHaveAttribute('aria-pressed', 'true')
+  await expect(settings.getByLabel('Number of pages')).toHaveValue('6')
+  await expect(settings.getByLabel('Slots per page')).toHaveValue('4')
+  await expect(settings.getByRole('button', { name: 'Start page 1 on its own' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('turning physical pages off still previews the cards that return to Not placed', async ({ page }) => {
+  const fixture = await install(page)
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Layout settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Layout settings' })
+  await settings.getByRole('button', { name: 'Use physical pages and slots' }).click()
+  await settings.getByRole('button', { name: 'Preview changes' }).click()
+  await expect(settings).toContainText('Cards returning to Not placed: 3')
+  await expect(settings).toContainText('Sample Pikachu · Page 2 · Slot 7')
+  await expect(settings).toContainText('Sample Eevee · Page 1 · Slot 5')
+  await expect(settings.getByText('Pages and slots turn off; every placed card returns to Not placed.')).toBeVisible()
+  await expect(settings.getByRole('button', { name: 'Return cards to Not placed and save (3)' })).toBeVisible()
+  expect(fixture.previews.at(-1)).toMatchObject({ page_count: null, first_page_single: false })
+  expect(fixture.writes).toHaveLength(0)
 })
 
 test('a lone page is centred at one page width with no decorative neighbour', async ({ page, isMobile }) => {
@@ -862,7 +903,8 @@ test('Fit width keeps Not placed readable, and the controls sit beside Layout se
   // Let the button colours finish changing.
   await page.waitForTimeout(400)
   await page.screenshot({ path: testInfo.outputPath('fit-width.png') })
-  const middle = async name => { const box = await page.getByRole('button', { name, exact: true }).boundingBox(); return box.y + box.height / 2 }
+  // NaN while a control is briefly detached mid-transition: the poll retries instead of erroring.
+  const middle = async name => { const box = await page.getByRole('button', { name, exact: true }).boundingBox(); return box ? box.y + box.height / 2 : NaN }
   const row = await middle('Layout settings')
   for (const name of ['Fit page', 'Fit width', 'Arrange', 'Undo']) expect(Math.abs(await middle(name) - row)).toBeLessThan(2)
   // Below the wide layout they return to the toolbar.

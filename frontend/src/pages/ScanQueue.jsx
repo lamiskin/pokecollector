@@ -30,6 +30,7 @@ import { ScanCustomCardModal } from '../components/ScanCustomCardModal'
 import FindCardDialog from '../components/FindCardDialog'
 import CardImage from '../components/CardImage'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
+import { Toggle } from '../components/ui/SettingsControls'
 import ScanSummary from '../components/ScanSummary'
 import Modal from '../components/ui/Modal'
 import { useModalFooterHost } from '../components/ui/modalFooterContext'
@@ -2045,18 +2046,13 @@ function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
       )}
 
       {groups.owned.length > 0 || includeOwned ? (
-        <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary">
-          <input
-            type="checkbox"
-            checked={includeOwned}
-            onChange={event => setIncludeOwned(event.target.checked)}
-            className="mt-0.5 h-4 w-4 cursor-pointer accent-brand-red"
-          />
-          <span>
+        <div className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary">
+          <span className="min-w-0">
             <span className="block font-semibold text-text-primary">{t('scanner.includeOwnedToggle')}</span>
             <span className="block text-text-muted">{t('scanner.includeOwnedHint')}</span>
           </span>
-        </label>
+          <Toggle value={includeOwned} onChange={setIncludeOwned} label={t('scanner.includeOwnedToggle')} />
+        </div>
       ) : null}
 
       {groups.autoApproved.length > 0 ? (

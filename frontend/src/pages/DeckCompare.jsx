@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { compareDecks, getDecks } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import { DECK_COMPARISON_COLORS, DECK_COMPOSITION_COLORS, DeckAnalyticsSection, DeckMetricGrid, DeckPairLegend, DeckPairedBar, DeckSideMetricCard } from '../components/decks/DeckAnalyticsVisuals'
+import { Toggle } from '../components/ui/SettingsControls'
 
 const pct = value => `${(Number(value || 0) * 100).toFixed(1)}%`
 const delta = value => `${value > 0 ? '+' : ''}${value}`
@@ -109,7 +110,7 @@ export default function DeckCompare() {
         <div className="grid gap-3 md:grid-cols-2">{compositionRows.map(row => <DeckPairedBar key={row.metric} testId={row.metric} label={t(COMPOSITION_KEYS[row.metric])} left={row.left} right={row.right} max={compositionMax} color={DECK_COMPOSITION_COLORS[row.metric] || DECK_COMPOSITION_COLORS.Other} leftName={deck.left.name} rightName={deck.right.name} />)}</div>
       </DeckAnalyticsSection>
 
-      <DeckAnalyticsSection title={t('decks.cardChanges')} description={t('decks.compareCardChangesHelp')} icon={ArrowLeftRight} action={<label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-bg-elevated px-3 py-2 text-xs text-text-secondary"><input type="checkbox" checked={showUnchanged} onChange={event => setShowUnchanged(event.target.checked)} /> {t('decks.showUnchanged')}</label>}>
+      <DeckAnalyticsSection title={t('decks.cardChanges')} description={t('decks.compareCardChangesHelp')} icon={ArrowLeftRight} action={<div className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-bg-elevated px-3 py-2 text-xs text-text-secondary"><span>{t('decks.showUnchanged')}</span><Toggle value={showUnchanged} onChange={setShowUnchanged} label={t('decks.showUnchanged')} /></div>}>
         {pairLegend()}
         {cards.length > 0 ? <div className="grid gap-2 md:grid-cols-2">{cards.map(card => { const color = CARD_CHANGE_COLORS[card.status] || CARD_CHANGE_COLORS.changed; return <article key={card.name} className="flex min-w-0 items-center gap-3 rounded-xl border border-border bg-bg-card px-3 py-2.5" data-comparison-metric={card.name}><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} /><span className="min-w-0 flex-1 truncate text-sm font-medium text-text-primary">{card.name}</span><span className="flex shrink-0 items-center gap-1 text-xs"><b className="rounded bg-blue/10 px-1.5 py-1 text-blue">A&nbsp; {card.left}</b><span className="text-text-muted">→</span><b className="rounded bg-violet-500/10 px-1.5 py-1 text-violet-400">B&nbsp; {card.right}</b><em className="ml-1 rounded-full px-1.5 py-0.5 not-italic font-bold" style={{ color, backgroundColor: `${color}18` }}>{delta(card.delta)}</em></span></article>})}</div> : <p className="rounded-xl border border-dashed border-border bg-bg-card px-4 py-8 text-center text-sm text-text-muted">{t('decks.compareNoCardChanges')}</p>}
       </DeckAnalyticsSection>

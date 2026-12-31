@@ -3397,6 +3397,14 @@
       "changed": "This changed",
       "findAnother": "Find another place",
       "replanning": "Finding another place…"
+    },
+    "binderPages": {
+      "button": "Sections",
+      "title": "Sections in {binder}",
+      "save": "Save",
+      "saving": "Saving…",
+      "overview": "All binders and room to grow",
+      "changeLabel": "Section: {section}. Change"
     }
   }
 }

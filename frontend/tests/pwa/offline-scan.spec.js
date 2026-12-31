@@ -64,9 +64,9 @@ test('a scan taken while the server is unreachable is saved on the device and up
 
   await page.goto('/')
   await page.getByTestId('home-sync-button').click()
-  const automatic = page.getByRole('switch', { name: 'Automatic sync', exact: true })
+  const automatic = page.getByRole('button', { name: 'Automatic sync', exact: true })
   await automatic.click()
-  await expect(automatic).not.toBeChecked()
+  await expect(automatic).toHaveAttribute('aria-pressed', 'false')
   state.health = 'up'
   await page.getByRole('button', { name: /sync now/i }).click()
   await expect.poll(() => state.uploads.length).toBe(1)
