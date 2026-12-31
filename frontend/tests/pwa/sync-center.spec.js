@@ -308,7 +308,7 @@ test.describe('sync center', () => {
     await openApp(page)
     await indicator(page).click()
     await expect(page.getByTestId('collection-offline-download')).toBeVisible()
-    await expect(page.getByTestId('collection-offline-download').getByRole('switch')).not.toBeChecked()
+    await expect(page.getByTestId('collection-offline-download').getByRole('button', { name: 'Automatic offline downloads' })).toHaveAttribute('aria-pressed', 'false')
     await expect(page.getByTestId('server-sync-settings')).toHaveCount(0)
     expect(administrativeReads).toEqual([])
   })

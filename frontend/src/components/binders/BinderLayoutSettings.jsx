@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Modal from '../ui/Modal'
 import BinderLayoutComparison from './BinderLayoutComparison'
+import { Toggle } from '../ui/SettingsControls'
 import { binderMessage, wishTitle } from '../../utils/binderLayout'
 
 export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onSave, t }) {
@@ -16,6 +17,7 @@ export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onS
   useEffect(() => { if (preview) previewRef.current?.scrollIntoView({ block: 'start' }) }, [preview])
   const lostWishes = preview?.affected_wishes || []
   const change = setter => event => { setter(event.target.type === 'checkbox' ? event.target.checked : event.target.value); setPreview(null); setError('') }
+  const toggle = setter => value => { setter(value); setPreview(null); setError('') }
   const layoutBody = () => ({ page_count: enabled ? Number(pages) : null, rows: 3, columns: Number(columns), first_page_single: enabled ? firstPageSingle : false })
   const review = async () => {
     setBusy(true)
@@ -40,16 +42,24 @@ export default function BinderLayoutSettings({ snapshot, onClose, onPreview, onS
   return <Modal isOpen onClose={busy ? undefined : onClose} title={t('binderLayout.settings')} size="lg">
     <form className="space-y-4 p-5" onSubmit={save}>
       <p className="text-sm text-text-secondary">{t('binderLayout.setupHelp')}</p>
-      <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" checked={enabled} onChange={change(setEnabled)} disabled={busy} />{t('binderLayout.enable')}</label>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="text-sm space-y-1"><span>{t('binderLayout.pageCount')}</span><input className="input w-full" type="number" min="1" max="500" required={enabled} disabled={!enabled || busy} value={pages} onChange={change(setPages)} /></label>
-        <label className="text-sm space-y-1"><span>{t('binderLayout.grid')}</span><select className="select w-full" value={columns} disabled={!enabled || busy} onChange={change(setColumns)}><option value="3">3 × 3</option><option value="4">4 × 3</option></select></label>
+      <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
+        <span>{t('binderLayout.enable')}</span>
+        <Toggle value={enabled} onChange={toggle(setEnabled)} label={t('binderLayout.enable')} disabled={busy} />
       </div>
-      <p className="text-xs text-text-secondary">{t('binderLayout.sidesHelp')}</p>
-      <div className="space-y-1">
-        <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" checked={firstPageSingle} onChange={change(setFirstPageSingle)} disabled={!enabled || busy} />{t('binderLayout.firstPageSingle')}</label>
-        <p className="pl-7 text-xs text-text-secondary">{t('binderLayout.firstPageSingleHelp')}</p>
-      </div>
+      {enabled && <>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="text-sm space-y-1"><span>{t('binderLayout.pageCount')}</span><input className="input w-full" type="number" min="1" max="500" required disabled={busy} value={pages} onChange={change(setPages)} /></label>
+          <label className="text-sm space-y-1"><span>{t('binderLayout.grid')}</span><select className="select w-full" value={columns} disabled={busy} onChange={change(setColumns)}><option value="3">3 × 3</option><option value="4">4 × 3</option></select></label>
+        </div>
+        <p className="text-xs text-text-secondary">{t('binderLayout.sidesHelp')}</p>
+        <div className="space-y-1">
+          <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
+            <span>{t('binderLayout.firstPageSingle')}</span>
+            <Toggle value={firstPageSingle} onChange={toggle(setFirstPageSingle)} label={t('binderLayout.firstPageSingle')} disabled={busy} />
+          </div>
+          <p className="pl-7 text-xs text-text-secondary">{t('binderLayout.firstPageSingleHelp')}</p>
+        </div>
+      </>}
       {preview && <section ref={previewRef} className={`scroll-mt-4 space-y-3 rounded-xl border p-3 ${preview.affected.length ? 'border-yellow/40 bg-yellow/5' : 'border-border bg-bg-surface'}`} aria-live="polite">
         <h3 className="text-sm font-semibold">{preview.affected.length ? binderMessage(t, 'affected', { count: preview.affected.length }) : t('binderLayout.noAffected')}</h3>
         <p className="text-sm text-text-secondary">{preview.layout ? binderMessage(t, 'previewLayout', { pages: preview.layout.page_count, slots: preview.layout.rows * preview.layout.columns }) : t('binderLayout.pagesOff')}</p>
