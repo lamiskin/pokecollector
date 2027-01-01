@@ -46,18 +46,17 @@ RUN pip install --no-cache-dir -r requirements-fork.txt
 #   Hugging Face client only fetches models, which the seed already holds.
 ARG WITH_LIVE_SCAN=true
 ARG COLLECTORVISION_COMMIT=8b295ab80a997766afc00c640a616c1f2716df21
-# The seed version must still be served: CollectorVision serves only its
-# current English catalogue (version 75 stopped building on 2026-12-04, when
-# only 80 was advertised), so bump this when a clean build reports it.
-ARG COLLECTORVISION_CATALOG_VERSION=91
-ARG COLLECTORVISION_JA_CATALOG_VERSION=44
+# The seed always takes the publisher's current catalogues: only those stay
+# downloadable, and the running app updates them daily anyway. The feed is added
+# so that a cached layer is rebuilt when the publisher releases new ones.
+ADD https://hanclinto.github.io/CollectorVisionCatalog/catalog-v2/catalog-feed-v2.json /tmp/collectorvision-feed.json
 RUN if [ "${WITH_LIVE_SCAN}" = "true" ]; then \
         apt-get update && apt-get install -y --no-install-recommends libgomp1 libglib2.0-0 git \
         && pip install --no-cache-dir \
             "onnxruntime==1.20.1" \
             "opencv-python-headless==4.10.0.84" \
             "collectorvision[hf] @ git+https://github.com/HanClinto/CollectorVision.git@${COLLECTORVISION_COMMIT}" \
-        && COLLECTORVISION_CACHE=/opt/collectorvision-seed python -c "import collector_vision as c; catalogs = [c.Catalog.load('pokemon', version=${COLLECTORVISION_CATALOG_VERSION}), c.Catalog.load('pokemon-japan', version=${COLLECTORVISION_JA_CATALOG_VERSION})]; [catalog.embedder for catalog in catalogs]; c.NeuralCornerDetector(provider='cpu'); print('seeded', [(catalog.catalog_key, catalog.version, len(catalog.card_ids)) for catalog in catalogs])" \
+        && COLLECTORVISION_CACHE=/opt/collectorvision-seed python -c "import collector_vision as c; catalogs = [c.Catalog.load(game) for game in ('pokemon', 'pokemon-japan')]; [catalog.embedder for catalog in catalogs]; c.NeuralCornerDetector(provider='cpu'); print('seeded', [(catalog.catalog_key, catalog.version, len(catalog.card_ids)) for catalog in catalogs])" \
         && pip uninstall -y sympy mpmath huggingface_hub hf_xet \
         && COLLECTORVISION_CACHE=/opt/collectorvision-seed python -c "import collector_vision as c; catalogs = [c.Catalog.load(game, offline=True) for game in ('pokemon', 'pokemon-japan')]; [catalog.embedder for catalog in catalogs]; c.NeuralCornerDetector(provider='cpu'); print('offline ok after trim', [(catalog.catalog_key, catalog.version) for catalog in catalogs])" \
         && apt-get purge -y --auto-remove git \
