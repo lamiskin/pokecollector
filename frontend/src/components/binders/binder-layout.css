@@ -69,6 +69,8 @@
   .binder-tray-saved { box-shadow: 0 0 0 2px var(--binder-accent); }
   /* Fixed and pointer-events: none, so the held copy can never intercept the
      drop it is heading for. Motion (the tilt) is removed for reduced motion. */
+  /* Holo frames opt back into pointer events; the held copy must not. */
+  .binder-drag-ghost * { pointer-events: none !important; }
   .binder-drag-ghost { position: fixed; z-index: 45; width: 5.5rem; pointer-events: none; transform: translate(-50%, -50%) scale(1.06) rotate(var(--binder-ghost-tilt, 0deg)); filter: drop-shadow(0 14px 18px rgba(0, 0, 0, .55)); }
   .binder-drag-ghost .unified-card-frame { box-shadow: 0 18px 30px rgba(0, 0, 0, .55); }
 

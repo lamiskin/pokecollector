@@ -2061,3 +2061,24 @@ test('several received cards give one summary of the slots that want them', asyn
   expect(writes.map(w => [w.collection_item_id, w.slot, w.expected_revision])).toEqual([[31, 4, 'r1'], [32, 3, 'r2']])
   expect(removed).toEqual(['/api/wishlist/91'])
 })
+
+test('a held holo copy never intercepts the drop under the pointer', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'touch drags by the grip, not HTML5 drag and drop')
+  await install(page)
+  // The holo frame opts back into pointer events, which used to leak into the ghost.
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+  const source = page.locator('[data-page="1"][data-slot="2"]')
+  await source.dispatchEvent('dragstart', { dataTransfer: await page.evaluateHandle(() => new DataTransfer()) })
+  const ghost = page.locator('.binder-drag-ghost')
+  await expect(ghost).toBeVisible()
+  // Stand in for the effect layer's rule, which only loads with a holo profile.
+  await ghost.evaluate(node => {
+    node.querySelector('.unified-card-frame').style.pointerEvents = 'auto'
+  })
+  const hit = await ghost.evaluate(node => {
+    const box = node.getBoundingClientRect()
+    return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+  })
+  expect(hit).toBe(false)
+})
