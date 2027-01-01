@@ -422,6 +422,39 @@ class SortOrganiseTests(unittest.TestCase):
             self.assertEqual(task["to"]["page"], 5)
             self.assertEqual(task["from"]["page"], 4)
 
+    def test_open_list_keeps_staying_cards_after_reload_and_old_states_without_left(self):
+        sneasel = self.add_card(
+            "org-stay-sneasel_en", "Hisuian Sneasel", dex_ids=[215],
+            types=["Darkness"], rarity="Common",
+        )
+        black = self.db.get(Binder, self.black.id)
+        black.page_sections = {**(black.page_sections or {}), "5": "darkness"}
+        self.db.commit()
+        self.place_owned(sneasel, binder=self.black, page=4, slots=(1,))
+
+        started = self.start(binder_ids=[self.black.id], sections=["lightning"])
+        self.assertEqual(started["tasks"], [])
+        self.assertEqual(len(started["left"]), 1)
+        self.assertEqual(
+            started["left"][0]["cards"][0]["card_id"], sneasel.id,
+        )
+
+        fetched = self.overview()
+        self.assertEqual(
+            fetched["open"]["left"], started["left"],
+        )
+        rows = self.state_rows()
+        stored = json.loads(rows[0].value)
+        self.assertEqual(stored["left"], started["left"])
+
+        # A saved list from before staying cards were kept still opens.
+        legacy = {key: value for key, value in stored.items() if key != "left"}
+        rows[0].value = json.dumps(legacy, separators=(",", ":"))
+        self.db.commit()
+        old = self.overview()["open"]
+        self.assertEqual(old["left"], [])
+        self.assertEqual(old["tasks"], [])
+
     def test_correctly_placed_mixed_colour_family_stays_put(self):
         basic, evolution, _last = self.family_cards()
         self.place_owned(basic, binder=self.black, page=1, slots=(1,))

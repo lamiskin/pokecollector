@@ -46,6 +46,10 @@ def normalize_sort_state(raw) -> dict | None:
     }
     if "source" in raw:
         normalized["source"] = copy.deepcopy(raw.get("source"))
+    if "left" in raw:
+        normalized["left"] = copy.deepcopy(
+            raw.get("left") if isinstance(raw.get("left"), list) else []
+        )
     return normalized
 
 

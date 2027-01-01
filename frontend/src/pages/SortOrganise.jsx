@@ -13,6 +13,7 @@ import {
   startOrganise,
   tickOrganise,
 } from '../api/client'
+import SortSpreadBoard from '../components/sort/SortSpreadBoard'
 import { SortThumbnail } from '../components/SortArtwork'
 import { Toggle } from '../components/ui/SettingsControls'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
@@ -20,19 +21,15 @@ import { useSettings } from '../contexts/SettingsContext'
 import { invalidateBinderState, invalidateCardState } from '../utils/queryInvalidation'
 import { SORT_SECTIONS, SORT_SECTION_COLORS, sortSectionLabel } from '../utils/sortSections'
 import {
-  changedReason,
   colourAnswerKey,
-  firstAfterBlocker,
-  groupOrganiseTasks,
-  groupProgress,
   holoCopyId,
   movesOthersList,
   organiseProgress,
   previewTaskCount,
   taskIdOf,
-  taskMap,
   tickSet,
 } from '../utils/sortOrganise'
+import { adaptOrganiseTasks, runSpreadFill } from '../utils/sortSpreads'
 
 const COLOUR_SECTIONS = SORT_SECTIONS.slice(0, 10)
 
@@ -222,12 +219,11 @@ export default function SortOrganise() {
   const [rev, setRev] = useState(0)
   const [ticks, setTicks] = useState(() => new Set())
   const [changed, setChanged] = useState({})
-  const [openGroups, setOpenGroups] = useState({})
   const [tickingId, setTickingId] = useState(null)
+  const [bulkTicking, setBulkTicking] = useState(false)
   const [rowErrors, setRowErrors] = useState({})
   const [tickNotice, setTickNotice] = useState('')
   const [finishing, setFinishing] = useState(false)
-  const groupRefs = useRef(new Map())
   const initialLoadRef = useRef(false)
 
   const bindersQuery = useQuery({
@@ -266,20 +262,15 @@ export default function SortOrganise() {
         initialChanged[taskIdOf(task)] = typeof task.changed === 'string' ? task.changed : true
       }
     }
-    const nextOpen = {}
-    for (const group of groupOrganiseTasks(tasks)) {
-      const { complete } = groupProgress(group, nextTicks)
-      nextOpen[group.key] = !complete
-    }
     setList({
       status: view?.status || 'open',
       source: view?.source || null,
       tasks,
+      left: Array.isArray(view?.left) ? view.left : [],
     })
     setRev(Number(view?.rev) || 0)
     setTicks(nextTicks)
     setChanged(initialChanged)
-    setOpenGroups(nextOpen)
     setRowErrors({})
     setTickingId(null)
     setTickNotice(notice)
@@ -462,22 +453,13 @@ export default function SortOrganise() {
     })
     try {
       const answer = await tickOrganise(taskId, nextOn, rev)
-      const nextTicks = tickSet(answer?.ticks)
-      const beforeGroups = groupOrganiseTasks(list.tasks, { binders: allBinders })
-      const nextOpen = { ...openGroups }
-      for (const group of beforeGroups) {
-        const wasComplete = groupProgress(group, ticks).complete
-        const nowComplete = groupProgress(group, nextTicks).complete
-        if (!wasComplete && nowComplete) nextOpen[group.key] = false
-      }
-      setTicks(nextTicks)
+      setTicks(tickSet(answer?.ticks))
       if (answer?.rev != null) setRev(Number(answer.rev))
       setChanged(
         answer?.changed && typeof answer.changed === 'object' && !Array.isArray(answer.changed)
           ? { ...answer.changed }
           : {},
       )
-      setOpenGroups(nextOpen)
       invalidateBinderState(queryClient)
       invalidateCardState(queryClient)
     } catch (error) {
@@ -511,8 +493,72 @@ export default function SortOrganise() {
     }
   }
 
-  function toggleGroup(key) {
-    setOpenGroups(previous => ({ ...previous, [key]: previous[key] === false }))
+  async function fillSpread(spread) {
+    if (bulkTicking || tickingId !== null || finishing || !online || !list) return { ok: false }
+    setBulkTicking(true)
+    setTickNotice('')
+    setRowErrors(previous => {
+      const next = { ...previous }
+      for (const task of spread.tasks) delete next[String(task.id)]
+      return next
+    })
+    let result
+    try {
+      result = await runSpreadFill({
+        spread,
+        ticks,
+        tasksById: normalisedById,
+        rev,
+        sendTick: async (task, revValue) => {
+          const answer = await tickOrganise(String(task.id), true, revValue)
+          const nextTicks = tickSet(answer?.ticks)
+          setTicks(nextTicks)
+          if (answer?.rev != null) setRev(Number(answer.rev))
+          setChanged(
+            answer?.changed && typeof answer.changed === 'object' && !Array.isArray(answer.changed)
+              ? { ...answer.changed }
+              : {},
+          )
+          invalidateBinderState(queryClient)
+          invalidateCardState(queryClient)
+          return { rev: answer?.rev, ticks: nextTicks }
+        },
+      })
+    } catch (error) {
+      result = { ok: false, error, failed: null, ticks }
+    } finally {
+      setBulkTicking(false)
+    }
+    if (result.ok) return { ok: true, ticks: result.ticks }
+    if (result.blocked) return { ok: false, ticks: result.ticks }
+    if (result.error) {
+      const error = result.error
+      const status = error?.response?.status
+      const detail = error?.response?.data?.detail
+      const failedId = result.failed?.id != null ? String(result.failed.id) : ''
+      if (status === 409 && detail && typeof detail === 'object' && detail.code === 'stale_rev') {
+        const notice = tRef.current('sortCards.organise.ticks.staleReloaded')
+        try {
+          const data = await getOrganise()
+          if (data?.open) {
+            enterList(data.open, { notice })
+          } else {
+            applyOrganiseData(data)
+            setChooseError(notice)
+          }
+        } catch {
+          setTickNotice(notice)
+        }
+      } else {
+        const message = (status === 409 && detail && typeof detail === 'object' && detail.message)
+          || getApiErrorMessage(error, tRef.current('sortCards.organise.ticks.tickFailed'))
+        if (failedId) {
+          setRowErrors(previous => ({ ...previous, [failedId]: message }))
+        }
+        setTickNotice(message)
+      }
+    }
+    return { ok: false, ticks: result.ticks }
   }
 
   async function finishList() {
@@ -548,41 +594,66 @@ export default function SortOrganise() {
   }
 
   const tasks = Array.isArray(list?.tasks) ? list.tasks : []
-  const tasksById = useMemo(() => taskMap(tasks), [tasks])
-  const groups = useMemo(
-    () => groupOrganiseTasks(tasks, { binders: allBinders }),
-    [tasks, allBinders],
-  )
   const progress = useMemo(() => organiseProgress(tasks, ticks), [tasks, ticks])
-  const firstIncomplete = groups.find(group => !groupProgress(group, ticks).complete) || null
-
-  function jumpToNextPage() {
-    if (!firstIncomplete) return
-    const key = firstIncomplete.key
-    setOpenGroups(previous => ({ ...previous, [key]: true }))
-    window.requestAnimationFrame(() => {
-      groupRefs.current.get(key)?.scrollIntoView({ block: 'start' })
-    })
-  }
-
-  const taskTargetText = task => {
-    const to = task?.to && typeof task.to === 'object' ? task.to : {}
-    if (to.kind === 'pocket') {
-      return fill(t('sortCards.organise.ticks.targetPocket'), {
-        binder: binderName(to.binder_id),
-        page: to.page,
-        slot: to.slot,
-      })
+  const allDone = progress.total > 0 && progress.done === progress.total
+  const adaptedTasks = useMemo(
+    () => adaptOrganiseTasks(tasks).map(task => ({
+      ...task,
+      changed: Object.prototype.hasOwnProperty.call(changed, task.id)
+        ? Boolean(changed[task.id])
+        : false,
+      changedReason: changed[task.id] || null,
+    })),
+    [tasks, changed],
+  )
+  const normalisedById = useMemo(
+    () => new Map(adaptedTasks.map(task => [String(task.id), task])),
+    [adaptedTasks],
+  )
+  const stayingEntries = useMemo(() => {
+    const entries = []
+    for (const group of Array.isArray(list?.left) ? list.left : []) {
+      if (!group || typeof group !== 'object') continue
+      const reasonKey = REASON_KEYS[group.reason === 'colour' ? 'unknown' : group.reason]
+        || REASON_KEYS.unknown
+      const reason = t(reasonKey)
+      for (const card of Array.isArray(group.cards) ? group.cards : []) {
+        if (!card) continue
+        const location = card.location && typeof card.location === 'object' ? card.location : {}
+        const binder = location.binder_id != null
+          ? (binderNameById.get(Number(location.binder_id)) || location.binder_name || '')
+          : (location.binder_name || '')
+        let locationText = ''
+        if (location.kind === 'pocket') {
+          const place = fill(t('sortCards.guide.copyPage'), {
+            page: location.page, slot: location.slot,
+          })
+          locationText = binder ? `${binder} · ${place}` : place
+        } else if (location.kind === 'not_placed') {
+          locationText = fill(t('sortCards.guide.copyNotPlaced'), {
+            binder: binder || binderName(setup.boxBinderId, t('sortCards.organise.preview.startingBinder')),
+          })
+        } else if (location.kind === 'box') {
+          locationText = binder || t('sortCards.organise.preview.singlesBox')
+        } else if (binder) {
+          locationText = binder
+        }
+        entries.push({
+          key: `${group.reason}:${card.copy_id || card.card_id || entries.length}`,
+          name: card.name || card.card_id || '',
+          card: {
+            card_id: card.card_id,
+            name: card.name || '',
+            images_small: card.images_small || null,
+            images_large: card.images_large || null,
+          },
+          reason,
+          locationText,
+        })
+      }
     }
-    if (to.kind === 'box') return t('sortCards.organise.ticks.targetBox')
-    if (to.kind === 'hold') {
-      const holdId = to.binder_id ?? setup.holdBinderId
-      return fill(t('sortCards.organise.ticks.targetHold'), {
-        binder: binderName(holdId, t('sortCards.organise.preview.startingBinder')),
-      })
-    }
-    return ''
-  }
+    return entries
+  }, [list?.left, t, binderNameById, setup.boxBinderId])
 
   if (phase === 'loading') {
     return (
@@ -1001,190 +1072,41 @@ export default function SortOrganise() {
   }
 
   if (phase === 'ticks' && list) {
-    const allDone = progress.total > 0 && progress.done === progress.total
     return (
-      <div className="mx-auto max-w-xl space-y-4 pb-6">
+      <div className="mx-auto max-w-5xl space-y-4 pb-6">
         <header className="space-y-1">
           <h1 className="text-xl font-bold text-text-primary">{t('sortCards.organise.ticks.title')}</h1>
           <p className="text-sm text-text-secondary">{t('sortCards.organise.ticks.subtitle')}</p>
         </header>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-bg-card px-3 py-2">
-          <p className="text-sm font-semibold text-text-primary">
-            {fill(t('sortCards.organise.ticks.progress'), {
-              done: progress.done,
-              total: progress.total,
-            })}
-          </p>
-          <button
-            type="button"
-            disabled={!firstIncomplete}
-            onClick={jumpToNextPage}
-            className="btn-secondary min-h-11 flex-shrink-0 px-3 text-xs disabled:opacity-50"
-          >
-            {t('sortCards.organise.ticks.nextPage')}
-          </button>
-        </div>
-
-        <p className="text-xs text-text-muted">{t('sortCards.organise.ticks.saved')}</p>
-
-        {!online ? (
-          <p role="alert" className="rounded-xl border border-yellow/40 bg-yellow/10 px-3 py-2 text-sm text-text-secondary">
-            {t('sortCards.organise.ticks.offline')}
-          </p>
-        ) : null}
-
-        {tickNotice ? (
-          <p role="status" className="rounded-xl border border-yellow/40 bg-yellow/10 px-3 py-2 text-sm text-text-secondary">
-            {tickNotice}
-          </p>
-        ) : null}
-
-        {groups.length === 0 ? (
-          <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
-            {t('sortCards.organise.ticks.empty')}
-          </p>
-        ) : groups.map(group => {
-          const groupState = groupProgress(group, ticks)
-          const open = openGroups[group.key] !== false
-          const heading = group.notPlaced
-            ? (group.binderName
-              ? fill(t('sortCards.organise.ticks.groupNotPlaced'), {
-                binder: group.binderName,
-                done: groupState.done,
-                total: groupState.total,
-              })
-              : fill(t('sortCards.organise.ticks.groupNotPlacedOnly'), {
-                done: groupState.done,
-                total: groupState.total,
-              }))
-            : fill(t('sortCards.organise.ticks.groupHeading'), {
-              binder: group.binderName,
-              page: group.page,
-              done: groupState.done,
-              total: groupState.total,
-            })
-          return (
-            <section
-              key={group.key}
-              ref={node => {
-                if (node) groupRefs.current.set(group.key, node)
-                else groupRefs.current.delete(group.key)
-              }}
-              className="space-y-2 scroll-mt-4"
-            >
-              <h2 className="text-sm font-black tracking-[0.04em] text-text-primary">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  onClick={() => toggleGroup(group.key)}
-                  className="flex min-h-11 w-full items-center justify-between gap-2 text-left"
-                >
-                  <span className="min-w-0 break-words">{heading}</span>
-                  <ChevronDown
-                    size={16}
-                    aria-hidden="true"
-                    className={`flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-                  />
-                </button>
-              </h2>
-              {open ? (
-                <div className="space-y-2">
-                  {group.tasks.map(task => {
-                    const taskId = taskIdOf(task)
-                    const item = tasksById.get(taskId) || task
-                    const ticked = ticks.has(taskId)
-                    const blocker = ticked ? null : firstAfterBlocker(item, tasksById, ticks)
-                    const name = item?.card?.name || item?.copy?.name || t('sortCards.guide.newCard')
-                    const record = item?.card || item?.copy || item?.card_id
-                    const busy = tickingId === taskId
-                    const disabled = !online || tickingId !== null || finishing || Boolean(blocker)
-                    const reason = changedReason(taskId, changed)
-                    const error = rowErrors[taskId]
-                    return (
-                      <article
-                        key={taskId}
-                        className={`rounded-2xl border p-3 transition-colors ${
-                          ticked ? 'border-green bg-green/10' : 'border-border bg-bg-card'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          aria-pressed={ticked}
-                          disabled={disabled}
-                          onClick={() => void toggleTick(item)}
-                          className="flex min-h-14 w-full items-center gap-3 text-left disabled:cursor-default disabled:opacity-60"
-                        >
-                          <SortThumbnail jobId={null} item={null} record={record} />
-                          <span className="min-w-0 flex-1 space-y-0.5">
-                            <span className="block break-words text-sm font-semibold text-text-primary">
-                              {name}
-                            </span>
-                            <span className="block break-words text-xs text-text-secondary">
-                              {taskTargetText(item)}
-                            </span>
-                            {ticked ? (
-                              <span className="block text-[11px] font-semibold text-green">
-                                {t('sortCards.organise.ticks.ticked')}
-                              </span>
-                            ) : null}
-                            {blocker ? (
-                              <span className="block text-[11px] font-semibold text-yellow">
-                                {fill(t('sortCards.organise.ticks.after'), {
-                                  name: blocker?.card?.name || blocker?.copy?.name || '',
-                                })}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span
-                            className={`grid h-8 w-8 flex-shrink-0 place-items-center rounded-md border-2 transition-colors ${
-                              ticked ? 'border-green bg-green text-white' : 'border-border'
-                            }`}
-                            aria-hidden="true"
-                          >
-                            {ticked ? <Check size={16} /> : busy ? <Loader2 size={14} className="animate-spin" /> : null}
-                          </span>
-                        </button>
-                        {error ? (
-                          <p role="alert" className="mt-2 break-words rounded-lg border border-brand-red/40 bg-brand-red/10 px-2 py-1 text-xs text-brand-red-light">
-                            {error}
-                          </p>
-                        ) : null}
-                        {reason ? (
-                          <p className="mt-2 break-words rounded-lg border border-yellow/50 bg-yellow/10 px-2 py-1 text-xs text-text-secondary">
-                            {t('sortCards.organise.ticks.changed')}
-                          </p>
-                        ) : null}
-                      </article>
-                    )
-                  })}
-                </div>
-              ) : null}
-            </section>
-          )
-        })}
-
-        <button
-          type="button"
-          disabled={finishing || tickingId !== null}
-          onClick={() => void finishList()}
-          className="btn-primary min-h-12 w-full justify-center text-base"
-        >
-          {finishing ? (
-            <>
-              <Loader2 size={18} className="animate-spin" aria-hidden />
-              {t('sortCards.organise.ticks.finishing')}
-            </>
-          ) : t('sortCards.organise.ticks.finish')}
-        </button>
-        {allDone ? (
-          <p className="text-center text-xs text-text-muted">
-            {t('sortCards.organise.ticks.finishLocked')}
-          </p>
-        ) : null}
+        <SortSpreadBoard
+          tasks={adaptedTasks}
+          binders={allBinders}
+          ticks={ticks}
+          busyTaskId={tickingId}
+          bulkBusy={bulkTicking}
+          busy={finishing}
+          errors={rowErrors}
+          notice={tickNotice}
+          offline={!online}
+          offlineText={t('sortCards.organise.ticks.offline')}
+          savedNote={t('sortCards.organise.ticks.saved')}
+          progress={progress}
+          staying={stayingEntries}
+          holdName={binderName(setup.holdBinderId, t('sortCards.organise.preview.startingBinder'))}
+          boxName={binderName(setup.boxBinderId, t('sortCards.organise.preview.singlesBox'))}
+          onToggleTask={task => void toggleTick(task.raw || task)}
+          onFillSpread={fillSpread}
+          changedMessage={t('sortCards.organise.ticks.changed')}
+          emptyText={t('sortCards.organise.ticks.empty')}
+          finishLabel={t('sortCards.organise.ticks.finish')}
+          onFinish={() => void finishList()}
+          finishDisabled={finishing || tickingId !== null || bulkTicking}
+          finishNote={allDone ? t('sortCards.organise.ticks.finishLocked') : ''}
+          finishing={finishing}
+        />
       </div>
     )
   }
-
   return null
 }

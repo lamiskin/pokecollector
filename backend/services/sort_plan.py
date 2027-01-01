@@ -603,6 +603,8 @@ def _record_organise_left(record, context, reason):
             "copy_id": record.get("item_id"),
             "card_id": record.get("card_id"),
             "name": record.get("name"),
+            "images_small": record.get("images_small"),
+            "images_large": record.get("images_large"),
             "location": record.get("location") or {"kind": "none"},
         }
     context.setdefault("organise_left", []).append({
@@ -610,6 +612,8 @@ def _record_organise_left(record, context, reason):
         "copy_id": copy_item.get("copy_id"),
         "card_id": copy_item.get("card_id"),
         "name": copy_item.get("name"),
+        "images_small": copy_item.get("images_small"),
+        "images_large": copy_item.get("images_large"),
         "location": copy.deepcopy(copy_item.get("location") or {"kind": "none"}),
     })
 

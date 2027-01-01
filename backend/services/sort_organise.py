@@ -307,6 +307,9 @@ def list_view(db, user, state: dict) -> dict:
         "rev": state.get("rev"),
         "source": copy.deepcopy(state.get("source")),
         "tasks": tasks,
+        "left": copy.deepcopy(
+            state.get("left") if isinstance(state.get("left"), list) else []
+        ),
         "ticks": [str(key) for key in (state.get("ticks") or {}).keys()],
     }
 
@@ -410,6 +413,8 @@ def _left_entry(copy_item: dict, reason: str) -> dict:
         "copy_id": copy_item.get("copy_id"),
         "card_id": copy_item.get("card_id"),
         "name": copy_item.get("name"),
+        "images_small": copy_item.get("images_small"),
+        "images_large": copy_item.get("images_large"),
         "location": copy.deepcopy(copy_item.get("location") or {"kind": "none"}),
     }
 
@@ -1260,6 +1265,8 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         grouped_left[entry["reason"]].append({
             "card_id": entry.get("card_id"),
             "name": entry.get("name"),
+            "images_small": entry.get("images_small"),
+            "images_large": entry.get("images_large"),
             "location": copy.deepcopy(entry.get("location")),
         })
     reason_order = list(LEFT_REASON_ORDER) + sorted(
@@ -1340,4 +1347,9 @@ def new_organise_state(setup: dict, plan_result: dict) -> dict:
         "tasks": plan_result["tasks"],
     }
     state["source"] = plan_result["source"]
+    preview = plan_result.get("preview") if isinstance(plan_result.get("preview"), dict) else {}
+    kept = plan_result.get("left")
+    if not isinstance(kept, list):
+        kept = preview.get("left") if isinstance(preview.get("left"), list) else []
+    state["left"] = copy.deepcopy(kept)
     return state

@@ -319,6 +319,31 @@ function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false
       })
     }
     if (path === '/api/sort/binders') return json({ binders: BINDERS })
+    if (path === '/api/binders/4/layout' && method === 'GET') {
+      return json({
+        binder_id: 4,
+        layout: { page_count: 4, rows: 3, columns: 4, first_page_single: false },
+        placements: [
+          { id: 1, binder_card_id: 20, card_id: 'card-finish_en', page: 2, slot: 3 },
+          { id: 2, binder_card_id: 21, card_id: 'card-compare_en', page: 2, slot: 5 },
+        ],
+        entries: [
+          {
+            binder_card_id: 20, card_id: 'card-finish_en', name: 'Finish Friend',
+            images_small: '/api/images/card/card-finish_en/small',
+            images_large: '/api/images/card/card-finish_en/large',
+            collection_item_id: 11, has_scan_photo: false, variant: 'Normal',
+          },
+          {
+            binder_card_id: 21, card_id: 'card-compare_en', name: 'Compare Card',
+            images_small: '/api/images/card/card-compare_en/small',
+            images_large: '/api/images/card/card-compare_en/large',
+            collection_item_id: 12, has_scan_photo: false, variant: 'Normal',
+          },
+        ],
+        wishes: [],
+      })
+    }
     if (path === '/api/sort/setup' && method === 'GET') {
       return json({ ...SETUP, holdBinderId, boxBinderId })
     }
@@ -518,11 +543,16 @@ async function openSortList(page, options = {}) {
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
 }
 
+async function taskButton(page, taskId) {
+  return page.locator(`[data-sort-task="${taskId}"] button[aria-pressed]`).first()
+}
+
 test('Finish confirms when any card is unticked', async ({ page }) => {
   await openSortList(page)
-  const emberTask = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
+  const emberTask = await taskButton(page, 'put:101')
   await emberTask.click()
-  await expect(page.getByText('1 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await expect(page.getByText('1 of 4 moved')).toBeVisible()
+  await page.getByRole('button', { name: /Box check/ }).click()
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
@@ -536,10 +566,11 @@ test('Finish confirms when any card is unticked', async ({ page }) => {
 
 test('Finish does not confirm when every card is ticked', async ({ page }) => {
   await openSortList(page, { allowAllTicks: true })
-  for (const name of ['Ember Pup', 'Finish Friend', 'Compare Card', 'Mystery Trainer']) {
-    await page.locator('article', { hasText: name }).getByRole('button').first().click()
-  }
-  await expect(page.getByText('4 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await page.getByRole('button', { name: 'All 3 slots are filled → next' }).click()
+  await expect(page.getByText('3 of 4 moved')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Red Binder, pages 3–4' })).toBeVisible()
+  await page.getByRole('button', { name: 'All 1 slots are filled → next' }).click()
+  await expect(page.getByText('4 of 4 moved')).toBeVisible()
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
@@ -642,7 +673,7 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await putAway.click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   await expect(page.getByText('Tap a card after putting it away. Tap again to undo.')).toBeVisible()
-  await expect(page.getByText('0 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await expect(page.getByText('0 of 4 moved')).toBeVisible()
   await expect(page.getByText('This changed')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Find another place' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -651,26 +682,30 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByText('This changed')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Find another place' })).toHaveCount(0)
 
-  const emberTask = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
+  const emberTask = await taskButton(page, 'put:101')
   await emberTask.click()
-  await expect(page.getByText('1 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
+  await expect(page.getByText('1 of 4 moved')).toBeVisible()
   await expect(emberTask).toHaveAttribute('aria-pressed', 'true')
 
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
-  const emberAfterReload = page.locator('article', { hasText: 'Ember Pup' }).getByRole('button').first()
-  await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('heading', { name: 'Red Binder, pages 1–2' })).toBeVisible()
+  await expect(await taskButton(page, 'put:101')).toHaveAttribute('aria-pressed', 'true')
 
-  const trainerTask = page.locator('article', { hasText: 'Mystery Trainer' }).getByRole('button').first()
+  await page.getByRole('button', { name: /Red Binder, pages 3–4/ }).click()
+  const trainerTask = await taskButton(page, 'put:104')
   await trainerTask.click()
-  await expect(page.getByRole('alert')).toContainText('That pocket is no longer empty. Nothing was changed.')
+  await expect(page.locator('[data-sort-task="put:104"]').getByRole('alert'))
+    .toContainText('That pocket is no longer empty. Nothing was changed.')
 
-  await emberAfterReload.click()
-  await expect(page.getByText('0 of 4 done. Stop any time; the rest wait in the starting binder.')).toBeVisible()
-  await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'false')
-  await emberAfterReload.focus()
+  await page.getByRole('button', { name: /Red Binder, pages 1–2/ }).click()
+  const emberBack = await taskButton(page, 'put:101')
+  await emberBack.click()
+  await expect(page.getByText('0 of 4 moved')).toBeVisible()
+  await expect(emberBack).toHaveAttribute('aria-pressed', 'false')
+  await emberBack.focus()
   await page.keyboard.press('Space')
-  await expect(emberAfterReload).toHaveAttribute('aria-pressed', 'true')
+  await expect(emberBack).toHaveAttribute('aria-pressed', 'true')
 
   await page.getByRole('button', { name: 'Stop this sort' }).click()
   const filedDialog = page.getByRole('dialog')
@@ -678,12 +713,14 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await filedDialog.getByRole('button', { name: 'Back' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
+  await page.getByRole('button', { name: /Box check/ }).click()
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
   await expect(page.getByText('This sort is finished. Cards you did not tick stayed in the starting binder, and ticks can no longer be undone from this list.').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
-  await expect(emberAfterReload).toBeDisabled()
+  await page.getByRole('button', { name: /Red Binder, pages 1–2/ }).click()
+  await expect(await taskButton(page, 'put:101')).toBeDisabled()
 })
 
 test('sort setup room selector at phone and desktop', async ({ page, isMobile }) => {
