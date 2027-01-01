@@ -1,7 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, computed_field, field_validator, model_validator
 from typing import Optional, List, Any, Literal, Dict, Annotated
 from datetime import datetime, date
-from services.collection_variants import CollectionVariant
+from services.collection_variants import CollectionVariant, normalize_collection_variant
 from services.rarities import rarity_rank
 
 # An amount of money a client may send. JSON bodies can carry NaN and Infinity.
@@ -1003,6 +1003,56 @@ class CollectionBulkRemoveRequest(BulkRemoveRequest):
 
 class BinderEntriesBulkRemoveRequest(BulkRemoveRequest):
     remove_owned_copies: bool = False
+
+
+class BinderBulkAddItem(BaseModel):
+    collection_item_id: Optional[Annotated[int, Field(strict=True, gt=0)]] = None
+    card_id: Optional[Annotated[str, Field(strict=True, min_length=1, max_length=200)]] = None
+    quantity: Annotated[int, Field(strict=True, ge=1, le=99)]
+    variant: Optional[str] = None
+
+    @model_validator(mode="after")
+    def one_id_kind(self):
+        if (self.collection_item_id is None) == (self.card_id is None):
+            raise ValueError("Exactly one of collection_item_id or card_id is required")
+        if self.collection_item_id is not None and self.variant is not None:
+            raise ValueError("variant is only allowed with card_id")
+        if self.variant is not None:
+            try:
+                normalize_collection_variant(self.variant)
+            except ValueError as exc:
+                raise ValueError(str(exc)) from exc
+        return self
+
+
+class BinderBulkAddRequest(BaseModel):
+    items: List[BinderBulkAddItem] = Field(min_length=1, max_length=500)
+
+    @field_validator('items')
+    @classmethod
+    def unique_items(cls, values):
+        keys = set()
+        for item in values:
+            if item.collection_item_id is not None:
+                key = ('collection_item_id', item.collection_item_id)
+            else:
+                variant = normalize_collection_variant(item.variant) if item.variant is not None else None
+                key = ('card', item.card_id, variant)
+            if key in keys:
+                raise ValueError('items must not contain duplicates')
+            keys.add(key)
+        return values
+
+
+class BinderBulkAddFailure(BaseModel):
+    index: int
+    detail: str
+
+
+class BinderBulkAddResponse(BaseModel):
+    added: int
+    updated: int
+    failed: List[BinderBulkAddFailure] = Field(default_factory=list)
 
 
 class BulkRemoveResponse(BaseModel):

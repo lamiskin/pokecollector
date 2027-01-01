@@ -264,6 +264,7 @@ so time-zone conversion cannot move a release into the preceding month.
 | POST | `/api/binders/{binder_id}/optimize-prints` | Apply equivalent-print optimization |
 | POST | `/api/binders/{binder_id}/cards` | Add card to binder |
 | POST | `/api/binders/{binder_id}/collection-items` | Add owned collection item to binder |
+| POST | `/api/binders/{binder_id}/entries/bulk-add` | Add many cards to a Card List in one transaction |
 | POST | `/api/binders/add-owned-set` | Create a Card List populated from an owned set |
 | POST | `/api/binders/{binder_id}/add-owned-set` | Add owned cards from a set to an existing Card List |
 | PUT | `/api/binders/{binder_id}/entries/{binder_card_id}` | Update binder entry quantity |
@@ -979,6 +980,37 @@ race. That suite creates and removes only a randomly named test schema.
 Each item is committed independently, so one invalid or unavailable card does not roll back the rest of the batch. Existing rows are matched by card, variant, language, and current user.
 
 `bulk-add` ignores the `Idempotency-Key` header (see below).
+
+## Bulk Binder Add
+
+`POST /api/binders/{binder_id}/entries/bulk-add` adds up to 500 selected cards to
+one Card List in a single request and transaction. The body is
+`{"items": [...]}`:
+
+- Collection binders take `{"collection_item_id": int, "quantity": int}` items.
+- Planned binding lists (Wishlists) take
+  `{"card_id": str, "quantity": int, "variant": str?}` items.
+
+Each item names exactly one id kind. `quantity` is a strict integer from 1 to
+99, and duplicate `collection_item_id` or `(card_id, normalized variant)` items
+return 422 for the whole request. Missing or foreign binders return 404; Decks
+(planned or Real) and items whose id kind does not match the binder return 400.
+
+The response is `{"added": n, "updated": n, "failed": [{"index": i, "detail": str}]}`.
+Valid items still commit when another item fails per-item validation: a
+missing, foreign or hidden card or collection item, not enough unallocated
+copies (counting other collection binders and Real Decks), or an existing
+collection entry that would exceed 99. Collection entries increment their
+existing quantity; planned entries set the quantity and match on
+`(card_id, required_variant)` without a collection item. The route takes the
+established per-user allocation lock and binder row lock, loads the selected
+rows once, and uses one commit; an unexpected error rolls the whole request
+back.
+
+Tests: `test_binder_bulk_add.py` covers the rules through the real limiter
+middleware. Set `BINDER_BULK_ADD_POSTGRES_TEST=1` with a PostgreSQL
+`DATABASE_URL` and run `test_binder_bulk_add_postgres.py` for concurrent-add
+checks in an isolated schema.
 
 ## Idempotency
 

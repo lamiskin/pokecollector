@@ -11,7 +11,17 @@ from typing import List
 from api.auth import get_current_user
 from database import get_db
 from models import Binder, BinderCard, Card, CollectionCardPhoto, CollectionItem, Set, User, WishlistItem
-from schemas import BinderCreate, BinderUpdate, BinderResponse, BinderCardUpdate, BinderCardSwitch, BinderPrintOptimizationApply
+from schemas import (
+    BinderBulkAddFailure,
+    BinderBulkAddRequest,
+    BinderBulkAddResponse,
+    BinderCardSwitch,
+    BinderCardUpdate,
+    BinderCreate,
+    BinderPrintOptimizationApply,
+    BinderResponse,
+    BinderUpdate,
+)
 from api.collection import ensure_card_exists, _find_card_by_code, _annotate_scan_photos
 from services import pokemon_api
 from services.card_fallbacks import apply_cross_language_fallbacks
@@ -1449,6 +1459,27 @@ def add_card_to_binder(
     return {"message": "Card added to binder"}
 
 
+def _collection_binder_entry_quantity(
+    existing: BinderCard | None,
+    item: CollectionItem,
+    usage_count: int,
+    quantity: int,
+) -> tuple[int, int]:
+    """Check unallocated copies and return (entry quantity after adding, copies left)."""
+    owned = int(item.quantity or 0)
+    used = int(usage_count or 0)
+    if used + quantity > owned:
+        available = max(owned - used, 0)
+        raise HTTPException(
+            status_code=409,
+            detail=f"Only {available} unallocated {'copy' if available == 1 else 'copies'} remain for this collection item",
+        )
+    next_quantity = (stored_binder_quantity(existing.required_quantity) if existing else 0) + quantity
+    if next_quantity > 99:
+        raise HTTPException(status_code=422, detail="Required quantity must be between 1 and 99")
+    return next_quantity, owned - used - quantity
+
+
 @router.post("/{binder_id}/collection-items")
 def add_collection_item_to_binder(
     binder_id: int,
@@ -1488,38 +1519,30 @@ def add_collection_item_to_binder(
         BinderCard.collection_item_id == collection_item_id,
     ).first()
     usage_count = _collection_binder_usage_counts(db, current_user).get(collection_item_id, 0)
-    if usage_count + quantity > int(item.quantity or 0):
-        available = max(int(item.quantity or 0) - usage_count, 0)
-        raise HTTPException(
-            status_code=409,
-            detail=f"Only {available} unallocated {'copy' if available == 1 else 'copies'} remain for this collection item",
-        )
+    next_quantity, available_after = _collection_binder_entry_quantity(existing, item, usage_count, quantity)
 
     if existing:
-        next_quantity = stored_binder_quantity(existing.required_quantity) + quantity
-        if next_quantity > 99:
-            raise HTTPException(status_code=422, detail="Required quantity must be between 1 and 99")
         existing.required_quantity = next_quantity
         db.commit()
         return {
             "message": "Collection binder quantity updated",
             "required_quantity": next_quantity,
-            "available_quantity": int(item.quantity or 0) - usage_count - quantity,
+            "available_quantity": available_after,
         }
 
     bc = BinderCard(
         binder_id=binder_id,
         card_id=item.card_id,
         collection_item_id=collection_item_id,
-        required_quantity=quantity,
+        required_quantity=next_quantity,
         added_at=datetime.datetime.utcnow(),
     )
     db.add(bc)
     db.commit()
     return {
         "message": "Collection item added to binder",
-        "required_quantity": quantity,
-        "available_quantity": int(item.quantity or 0) - usage_count - quantity,
+        "required_quantity": next_quantity,
+        "available_quantity": available_after,
     }
 
 
@@ -2804,3 +2827,126 @@ def bulk_remove_binder_entries(
     return remove_card_list_entries(db, current_user.id, binder_id, request.item_ids, deck=False,
                                     release_placed=release_placed,
                                     remove_owned_copies=request.remove_owned_copies)
+
+
+@router.post('/{binder_id}/entries/bulk-add', response_model=BinderBulkAddResponse)
+def bulk_add_binder_entries(
+    binder_id: int,
+    request: BinderBulkAddRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Add many cards to a Card List in one transaction."""
+    lock_user_card_allocations(db, current_user.id)
+    binder = db.query(Binder).filter(
+        Binder.id == binder_id,
+        Binder.user_id == current_user.id,
+    ).with_for_update(of=Binder).first()
+    if not binder:
+        raise HTTPException(status_code=404, detail="Binder not found")
+    binder_type = binder.binder_type or "collection"
+    if binder_type in DECK_TYPES:
+        raise HTTPException(status_code=400, detail="Cards cannot be bulk-added to a Deck")
+    if binder_type == "collection":
+        if any(item.collection_item_id is None for item in request.items):
+            raise HTTPException(status_code=400, detail="Collection binders require an exact owned collection item")
+    elif any(item.card_id is None for item in request.items):
+        raise HTTPException(status_code=400, detail="Planned binders require card ids")
+
+    added = 0
+    updated = 0
+    failed: list[BinderBulkAddFailure] = []
+    try:
+        if binder_type == "collection":
+            item_ids = [item.collection_item_id for item in request.items]
+            items = db.query(CollectionItem).join(Card, Card.id == CollectionItem.card_id).filter(
+                CollectionItem.id.in_(item_ids),
+                CollectionItem.user_id == current_user.id,
+                visible_any_card_filter(db, current_user.id, "all"),
+            ).order_by(CollectionItem.id.asc()).with_for_update(of=CollectionItem).all()
+            items_by_id = {item.id: item for item in items}
+            usage_counts = _collection_binder_usage_counts(db, current_user)
+            existing_by_item = {
+                entry.collection_item_id: entry for entry in db.query(BinderCard).filter(
+                    BinderCard.binder_id == binder_id,
+                    BinderCard.collection_item_id.in_(item_ids),
+                ).all()
+            }
+            for index, requested in enumerate(request.items):
+                item = items_by_id.get(requested.collection_item_id)
+                if item is None:
+                    failed.append(BinderBulkAddFailure(index=index, detail="Collection item not found"))
+                    continue
+                existing = existing_by_item.get(item.id)
+                usage_count = int(usage_counts.get(item.id, 0) or 0)
+                try:
+                    next_quantity, _available = _collection_binder_entry_quantity(
+                        existing, item, usage_count, requested.quantity,
+                    )
+                except HTTPException as exc:
+                    failed.append(BinderBulkAddFailure(index=index, detail=str(exc.detail)))
+                    continue
+                if existing:
+                    existing.required_quantity = next_quantity
+                    updated += 1
+                else:
+                    db.add(BinderCard(
+                        binder_id=binder_id,
+                        card_id=item.card_id,
+                        collection_item_id=item.id,
+                        required_quantity=next_quantity,
+                        added_at=datetime.datetime.utcnow(),
+                    ))
+                    added += 1
+        else:
+            card_ids = [item.card_id for item in request.items]
+            cards = db.query(Card).filter(
+                Card.id.in_(card_ids),
+                visible_any_card_filter(db, current_user.id, "all"),
+            ).all()
+            cards_by_id = {card.id: card for card in cards}
+            existing_entries = {
+                (entry.card_id, entry.required_variant): entry for entry in db.query(BinderCard).filter(
+                    BinderCard.binder_id == binder_id,
+                    BinderCard.collection_item_id.is_(None),
+                    BinderCard.card_id.in_(card_ids),
+                ).all()
+            }
+            for index, requested in enumerate(request.items):
+                card = cards_by_id.get(requested.card_id)
+                if card is None:
+                    failed.append(BinderBulkAddFailure(index=index, detail="Card not found"))
+                    continue
+                try:
+                    _require_owned_custom_card(card, current_user.id)
+                    if not public_deck_accepts_card(binder, card):
+                        raise HTTPException(status_code=422, detail="Private custom cards cannot be added to a public deck")
+                except HTTPException as exc:
+                    failed.append(BinderBulkAddFailure(index=index, detail=str(exc.detail)))
+                    continue
+                required_variant = (
+                    normalize_collection_variant(requested.variant)
+                    if requested.variant is not None else None
+                )
+                existing = existing_entries.get((card.id, required_variant))
+                if existing:
+                    existing.required_quantity = requested.quantity
+                    updated += 1
+                else:
+                    db.add(BinderCard(
+                        binder_id=binder_id,
+                        card_id=card.id,
+                        required_quantity=requested.quantity,
+                        required_variant=required_variant,
+                        added_at=datetime.datetime.utcnow(),
+                    ))
+                    added += 1
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        logger.exception("Bulk binder add failed for binder_id=%s", binder_id)
+        raise HTTPException(status_code=500, detail="Could not add the selected cards. See the server log.")
+    return BinderBulkAddResponse(added=added, updated=updated, failed=failed)

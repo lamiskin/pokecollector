@@ -9,7 +9,7 @@ import { useState, useRef, useEffect, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Plus, Minus, Trash2, Package, Star, Download, Upload, X, Heart, HelpCircle, Pencil, MoreHorizontal, CheckSquare, Move } from 'lucide-react'
-import { getBinderCards, getBinderLayout, removeCardFromBinder, removeBinderEntry, addCardToBinder, addCollectionItemToBinder, getCollection, updateBinderEntry, getBinderEntryEquivalentPrints, getBinderPrintOptimization, applyBinderPrintOptimization, switchBinderEntryCard, addBinderEntryToWishlist, addBinderCardsToWishlist, convertWishlistBinderToCollection, convertCollectionBinderToWishlist, importBinderCsv, exportBinderCsv, getApiErrorMessage } from '../api/client'
+import { getBinderCards, getBinderLayout, removeCardFromBinder, removeBinderEntry, getCollection, updateBinderEntry, getBinderEntryEquivalentPrints, getBinderPrintOptimization, applyBinderPrintOptimization, switchBinderEntryCard, addBinderEntryToWishlist, addBinderCardsToWishlist, convertWishlistBinderToCollection, convertCollectionBinderToWishlist, importBinderCsv, exportBinderCsv, getApiErrorMessage } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
@@ -18,7 +18,7 @@ import { normalizeSearchText, textIncludes } from '../utils/textSearch'
 import { tcgdexLanguageLabel } from '../utils/tcgdexLanguages'
 import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { BINDER_SORT_OPTIONS, sortBinderCards } from '../utils/binderCards'
-import { partitionSettledResults } from '../utils/settledResults'
+import { addBinderSelection } from '../utils/binderBulkAdd'
 import { formatBinderCountSummary } from '../utils/binderCounts'
 import { binderPickerItemsWithQuantities, binderPickerQuantitiesAreValid, canConvertWishlistBinder } from '../utils/binderQuantity'
 import { CardDialog, CardLegend } from '../components/card-system'
@@ -144,23 +144,24 @@ export default function BinderDetail() {
     .filter(({ free }) => free > 0), [collectionData, data])
 
   const pickerSelectionMutation = useMutation({
-    mutationFn: async ({ items }) => {
-      const pickerIds = items.map(item => item.id)
-      const requests = items.map(({ id, quantity, variant }) => (
-        isWishlist
-          ? addCardToBinder(parseInt(binderId), id, quantity, variant)
-          : addCollectionItemToBinder(parseInt(binderId), id, quantity)
-      ))
-      const results = await Promise.allSettled(requests)
-      return partitionSettledResults(pickerIds, results)
-    },
+    mutationFn: ({ items }) => addBinderSelection({
+      binderId: parseInt(binderId),
+      items,
+      isWishlist,
+    }),
     onSuccess: ({ succeededIds, failed }) => {
+      const failureReason = (failure) => (
+        typeof failure?.reason === 'string'
+          ? failure.reason
+          : apiErrorDetail(failure?.reason, '')
+      )
       if (failed.length === 0) {
         toast.success(`${t('common.add')} ${succeededIds.length} ✓`)
       } else if (succeededIds.length > 0) {
-        toast.error(`${succeededIds.length} ✓ · ${failed.length} ${t('card.addFailed')}`)
+        const firstFailure = failureReason(failed[0])
+        toast.error(`${succeededIds.length} ✓ · ${failed.length} ${t('card.addFailed')}${firstFailure ? ` · ${firstFailure}` : ''}`)
       } else {
-        toast.error(apiErrorDetail(failed[0]?.reason, t('card.addFailed')))
+        toast.error(failureReason(failed[0]) || t('card.addFailed'))
       }
     },
     onSettled: async () => {
