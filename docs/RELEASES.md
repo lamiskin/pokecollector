@@ -45,6 +45,7 @@ pulled by digest, never rebuilt on the server.
 | `fork-v1.67.1-13` | `f589c20` | `505bf9d` (1.67.1) | `sha256:12060570ef1f7408170ce27792f8e8adf6da09ca5996061f77ef7d181fdb7213` | `sha256:99433a27d11adfd5e12916a5eaad9a17a89de6dc72bd7413e9703a4f224bb354` | 2026-12-31 |
 | `fork-v1.67.1-14` | `5ccdd5c` | `505bf9d` (1.67.1) | `sha256:5d55f2d361bcce8a732cea3b5ff15f7237804207f96e7c250d9bc1e52296944d` | `sha256:179bd25e041d05f1ee50c28d07a7efb61a49a85529ac30a58b5f9d59aecf0d17` | 2026-12-31 |
 | `fork-v1.67.1-15` | `475fee6` | `505bf9d` (1.67.1) | `sha256:55d201b91d5c59b1ee679f0ec5b5cd2658962cd166057e17a2debe7a0384e84a` | `sha256:95cdebebac809173fb0e181d1bedbb2cb6d6093e4f2cccfabaf489d9fee37d0a` | 2027-01-01 |
+| `fork-v1.67.1-16` | `e72b705` | `505bf9d` (1.67.1) | `sha256:fb72d5803aaf63b14ba82d5452402b08bac6b7bf44c37845c49fd7c942c29685` | `sha256:aee3aa461e58d49246dbdf025364153babe0104bcb140c2a65459e6a57c49072` | 2027-01-01 |
 
 `fork-v1.55.1-1` is deliberately absent: it is a local annotated tag on
 `2f3c2b8` (the OIDC release candidate) and names the local images Prod ran
