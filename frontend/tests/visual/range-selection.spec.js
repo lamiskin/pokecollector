@@ -265,7 +265,7 @@ test('card search selects a range within the current page', async ({ page }) => 
   await expect(actions).toContainText('3 selected')
 })
 
-test('wishlist selects a range and has a select-all-shown button', async ({ page }) => {
+test('wishlist selects a range and can select all visible', async ({ page }) => {
   const items = Array.from({ length: 4 }, (_, index) => {
     const id = index + 1
     const card = makeCard(`wish-${id}_en`, `Wish card ${id}`, index, 4)
@@ -288,7 +288,7 @@ test('wishlist selects a range and has a select-all-shown button', async ({ page
   await entries.nth(0).click()
   await entries.nth(2).click({ modifiers: ['Shift'] })
   await expect(page.getByRole('region', { name: 'Selection actions' })).toContainText('3 selected')
-  await page.getByRole('button', { name: 'Select all shown', exact: true }).click()
+  await page.getByRole('button', { name: 'Select visible', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Selection actions' })).toContainText('4 selected')
 })
 
