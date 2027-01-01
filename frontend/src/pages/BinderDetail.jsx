@@ -616,7 +616,8 @@ export default function BinderDetail() {
             </button>
           </div>
         ) : (
-        <div className="flex shrink-0 items-center gap-2 sm:shrink sm:flex-wrap">
+        <BulkRemovalActions selection={bulkRemoval} empty={visibleCards.length === 0}>
+          <div className="flex shrink-0 items-center gap-2 sm:shrink sm:flex-wrap">
           {!pagesView && <div className="hidden sm:block"><BulkRemovalToggle selection={bulkRemoval} empty={visibleCards.length === 0} /></div>}
           <button
             onClick={toggleAddMode}
@@ -626,17 +627,17 @@ export default function BinderDetail() {
           >
             <Plus size={16} aria-hidden /> <span className="sr-only sm:not-sr-only">{t('binders.addCards')}</span>
           </button>
-          {!bulkRemoval.active && headerActions.map(({ key, icon: Icon, label: actionLabel, short, disabled, run }) => (
+          {headerActions.map(({ key, icon: Icon, label: actionLabel, short, disabled, run }) => (
             <button key={key} type="button" onClick={run} className="btn-ghost hidden flex-shrink-0 px-2 sm:inline-flex" disabled={disabled} title={actionLabel} aria-label={actionLabel}>
               <Icon size={16} className="flex-shrink-0" aria-hidden /> {short}
             </button>
           ))}
-          {!bulkRemoval.active && <button ref={actionsButtonRef} type="button" className="btn-ghost min-h-11 min-w-11 px-0 sm:hidden" aria-haspopup="dialog" aria-label={t('binderTypes.moreActions')} title={t('binderTypes.moreActions')} onClick={() => setShowActions(true)}>
+          <button ref={actionsButtonRef} type="button" className="btn-ghost min-h-11 min-w-11 px-0 sm:hidden" aria-haspopup="dialog" aria-label={t('binderTypes.moreActions')} title={t('binderTypes.moreActions')} onClick={() => setShowActions(true)}>
             <MoreHorizontal size={18} aria-hidden />
-          </button>}
+          </button>
           <input ref={fileInputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={handleImportFile} />
-          {bulkRemoval.active && <BulkRemovalActions selection={bulkRemoval} empty={visibleCards.length === 0} />}
         </div>
+        </BulkRemovalActions>
         )}
       </header>
 

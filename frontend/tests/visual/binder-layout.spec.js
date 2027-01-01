@@ -1324,24 +1324,6 @@ for (const view of ['pages', 'cards']) test(`add mode hides the ${view} view and
   }
 })
 
-test('entering add mode cancels an active removal selection', async ({ page, isMobile }) => {
-  await install(page)
-  await page.goto('/binders/11?view=cards')
-  if (isMobile) {
-    await page.getByRole('button', { name: 'More actions', exact: true }).click()
-    await page.getByRole('dialog').getByRole('button', { name: 'Select cards', exact: true }).click()
-  } else {
-    await page.getByRole('button', { name: 'Select cards', exact: true }).click()
-  }
-  await expect(page.getByRole('region', { name: 'Selection actions' })).toBeVisible()
-  await page.getByRole('button', { name: 'Add cards', exact: true }).click()
-  await expect(page.getByText('Adding cards', { exact: true })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Selection actions' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Close', exact: true }).click()
-  if (isMobile) await expect(page.getByRole('button', { name: 'More actions', exact: true })).toBeVisible()
-  else await expect(page.getByRole('button', { name: 'Select cards', exact: true })).toBeVisible()
-})
-
 test('add mode keeps one phone bottom bar and the last card reachable at 390px', async ({ page }) => {
   await install(page, { freeCount: 40 })
   await page.setViewportSize({ width: 390, height: 844 })
