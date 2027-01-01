@@ -165,7 +165,9 @@ them with CollectorVision on the backend. It is off unless an instance opts in.
   ```
 
 - **Catalogue cache.** The image sets `COLLECTORVISION_CACHE=/app/data/collectorvision`
-  and seeds an empty cache from `/opt/collectorvision-seed`. A background job
+  and seeds an empty cache from `/opt/collectorvision-seed`. The seed is
+  whatever catalogue the publisher serves when the image is built (not a
+  pinned version). A background job
   refreshes the catalogues every 24 hours (`CV_CATALOG_UPDATE_HOURS`, first run
   about 10 minutes after start). Compose mounts it from
   `COLLECTORVISION_HOST_DIR` (the env examples use `instances/<name>/collectorvision`),
