@@ -194,6 +194,7 @@ def get_sort_binders(
         "options": {
             "special": saved.get("special"),
             "character": saved.get("character"),
+            "regional": saved.get("regional"),
         },
     }
 
@@ -318,6 +319,8 @@ def put_sort_setup(
         source["special"] = saved.get("special")
     if "character" not in source:
         source["character"] = saved.get("character")
+    if "regional" not in source:
+        source["regional"] = saved.get("regional")
     setup = normalize_sort_setup(source)
     problem = setup_problem(db, current_user.id, setup)
     if problem is not None:
@@ -339,11 +342,14 @@ def patch_sort_options(
     options = {
         "special": dict(saved.get("special") or {}),
         "character": bool(saved.get("character")),
+        "regional": bool(saved.get("regional")),
     }
     if data.special is not None:
         options["special"].update(data.special.model_dump(exclude_none=True))
     if data.character is not None:
         options["character"] = data.character
+    if data.regional is not None:
+        options["regional"] = data.regional
     return save_sort_options(db, current_user.id, options)
 
 
@@ -510,7 +516,7 @@ def _apply_family_sections(entries: list[dict], copies_all: list[dict], facts_by
     anchors = []
     for copy_item in copies_all or []:
         facts = facts_by_copy.get(copy_item.get("copy_id"))
-        if facts is None or not facts.line_id or facts.section in {"special", "character"}:
+        if facts is None or not facts.line_id or facts.section in {"special", "character", "regional"}:
             continue
         lang = copy_item.get("lang") or ""
         members.append({

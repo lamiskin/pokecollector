@@ -98,6 +98,7 @@ async function install(page, {
   const defaultOptions = () => ({
     special: { enabled: false, ex: true, rare: true, art: true, ace: true, pikachu: true, holo: true },
     character: false,
+    regional: false,
   })
   const options = initialOptions
     ? {
@@ -114,6 +115,7 @@ async function install(page, {
     list.push(options.special.enabled ? 'special' : 'ex')
     list.push('supporters', 'items', 'tools', 'stadiums', 'energy')
     if (options.character) list.push('character')
+    if (options.regional) list.push('regional')
     return list
   }
   const writes = []
@@ -154,6 +156,7 @@ async function install(page, {
         options.special = { ...options.special, ...body.special }
       }
       if (body.character !== undefined) options.character = Boolean(body.character)
+      if (body.regional !== undefined) options.regional = Boolean(body.regional)
       return json(options)
     }
     if (path.startsWith('/api/sort/binders/') && request.method() === 'PATCH') {
@@ -312,6 +315,9 @@ test('options off shows no sub-options and keeps the original sections', async (
   await expect(specialToggle).toHaveAttribute('aria-pressed', 'false')
   await expect(page.getByRole('button', { name: 'Give Character Pokémon their own section' }))
     .toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: 'Give regional forms their own section' }))
+    .toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: 'Regional forms', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'ACE SPEC' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Ask about other holos' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Special cards', exact: true })).toHaveCount(0)
@@ -369,6 +375,16 @@ test('character toggle saves only the character key and offers its section', asy
   await expect.poll(() => fixture.optionWrites.length).toBe(1)
   expect(fixture.optionWrites[0]).toEqual({ character: true })
   await expect(page.getByRole('button', { name: 'Character Pokémon', exact: true })).toBeVisible()
+  await expect(page.getByText('No pages are set aside for this yet. New cards will ask for a page or wait in Shoebox.')).toBeVisible()
+})
+
+test('regional toggle saves only the regional key and offers its section', async ({ page }) => {
+  const fixture = await install(page, { withOptions: true })
+  await page.goto('/sort/sections')
+  await page.getByRole('button', { name: 'Give regional forms their own section' }).click()
+  await expect.poll(() => fixture.optionWrites.length).toBe(1)
+  expect(fixture.optionWrites[0]).toEqual({ regional: true })
+  await expect(page.getByRole('button', { name: 'Regional forms', exact: true })).toBeVisible()
   await expect(page.getByText('No pages are set aside for this yet. New cards will ask for a page or wait in Shoebox.')).toBeVisible()
 })
 

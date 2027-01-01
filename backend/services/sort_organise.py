@@ -746,7 +746,7 @@ def plan_organise(db, user, setup: dict, request) -> dict:
     for copy_item in copies:
         copy_id = copy_item["copy_id"]
         facts = facts_by_copy.get(copy_id)
-        if facts is None or not facts.line_id or facts.section in {"special", "character"}:
+        if facts is None or not facts.line_id or facts.section in {"special", "character", "regional"}:
             continue
         lang = copy_item.get("lang") or ""
         members.append({
@@ -791,7 +791,7 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         if facts is None:
             final_facts[copy_id] = None
             continue
-        if facts.line_id and facts.section not in {"special", "character"}:
+        if facts.line_id and facts.section not in {"special", "character", "regional"}:
             family = (str(facts.line_id), copy_item.get("lang") or "")
             final_section = section_map.get(family, facts.section)
             final_facts[copy_id] = CardPlacementFacts(

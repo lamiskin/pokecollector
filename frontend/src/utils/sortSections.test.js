@@ -25,12 +25,14 @@ describe('sortSections', () => {
     expect(pageSectionMap({}).size).toBe(0)
   })
 
-  it('adds colours for special and character while keeping the 16-section fallback', () => {
+  it('adds colours for special, character and regional while keeping the 16-section fallback', () => {
     expect(SORT_SECTION_COLORS.special).toBe('#facc15')
     expect(SORT_SECTION_COLORS.character).toBe('#f472b6')
+    expect(SORT_SECTION_COLORS.regional).toBe('#d946ef')
     expect(SORT_SECTIONS).toHaveLength(16)
     expect(SORT_SECTIONS).not.toContain('special')
     expect(SORT_SECTIONS).not.toContain('character')
+    expect(SORT_SECTIONS).not.toContain('regional')
   })
 
   it('defines a label key and colour for every section', () => {

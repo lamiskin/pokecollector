@@ -434,6 +434,45 @@ class SortOrganiseTests(unittest.TestCase):
         started = self.start(binder_ids=[self.black.id], sections=["grass"])
         self.assertEqual(started["tasks"], [])
 
+    def test_regional_marked_page_is_home_only_while_option_is_on(self):
+        vulpix = self.add_card(
+            "org-alola-vulpix_en", "Alolan Vulpix", dex_ids=[37],
+            types=["Water"], rarity="Common",
+        )
+        ninetales = self.add_card(
+            "org-alola-ninetales_en", "Alolan Ninetales", dex_ids=[38],
+            types=["Water"], rarity="Common",
+        )
+        black = self.db.get(Binder, self.black.id)
+        black.page_sections = {**(black.page_sections or {}), "5": "regional"}
+        self.db.commit()
+        self.place_owned(vulpix, binder=self.black, page=5, slots=(1,))
+        self.place_owned(ninetales, binder=self.black, page=5, slots=(2,))
+
+        # Off: the regional page is not home; the family moves to Water.
+        started = self.start(binder_ids=[self.black.id], sections=["water"])
+        self.assertEqual(len(started["tasks"]), 2, started)
+        self.assertEqual({task["section"] for task in started["tasks"]}, {"water"})
+        self.assertEqual({task["to"]["binder_id"] for task in started["tasks"]}, {self.black.id})
+        self.assertEqual({task["to"]["page"] for task in started["tasks"]}, {3})
+        self.finish(started["rev"])
+
+        # On: both copies are already home on the regional page.
+        row = self.db.query(UserSetting).filter(
+            UserSetting.user_id == self.user.id,
+            UserSetting.key == "sort_cards_setup",
+        ).one()
+        setup = json.loads(row.value)
+        setup["regional"] = True
+        row.value = json.dumps(setup)
+        self.db.commit()
+        preview = self.preview(binder_ids=[self.black.id], sections=["regional"])
+        self.assertEqual(
+            preview["counts"], {"place": 0, "box": 0, "hold": 0, "left": 0}, preview,
+        )
+        settled = self.start(binder_ids=[self.black.id], sections=["regional"])
+        self.assertEqual(settled["tasks"], [])
+
     # ── 4. control: unchosen binder ──────────────────────────────────────
 
     def test_control_same_cards_in_an_unchosen_binder_do_not_move(self):

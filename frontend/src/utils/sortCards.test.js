@@ -28,12 +28,14 @@ describe('sort new cards helpers', () => {
       ...setup,
       special: { enabled: true, ex: true, rare: true, art: true, ace: true, pikachu: true, holo: true },
       character: true,
+      regional: true,
     })
     expect(payload).toEqual({
       holdBinderId: 3, boxBinderId: 5, variant: 'Reverse Holo', condition: 'NM', room: 8,
     })
     expect(Object.keys(payload)).not.toContain('special')
     expect(Object.keys(payload)).not.toContain('character')
+    expect(Object.keys(payload)).not.toContain('regional')
   })
 
   it('normalises the setup and builds a sort-mode Live scan session without touching Live scan setup', () => {
