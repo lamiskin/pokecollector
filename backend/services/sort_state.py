@@ -46,6 +46,17 @@ def normalize_sort_state(raw) -> dict | None:
     }
     if "source" in raw:
         normalized["source"] = copy.deepcopy(raw.get("source"))
+    if "left" in raw:
+        normalized["left"] = copy.deepcopy(
+            raw.get("left") if isinstance(raw.get("left"), list) else []
+        )
+    if isinstance(raw.get("frozen_view"), dict):
+        frozen = raw.get("frozen_view")
+        normalized["frozen_view"] = {
+            "verdicts": copy.deepcopy(frozen.get("verdicts") if isinstance(frozen.get("verdicts"), dict) else {}),
+            "questions": copy.deepcopy(frozen.get("questions") if isinstance(frozen.get("questions"), list) else []),
+            "places": copy.deepcopy(frozen.get("places") if isinstance(frozen.get("places"), dict) else {}),
+        }
     return normalized
 
 

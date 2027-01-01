@@ -14,9 +14,11 @@ from services.binder_places import (
     find_places, load_binder_world, ordered_card_target,
 )
 from services.card_sections import evolution_lines_by_id, is_fossil_member_key
-from services.sort_copies import facts_for_copies, load_owned_copies, special_pages
+from services.sort_copies import (
+    facts_for_copies, load_owned_copies, special_pages, without_job_scanned_copies,
+)
 from services.sort_moves import wish_matches_task_member
-from services.sort_rules import TYPE_SECTIONS, rules_of
+from services.sort_rules import TYPE_SECTIONS, effective_mark, rules_of
 
 
 def _plan_error(code, message, **extra):
@@ -232,13 +234,13 @@ def _card_snapshot(record):
     }
 
 
-def _plan_context(db, user, setup, view):
+def _plan_context(db, user, setup, view, extra_page_marks=None):
     rules = rules_of(setup)
-    copies = load_owned_copies(
+    copies = without_job_scanned_copies(load_owned_copies(
         db, user.id,
         start_binder_id=setup.get("holdBinderId"),
         box_binder_id=setup.get("boxBinderId"),
-    )
+    ), view, setup)
     copies_by_id = {copy_item["copy_id"]: copy_item for copy_item in copies}
     world = load_binder_world(
         db, user.id,
@@ -246,6 +248,21 @@ def _plan_context(db, user, setup, view):
         hold_binder_id=setup.get("holdBinderId"),
         rules=rules,
     )
+    for mark in extra_page_marks or []:
+        if not isinstance(mark, dict):
+            continue
+        try:
+            binder_id = int(mark["binder_id"])
+            page = int(mark["page"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        for binder in world.get("binders", []):
+            if int(binder.get("id", -1)) != binder_id:
+                continue
+            pages_map = dict(binder.get("pages") or {})
+            pages_map[str(page)] = effective_mark(mark.get("section"), rules)
+            binder["pages"] = pages_map
+            break
     facts_by_copy = facts_for_copies(
         db, copies, rules, special_pages(world, rules),
     )
@@ -603,6 +620,8 @@ def _record_organise_left(record, context, reason):
             "copy_id": record.get("item_id"),
             "card_id": record.get("card_id"),
             "name": record.get("name"),
+            "images_small": record.get("images_small"),
+            "images_large": record.get("images_large"),
             "location": record.get("location") or {"kind": "none"},
         }
     context.setdefault("organise_left", []).append({
@@ -610,6 +629,8 @@ def _record_organise_left(record, context, reason):
         "copy_id": copy_item.get("copy_id"),
         "card_id": copy_item.get("card_id"),
         "name": copy_item.get("name"),
+        "images_small": copy_item.get("images_small"),
+        "images_large": copy_item.get("images_large"),
         "location": copy.deepcopy(copy_item.get("location") or {"kind": "none"}),
     })
 
@@ -1237,8 +1258,8 @@ def _reserve_other_tasks(world_state, tasks, ticked_ids=None):
             )
 
 
-def build_plan(db, user, setup, view, only_unit_key=None, existing_plan=None):
-    context = _plan_context(db, user, setup, view)
+def build_plan(db, user, setup, view, only_unit_key=None, existing_plan=None, extra_page_marks=None):
+    context = _plan_context(db, user, setup, view, extra_page_marks=extra_page_marks)
     world_state = context["world_state"]
     tasks = []
     if only_unit_key is not None and existing_plan is not None:
@@ -1390,7 +1411,7 @@ def _location_matches(live, expected):
     return True
 
 
-def annotate_plan(db, user, setup, plan, job_id=None):
+def annotate_plan(db, user, setup, plan, job_id=None, ticks=None):
     """Return the frozen plan with a live `changed` flag on each task."""
     if not isinstance(plan, dict):
         return plan
@@ -1420,11 +1441,11 @@ def annotate_plan(db, user, setup, plan, job_id=None):
             )] = placement
         except (KeyError, TypeError, ValueError):
             continue
-    copies = load_owned_copies(
+    copies = without_job_scanned_copies(load_owned_copies(
         db, user.id,
         start_binder_id=setup.get("holdBinderId"),
         box_binder_id=setup.get("boxBinderId"),
-    )
+    ), {"ticks": ticks or {}, "plan": plan}, setup)
     copies_by_id = {copy_item["copy_id"]: copy_item for copy_item in copies}
     facts_by_copy = facts_for_copies(
         db, copies, rules, special_pages(world, rules),

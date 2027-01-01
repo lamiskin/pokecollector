@@ -75,7 +75,7 @@ Rules:
 | 15 | Non-blocking own-photo upload on scan add | `fork-only` | `fork-v1.67.1-10` |
 | 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
 | 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | `fork-v1.67.1-12` |
-| 18 | Sort new cards guided filing | `fork-only` | `fork-v1.67.1-13`, changes to `fork-v1.67.1-15` |
+| 18 | Sort new cards guided filing | `fork-only` | `fork-v1.67.1-13`, changes to `fork-v1.67.1-18` |
 | 19 | Shift-click range selection | `upstream-candidate` | `fork-v1.67.1-15` |
 | 20 | Binder picker bulk add in one request | `fork-only` | `fork-v1.67.1-15` |
 
@@ -611,6 +611,13 @@ Rules:
   Items, and a missing fossil leaves a wished gap. Fossil wishes are
   card-based because fossils have no dex number; Japanese fossil Item names
   are not in the bundled data yet.
+- **Visual ticking (fork-v1.67.1-18):** both tick lists show one binder spread
+  at a time with glowing destination pockets, a confirm-all button and a box
+  check of cards staying or leaving; answered questions collapse; uncertain
+  scans use the scan review comparison; exact duplicates are marked without a
+  question; thumbnails open full screen; question and binder order is fixed.
+  Place previews come from the same planner as the tick tasks, covered by
+  `test_sort_invariants.py` and `test_sort_rules_contract.py`.
 
 ### 17. Same-origin Advanced Holo publisher in fork builds
 

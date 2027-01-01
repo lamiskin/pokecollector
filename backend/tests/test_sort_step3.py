@@ -232,6 +232,31 @@ class SortStep3Tests(unittest.TestCase):
         self.assertIsNone(record["place"])
         self.assertIn("line:4:en", resolved["places"])
 
+    def test_exact_duplicate_of_owned_copy_skips_preference_and_marks_duplicate(self):
+        card = self.add_card("exact-4_en", "Exact Card")
+        self.add_owned(card, variant="Normal", condition="NM", quantity=1, slots=(2, 3))
+        job, items = self.make_job([{
+            "card": card,
+            "capture": {"variant": "Normal", "condition": "NM"},
+        }])
+        view = self.begin(job)
+        self.assertEqual(view["questions"], [])
+        record = view["verdicts"][str(items[0].id)]
+        self.assertEqual(record["verdict"], "same")
+        self.assertEqual(record["reason"], "duplicate_owned")
+        self.assertIsNone(record["question"])
+        self.assertIsNone(record["place"])
+        closed = self.client.post(f"/api/sort/jobs/{job.id}/close")
+        self.assertEqual(closed.status_code, 200, closed.text)
+        # Same card, different finish or condition still compares as today.
+        job2, items2 = self.make_job([{
+            "card": card,
+            "capture": {"variant": "Normal", "condition": "LP"},
+        }])
+        view2 = self.begin(job2)
+        record2 = view2["verdicts"][str(items2[0].id)]
+        self.assertNotEqual(record2["reason"], "duplicate_owned")
+
     def test_choose_copy_question_from_asked_to_resolved_uses_chosen_copy(self):
         card = self.add_card("copy-4_en", "Copy Card")
         self.add_owned(card, quantity=2, slots=(1, 2))

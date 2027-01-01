@@ -37,7 +37,7 @@ const SORT_BINDERS = [
   sortBinder({ id: 4, name: 'Blue Binder', color: '#3B82F6', pages: 20 }),
   sortBinder({ id: 5, name: 'Starting Binder', color: '#EAB308', pages: 10 }),
   sortBinder({ id: 6, name: 'Singles Box', color: '#22C55E', pages: null }),
-  sortBinder({ id: 7, name: 'Black Binder', color: '#111111', pages: 12 }),
+  sortBinder({ id: 7, name: 'Black Binder', color: '#111111', pages: 40, rows: 5, columns: 4 }),
 ]
 
 function makeTask({
@@ -187,8 +187,12 @@ function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+function taskRow(page, name) {
+  return page.locator('[data-sort-task]').filter({ hasText: name })
+}
+
 function tickButton(page, name) {
-  return page.getByRole('button', { name: new RegExp(`^${escapeRegex(name)}(\\s|$)`) })
+  return taskRow(page, name).locator('button[aria-pressed]').first()
 }
 
 async function install(page, options = {}) {
@@ -215,6 +219,22 @@ async function install(page, options = {}) {
       rev,
       source: { binder_ids: [3] },
       tasks: tasks.map(task => ({ ...task })),
+      left: [
+        {
+          reason: 'full',
+          cards: [{
+            card_id: 'card-full', name: 'Full Family',
+            location: { kind: 'pocket', binder_id: 3, binder_name: 'Red Binder', page: 1, slot: 2 },
+          }],
+        },
+        {
+          reason: 'blocked',
+          cards: [{
+            card_id: 'card-blocked', name: 'Blocked Buddy',
+            location: { kind: 'not_placed', binder_id: 3, binder_name: 'Red Binder' },
+          }],
+        },
+      ],
       ticks: Array.from(serverTicks),
     }
   }
@@ -268,6 +288,17 @@ async function install(page, options = {}) {
         spares: {},
         roomTarget: 4,
         boxBinderName: 'Singles Box',
+      })
+    }
+    const layoutMatch = path.match(/^\/api\/binders\/(\d+)\/layout$/)
+    if (layoutMatch && method === 'GET') {
+      const binder = SORT_BINDERS.find(item => Number(item.id) === Number(layoutMatch[1]))
+      return json({
+        binder_id: Number(layoutMatch[1]),
+        layout: binder?.layout ? { ...binder.layout, first_page_single: false } : null,
+        placements: [],
+        entries: [],
+        wishes: [],
       })
     }
     if (path === '/api/sort/setup' && method === 'GET') {
@@ -383,6 +414,8 @@ test('choose, preview, start, tick and untick send the expected request bodies',
   await expect(page.getByText('You can leave and come back. Your place is saved.')).toBeVisible()
   expect(fixture.startWrites).toHaveLength(1)
   expect(fixture.startWrites[0]).toEqual(fixture.previewWrites[0])
+  await expect(page.getByRole('heading', { name: 'Black Binder, pages 1–2' })).toBeVisible()
+  await page.getByRole('button', { name: /Black Binder, pages 3–4/ }).click()
 
   const row = tickButton(page, 'Ember Buddy')
   await expect(row).toHaveAttribute('aria-pressed', 'false')
@@ -394,7 +427,7 @@ test('choose, preview, start, tick and untick send the expected request bodies',
   await row.click()
   await expect(row).toHaveAttribute('aria-pressed', 'false')
   expect(fixture.tickWrites[1]).toEqual({ task_id: 'organise:copy-1', on: false, rev: 2 })
-  await expect(page.getByRole('heading', { name: 'Red Binder, page 2 (0 of 2 done)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Black Binder, pages 3–4' })).toBeVisible()
   expect(fixture.organiseRequests.filter(request => request.method === 'GET')).toHaveLength(1)
 })
 
@@ -437,27 +470,36 @@ test('ticking a holo disables Start until Update plan and Start carries special_
   expect(fixture.startWrites[0].special_copy_ids).toEqual(['copy-holo-1'])
 })
 
-test('tick groups follow where each card is now, not its target', async ({ page }) => {
-  await openTicks(page)
-  await expect(page.getByRole('heading', { name: 'Red Binder, page 2 (0 of 2 done)' })).toBeVisible()
-  const headings = (await page.locator('h2').allTextContents()).map(text => text.trim())
-  expect(headings).toEqual([
-    'Red Binder, page 2 (0 of 2 done)',
-    'Red Binder, page 4 (0 of 1 done)',
-    'Blue Binder, page 1 (0 of 1 done)',
-    'Red Binder, Not placed (0 of 1 done)',
-  ])
-  expect(headings.some(text => text.includes('Black Binder'))).toBe(false)
-  await expect(tickButton(page, 'Ember Buddy')).toContainText('Black Binder, page 3, pocket 5')
-  await expect(tickButton(page, 'Leafy Folk')).toContainText('Singles box: waiting for family')
-  await expect(tickButton(page, 'Odd Spark')).toContainText('Starting Binder: extra copy')
+test('spreads show real origins and keep box, holding and staying decisions', async ({ page }) => {
+  await openTicks(page, {
+    extraViews: true,
+  })
+  await expect(page.getByText('0 of 5 moved')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Black Binder, pages 1–2' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Black Binder, pages 1–2/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Black Binder, pages 3–4/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Box check/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Take from Red Binder' })).toBeVisible()
+  await expect(taskRow(page, 'Tide Pals')).toContainText('Page 4, pocket 2')
+
+  await page.getByRole('button', { name: /Black Binder, pages 3–4/ }).click()
+  await expect(page.locator('[data-sort-task="organise:copy-1"]')).toContainText('Page 2, pocket 1')
+  await expect(taskRow(page, 'Second Spark')).toContainText('Page 2, pocket 2')
+
+  await page.getByRole('button', { name: /Box check/ }).click()
+  await expect(page.getByRole('heading', { name: 'Cards going to Starting Binder' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Cards going to Singles Box' })).toBeVisible()
+  await expect(taskRow(page, 'Leafy Folk')).toContainText('Singles Box')
+  await expect(taskRow(page, 'Odd Spark')).toContainText('Starting Binder')
+  await expect(page.locator('[data-sort-staying]')).toHaveCount(2)
+  await expect(page.locator('[data-sort-staying]').first()).toContainText('Full Family')
 })
 
 test('a 409 on one tick shows the server message on that row and leaves other rows working', async ({ page }) => {
   const fixture = await openTicks(page, {
     tickConflict: { 'organise:copy-2': 'That pocket is now full.' },
   })
-  const tideRow = page.locator('article').filter({ hasText: 'Tide Pals' })
+  const tideRow = taskRow(page, 'Tide Pals')
   const tideButton = tickButton(page, 'Tide Pals')
   await tideButton.click()
   await expect(tideRow.getByRole('alert')).toBeVisible()
@@ -465,9 +507,11 @@ test('a 409 on one tick shows the server message on that row and leaves other ro
   await expect(tideButton).toHaveAttribute('aria-pressed', 'false')
   await expect(tideButton).toBeEnabled()
 
+  await page.getByRole('button', { name: /Black Binder, pages 3–4/ }).click()
   const ember = tickButton(page, 'Ember Buddy')
   await ember.click()
   await expect(ember).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: /Black Binder, pages 1–2/ }).click()
   await expect(tideButton).toHaveAttribute('aria-pressed', 'false')
   expect(fixture.tickWrites.map(write => write.task_id)).toEqual([
     'organise:copy-2',
@@ -479,43 +523,44 @@ test('reloading with an open list goes straight to the tick list with ticks kept
   const fixture = await openTicks(page, { initialTicks: ['organise:copy-1'] })
   expect(fixture.organiseRequests.filter(request => request.method === 'GET')).toHaveLength(1)
   await expect(page.getByRole('button', { name: 'Show me the plan' })).toHaveCount(0)
-  await expect(page.getByText('1 of 5 done')).toBeVisible()
-  await expect(tickButton(page, 'Ember Buddy')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('1 of 5 moved')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Black Binder, pages 1–2' })).toBeVisible()
   await expect(tickButton(page, 'Tide Pals')).toHaveAttribute('aria-pressed', 'false')
-  await expect(page.getByRole('heading', { name: 'Red Binder, page 2 (1 of 2 done)' })).toBeVisible()
+  await page.getByRole('button', { name: /Black Binder, pages 3–4/ }).click()
+  await expect(tickButton(page, 'Ember Buddy')).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('a row with after is disabled until its first card is ticked', async ({ page }) => {
   const fixture = await openTicks(page)
+  await page.getByRole('button', { name: /Black Binder, pages 3–4/ }).click()
   const second = tickButton(page, 'Second Spark')
   const first = tickButton(page, 'Ember Buddy')
   await expect(second).toBeDisabled()
-  await expect(second).toContainText('First move Ember Buddy')
+  await expect(taskRow(page, 'Second Spark')).toContainText('First move Ember Buddy')
   await expect(first).toBeEnabled()
   expect(fixture.tickWrites).toHaveLength(0)
 
   await first.click()
   await expect(first).toHaveAttribute('aria-pressed', 'true')
   await expect(second).toBeEnabled()
-  await expect(second).not.toContainText('First move Ember Buddy')
+  await expect(taskRow(page, 'Second Spark')).not.toContainText('First move Ember Buddy')
   await second.click()
-  await expect(page.getByRole('heading', { name: 'Red Binder, page 2 (2 of 2 done)' })).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Second Spark/ })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Red Binder, page 2 (2 of 2 done)' }).click()
-  await expect(tickButton(page, 'Second Spark')).toHaveAttribute('aria-pressed', 'true')
+  await expect(second).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /Black Binder, pages 3–4/ })).toHaveAttribute('data-step-complete', 'true')
+  await expect(page.getByRole('button', { name: /^Next$/ })).toBeVisible()
   expect(fixture.tickWrites[1]).toEqual({ task_id: 'organise:copy-5', on: true, rev: 2 })
 })
 
 test('700 tasks render only open groups and a tick shows a result within one second', async ({ page }) => {
   const many = makeManyTasks()
   await openTicks(page, { tasks: many.tasks, initialTicks: many.ticks })
-  await expect(page.getByRole('heading', { name: 'Red Binder, page 35 (0 of 20 done)' })).toBeVisible()
-  const rows = page.locator('article button[aria-pressed]')
+  await expect(page.getByRole('heading', { name: 'Black Binder, pages 35–36' })).toBeVisible()
+  const rows = page.locator('[data-sort-task]')
   await expect(rows).toHaveCount(20)
   await expect(page.getByText('Card 1-1', { exact: true })).toHaveCount(0)
 
   const elapsed = await page.evaluate(async () => {
-    const button = document.querySelector('article button[aria-pressed]')
+    const button = document.querySelector('[data-sort-task] button[aria-pressed]')
     const started = performance.now()
     button.click()
     for (let attempt = 0; attempt < 2000; attempt += 1) {
@@ -525,7 +570,7 @@ test('700 tasks render only open groups and a tick shows a result within one sec
     return Number.POSITIVE_INFINITY
   })
   expect(elapsed).toBeLessThan(1000)
-  await expect(page.getByRole('heading', { name: 'Red Binder, page 35 (1 of 20 done)' })).toBeVisible()
+  await expect(rows.first().locator('button[aria-pressed]')).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('no sideways scroll at 390 px and ticks are at least 44 px high', async ({ page }) => {
@@ -545,7 +590,7 @@ test('no sideways scroll at 390 px and ticks are at least 44 px high', async ({ 
   await page.getByRole('button', { name: 'Start with 5 cards' }).click()
   await expect(page.getByText('You can leave and come back. Your place is saved.')).toBeVisible()
   await noSidewaysScroll()
-  const heights = await page.locator('article button[aria-pressed]').evaluateAll(elements => (
+  const heights = await page.locator('[data-sort-task] button[aria-pressed]').evaluateAll(elements => (
     elements.map(element => element.getBoundingClientRect().height)
   ))
   expect(heights.length).toBeGreaterThan(0)
@@ -564,24 +609,21 @@ test('stale_rev reloads the list and says so; changed shows the message and keep
     staleOnce: true,
     changedOnTick: { 'organise:copy-2': 'pocket_changed' },
   })
-  const ember = tickButton(page, 'Ember Buddy')
-  await ember.click()
-  await expect(page.getByRole('status').filter({ hasText: 'This list was out of date. It has been reloaded.' })).toBeVisible()
-  await expect(ember).toHaveAttribute('aria-pressed', 'false')
-  expect(fixture.organiseRequests.filter(request => request.method === 'GET')).toHaveLength(2)
-
-  await ember.click()
-  await expect(ember).toHaveAttribute('aria-pressed', 'true')
   const tide = tickButton(page, 'Tide Pals')
   await tide.click()
-  await expect(page.getByRole('heading', { name: 'Red Binder, page 4 (1 of 1 done)' })).toBeVisible()
-  await page.getByRole('button', { name: 'Red Binder, page 4 (1 of 1 done)' }).click()
-  await expect(tickButton(page, 'Tide Pals')).toHaveAttribute('aria-pressed', 'true')
-  const tideRow = page.locator('article').filter({ hasText: 'Tide Pals' })
+  await expect(page.getByRole('status').filter({ hasText: 'This list was out of date. It has been reloaded.' })).toBeVisible()
+  await expect(tide).toHaveAttribute('aria-pressed', 'false')
+  expect(fixture.organiseRequests.filter(request => request.method === 'GET')).toHaveLength(2)
+
+  await tide.click()
+  await expect(tide).toHaveAttribute('aria-pressed', 'true')
+  const tideRow = taskRow(page, 'Tide Pals')
   await expect(tideRow).toContainText(
     'This card or pocket has changed. Leave it, and run Organise again later.',
   )
-  await expect(tickButton(page, 'Tide Pals')).toBeEnabled()
+  await expect(tide).toBeEnabled()
+  await page.getByRole('button', { name: /Box check/ }).click()
+  await expect(page.getByText('Staying where they are')).toBeVisible()
 })
 
 test('preview shows colours, reasons and moves_others; colour answers update the plan and start body', async ({ page }) => {
@@ -629,6 +671,7 @@ test('preview sections start closed and lazy-load their page grid when opened', 
 
 test('finish confirms both messages, posts rev and returns to /sort', async ({ page }) => {
   const fixture = await openTicks(page)
+  await page.getByRole('button', { name: /Box check/ }).click()
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('5 cards stay where they are.')

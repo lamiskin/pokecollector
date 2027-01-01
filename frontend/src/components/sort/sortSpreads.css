@@ -1,0 +1,285 @@
+/* Visual spread board for the final sorting screens. */
+
+.sort-board {
+  --sort-pocket-gold: #fbbf24;
+  --sort-pocket-green: #22c55e;
+}
+
+.sort-pages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+@media (min-width: 768px) {
+  .sort-pages--two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sort-page {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--color-card) 82%, transparent);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sort-pocket-grid {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.sort-pocket {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2.5 / 3.5;
+  min-height: 44px;
+  padding: 0.125rem;
+  border-radius: 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+  background: color-mix(in srgb, var(--color-elevated) 35%, transparent);
+  overflow: visible;
+  color: inherit;
+  text-align: left;
+}
+
+.sort-pocket--empty {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--color-border) 45%, transparent);
+  background: transparent;
+}
+
+.sort-pocket-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.sort-pocket-hit:disabled {
+  cursor: default;
+}
+
+.sort-pocket-hit:focus-visible {
+  outline: 2px solid var(--sort-pocket-gold);
+  outline-offset: 2px;
+}
+
+.sort-pocket-zoom {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.sort-pocket-zoom > span {
+  display: grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: rgba(17, 24, 39, 0.82);
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.sort-pocket-zoom:focus-visible {
+  outline: 2px solid var(--sort-pocket-gold);
+  outline-offset: 2px;
+}
+
+.sort-pocket-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 0.55rem;
+  pointer-events: none;
+  transition: transform 180ms ease, filter 180ms ease, opacity 180ms ease;
+}
+
+.sort-pocket-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Cards already there are visible but dimmed and greyscale. */
+.sort-pocket--there .sort-pocket-art,
+.sort-pocket--leaving .sort-pocket-art {
+  filter: grayscale(1) brightness(0.62);
+  opacity: 0.72;
+}
+
+.sort-pocket--leaving {
+  border-color: color-mix(in srgb, var(--sort-pocket-gold) 55%, var(--color-border));
+}
+
+/* Incoming pocket: slightly enlarged, pulsing gold glow, with a sheen. */
+.sort-pocket--incoming {
+  z-index: 1;
+  border: 2px solid var(--sort-pocket-gold);
+  overflow: visible;
+  animation: sort-pocket-pulse 1.7s ease-in-out infinite;
+}
+
+.sort-pocket--incoming::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  background: linear-gradient(
+    118deg,
+    transparent 20%,
+    rgba(255, 244, 196, 0.52) 42%,
+    rgba(255, 255, 255, 0.7) 50%,
+    rgba(255, 244, 196, 0.42) 58%,
+    transparent 78%
+  );
+  background-size: 240% 100%;
+  animation: sort-pocket-sheen 2.6s linear infinite;
+  mix-blend-mode: screen;
+}
+
+.sort-pocket--incoming .sort-pocket-art {
+  transform: scale(1.06);
+}
+
+/* Ticked: solid green outline and check badge, with no animation. */
+.sort-pocket--ticked {
+  border: 2px solid var(--sort-pocket-green);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sort-pocket-green) 22%, transparent);
+  animation: none;
+}
+
+.sort-pocket--ticked::after {
+  display: none;
+  animation: none;
+}
+
+.sort-pocket--ticked .sort-pocket-art {
+  transform: none;
+}
+
+.sort-pocket--picked-out .sort-pocket-art {
+  transform: none;
+}
+
+.sort-pocket-number,
+.sort-pocket-check,
+.sort-pocket-leaving-chip {
+  position: absolute;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.sort-pocket-number {
+  top: 0.25rem;
+  left: 0.25rem;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: #111827;
+  color: #fff;
+  font-size: 0.68rem;
+}
+
+.sort-pocket--incoming .sort-pocket-number {
+  border-color: var(--sort-pocket-gold);
+  background: var(--sort-pocket-gold);
+  color: #201602;
+}
+
+.sort-pocket--ticked .sort-pocket-number {
+  border-color: var(--sort-pocket-green);
+}
+
+.sort-pocket-check {
+  top: 0.25rem;
+  right: 0.25rem;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  background: var(--sort-pocket-green);
+  color: #052e16;
+  font-size: 0.78rem;
+  box-shadow: 0 0 0 1px rgba(5, 46, 22, 0.25);
+}
+
+.sort-pocket-leaving-chip {
+  left: 50%;
+  bottom: -0.55rem;
+  transform: translateX(-50%);
+  padding: 0.12rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--sort-pocket-gold) 65%, var(--color-border));
+  background: var(--color-card);
+  color: var(--sort-pocket-gold);
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+@keyframes sort-pocket-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 0 rgba(251, 191, 36, 0.55),
+      0 0 12px 2px rgba(251, 191, 36, 0.32);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px rgba(251, 191, 36, 0.16),
+      0 0 22px 6px rgba(251, 191, 36, 0.5);
+  }
+}
+
+@keyframes sort-pocket-sheen {
+  from { background-position: 160% 0; }
+  to { background-position: -60% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sort-pocket--incoming {
+    animation: none;
+    box-shadow:
+      0 0 0 2px rgba(251, 191, 36, 0.28),
+      0 0 12px 2px rgba(251, 191, 36, 0.26);
+  }
+
+  .sort-pocket--incoming::after {
+    animation: none;
+    opacity: 0;
+  }
+
+  .sort-pocket-art {
+    transition: none;
+  }
+}

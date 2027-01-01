@@ -360,6 +360,7 @@ class SortStep4Tests(unittest.TestCase):
         self.begin(lone_job)
         lone = self.plan(lone_job)
         self.assertEqual(lone.status_code, 200, lone.text)
+        self.assert_view_plan_consistent(lone.json())
         lone_tasks = lone.json()["plan"]["tasks"]
         self.assertEqual(len(lone_tasks), 1)
         self.assertEqual(lone_tasks[0]["kind"], "box")
@@ -374,6 +375,7 @@ class SortStep4Tests(unittest.TestCase):
         self.begin(family_job)
         family = self.plan(family_job)
         self.assertEqual(family.status_code, 200, family.text)
+        self.assert_view_plan_consistent(family.json())
         family_tasks = family.json()["plan"]["tasks"]
         self.assertTrue(all(task["kind"] == "put" for task in family_tasks))
         self.assertEqual(len({(task["to"]["binder_id"], task["to"]["page"]) for task in family_tasks}), 1)
@@ -399,6 +401,7 @@ class SortStep4Tests(unittest.TestCase):
         self.begin(job)
         planned = self.plan(job)
         self.assertEqual(planned.status_code, 200, planned.text)
+        self.assert_view_plan_consistent(planned.json())
         tasks = planned.json()["plan"]["tasks"]
         self.assertEqual(sorted(task["kind"] for task in tasks), ["move", "put"])
         move = next(task for task in tasks if task["kind"] == "move")
@@ -613,6 +616,248 @@ class SortStep4Tests(unittest.TestCase):
         else:
             self.assertEqual(new_unit_tasks[0]["kind"], "box")
         self.assertTrue(all(not task["changed"] for task in new_unit_tasks))
+
+    # ── preview destinations must equal the frozen plan ──────────────────
+
+    def _preview_slot(self, record):
+        place = record.get("place") or {}
+        if place.get("slot") is not None:
+            return int(place["slot"])
+        member_slots = place.get("member_slots")
+        if isinstance(member_slots, dict):
+            key = str(record.get("member_key") or record.get("card_id"))
+            self.assertIn(key, member_slots, (record, place))
+            return int(member_slots[key])
+        slots = place.get("slots") or []
+        if len(slots) == 1:
+            return int(slots[0])
+        self.fail(f"record has no single own pocket: {record}")
+
+    def assert_view_plan_consistent(self, view):
+        tasks = (view.get("plan") or {}).get("tasks") or []
+        own_tasks = {}
+        for task in tasks:
+            if task.get("item_id") is not None:
+                own_tasks.setdefault(str(task["item_id"]), []).append(task)
+        for record in view["verdicts"].values():
+            if record.get("question"):
+                continue
+            item_id = str(record["item_id"])
+            item_tasks = own_tasks.get(item_id, [])
+            verdict = record.get("verdict")
+            reason = record.get("reason")
+            if reason in {"duplicate", "duplicate_owned"} or verdict in {"keep", "same", "stay", "missing"}:
+                self.assertEqual(item_tasks, [], (record, item_tasks))
+                continue
+            if verdict == "ask":
+                continue
+            if verdict in {"new", "keep_both"} and not item_tasks:
+                # Only a lone/full unit whose spare page was declined/full may
+                # have no task when the preview says box.
+                self.assertIsNone((record.get("place") or {}).get("binder_id"), (record, item_tasks))
+                continue
+            self.assertEqual(len(item_tasks), 1, (record, item_tasks))
+            task = item_tasks[0]
+            to = task.get("to") or {}
+            place = record.get("place") or {}
+            if task["kind"] == "put":
+                self.assertEqual(place.get("binder_id"), to.get("binder_id"), (record, task))
+                self.assertEqual(place.get("page"), to.get("page"), (record, task))
+                self.assertEqual(self._preview_slot(record), to.get("slot"), (record, task))
+            elif task["kind"] == "box":
+                self.assertIn(verdict, {"new", "keep_both"}, (record, task))
+                self.assertIsNone(place.get("binder_id"), (record, task))
+                self.assertEqual(to.get("binder_id"), self.box.id, (record, task))
+                self.assertEqual(record.get("box_reason"), task.get("reason"), (record, task))
+                self.assertEqual(record.get("box_binder_id"), to.get("binder_id"), (record, task))
+            elif task["kind"] == "swap":
+                location = place.get("location") or place
+                self.assertEqual(location.get("binder_id"), to.get("binder_id"), (record, task))
+                self.assertEqual(location.get("page"), to.get("page"), (record, task))
+                self.assertEqual(location.get("slot"), to.get("slot"), (record, task))
+
+    def test_preview_destinations_match_plan_for_columns_pairs_singles_swaps_and_duplicates(self):
+        green = Binder(
+            name="Green Binder", user_id=self.user.id, binder_type="collection",
+            layout_pages=4, layout_rows=3, layout_columns=4,
+            page_sections={"1": "grass"},
+        )
+        self.db.add(green)
+        self.db.commit()
+        bulbasaur = self.add_card("cons-bulba_en", "Bulbasaur", types=["Grass"], dex_ids=[1])
+        ivysaur = self.add_card("cons-ivy_en", "Ivysaur", types=["Grass"], dex_ids=[2])
+        single = self.add_card("cons-fire_en", "Fire Single", types=["Fire"], dex_ids=[])
+        job, items = self.make_job([{"card": single}, {"card": bulbasaur}, {"card": ivysaur}])
+        self.mark_filed(items)
+        self.begin(job)
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        view = planned.json()
+        self.assert_view_plan_consistent(view)
+        # Family members share a page but each preview row names its own pocket.
+        family_tasks = [
+            task for task in view["plan"]["tasks"]
+            if task.get("kind") == "put" and task.get("unit_key") == view["verdicts"][str(items[1].id)]["unit_key"]
+        ]
+        self.assertEqual(len(family_tasks), 2)
+        self.assertEqual(len({(task["to"]["binder_id"], task["to"]["page"]) for task in family_tasks}), 1)
+        self.assertEqual(len({task["to"]["slot"] for task in family_tasks}), 2)
+        self.close_sort(job)
+
+        # Swap: the new better copy matches the old copy's own pocket.
+        owned_card = self.add_card("cons-swap_en", "Swap Card", types=["Water"], dex_ids=[])
+        self.place_owned(owned_card, binder=self.red, page=3, slots=(4,), condition="LP")
+        swap_job, swap_items = self.make_job([
+            {"card": owned_card, "capture": {"variant": "Normal", "condition": "NM"}},
+        ])
+        self.mark_filed(swap_items)
+        self.begin(swap_job)
+        swapped = self.plan(swap_job)
+        self.assertEqual(swapped.status_code, 200, swapped.text)
+        swap_view = swapped.json()
+        self.assert_view_plan_consistent(swap_view)
+        swap_task = next(task for task in swap_view["plan"]["tasks"] if task["kind"] == "swap")
+        self.assertEqual((swap_task["to"]["binder_id"], swap_task["to"]["page"], swap_task["to"]["slot"]), (self.red.id, 3, 4))
+        self.close_sort(swap_job)
+
+        # Exact duplicate of an owned copy: no preference question, no task.
+        dup_card = self.add_card("cons-dup_en", "Dup Card", types=["Fire"], dex_ids=[])
+        self.place_owned(dup_card, binder=self.box, variant="Normal", condition="NM")
+        dup_job, dup_items = self.make_job([
+            {"card": dup_card, "capture": {"variant": "Normal", "condition": "NM"}},
+        ])
+        self.mark_filed(dup_items)
+        dup_begin = self.begin(dup_job)
+        self.assertEqual(dup_begin["verdicts"][str(dup_items[0].id)]["reason"], "duplicate_owned")
+        self.assertEqual(dup_begin["questions"], [])
+        dup_plan = self.plan(dup_job)
+        self.assertEqual(dup_plan.status_code, 200, dup_plan.text)
+        self.assert_view_plan_consistent(dup_plan.json())
+        self.close_sort(dup_job)
+
+        # Pile duplicate: the loser stays, the winner's preview matches its task.
+        pair = self.add_card("cons-pair_en", "Pile Pair", types=["Fire"], dex_ids=[])
+        pair_job, pair_items = self.make_job([
+            {"card": pair, "capture": {"variant": "Normal", "condition": "NM"}},
+            {"card": pair, "capture": {"variant": "Normal", "condition": "MP"}},
+        ])
+        self.mark_filed(pair_items)
+        self.begin(pair_job)
+        pair_plan = self.plan(pair_job)
+        self.assertEqual(pair_plan.status_code, 200, pair_plan.text)
+        self.assert_view_plan_consistent(pair_plan.json())
+        self.close_sort(pair_job)
+
+    def test_preview_destinations_match_plan_for_box_and_spare(self):
+        # Fill every fire pocket on the only marked fire page.
+        for slot in range(1, 13):
+            filler = self.add_card(f"cons-fill-{slot}_en", f"Filler {slot}", types=["Fire"], dex_ids=[])
+            self.place_owned(filler, binder=self.red, page=1, slots=(slot,))
+        new_card = self.add_card("cons-fire-spare_en", "Fire Spare", types=["Fire"], dex_ids=[])
+        job, items = self.make_job([{"card": new_card}])
+        self.mark_filed(items)
+        view = self.begin(job)
+        question = next(q for q in view["questions"] if q["type"] == "spare")
+        self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": view["rev"], "choices": {str(question["item_id"]): {"accept_spare": False}}},
+        )
+        declined = self.plan(job)
+        self.assertEqual(declined.status_code, 200, declined.text)
+        declined_view = declined.json()
+        self.assert_view_plan_consistent(declined_view)
+        self.assertEqual(declined_view["plan"]["tasks"][0]["kind"], "box")
+        self.close_sort(job)
+        job2, items2 = self.make_job([{"card": new_card}])
+        self.mark_filed(items2)
+        view2 = self.begin(job2)
+        question2 = next(q for q in view2["questions"] if q["type"] == "spare")
+        self.client.put(
+            f"/api/sort/jobs/{job2.id}/choices",
+            json={"rev": view2["rev"], "choices": {str(question2["item_id"]): {"accept_spare": True}}},
+        )
+        accepted = self.plan(job2)
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        accepted_view = accepted.json()
+        self.assert_view_plan_consistent(accepted_view)
+        self.assertEqual(accepted_view["plan"]["tasks"][0]["kind"], "put")
+
+    def test_preview_destinations_match_plan_for_blocked_protected_and_unmarked_relatives(self):
+        green = Binder(
+            name="Green Binder", user_id=self.user.id, binder_type="collection",
+            layout_pages=4, layout_rows=3, layout_columns=4,
+            page_sections={"2": "grass"},
+        )
+        self.db.add(green)
+        self.db.commit()
+        bulbasaur = self.add_card("rel-blk-bulba_en", "Bulbasaur", types=["Grass"], dex_ids=[1])
+        ivysaur = self.add_card("rel-blk-ivy_en", "Ivysaur", types=["Grass"], dex_ids=[2])
+        # Relative on an unmarked page blocks the family into the Singles box.
+        self.place_owned(ivysaur, binder=green, page=1, slots=(1,))
+        job, items = self.make_job([{"card": bulbasaur}])
+        self.mark_filed(items)
+        self.begin(job)
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        view = planned.json()
+        self.assert_view_plan_consistent(view)
+        record = view["verdicts"][str(items[0].id)]
+        task = next(task for task in view["plan"]["tasks"] if task.get("item_id") == items[0].id)
+        self.assertEqual(task["kind"], "box")
+        self.assertEqual(task["reason"], "blocked")
+        self.assertIsNone(record["place"])
+        self.assertEqual(record["box_reason"], "blocked")
+        self.assertEqual(record["box_binder_id"], self.box.id)
+        self.close_sort(job)
+
+        # Relative in a protected binder blocks the same way.
+        protected_ivysaur = self.add_card(
+            "rel-blk-ivy-protected_en", "Ivysaur", types=["Grass"], dex_ids=[2],
+        )
+        self.place_owned(protected_ivysaur, binder=self.protected, page=1, slots=(2,))
+        # Move the unmarked copy out so only the protected relative remains.
+        self.db.query(BinderPlacement).filter(
+            BinderPlacement.binder_id == green.id,
+        ).delete()
+        self.db.query(BinderCard).filter(BinderCard.binder_id == green.id).delete()
+        self.db.query(CollectionItem).filter(
+            CollectionItem.card_id == ivysaur.id,
+        ).delete()
+        self.db.commit()
+        job2, items2 = self.make_job([{"card": bulbasaur}])
+        self.mark_filed(items2)
+        self.begin(job2)
+        planned2 = self.plan(job2)
+        self.assertEqual(planned2.status_code, 200, planned2.text)
+        view2 = planned2.json()
+        self.assert_view_plan_consistent(view2)
+        record2 = view2["verdicts"][str(items2[0].id)]
+        task2 = next(task for task in view2["plan"]["tasks"] if task.get("item_id") == items2[0].id)
+        self.assertEqual(task2["kind"], "box")
+        self.assertEqual(task2["reason"], "blocked")
+        self.assertIsNone(record2["place"])
+        self.assertEqual(record2["box_reason"], "blocked")
+        self.close_sort(job2)
+
+    def test_preview_destinations_match_plan_for_ordered_151(self):
+        binder = self.db.get(Binder, self.red.id)
+        binder.page_sections = {
+            "1": "ordered",
+            "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+        }
+        self.db.commit()
+        card = self.add_card("cons-ordered_en", "Ordered Mon", types=["Fire"], dex_ids=[4])
+        job, items = self.make_job([{"card": card}])
+        self.mark_filed(items)
+        view = self.begin(job)
+        record = view["verdicts"][str(items[0].id)]
+        self.assertEqual(record["ordered"]["label"], "Kanto 1–151")
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        planned_view = planned.json()
+        self.assert_view_plan_consistent(planned_view)
+        task = next(task for task in planned_view["plan"]["tasks"] if task.get("item_id") == items[0].id)
+        self.assertEqual((task["to"]["binder_id"], task["to"]["page"]), (self.red.id, 1))
 
     def test_plan_tasks_carry_artwork_and_card_snapshots(self):
         card = self.add_card(

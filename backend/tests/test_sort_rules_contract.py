@@ -1,0 +1,767 @@
+"""Explicit behaviour contracts for the established sorting rules.
+
+These tests spell out what the sorting workflow promises: family graduation
+out of the Singles box, missing-member wishes, optional and fossil members,
+ordered pages, exact duplicates, swaps, keep-both, protected/unmarked pockets
+and full-section spare pages. The seeded invariant suite complements them.
+"""
+from __future__ import annotations
+
+import unittest
+
+try:
+    from models import Binder, BinderCard, BinderPlacement, BinderWish, CollectionItem
+    from tests.test_sort_invariants import SortInvariantCases
+
+    CONTRACT_DEPS = True
+except ModuleNotFoundError:
+    CONTRACT_DEPS = False
+
+
+@unittest.skipUnless(CONTRACT_DEPS, "backend test dependencies are not installed")
+class SortRulesContractTests(SortInvariantCases):
+    requires_postgres = False
+
+    def setUp(self):
+        super().setUp()
+        self.setup_value = {
+            **self.setup_value,
+            "special": {"enabled": True, "holo": False},
+        }
+        self._write_setup()
+
+    def add_card(self, card_id, name, **overrides):
+        lang = overrides.get("lang", "en")
+        if not str(card_id).endswith(f"_{lang}"):
+            card_id = f"{card_id}_{lang}"
+        return super().add_card(name, id=card_id, **overrides)
+
+    def _start_job(self, cards, captures=None):
+        job, _items = self.make_job(cards, captures)
+        view = self.begin(job)
+        view = self.file_pile(job, view)
+        return job, view
+
+    def _plan_ok(self, job, unit=None):
+        response = self.plan(job, unit)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def _tick_all(self, job, plan_view):
+        current = plan_view
+        for task in plan_view["plan"]["tasks"]:
+            current = self.tick(job, task["id"], True, current["rev"])
+        return current
+
+    def _untick_all(self, job, plan_view):
+        current = plan_view
+        for task in reversed(plan_view["plan"]["tasks"]):
+            current = self.tick(job, task["id"], False, current["rev"])
+        return current
+
+    def _placements_by_slot(self, binder_id, page):
+        self.db.expire_all()
+        rows = (
+            self.db.query(BinderPlacement, BinderCard)
+            .join(BinderCard, BinderCard.id == BinderPlacement.binder_card_id)
+            .filter(
+                BinderPlacement.binder_id == binder_id,
+                BinderPlacement.page == page,
+            )
+            .all()
+        )
+        return {placement.slot: entry.card_id for placement, entry in rows}
+
+    def _wishes(self):
+        self.db.expire_all()
+        return list(self.db.query(BinderWish).all())
+
+    # ── family graduation ────────────────────────────────────────────────
+
+    def test_two_member_family_leaves_singles_box_and_untick_restores_it(self):
+        fire = self.add_binder("Fire", 2, {"1": "fire"})
+        vulpix = self.add_card("c-vulpix", "Vulpix", dex_ids=[37], types=["Fire"])
+        ninetales = self.add_card("c-ninetales", "Ninetales", dex_ids=[38], types=["Fire"])
+        vulpix_item, _ = self.place_owned(vulpix, self.box, variant="Normal", condition="NM")
+        job, view = self._start_job([ninetales])
+        before_plan = self.physical_snapshot()
+        self.assertEqual(self._wishes(), [])
+        plan_view = self._plan_ok(job)
+        tasks = plan_view["plan"]["tasks"]
+        self.assertEqual(sorted(task["kind"] for task in tasks), ["move", "put"])
+        targets = {
+            (task["to"]["binder_id"], task["to"]["page"], task["to"]["slot"])
+            for task in tasks
+        }
+        self.assertEqual({target[0] for target in targets}, {fire.id})
+        self.assertEqual({target[1] for target in targets}, {1})
+        slots = sorted(target[2] for target in targets)
+        self.assertEqual(len(set(slots)), 2)
+        put_task = next(task for task in tasks if task["kind"] == "put")
+        self.assertEqual(put_task["unit"]["member_slots"], {"37": slots[0], "38": slots[1]})
+        move_task = next(task for task in tasks if task["kind"] == "move")
+        self.assertEqual(move_task["from"]["kind"], "box")
+        self.assertEqual(move_task["from"]["binder_id"], self.box.id)
+        self.assertEqual(move_task["copy"]["item_id"], vulpix_item.id)
+        current = self._tick_all(job, plan_view)
+        self.assertEqual(self._wishes(), [])
+        self.db.expire_all()
+        self.assertEqual(
+            self.db.query(BinderCard).filter(
+                BinderCard.binder_id == self.box.id,
+                BinderCard.collection_item_id == vulpix_item.id,
+            ).count(),
+            0,
+        )
+        placed = self._placements_by_slot(fire.id, 1)
+        self.assertEqual({placed[slot] for slot in slots}, {vulpix.id, ninetales.id})
+        self._untick_all(job, current)
+        self.assertEqual(self.physical_snapshot(), before_plan)
+
+    def test_three_member_family_moves_box_relative_and_wishes_for_missing_member(self):
+        grass = self.add_binder("Grass", 2, {"1": "grass"})
+        bulbasaur = self.add_card("c-bulba", "Bulbasaur", dex_ids=[1], types=["Grass"])
+        ivysaur = self.add_card("c-ivy", "Ivysaur", dex_ids=[2], types=["Grass"])
+        ivy_item, _ = self.place_owned(ivysaur, self.box, variant="Normal", condition="NM")
+        job, view = self._start_job([bulbasaur])
+        before_plan = self.physical_snapshot()
+        plan_view = self._plan_ok(job)
+        tasks = plan_view["plan"]["tasks"]
+        self.assertEqual(sorted(task["kind"] for task in tasks), ["move", "put"])
+        put_task = next(task for task in tasks if task["kind"] == "put")
+        slots = put_task["unit"]["member_slots"]
+        self.assertEqual(set(slots), {"1", "2", "3"})
+        self.assertEqual(len(set(slots.values())), 3)
+        self.assertEqual(self._wishes(), [])
+        current = self._tick_all(job, plan_view)
+        wishes = self._wishes()
+        self.assertEqual(len(wishes), 1)
+        wish = wishes[0]
+        self.assertEqual(wish.binder_id, grass.id)
+        self.assertEqual(wish.page, 1)
+        self.assertEqual(wish.slot, slots["3"])
+        self.assertEqual((wish.dex_id, wish.rule, wish.card_id), (3, "normal", None))
+        self.db.expire_all()
+        self.assertEqual(
+            self.db.query(BinderCard).filter(
+                BinderCard.binder_id == self.box.id,
+                BinderCard.collection_item_id == ivy_item.id,
+            ).count(),
+            0,
+        )
+        # The created wish is what the binder grid's wanted slot reads.
+        from services.binder_places import load_binder_world
+        from services.sort_rules import rules_of
+        world = load_binder_world(
+            self.db, self.user.id, box_binder_id=self.box.id,
+            hold_binder_id=self.hold.id, rules=rules_of(self.setup_value),
+        )
+        wanted = [
+            entry for entry in world["wishes"]
+            if (entry["binder_id"], entry["page"], entry["slot"])
+            == (grass.id, 1, slots["3"])
+        ]
+        self.assertEqual(len(wanted), 1)
+        self._untick_all(job, current)
+        self.assertEqual(self._wishes(), [])
+        self.assertEqual(self.physical_snapshot(), before_plan)
+
+    def test_relative_from_an_earlier_sort_graduates_without_a_wish(self):
+        grass = self.add_binder("Grass", 2, {"1": "grass"})
+        ivysaur = self.add_card("c-earlier-ivy", "Ivysaur", dex_ids=[2], types=["Grass"])
+        job1, view1 = self._start_job([ivysaur])
+        plan1 = self._plan_ok(job1)
+        only = plan1["plan"]["tasks"][0]
+        self.assertEqual((only["kind"], only["reason"]), ("box", "lone"))
+        self._tick_all(job1, plan1)
+        self.assertEqual(
+            self.client.post(f"/api/sort/jobs/{job1.id}/close").status_code, 200,
+        )
+        self.db.expire_all()
+        box_row = self.db.query(BinderCard).filter(
+            BinderCard.binder_id == self.box.id, BinderCard.card_id == ivysaur.id,
+        ).one()
+        self.assertEqual(box_row.card_id, ivysaur.id)
+        self.assertIsNotNone(box_row.collection_item_id)
+        box_row_id = box_row.id
+        bulbasaur = self.add_card("c-later-bulba", "Bulbasaur", dex_ids=[1], types=["Grass"])
+        job2, _view2 = self._start_job([bulbasaur])
+        before_plan = self.physical_snapshot()
+        plan2 = self._plan_ok(job2)
+        tasks = plan2["plan"]["tasks"]
+        self.assertEqual(sorted(task["kind"] for task in tasks), ["move", "put"])
+        self.assertTrue(all(task["to"]["binder_id"] == grass.id for task in tasks))
+        current = self._tick_all(job2, plan2)
+        # The earlier sort left Ivysaur in the box; now it graduates with
+        # Bulbasaur and only the still-missing Venusaur gets a wish.
+        wishes = self._wishes()
+        self.assertEqual(len(wishes), 1)
+        put_task = next(task for task in plan2["plan"]["tasks"] if task["kind"] == "put")
+        self.assertEqual(wishes[0].slot, put_task["unit"]["member_slots"]["3"])
+        self.assertEqual((wishes[0].dex_id, wishes[0].rule), (3, "normal"))
+        self.db.expire_all()
+        self.assertIsNone(
+            self.db.query(BinderCard).filter(BinderCard.id == box_row_id).first()
+        )
+        self._untick_all(job2, current)
+        self.assertEqual(self.physical_snapshot(), before_plan)
+
+    def test_fossil_family_graduates_its_box_relative_and_wishes_for_missing_member(self):
+        fighting = self.add_binder("Fighting", 2, {"1": "fighting"})
+        fossil = self.add_card(
+            "c-fossil-scan", "Antique Jaw Fossil", supertype="Trainer",
+            trainer_type="Item", types=None, dex_ids=[], rarity="Common",
+        )
+        tyrunt = self.add_card("c-tyrunt", "Tyrunt", dex_ids=[696], types=["Fighting"])
+        tyrantrum_owned, _ = self.place_owned(tyrunt, self.box, variant="Normal", condition="NM")
+        job, _view = self._start_job([fossil])
+        before_plan = self.physical_snapshot()
+        plan_view = self._plan_ok(job)
+        tasks = plan_view["plan"]["tasks"]
+        self.assertEqual(sorted(task["kind"] for task in tasks), ["move", "put"])
+        put_task = next(task for task in tasks if task["kind"] == "put")
+        self.assertEqual(
+            set(put_task["unit"]["member_slots"]),
+            {"fossil:696", "696", "697"},
+        )
+        slots = put_task["unit"]["member_slots"]
+        current = self._tick_all(job, plan_view)
+        wishes = self._wishes()
+        self.assertEqual(len(wishes), 1)
+        wish = wishes[0]
+        self.assertEqual(wish.binder_id, fighting.id)
+        self.assertEqual(wish.page, 1)
+        self.assertEqual(wish.slot, slots["697"])
+        self.assertEqual((wish.dex_id, wish.rule), (697, "normal"))
+        self.db.expire_all()
+        self.assertEqual(
+            self.db.query(BinderCard).filter(
+                BinderCard.binder_id == self.box.id,
+                BinderCard.collection_item_id == tyrantrum_owned.id,
+            ).count(),
+            0,
+        )
+        self._untick_all(job, current)
+        self.assertEqual(self._wishes(), [])
+        self.assertEqual(self.physical_snapshot(), before_plan)
+
+    # ── wishes ───────────────────────────────────────────────────────────
+
+    def test_missing_member_wish_is_filled_later_and_existing_wish_is_kept(self):
+        grass = self.add_binder("Grass", 2, {"1": "grass", "2": "grass"})
+        user_wish = BinderWish(
+            id="11111111-1111-4111-8111-111111111111",
+            binder_id=grass.id, page=2, slot=12, dex_id=133, rule="normal",
+        )
+        self.db.add(user_wish)
+        self.db.commit()
+        bulbasaur = self.add_card("c-wish-bulba", "Bulbasaur", dex_ids=[1], types=["Grass"])
+        ivysaur = self.add_card("c-wish-ivy", "Ivysaur", dex_ids=[2], types=["Grass"])
+        self.place_owned(ivysaur, self.box, variant="Normal", condition="NM")
+        job, _view = self._start_job([bulbasaur])
+        plan_view = self._plan_ok(job)
+        put_task = next(
+            task for task in plan_view["plan"]["tasks"] if task["kind"] == "put"
+        )
+        reserved_slot = put_task["unit"]["member_slots"]["3"]
+        before_first_plan = self.physical_snapshot()
+        current = self._tick_all(job, plan_view)
+        wishes = {wish.id: wish for wish in self._wishes()}
+        self.assertEqual(len(wishes), 2)
+        family_wishes = [
+            wish for wish in wishes.values()
+            if not (wish.page == 2 and wish.slot == 12)
+        ]
+        self.assertEqual(len(family_wishes), 1)
+        family_wish_id = family_wishes[0].id
+        self.assertEqual(family_wishes[0].slot, reserved_slot)
+        self.assertIn(user_wish.id, wishes)
+        self.assertEqual(
+            self.client.post(f"/api/sort/jobs/{job.id}/close").status_code, 200,
+        )
+        # Later scan of the missing member fills the reserved pocket and drops
+        # only that pocket's wish.
+        venusaur = self.add_card("c-wish-venusaur", "Venusaur", dex_ids=[3], types=["Grass"])
+        job2, _view2 = self._start_job([venusaur])
+        plan2 = self._plan_ok(job2)
+        tasks2 = plan2["plan"]["tasks"]
+        self.assertEqual(len(tasks2), 1)
+        self.assertEqual(
+            (tasks2[0]["to"]["binder_id"], tasks2[0]["to"]["page"], tasks2[0]["to"]["slot"]),
+            (grass.id, 1, reserved_slot),
+        )
+        before_second_plan = self.physical_snapshot()
+        ticked = self.tick(job2, tasks2[0]["id"], True, plan2["rev"])
+        record = ticked["ticks"][tasks2[0]["id"]]
+        self.assertEqual(
+            [wish["id"] for wish in record["dropped_wishes"]], [family_wish_id],
+        )
+        wishes_after = {wish.id: wish for wish in self._wishes()}
+        self.assertEqual(list(wishes_after), [user_wish.id])
+        placed = self._placements_by_slot(grass.id, 1)
+        self.assertEqual(placed[reserved_slot], venusaur.id)
+        self._untick_all(job2, ticked)
+        self.assertEqual(self.physical_snapshot(), before_second_plan)
+        restored = {wish.id for wish in self._wishes()}
+        self.assertEqual(restored, {family_wish_id, user_wish.id})
+        self.assertNotEqual(before_first_plan, before_second_plan)
+
+    def test_optional_member_is_not_reserved_and_missing_fossil_gets_a_catalogue_wish(self):
+        grass = self.add_binder("Grass", 2, {"1": "grass"})
+        exeggcute = self.add_card("c-exeggcute", "Exeggcute", dex_ids=[102], types=["Grass"])
+        exeggutor = self.add_card("c-exeggutor", "Exeggutor", dex_ids=[103], types=["Grass"])
+        self.place_owned(exeggutor, self.box, variant="Normal", condition="NM")
+        job, _view = self._start_job([exeggcute])
+        plan_view = self._plan_ok(job)
+        put_task = next(
+            task for task in plan_view["plan"]["tasks"] if task["kind"] == "put"
+        )
+        self.assertEqual(set(put_task["unit"]["member_slots"]), {"102", "103"})
+        current = self._tick_all(job, plan_view)
+        self.assertEqual(self._wishes(), [])
+        self._untick_all(job, current)
+
+        # Missing fossil member wishes for a matching catalogue card by name.
+        self.tearDown()
+        self.setUp()
+        fighting = self.add_binder("Fighting", 2, {"1": "fighting"})
+        catalogue = self.add_card(
+            "c-cat-fossil", "Antique Jaw Fossil", supertype="Trainer",
+            trainer_type="Item", types=None, dex_ids=[], rarity="Common",
+        )
+        tyrunt = self.add_card("c-miss-tyrunt", "Tyrunt", dex_ids=[696], types=["Fighting"])
+        tyrantrum = self.add_card("c-miss-tyrantrum", "Tyrantrum", dex_ids=[697], types=["Fighting"])
+        job2, _view2 = self._start_job([tyrunt, tyrantrum])
+        before = self.physical_snapshot()
+        plan2 = self._plan_ok(job2)
+        put_tasks = [task for task in plan2["plan"]["tasks"] if task["kind"] == "put"]
+        self.assertEqual(len(put_tasks), 2)
+        slots = put_tasks[0]["unit"]["member_slots"]
+        current2 = self._tick_all(job2, plan2)
+        wishes = self._wishes()
+        self.assertEqual(len(wishes), 1)
+        wish = wishes[0]
+        self.assertEqual(wish.binder_id, fighting.id)
+        self.assertEqual(wish.slot, slots["fossil:696"])
+        self.assertEqual(wish.card_id, catalogue.id)
+        self.assertIsNone(wish.dex_id)
+        self.assertEqual(wish.rule, "name")
+        self._untick_all(job2, current2)
+        self.assertEqual(self._wishes(), [])
+        self.assertEqual(self.physical_snapshot(), before)
+
+    def test_organise_family_graduates_box_relative_and_wishes_for_missing_member(self):
+        source = self.add_binder("Source", 2, {})
+        target = self.add_binder("Target", 2, {"1": "grass"})
+        bulbasaur = self.add_card("c-org-bulba", "Bulbasaur", dex_ids=[1], types=["Grass"])
+        ivysaur = self.add_card("c-org-ivy", "Ivysaur", dex_ids=[2], types=["Grass"])
+        self.place_owned(bulbasaur, source, page=1, slots=(1,))
+        ivy_item, _ = self.place_owned(ivysaur, self.box, variant="Normal", condition="NM")
+        before = self.physical_snapshot()
+        body = {
+            "binder_ids": [source.id], "sections": ["grass"],
+            "special_copy_ids": [], "answers": {}, "add_wishes": True,
+        }
+        preview = self.client.post("/api/sort/organise/preview", json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["counts"]["place"], 2)
+        started_response = self.client.post("/api/sort/organise/start", json=body)
+        self.assertEqual(started_response.status_code, 200, started_response.text)
+        started = started_response.json()
+        tasks = started["tasks"]
+        self.assertEqual(len(tasks), 2)
+        self.assertTrue(all(task["kind"] == "move" for task in tasks))
+        self.assertTrue(all(task["to"]["binder_id"] == target.id for task in tasks))
+        self.assertEqual({task["to"]["page"] for task in tasks}, {1})
+        slots = tasks[0]["unit"]["member_slots"]
+        self.assertEqual(set(slots), {"1", "2", "3"})
+        rev = started["rev"]
+        for task in tasks:
+            response = self.client.post(
+                "/api/sort/organise/ticks",
+                json={"task_id": task["id"], "on": True, "rev": rev},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            rev = response.json()["rev"]
+        wishes = self._wishes()
+        self.assertEqual(len(wishes), 1)
+        wish = wishes[0]
+        self.assertEqual((wish.binder_id, wish.page, wish.slot), (target.id, 1, slots["3"]))
+        self.assertEqual((wish.dex_id, wish.rule), (3, "normal"))
+        self.db.expire_all()
+        self.assertEqual(
+            self.db.query(BinderCard).filter(
+                BinderCard.binder_id == self.box.id,
+                BinderCard.collection_item_id == ivy_item.id,
+            ).count(),
+            0,
+        )
+        placed = self._placements_by_slot(target.id, 1)
+        self.assertEqual({placed[slots["1"]], placed[slots["2"]]}, {bulbasaur.id, ivysaur.id})
+        for task in reversed(tasks):
+            response = self.client.post(
+                "/api/sort/organise/ticks",
+                json={"task_id": task["id"], "on": False, "rev": rev},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            rev = response.json()["rev"]
+        self.assertEqual(self._wishes(), [])
+        self.assertEqual(self.physical_snapshot(), before)
+
+    def test_organise_places_new_card_in_empty_ordered_slot_and_preview_shows_it(self):
+        source = self.add_binder("Source", 2, {})
+        target = self.add_binder(
+            "Target", 4,
+            {
+                "1": "ordered", "2": "ordered",
+                "4": "grass",
+                "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+            },
+        )
+        bulbasaur = self.add_card("c-ord-org-bulba", "Bulbasaur", dex_ids=[1], types=["Grass"])
+        self.place_owned(bulbasaur, source, page=1, slots=(1,))
+        body = {
+            "binder_ids": [source.id], "sections": ["grass"],
+            "special_copy_ids": [], "answers": {}, "add_wishes": True,
+        }
+        before = self.physical_snapshot()
+        preview = self.client.post("/api/sort/organise/preview", json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview_body = preview.json()
+        self.assertEqual(preview_body["counts"]["place"], 1)
+        ordered = next(
+            section for section in preview_body["sections"]
+            if section["section"] == "ordered"
+        )
+        self.assertEqual(
+            [(page["binder_id"], page["page"]) for page in ordered["pages"]],
+            [(target.id, 1)],
+        )
+        new_slots = [
+            slot for page in ordered["pages"] for slot in page["slots"]
+            if slot["state"] == "new"
+        ]
+        self.assertEqual(
+            [(slot["slot"], slot["card_id"]) for slot in new_slots],
+            [(1, bulbasaur.id)],
+        )
+        started = self.client.post("/api/sort/organise/start", json=body)
+        self.assertEqual(started.status_code, 200, started.text)
+        tasks = started.json()["tasks"]
+        self.assertEqual(len(tasks), 1, tasks)
+        task = tasks[0]
+        self.assertEqual(task["to"]["kind"], "pocket", task)
+        self.assertEqual((task["to"]["binder_id"], task["to"]["page"], task["to"]["slot"]), (target.id, 1, 1))
+        self.assertEqual(task["section"], "ordered")
+        self.assertEqual(task["ordered"]["label"], "Kanto 1–151")
+        rev = started.json()["rev"]
+        ticked = self.client.post(
+            "/api/sort/organise/ticks",
+            json={"task_id": task["id"], "on": True, "rev": rev},
+        )
+        self.assertEqual(ticked.status_code, 200, ticked.text)
+        rev = ticked.json()["rev"]
+        self.db.expire_all()
+        placement = self.db.query(BinderPlacement).filter(
+            BinderPlacement.binder_id == target.id,
+            BinderPlacement.page == 1,
+            BinderPlacement.slot == 1,
+        ).one()
+        self.assertEqual(self.db.get(BinderCard, placement.binder_card_id).card_id, bulbasaur.id)
+        unticked = self.client.post(
+            "/api/sort/organise/ticks",
+            json={"task_id": task["id"], "on": False, "rev": rev},
+        )
+        self.assertEqual(unticked.status_code, 200, unticked.text)
+        self.assertEqual(self.physical_snapshot(), before)
+
+    def test_organise_b2_better_copy_of_ordered_card_is_left_and_never_swaps(self):
+        source = self.add_binder("Source", 2, {})
+        target = self.add_binder(
+            "Target", 4,
+            {
+                "1": "ordered", "2": "ordered",
+                "4": "grass",
+                "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+            },
+        )
+        card = self.add_card("c-ord-org-b2", "Bulbasaur", dex_ids=[1], types=["Grass"])
+        _, ordered_entry = self.place_owned(
+            card, target, page=1, slots=(1,), condition="LP",
+        )
+        self.place_owned(card, source, page=1, slots=(1,), condition="NM")
+        ordered_placements = self._placements_by_slot(target.id, 1)
+        body = {
+            "binder_ids": [source.id], "sections": ["grass"],
+            "special_copy_ids": [], "answers": {}, "add_wishes": True,
+        }
+        preview = self.client.post("/api/sort/organise/preview", json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview_body = preview.json()
+        ordered_left = next(
+            group for group in preview_body["left"] if group["reason"] == "ordered"
+        )
+        self.assertEqual(
+            [card["card_id"] for card in ordered_left["cards"]],
+            [card.id],
+        )
+        self.assertTrue(all(
+            card["location"].get("kind") == "none"
+            for card in ordered_left["cards"]
+        ))
+        self.assertEqual(preview_body["counts"]["place"], 0)
+        started = self.client.post("/api/sort/organise/start", json=body)
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertEqual(started.json()["tasks"], [])
+        self.assertEqual(self._placements_by_slot(target.id, 1), ordered_placements)
+        self.assertEqual(self._placements_by_slot(source.id, 1), {1: card.id})
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.get(BinderCard, ordered_entry.id))
+
+    def test_organise_b4_ordered_slot_different_card_is_left_and_never_reflows(self):
+        source = self.add_binder("Source", 2, {})
+        target = self.add_binder(
+            "Target", 4,
+            {
+                "1": "ordered", "2": "ordered",
+                "3": "fire",
+                "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+            },
+        )
+        occupant = self.add_card("c-ord-org-b4-holder", "Holder Mon", dex_ids=[4], types=["Fire"])
+        newcomer = self.add_card("c-ord-org-b4-new", "Newcomer Mon", dex_ids=[4], types=["Fire"])
+        self.place_owned(occupant, target, page=1, slots=(4,))
+        self.place_owned(newcomer, source, page=1, slots=(1,))
+        ordered_placements = self._placements_by_slot(target.id, 1)
+        body = {
+            "binder_ids": [source.id], "sections": ["fire"],
+            "special_copy_ids": [], "answers": {}, "add_wishes": True,
+        }
+        preview = self.client.post("/api/sort/organise/preview", json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview_body = preview.json()
+        ordered_left = next(
+            group for group in preview_body["left"] if group["reason"] == "ordered"
+        )
+        self.assertEqual(
+            [card["card_id"] for card in ordered_left["cards"]],
+            [newcomer.id],
+        )
+        self.assertTrue(all(
+            card["location"].get("kind") == "none"
+            for card in ordered_left["cards"]
+        ))
+        self.assertEqual(preview_body["counts"]["place"], 0)
+        started = self.client.post("/api/sort/organise/start", json=body)
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertEqual(started.json()["tasks"], [])
+        self.assertEqual(self._placements_by_slot(target.id, 1), ordered_placements)
+        self.assertEqual(self._placements_by_slot(source.id, 1), {1: newcomer.id})
+
+    # ── established rules ────────────────────────────────────────────────
+
+    def test_exact_duplicate_stays_in_extras_without_a_question_or_task(self):
+        card = self.add_card("c-exact-dup", "Exact Dup", dex_ids=[4], types=["Fire"])
+        self.place_owned(card, self.box, variant="Normal", condition="NM")
+        job, view = self._start_job(
+            [card], {0: {"variant": "Normal", "condition": "NM"}},
+        )
+        self.assertEqual(view["questions"], [])
+        record = view["verdicts"][str(view["items"][0]["id"])]
+        self.assertEqual((record["verdict"], record["reason"]), ("same", "duplicate_owned"))
+        plan_view = self._plan_ok(job)
+        self.assertEqual(plan_view["plan"]["tasks"], [])
+        self.db.expire_all()
+        filed_item_id = self._collection_item_id_for_scan_item(view["items"][0]["id"])
+        hold_row = self.db.query(BinderCard).filter(
+            BinderCard.binder_id == self.hold.id,
+            BinderCard.collection_item_id == filed_item_id,
+        ).one()
+        self.assertGreaterEqual(hold_row.required_quantity, 1)
+
+    def test_better_copy_swaps_and_old_copy_goes_to_extras(self):
+        fire = self.add_binder("Fire", 2, {"1": "fire"})
+        card = self.add_card("c-swap", "Swap Card", dex_ids=[4], types=["Fire"])
+        old_item, _ = self.place_owned(
+            card, fire, page=1, slots=(1,), variant="Normal", condition="LP",
+        )
+        job, view = self._start_job(
+            [card], {0: {"variant": "Normal", "condition": "NM"}},
+        )
+        self.assertEqual(view["questions"], [])
+        plan_view = self._plan_ok(job)
+        swap = next(task for task in plan_view["plan"]["tasks"] if task["kind"] == "swap")
+        self.assertEqual(
+            (swap["to"]["binder_id"], swap["to"]["page"], swap["to"]["slot"]),
+            (fire.id, 1, 1),
+        )
+        current = self._tick_all(job, plan_view)
+        self.db.expire_all()
+        new_item_id = self._collection_item_id_for_scan_item(view["items"][0]["id"])
+        placement = self.db.query(BinderPlacement).filter(
+            BinderPlacement.binder_id == fire.id,
+            BinderPlacement.page == 1,
+            BinderPlacement.slot == 1,
+        ).one()
+        placement_row = self.db.get(BinderCard, placement.binder_card_id)
+        self.assertEqual(placement_row.collection_item_id, new_item_id)
+        hold_entry = self.db.query(BinderCard).filter(
+            BinderCard.binder_id == self.hold.id,
+            BinderCard.collection_item_id == old_item.id,
+        ).one()
+        self.assertEqual(hold_entry.required_quantity, 1)
+        self._untick_all(job, current)
+
+    def test_keep_both_places_new_copy_and_leaves_protected_copy_untouched(self):
+        fire = self.add_binder("Fire", 2, {"1": "fire"})
+        protected = self.add_binder("Protected", 2, {"1": "fire"}, protected=True)
+        card = self.add_card(
+            "c-keep-both", "Keep Both", dex_ids=[], types=["Fire"],
+            variants_holo=True,
+        )
+        self.place_owned(card, protected, page=1, slots=(2,), variant="Normal", condition="NM")
+        job, view = self._start_job(
+            [card], {0: {"variant": "Holo", "condition": "NM"}},
+        )
+        record = view["verdicts"][str(view["items"][0]["id"])]
+        self.assertEqual((record["verdict"], record["question"]), ("ask", "keep_both"))
+        view = self.choose(job, view, {
+            str(view["items"][0]["id"]): {"decision": "keep_both"},
+        })
+        plan_view = self._plan_ok(job)
+        put = next(task for task in plan_view["plan"]["tasks"] if task["kind"] == "put")
+        self.assertIn(put["to"]["binder_id"], {fire.id, protected.id})
+        self.assertNotEqual(
+            (put["to"]["binder_id"], put["to"]["page"], put["to"]["slot"]),
+            (protected.id, 1, 2),
+        )
+        self._tick_all(job, plan_view)
+        self.db.expire_all()
+        protected_placement = self.db.query(BinderPlacement).filter(
+            BinderPlacement.binder_id == protected.id,
+            BinderPlacement.page == 1,
+            BinderPlacement.slot == 2,
+        ).one()
+        self.assertIsNotNone(protected_placement)
+
+    def test_unmarked_page_allows_only_the_cards_own_pocket_swap(self):
+        unmarked = self.add_binder("Unmarked", 2, {})
+        card = self.add_card("c-unmarked-swap", "Unmarked Swap", dex_ids=[4], types=["Fire"])
+        self.place_owned(card, unmarked, page=1, slots=(3,), variant="Normal", condition="LP")
+        job, _view = self._start_job(
+            [card], {0: {"variant": "Normal", "condition": "NM"}},
+        )
+        plan_view = self._plan_ok(job)
+        tasks = plan_view["plan"]["tasks"]
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0]["kind"], "swap")
+        self.assertEqual(
+            (tasks[0]["to"]["binder_id"], tasks[0]["to"]["page"], tasks[0]["to"]["slot"]),
+            (unmarked.id, 1, 3),
+        )
+        self._tick_all(job, plan_view)
+
+    def test_full_section_spare_page_accept_and_decline(self):
+        fire = self.add_binder("Fire", 2, {"1": "fire"})
+        for slot in range(1, 13):
+            filler = self.add_card(f"c-fill-{slot}", f"Filler {slot}", dex_ids=[], types=["Fire"])
+            self.place_owned(filler, fire, page=1, slots=(slot,))
+        new_card = self.add_card("c-fire-new", "New Fire", dex_ids=[324], types=["Fire"])
+        job, view = self._start_job([new_card])
+        spare_question = next(q for q in view["questions"] if q["type"] == "spare")
+        self.assertEqual(
+            (spare_question["spare"]["binder_id"], spare_question["spare"]["page"]),
+            (fire.id, 2),
+        )
+        declined = self.choose(job, view, {
+            str(spare_question["item_id"]): {"accept_spare": False},
+        })
+        declined_plan = self._plan_ok(job)
+        box_task = next(task for task in declined_plan["plan"]["tasks"] if task["kind"] == "box")
+        self.assertEqual(
+            (box_task["to"]["binder_id"], box_task["reason"]), (self.box.id, "declined"),
+        )
+        self._tick_all(job, declined_plan)
+        self.assertEqual(
+            self.client.post(f"/api/sort/jobs/{job.id}/close").status_code, 200,
+        )
+        # Accepting marks the spare page and places the card there.
+        fire2 = self.add_binder("Fire Two", 2, {"1": "fire"})
+        for slot in range(1, 13):
+            filler = self.add_card(f"c-fill2-{slot}", f"Filler B {slot}", dex_ids=[], types=["Fire"])
+            self.place_owned(filler, fire2, page=1, slots=(slot,))
+        new_card2 = self.add_card("c-fire-new2", "New Fire B", dex_ids=[324], types=["Fire"])
+        job2, view2 = self._start_job([new_card2])
+        spare2 = next(q for q in view2["questions"] if q["type"] == "spare")
+        self.choose(job2, view2, {
+            str(spare2["item_id"]): {"accept_spare": True},
+        })
+        accepted_plan = self._plan_ok(job2)
+        put = next(task for task in accepted_plan["plan"]["tasks"] if task["kind"] == "put")
+        self.assertEqual(
+            (put["to"]["binder_id"], put["to"]["page"]),
+            (spare2["spare"]["binder_id"], spare2["spare"]["page"]),
+        )
+        self._tick_all(job2, accepted_plan)
+        self.db.expire_all()
+        self.assertEqual(
+            self.db.get(Binder, spare2["spare"]["binder_id"])
+            .page_sections.get(str(spare2["spare"]["page"])),
+            "fire",
+        )
+
+    def test_ordered_151_places_without_pulling_or_family_wishes(self):
+        ordered = self.add_binder(
+            "Ordered", 3,
+            {
+                "1": "ordered", "2": "ordered",
+                "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+            },
+        )
+        bulbasaur = self.add_card("c-ord-bulba", "Bulbasaur", dex_ids=[1], types=["Grass"])
+        job, _view = self._start_job([bulbasaur])
+        before = self.physical_snapshot()
+        plan_view = self._plan_ok(job)
+        tasks = plan_view["plan"]["tasks"]
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0]["kind"], "put")
+        self.assertEqual(
+            (tasks[0]["to"]["binder_id"], tasks[0]["to"]["page"], tasks[0]["to"]["slot"]),
+            (ordered.id, 1, 1),
+        )
+        self.assertEqual(tasks[0]["ordered"]["label"], "Kanto 1–151")
+        current = self._tick_all(job, plan_view)
+        self.assertEqual(self._wishes(), [])
+        placed = self._placements_by_slot(ordered.id, 1)
+        self.assertEqual(placed[1], bulbasaur.id)
+        self._untick_all(job, current)
+        self.assertEqual(self.physical_snapshot(), before)
+
+    def test_special_and_character_sections_route_to_their_marked_pages(self):
+        special_binder = self.add_binder("Special", 2, {"1": "special"})
+        character_binder = self.add_binder("Character", 2, {"1": "character"})
+        self.setup_value = {
+            **self.setup_value,
+            "special": {"enabled": True}, "character": True,
+        }
+        self._write_setup()
+        special_card = self.add_card(
+            "c-special-art", "Art Card", dex_ids=[4], types=["Fire"],
+            rarity="Illustration rare",
+        )
+        character_card = self.add_card(
+            "c-character", "Hop's Zacian", dex_ids=[888], types=["Metal"],
+            rarity="Rare",
+        )
+        job, _view = self._start_job([special_card, character_card])
+        plan_view = self._plan_ok(job)
+        by_card = {task["card_id"]: task for task in plan_view["plan"]["tasks"]}
+        self.assertEqual(by_card[special_card.id]["to"]["binder_id"], special_binder.id)
+        self.assertEqual(by_card[special_card.id]["section"], "special")
+        self.assertEqual(by_card[character_card.id]["to"]["binder_id"], character_binder.id)
+        self.assertEqual(by_card[character_card.id]["section"], "character")
+        self._tick_all(job, plan_view)
+
+
+if __name__ == "__main__":
+    unittest.main()

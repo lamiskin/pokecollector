@@ -1432,7 +1432,7 @@ function ProvenanceFields({ provenance, t }) {
 // one; it then joins the download as a second, explicitly named choice.
 export function PhotoThumb({
   url, status = url ? 'ready' : 'missing', source = null, originalUrl = null, cutOff = false,
-  onZoom, onSearchPhoto, t,
+  onZoom, onSearchPhoto, t, className = 'w-24',
 }) {
   // Load state is keyed to the URL so a new photo starts "not loaded" instead
   // of inheriting the previous one's for a frame. A blob URL is usually hot by
@@ -1461,7 +1461,7 @@ export function PhotoThumb({
     : [scanPhotoShownView(source)]
 
   return (
-    <div className="w-24 flex-shrink-0 self-start space-y-1.5">
+    <div className={`${className} flex-shrink-0 self-start space-y-1.5`}>
       <button type="button" onClick={onZoom} disabled={!url}
         title={t('scanner.expandCard')} aria-label={t('scanner.expandCard')}
         className="relative grid aspect-[2.5/3.5] w-full place-items-center overflow-hidden rounded-xl border border-white/10 bg-bg-primary/50 ring-1 ring-transparent transition-all hover:ring-brand-red/40 disabled:cursor-default">
