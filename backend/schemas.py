@@ -555,6 +555,7 @@ class SortOptionsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     special: Optional[SortSpecialOptionsPatch] = None
     character: Optional[StrictBool] = None
+    regional: Optional[StrictBool] = None
 
 
 class BinderResponse(BaseModel):

@@ -26,7 +26,8 @@ from services.sort_rules import DEFAULT_RULES, SortRules, special_kind
 SECTIONS = (
     "grass", "fire", "water", "lightning", "psychic", "fighting",
     "darkness", "metal", "dragon", "colorless", "ex", "supporters",
-    "items", "tools", "stadiums", "energy", "character", "special",
+    "items", "tools", "stadiums", "energy", "character", "regional",
+    "special",
 )
 SECTION_SET = frozenset(SECTIONS)
 
@@ -280,6 +281,38 @@ def owner_name(name) -> str | None:
     return None
 
 
+def is_regional_name(name) -> bool:
+    """True when a Pokémon species name starts with a regional form word."""
+    text = (
+        unicodedata.normalize("NFKC", str(name or ""))
+        .replace("\u2019", "'")
+        .strip()
+    )
+    if not text:
+        return False
+    parts = [text]
+    match = re.match(r"^.+?'s\s+(.+)$", text)
+    if match:
+        parts.append(match.group(1).strip())
+    for index, character in enumerate(text):
+        if character == "\u306e" and index > 0:
+            parts.append(text[index + 1:].strip())
+    english_prefixes = ("alolan ", "galarian ", "hisuian ", "paldean ")
+    japanese_prefixes = (
+        "\u30a2\u30ed\u30fc\u30e9", "\u30ac\u30e9\u30eb",
+        "\u30d2\u30b9\u30a4", "\u30d1\u30eb\u30c7\u30a2",
+    )
+    for part in parts:
+        if not part:
+            continue
+        folded = part.casefold()
+        if any(folded.startswith(prefix) for prefix in english_prefixes):
+            return True
+        if any(part.startswith(prefix) for prefix in japanese_prefixes):
+            return True
+    return False
+
+
 def card_facts(card, rules: SortRules = DEFAULT_RULES, *, special=False) -> CardPlacementFacts:
     """Section and family facts under the sort rules; never rewrites a mark."""
     if special and rules.special_on:
@@ -305,6 +338,8 @@ def card_facts(card, rules: SortRules = DEFAULT_RULES, *, special=False) -> Card
     name = getattr(card, "name", None)
     if rules.character and owner_name(name):
         return CardPlacementFacts("character")
+    if rules.regional and is_regional_name(name):
+        return CardPlacementFacts("regional")
     tcg_card_id = getattr(card, "tcg_card_id", None)
     dex_ids = getattr(card, "dex_ids", None)
     entry_key = _entry_key_for_dex_ids(name, dex_ids, tcg_card_id)

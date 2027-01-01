@@ -1187,8 +1187,6 @@ def load_binder_world(
         on_special_page = rules.special_on and page_mark == "special"
         facts = card_facts(card, rules, special=on_special_page)
         section = facts.section
-        if section is None and facts.line_id is not None:
-            section = page_mark
         unit, shape = shape_and_unit(facts, card.lang, facts.member_key, card_id)
         placements.append({
             "binder_id": binder_id, "page": page, "slot": slot,

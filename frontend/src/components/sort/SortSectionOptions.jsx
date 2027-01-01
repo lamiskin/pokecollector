@@ -35,9 +35,11 @@ export default function SortSectionOptions({
   const special = options.special && typeof options.special === 'object' ? options.special : {}
   const specialOn = special.enabled === true
   const characterOn = options.character === true || options.character?.enabled === true
+  const regionalOn = options.regional === true || options.regional?.enabled === true
   const locked = saving || disabled
   const noSpecialPage = specialOn && !hasSectionPage(binders, 'special')
   const noCharacterPage = characterOn && !hasSectionPage(binders, 'character')
+  const noRegionalPage = regionalOn && !hasSectionPage(binders, 'regional')
 
   return (
     <section className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
@@ -108,6 +110,28 @@ export default function SortSectionOptions({
         />
       </div>
       {noCharacterPage ? (
+        <p className="text-xs text-yellow">
+          {fill(t('sortCards.options.noPages'), { box: boxName })}
+        </p>
+      ) : null}
+
+      <div className="flex items-start gap-3 border-t border-white/10 pt-3">
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="text-sm font-semibold text-text-primary">
+            {t('sortCards.options.regional')}
+          </p>
+          <p className="text-xs text-text-secondary">
+            {t('sortCards.options.regionalDesc')}
+          </p>
+        </div>
+        <Toggle
+          value={regionalOn}
+          onChange={value => onChange?.({ regional: value })}
+          label={t('sortCards.options.regional')}
+          disabled={locked}
+        />
+      </div>
+      {noRegionalPage ? (
         <p className="text-xs text-yellow">
           {fill(t('sortCards.options.noPages'), { box: boxName })}
         </p>

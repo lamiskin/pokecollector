@@ -209,6 +209,7 @@ export default function SortSections() {
   function mergeOptionPatch(current, patch) {
     const next = { ...(current || {}) }
     if (patch.character !== undefined) next.character = patch.character
+    if (patch.regional !== undefined) next.regional = patch.regional
     if (patch.special && typeof patch.special === 'object') {
       next.special = { ...(current?.special || {}), ...patch.special }
     }

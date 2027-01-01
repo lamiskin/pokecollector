@@ -55,6 +55,7 @@ def all_kinds_rules(**overrides):
         "kinds": frozenset(SPECIAL_KINDS),
         "holo": True,
         "character": False,
+        "regional": False,
     }
     values.update(overrides)
     return SortRules(**values)
@@ -301,42 +302,62 @@ class SortRulesTests(unittest.TestCase):
                 "ace": True, "pikachu": False, "holo": False,
             },
             "character": True,
+            "regional": True,
         })
         rules = rules_from_options(options)
         self.assertEqual(rules.kinds, frozenset({"rare", "ace"}))
         self.assertFalse(rules.holo)
         self.assertTrue(rules.character)
+        self.assertTrue(rules.regional)
         state = rules_to_state(rules)
         self.assertEqual(state["kinds"], ["ace", "rare"])
+        self.assertTrue(state["regional"])
         self.assertEqual(rules_from_state(state), rules)
         self.assertEqual(rules_from_state(rules_to_state(DEFAULT_RULES)), DEFAULT_RULES)
+        # Older saved sort states have no regional key: default it off.
+        legacy_state = {
+            "special_on": True, "kinds": ["ex"], "holo": True, "character": True,
+        }
+        self.assertEqual(
+            rules_from_state(legacy_state),
+            SortRules(
+                special_on=True, kinds=frozenset({"ex"}), holo=True,
+                character=True, regional=False,
+            ),
+        )
 
         junk = normalize_options({
             "special": {"enabled": "yes", "ex": 1, "rare": False, "holo": None},
             "character": "true",
+            "regional": "true",
         })
         self.assertEqual(junk["special"], {
             "enabled": False, "ex": True, "rare": False, "art": True,
             "ace": True, "pikachu": True, "holo": True,
         })
         self.assertFalse(junk["character"])
+        self.assertFalse(junk["regional"])
         self.assertEqual(normalize_options(None), normalize_options({}))
         self.assertEqual(normalize_options(["bad"]), normalize_options({}))
 
-        # Disabled special clears kinds and holo; character stays independent.
+        # Disabled special clears kinds and holo; character/regional stay independent.
         disabled = rules_from_options({
             "special": {"enabled": False, "ex": True, "holo": True},
             "character": True,
+            "regional": True,
         })
         self.assertEqual(disabled.kinds, frozenset())
         self.assertFalse(disabled.holo)
         self.assertTrue(disabled.character)
+        self.assertTrue(disabled.regional)
 
         for malformed in (
             None, {}, {"special_on": True}, {"special_on": True, "kinds": "ex",
             "holo": True, "character": False},
             {"special_on": True, "kinds": ["unknown"], "holo": True, "character": False},
             {"special_on": True, "kinds": ["ex"], "holo": 1, "character": False},
+            {"special_on": True, "kinds": ["ex"], "holo": True,
+             "character": False, "regional": 1},
         ):
             with self.subTest(malformed=malformed):
                 self.assertEqual(rules_from_state(malformed), DEFAULT_RULES)
@@ -349,16 +370,23 @@ class SortRulesTests(unittest.TestCase):
         default = mark(DEFAULT_RULES)
         self.assertNotIn("special", default)
         self.assertNotIn("character", default)
+        self.assertNotIn("regional", default)
         self.assertIn("ex", default)
-        self.assertEqual(default, [s for s in SECTIONS if s not in {"special", "character"}])
+        self.assertEqual(
+            default, [s for s in SECTIONS if s not in {"special", "character", "regional"}],
+        )
 
         self.assertIn("special", mark(DEFAULT_RULES, ["special"]))
         self.assertIn("character", mark(DEFAULT_RULES, ["character"]))
+        self.assertIn("regional", mark(DEFAULT_RULES, ["regional"]))
         special_on = all_kinds_rules(kinds=frozenset({"ex"}))
         self.assertIn("special", mark(special_on))
         self.assertNotIn("ex", mark(special_on))
         character_on = all_kinds_rules(character=True)
         self.assertIn("character", mark(character_on))
+        regional_on = all_kinds_rules(regional=True)
+        self.assertIn("regional", mark(regional_on))
+        self.assertNotIn("character", mark(regional_on))
         self.assertIn("ex", mark(all_kinds_rules(kinds=frozenset({"rare"}))))
 
         self.assertEqual(effective_mark("ex", all_kinds_rules(kinds=frozenset({"ex"}))),
@@ -376,9 +404,10 @@ class SortRulesTests(unittest.TestCase):
                 "section": section, "name": name, "card_id": card_id,
             }
 
-        def anchor(section, binder_id=1, page=1, line_id="1", lang="en"):
+        def anchor(section, binder_id=1, page=1, line_id="1", lang="en", copy_section=None):
             return {
                 "line_id": line_id, "lang": lang, "section": section,
+                "copy_section": section if copy_section is None else copy_section,
                 "binder_id": binder_id, "page": page,
             }
 
@@ -459,6 +488,102 @@ class SortRulesTests(unittest.TestCase):
         colourless = [member("648", None, line_id="648")]
         self.assertIsNone(family_sections(colourless, [])[("648", "en")])
 
+    def test_family_sections_anchor_needs_matching_printed_colour(self):
+        def member(key, section, name="Variant", card_id=1, line_id="215:hisui", lang="en"):
+            return {
+                "line_id": line_id, "lang": lang, "member_key": key,
+                "section": section, "name": name, "card_id": card_id,
+            }
+
+        def anchor(section, copy_section, binder_id=1, page=1, line_id="215:hisui", lang="en"):
+            return {
+                "line_id": line_id, "lang": lang, "section": section,
+                "copy_section": copy_section,
+                "binder_id": binder_id, "page": page,
+            }
+
+        # A Darkness copy on a Lightning page does not anchor its family.
+        hisuian = [
+            member("215:hisui", "darkness", name="Hisuian Sneasel"),
+            member("903", "fighting", name="Sneasler", card_id=2),
+        ]
+        result = family_sections(
+            hisuian, [anchor("lightning", "darkness")],
+        )
+        self.assertEqual(result[("215:hisui", "en")], "darkness")
+
+        # A matching page still anchors a mixed-colour family.
+        mixed = [
+            member("1", "grass", name="Grass Basic", line_id="1"),
+            member("2", "water", name="Water Evolution", card_id=2, line_id="1"),
+        ]
+        result = family_sections(
+            mixed, [anchor("grass", "grass", line_id="1")],
+        )
+        self.assertEqual(result[("1", "en")], "grass")
+
+        # A mismatched page mark falls back to the earliest owned stage.
+        result = family_sections(
+            mixed, [anchor("fire", "grass", line_id="1")],
+        )
+        self.assertEqual(result[("1", "en")], "grass")
+
+    def test_regional_card_classification_priority_and_japanese(self):
+        regional_only = all_kinds_rules(
+            special_on=False, kinds=frozenset(), holo=False, regional=True,
+        )
+        vulpix = make_card("Alolan Vulpix", dex_ids=[37], types=["Water"])
+        facts = card_facts(vulpix, regional_only)
+        self.assertEqual(
+            (facts.section, facts.line_id, facts.member_key),
+            ("regional", None, None),
+        )
+        self.assertEqual(card_facts(vulpix, all_kinds_rules()).section, "water")
+        self.assertEqual(card_facts(vulpix, DEFAULT_RULES).section, "water")
+        for japanese in (
+            "\u30a2\u30ed\u30fc\u30e9\u30ed\u30b3\u30f3",
+            "\u30ac\u30e9\u30eb\u30b8\u30b0\u30b6\u30b0\u30de",
+            "\u30d2\u30b9\u30a4\u30cf\u30ea\u30fc\u30bb\u30f3",
+            "\u30d1\u30eb\u30c7\u30a2\u30a6\u30d1\u30fc",
+        ):
+            with self.subTest(japanese=japanese):
+                card = make_card(japanese, dex_ids=[37], types=["Water"])
+                self.assertEqual(card_facts(card, regional_only).section, "regional")
+                self.assertEqual(card_facts(card, all_kinds_rules()).section, "water")
+        # Evolutions with no region word are not regional.
+        self.assertEqual(
+            card_facts(
+                make_card("Sneasler", dex_ids=[903], types=["Fighting"]),
+                regional_only,
+            ).section,
+            "fighting",
+        )
+        self.assertEqual(
+            card_facts(
+                make_card("Obstagoon", dex_ids=[862], types=["Darkness"]),
+                regional_only,
+            ).section,
+            "darkness",
+        )
+        # Special cards > Character Pokémon > Regional forms > colour.
+        special = make_card(
+            "Alolan Vulpix", dex_ids=[37], types=["Water"],
+            rarity="Illustration rare",
+        )
+        special_rules = all_kinds_rules(
+            kinds=frozenset({"art"}), regional=True, character=True,
+        )
+        self.assertEqual(card_facts(special, special_rules).section, "special")
+        owned = make_card(
+            "Hop's Galarian Zigzagoon", dex_ids=[263], types=["Darkness"],
+        )
+        self.assertEqual(
+            card_facts(owned, all_kinds_rules(character=True, regional=True)).section,
+            "character",
+        )
+        self.assertEqual(card_facts(owned, regional_only).section, "regional")
+        self.assertEqual(card_facts(owned, all_kinds_rules()).section, "darkness")
+
     def test_state_and_setup_options(self):
         rules = all_kinds_rules(kinds=frozenset({"ace", "ex"}), holo=False,
                                 character=True)
@@ -493,12 +618,14 @@ class SortRulesTests(unittest.TestCase):
             created = save_sort_options(db, user.id, {
                 "special": {"enabled": True, "ex": False},
                 "character": True,
+                "regional": True,
             })
             self.assertIsNone(created["holdBinderId"])
             self.assertTrue(created["special"]["enabled"])
             self.assertFalse(created["special"]["ex"])
             self.assertTrue(created["special"]["rare"])
             self.assertTrue(created["character"])
+            self.assertTrue(created["regional"])
             saved_ids = save_sort_setup(db, user.id, {
                 "holdBinderId": 3, "boxBinderId": 4, "variant": "Normal",
                 "condition": "LP", "room": 8,
@@ -507,6 +634,7 @@ class SortRulesTests(unittest.TestCase):
             changed = save_sort_options(db, user.id, {
                 "special": {"enabled": False},
                 "character": True,
+                "regional": False,
             })
             self.assertEqual(changed["holdBinderId"], 3)
             self.assertEqual(changed["boxBinderId"], 4)
@@ -516,6 +644,7 @@ class SortRulesTests(unittest.TestCase):
             self.assertFalse(changed["special"]["enabled"])
             self.assertTrue(changed["special"]["ex"])
             self.assertTrue(changed["character"])
+            self.assertFalse(changed["regional"])
             self.assertEqual(load_saved_sort_setup(db, user.id), changed)
         finally:
             db.close()

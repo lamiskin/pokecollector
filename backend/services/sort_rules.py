@@ -34,6 +34,7 @@ class SortRules:
     kinds: frozenset = frozenset()
     holo: bool = False
     character: bool = False
+    regional: bool = False
 
     def __post_init__(self):
         kinds = frozenset(
@@ -49,6 +50,7 @@ class SortRules:
         object.__setattr__(self, "kinds", kinds)
         object.__setattr__(self, "holo", holo)
         object.__setattr__(self, "character", bool(self.character))
+        object.__setattr__(self, "regional", bool(self.regional))
 
 
 DEFAULT_RULES = SortRules()
@@ -74,6 +76,7 @@ def normalize_options(raw) -> dict:
             "holo": _boolean(special_source.get("holo"), True),
         },
         "character": _boolean(source.get("character"), False),
+        "regional": _boolean(source.get("regional"), False),
     }
 
 
@@ -87,6 +90,7 @@ def rules_from_options(options) -> SortRules:
             kinds=frozenset(),
             holo=False,
             character=normalized["character"],
+            regional=normalized["regional"],
         )
     return SortRules(
         special_on=True,
@@ -95,6 +99,7 @@ def rules_from_options(options) -> SortRules:
         ),
         holo=special["holo"],
         character=normalized["character"],
+        regional=normalized["regional"],
     )
 
 
@@ -105,6 +110,7 @@ def rules_to_state(rules: SortRules) -> dict:
         "kinds": sorted(rules.kinds),
         "holo": bool(rules.holo),
         "character": bool(rules.character),
+        "regional": bool(rules.regional),
     }
 
 
@@ -116,9 +122,12 @@ def rules_from_state(raw) -> SortRules:
     kinds = raw.get("kinds")
     holo = raw.get("holo")
     character = raw.get("character")
+    regional = raw.get("regional", False)
     if not isinstance(special_on, bool):
         return DEFAULT_RULES
     if not isinstance(holo, bool) or not isinstance(character, bool):
+        return DEFAULT_RULES
+    if not isinstance(regional, bool):
         return DEFAULT_RULES
     if isinstance(kinds, str) or not isinstance(kinds, (list, tuple)):
         return DEFAULT_RULES
@@ -129,6 +138,7 @@ def rules_from_state(raw) -> SortRules:
         kinds=frozenset(kinds),
         holo=holo,
         character=character,
+        regional=regional,
     )
 
 
@@ -156,6 +166,8 @@ def available_sections(rules: SortRules, marked=()) -> list[str]:
         if section == "special" and not (rules.special_on or "special" in marked_sections):
             continue
         if section == "character" and not (rules.character or "character" in marked_sections):
+            continue
+        if section == "regional" and not (rules.regional or "regional" in marked_sections):
             continue
         if section == "ex" and "ex" in rules.kinds:
             continue

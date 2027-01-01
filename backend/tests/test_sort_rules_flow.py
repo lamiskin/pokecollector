@@ -633,11 +633,12 @@ class SortRulesFlowTests(unittest.TestCase):
         self.assertEqual([q for q in view["questions"] if q["type"] == "colour"], [])
         self.close_sort(job)
 
-        # A family already on a page marked for another colour stays there.
+        # A page mark matching no family member's printed colour does not
+        # anchor the family: the earliest owned stage colour wins.
         self.place_owned(earliest, binder=self.red, page=1, slots=(1,))
         job2, items2 = self.make_job([{"card": later}])
         view2 = self.begin(job2)
-        self.assertEqual(view2["verdicts"][str(items2[0].id)]["section"], "fire")
+        self.assertEqual(view2["verdicts"][str(items2[0].id)]["section"], "grass")
         self.close_sort(job2)
 
         # Missing colour asks once for two pile members; answer applies to both.
@@ -695,6 +696,188 @@ class SortRulesFlowTests(unittest.TestCase):
         colour_questions4 = [q for q in view4["questions"] if q["type"] == "colour"]
         self.assertEqual(len(colour_questions4), 1)
         self.assertEqual(colour_questions4[0]["item_ids"], [items4[0].id])
+
+    def test_hisuian_family_on_lightning_page_is_darkness_in_new_scan_sort(self):
+        owned = self.add_card(
+            "flow-hisui-sneasel_en", "Hisuian Sneasel", dex_ids=[215],
+            types=["Darkness"], rarity="Common",
+        )
+        sneasler = self.add_card(
+            "flow-sneasler_en", "Sneasler", dex_ids=[903],
+            types=["Fighting"], rarity="Common",
+        )
+        red = self.db.get(Binder, self.red.id)
+        red.page_sections = {**(red.page_sections or {}), "5": "darkness"}
+        self.db.commit()
+        self.place_owned(owned, binder=self.red, page=4, slots=(1,))
+        job, items = self.make_job([{"card": sneasler}])
+        self.mark_filed(items)
+        view = self.begin(job)
+        record = view["verdicts"][str(items[0].id)]
+        self.assertEqual(record["section"], "darkness")
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        tasks = planned.json()["plan"]["tasks"]
+        self.assertTrue(tasks)
+        self.assertEqual({task["section"] for task in tasks}, {"darkness"})
+        self.assertEqual(
+            {task["card_id"] for task in tasks}, {owned.id, sneasler.id},
+        )
+        moves = [task for task in tasks if task["kind"] == "move"]
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(moves[0]["from"]["page"], 4)
+        self.assertEqual(moves[0]["to"]["page"], 5)
+        self.assertTrue(all(task["to"]["page"] == 5 for task in tasks))
+        self.close_sort(job)
+
+    def test_correctly_placed_mixed_colour_family_stays_put(self):
+        basic = self.add_card(
+            "flow-mixed-basic_en", "Test Mixed Basic", dex_ids=[1],
+            types=["Grass"], rarity="Common",
+        )
+        evolution = self.add_card(
+            "flow-mixed-evolution_en", "Test Mixed Evolution", dex_ids=[2],
+            types=["Water"], rarity="Common",
+        )
+        third = self.add_card(
+            "flow-mixed-third_en", "Test Mixed Third", dex_ids=[3],
+            types=["Grass"], rarity="Common",
+        )
+        self.place_owned(basic, binder=self.red, page=2, slots=(1,))
+        self.place_owned(evolution, binder=self.red, page=2, slots=(2,))
+        job, items = self.make_job([{"card": third}])
+        self.mark_filed(items)
+        view = self.begin(job)
+        record = view["verdicts"][str(items[0].id)]
+        self.assertEqual(record["section"], "grass")
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        tasks = planned.json()["plan"]["tasks"]
+        self.assertEqual({task["section"] for task in tasks}, {"grass"})
+        self.assertTrue(all(task["to"]["binder_id"] == self.red.id for task in tasks))
+        self.assertTrue(all(task["to"]["page"] == 2 for task in tasks))
+        self.close_sort(job)
+
+    def test_regional_section_on_off_priority_ordered_and_japanese(self):
+        red = self.db.get(Binder, self.red.id)
+        red.page_sections = {
+            **(red.page_sections or {}), "5": "darkness", "6": "regional",
+        }
+        self.db.commit()
+        ordered = Binder(
+            name="Ordered Regional", user_id=self.user.id, binder_type="collection",
+            layout_pages=4, layout_rows=3, layout_columns=4,
+            page_sections={
+                "1": "ordered", "2": "ordered",
+                "_ordered": {"dex": [200, 250], "label": "Regional Range"},
+            },
+        )
+        self.db.add(ordered)
+        self.db.commit()
+        hisuian = self.add_card(
+            "flow-reg-hisui_en", "Hisuian Sneasel", dex_ids=[215],
+            types=["Darkness"], rarity="Common",
+        )
+
+        # Off: the card falls back to its printed colour and ordered pages.
+        self.set_options({"regional": False})
+        job, items = self.make_job([{"card": hisuian}])
+        self.mark_filed(items)
+        view = self.begin(job)
+        record = view["verdicts"][str(items[0].id)]
+        self.assertEqual(record["section"], "darkness")
+        self.assertIsNotNone(record.get("ordered"))
+        self.assertEqual(record["place"]["binder_id"], ordered.id)
+        self.close_sort(job)
+
+        # On: regional wins, even for a Japanese name, and ordered pages are
+        # never used for it.
+        self.set_options({"regional": True})
+        japanese = self.add_card(
+            "flow-reg-hisui-ja_en",
+            "\u30d2\u30b9\u30a4\u30cf\u30ea\u30fc\u30bb\u30f3",
+            dex_ids=[215], types=["Darkness"], rarity="Common",
+        )
+        job2, items2 = self.make_job([{"card": japanese}])
+        self.mark_filed(items2)
+        view2 = self.begin(job2)
+        record2 = view2["verdicts"][str(items2[0].id)]
+        self.assertEqual(record2["section"], "regional")
+        self.assertIsNone(record2.get("ordered"))
+        self.assertEqual(record2["place"]["binder_id"], self.red.id)
+        self.assertEqual(record2["place"]["page"], 6)
+        planned = self.plan(job2)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        tasks = planned.json()["plan"]["tasks"]
+        self.assertTrue(tasks)
+        self.assertEqual({task["section"] for task in tasks}, {"regional"})
+        self.assertEqual({task["to"]["binder_id"] for task in tasks}, {self.red.id})
+        self.assertEqual({task["to"]["page"] for task in tasks}, {6})
+        self.close_sort(job2)
+
+        # Priority: character beats regional; regional is used when character
+        # is off.
+        owned = self.add_card(
+            "flow-reg-owned_en", "Hop's Galarian Zigzagoon", dex_ids=[263],
+            types=["Darkness"], rarity="Common",
+        )
+        self.set_options({"regional": True, "character": False})
+        job3, items3 = self.make_job([{"card": owned}])
+        self.mark_filed(items3)
+        view3 = self.begin(job3)
+        self.assertEqual(view3["verdicts"][str(items3[0].id)]["section"], "regional")
+        self.close_sort(job3)
+        self.set_options({"regional": True, "character": True})
+        job4, items4 = self.make_job([{"card": owned}])
+        self.mark_filed(items4)
+        view4 = self.begin(job4)
+        self.assertEqual(view4["verdicts"][str(items4[0].id)]["section"], "character")
+        self.close_sort(job4)
+
+        # A page marked regional while the option is off does not act as home.
+        self.set_options({"regional": False})
+        owned_vulpix = self.add_card(
+            "flow-reg-vulpix_en", "Alolan Vulpix", dex_ids=[37],
+            types=["Water"], rarity="Common",
+        )
+        self.place_owned(owned_vulpix, binder=self.red, page=6, slots=(1,))
+        ninetales = self.add_card(
+            "flow-reg-ninetales_en", "Alolan Ninetales", dex_ids=[38],
+            types=["Water"], rarity="Common",
+        )
+        job5, items5 = self.make_job([{"card": ninetales}])
+        self.mark_filed(items5)
+        view5 = self.begin(job5)
+        record5 = view5["verdicts"][str(items5[0].id)]
+        self.assertEqual(record5["section"], "water")
+        planned5 = self.plan(job5)
+        self.assertEqual(planned5.status_code, 200, planned5.text)
+        tasks5 = planned5.json()["plan"]["tasks"]
+        self.assertTrue(tasks5)
+        self.assertEqual({task["section"] for task in tasks5}, {"water"})
+        self.assertEqual({task["to"]["page"] for task in tasks5}, {3})
+        moves5 = [task for task in tasks5 if task["kind"] == "move"]
+        self.assertEqual(len(moves5), 1)
+        self.assertEqual(moves5[0]["from"]["page"], 6)
+        self.close_sort(job5)
+
+        # On: the same marked page is the regional home.
+        self.set_options({"regional": True})
+        ninetales_again = self.add_card(
+            "flow-reg-ninetales2_en", "Alolan Ninetales", dex_ids=[38],
+            types=["Water"], rarity="Common",
+        )
+        job6, items6 = self.make_job([{"card": ninetales_again}])
+        self.mark_filed(items6)
+        view6 = self.begin(job6)
+        self.assertEqual(view6["verdicts"][str(items6[0].id)]["section"], "regional")
+        planned6 = self.plan(job6)
+        self.assertEqual(planned6.status_code, 200, planned6.text)
+        tasks6 = planned6.json()["plan"]["tasks"]
+        self.assertTrue(tasks6)
+        self.assertEqual({task["section"] for task in tasks6}, {"regional"})
+        self.assertEqual({task["to"]["page"] for task in tasks6}, {6})
+        self.close_sort(job6)
 
     # ── 9. section is stable before filing, after filing and in the plan ──
 
@@ -791,6 +974,7 @@ class SortRulesFlowTests(unittest.TestCase):
                 "ace": True, "pikachu": True, "holo": False,
             },
             "character": True,
+            "regional": True,
         })
         self.assertEqual(saved.status_code, 200, saved.text)
         kept = self.client.put("/api/sort/setup", json=valid)
@@ -800,8 +984,9 @@ class SortRulesFlowTests(unittest.TestCase):
         self.assertFalse(kept_body["special"]["ex"])
         self.assertFalse(kept_body["special"]["holo"])
         self.assertTrue(kept_body["character"])
+        self.assertTrue(kept_body["regional"])
         patched = self.client.patch("/api/sort/setup/options", json={
-            "special": {"ex": True}, "character": False,
+            "special": {"ex": True}, "character": False, "regional": False,
         })
         self.assertEqual(patched.status_code, 200, patched.text)
         patched_body = patched.json()
@@ -810,11 +995,13 @@ class SortRulesFlowTests(unittest.TestCase):
         self.assertTrue(patched_body["special"]["ex"])
         self.assertFalse(patched_body["special"]["holo"])
         self.assertFalse(patched_body["character"])
+        self.assertFalse(patched_body["regional"])
         for payload in (
             {"unknown": True},
             {"special": {"unknown": True}},
             {"special": {"enabled": "yes"}},
             {"character": 1},
+            {"regional": 1},
         ):
             with self.subTest(payload=payload):
                 bad = self.client.patch("/api/sort/setup/options", json=payload)
@@ -823,7 +1010,7 @@ class SortRulesFlowTests(unittest.TestCase):
         self.db.query(UserSetting).filter(UserSetting.user_id == self.user.id).delete()
         self.db.commit()
         fresh = self.client.patch("/api/sort/setup/options", json={
-            "special": {"enabled": True}, "character": True,
+            "special": {"enabled": True}, "character": True, "regional": True,
         })
         self.assertEqual(fresh.status_code, 200, fresh.text)
         fresh_body = fresh.json()
@@ -831,6 +1018,7 @@ class SortRulesFlowTests(unittest.TestCase):
         self.assertIsNone(fresh_body["boxBinderId"])
         self.assertTrue(fresh_body["special"]["enabled"])
         self.assertTrue(fresh_body["character"])
+        self.assertTrue(fresh_body["regional"])
 
 
 if __name__ == "__main__":

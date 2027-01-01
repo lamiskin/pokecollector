@@ -381,6 +381,98 @@ class SortOrganiseTests(unittest.TestCase):
         ).one()
         self.assertEqual(special_place.page, 1)
 
+    def test_hisuian_family_on_lightning_page_is_darkness_not_home(self):
+        sneasel = self.add_card(
+            "org-hisui-sneasel_en", "Hisuian Sneasel", dex_ids=[215],
+            types=["Darkness"], rarity="Common",
+        )
+        sneasler = self.add_card(
+            "org-sneasler_en", "Sneasler", dex_ids=[903],
+            types=["Fighting"], rarity="Common",
+        )
+        black = self.db.get(Binder, self.black.id)
+        black.page_sections = {**(black.page_sections or {}), "5": "darkness"}
+        self.db.commit()
+        self.place_owned(sneasel, binder=self.black, page=4, slots=(1,))
+        self.place_owned(sneasler, binder=self.black, page=4, slots=(2,))
+
+        # The Lightning page does not match the copies' printed colour: with
+        # Lightning chosen the family is staying, not silently home.
+        staying = self.preview(binder_ids=[self.black.id], sections=["lightning"])
+        self.assertEqual(
+            staying["counts"], {"place": 0, "box": 0, "hold": 0, "left": 2},
+            staying,
+        )
+        staying_cards = [
+            entry_card for group in staying["left"] for entry_card in group["cards"]
+        ]
+        self.assertEqual(
+            sorted((entry_card["card_id"], entry_card["location"]["page"])
+                   for entry_card in staying_cards),
+            sorted([(sneasel.id, 4), (sneasler.id, 4)]),
+        )
+
+        # With Darkness chosen the family moves to its printed colour page.
+        started = self.start(binder_ids=[self.black.id], sections=["darkness"])
+        self.assertEqual(len(started["tasks"]), 2, started)
+        self.assertEqual({task["kind"] for task in started["tasks"]}, {"move"})
+        for task in started["tasks"]:
+            self.assertEqual(task["section"], "darkness")
+            self.assertEqual(task["to"]["binder_id"], self.black.id)
+            self.assertEqual(task["to"]["page"], 5)
+            self.assertEqual(task["from"]["page"], 4)
+
+    def test_correctly_placed_mixed_colour_family_stays_put(self):
+        basic, evolution, _last = self.family_cards()
+        self.place_owned(basic, binder=self.black, page=1, slots=(1,))
+        self.place_owned(evolution, binder=self.black, page=1, slots=(2,))
+        body = self.preview(binder_ids=[self.black.id], sections=["grass"])
+        self.assertEqual(
+            body["counts"], {"place": 0, "box": 0, "hold": 0, "left": 0}, body,
+        )
+        self.assertEqual(body["left"], [])
+        started = self.start(binder_ids=[self.black.id], sections=["grass"])
+        self.assertEqual(started["tasks"], [])
+
+    def test_regional_marked_page_is_home_only_while_option_is_on(self):
+        vulpix = self.add_card(
+            "org-alola-vulpix_en", "Alolan Vulpix", dex_ids=[37],
+            types=["Water"], rarity="Common",
+        )
+        ninetales = self.add_card(
+            "org-alola-ninetales_en", "Alolan Ninetales", dex_ids=[38],
+            types=["Water"], rarity="Common",
+        )
+        black = self.db.get(Binder, self.black.id)
+        black.page_sections = {**(black.page_sections or {}), "5": "regional"}
+        self.db.commit()
+        self.place_owned(vulpix, binder=self.black, page=5, slots=(1,))
+        self.place_owned(ninetales, binder=self.black, page=5, slots=(2,))
+
+        # Off: the regional page is not home; the family moves to Water.
+        started = self.start(binder_ids=[self.black.id], sections=["water"])
+        self.assertEqual(len(started["tasks"]), 2, started)
+        self.assertEqual({task["section"] for task in started["tasks"]}, {"water"})
+        self.assertEqual({task["to"]["binder_id"] for task in started["tasks"]}, {self.black.id})
+        self.assertEqual({task["to"]["page"] for task in started["tasks"]}, {3})
+        self.finish(started["rev"])
+
+        # On: both copies are already home on the regional page.
+        row = self.db.query(UserSetting).filter(
+            UserSetting.user_id == self.user.id,
+            UserSetting.key == "sort_cards_setup",
+        ).one()
+        setup = json.loads(row.value)
+        setup["regional"] = True
+        row.value = json.dumps(setup)
+        self.db.commit()
+        preview = self.preview(binder_ids=[self.black.id], sections=["regional"])
+        self.assertEqual(
+            preview["counts"], {"place": 0, "box": 0, "hold": 0, "left": 0}, preview,
+        )
+        settled = self.start(binder_ids=[self.black.id], sections=["regional"])
+        self.assertEqual(settled["tasks"], [])
+
     # ── 4. control: unchosen binder ──────────────────────────────────────
 
     def test_control_same_cards_in_an_unchosen_binder_do_not_move(self):

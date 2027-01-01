@@ -3200,6 +3200,7 @@
       "energy": "Energy",
       "special": "Special cards",
       "character": "Character Pokémon",
+      "regional": "Regional forms",
       "ordered": "Ordered"
     },
     "orderedPanel": {
@@ -3224,6 +3225,8 @@
       "specialHoloDesc": "After scanning, pick which holos are special. Reverse holos are not included.",
       "character": "Give Character Pokémon their own section",
       "characterDesc": "Pokémon with an owner, such as Hop's or Team Rocket's.",
+      "regional": "Give regional forms their own section",
+      "regionalDesc": "Alolan, Galarian, Hisuian and Paldean Pokémon.",
       "noPages": "No pages are set aside for this yet. New cards will ask for a page or wait in {box}.",
       "exNote": "Pages marked ex, V are used for Special cards while this is on.",
       "note": "Changes apply from your next sort."

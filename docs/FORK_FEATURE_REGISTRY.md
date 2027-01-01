@@ -597,6 +597,10 @@ Rules:
   "never pull" page sections with a Pokédex range; a one-off Organise my
   cards pass over existing cards with a preview and a one-move-per-tick
   list; sections settable and visible inside a binder.
+- **Regional forms (after fork-v1.67.1-14):** optional off-by-default
+  `regional` section for Alolan, Galarian, Hisuian and Paldean Pokémon,
+  below Character Pokémon and above colour; a family page anchor now needs
+  the page mark to match that copy's printed colour.
 
 ### 17. Same-origin Advanced Holo publisher in fork builds
 

@@ -1,8 +1,10 @@
 """Choose one binder section for an evolution family.
 
-Pure functions over the bundled evolution lines; no database queries. A family
-keeps the section it is anchored on, otherwise it takes the colour of the
-earliest evolution stage owned, and only asks when that stage has no colour.
+Pure functions over the bundled evolution lines; no database queries. A copy
+anchors its family to a page only when the page mark equals that copy's own
+printed colour section. A family keeps the section it is anchored on,
+otherwise it takes the colour of the earliest evolution stage owned, and only
+asks when that stage has no colour.
 """
 from __future__ import annotations
 
@@ -78,6 +80,8 @@ def _anchor_section(anchors) -> str | None:
     for anchor in anchors:
         section = anchor.get("section")
         if section not in _TYPE_SECTIONS:
+            continue
+        if anchor.get("copy_section") != section:
             continue
         order = (_number_key(anchor.get("binder_id")), _number_key(anchor.get("page")))
         bucket = by_section.get(section)
