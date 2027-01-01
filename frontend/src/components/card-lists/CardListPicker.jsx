@@ -2,7 +2,7 @@ import WindowedCardGrid from '../WindowedCardGrid'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronUp, Eye, EyeOff, RotateCcw } from 'lucide-react'
+import { Eye, EyeOff, RotateCcw } from 'lucide-react'
 import { searchCards } from '../../api/client'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { resolveCardImageUrl } from '../../utils/imageUrl'
@@ -17,10 +17,15 @@ import {
   clampBinderPickerQuantity,
 } from '../../utils/binderQuantity'
 import {
+  PICKER_SELECTION_LIMIT,
   aggregateCollectionItems,
   cardListPickerOptions,
+  dropUnavailablePickerItems,
   filterCollectionCards,
   orderPickerEntries,
+  pickerCandidates,
+  pickerSelectionSummary,
+  selectAllPickerItems,
 } from '../../utils/cardListPicker'
 import { CardDisplay, withCollectionItemState } from '../card-system'
 import CardSelectionQuantityModal from '../card-system/CardSelectionQuantityModal'
@@ -28,6 +33,25 @@ import { CollectionCardDisplay } from '../CollectionCardImage'
 
 const PAGE_SIZE = 24
 const CONDITIONS = ['Mint', 'NM', 'LP', 'MP', 'HP']
+const PICKER_WIDE_MEDIA_QUERY = '(min-width: 640px)'
+
+function initialPickerWide() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
+  return window.matchMedia(PICKER_WIDE_MEDIA_QUERY).matches
+}
+
+function usePickerWide() {
+  const [wide, setWide] = useState(initialPickerWide)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+    const mediaQuery = window.matchMedia(PICKER_WIDE_MEDIA_QUERY)
+    const update = event => setWide(event.matches)
+    setWide(mediaQuery.matches)
+    mediaQuery.addEventListener('change', update)
+    return () => mediaQuery.removeEventListener('change', update)
+  }, [])
+  return wide
+}
 
 function filterExactCollectionItems(items, filters) {
   const query = normalizeSearchText(filters.search)
@@ -93,15 +117,18 @@ export default function CardListPicker({
   limitOwnedQuantity = false,
   maximumQuantityField,
   unavailableReason,
+  showSelectAll = true,
+  feedback = null,
+  onDroppedUnavailable,
   onSubmit,
   isSubmitting = false,
-  onOpenChange,
   sectionId,
   t,
   label,
 }) {
   const generatedId = useId()
   const contentId = sectionId || `card-list-picker-${generatedId.replace(/:/g, '')}`
+  const isWide = usePickerWide()
   const [source, setSource] = useState('owned')
   const [search, setSearch] = useState('')
   const [type, setType] = useState('')
@@ -116,6 +143,7 @@ export default function CardListPicker({
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const [showUnavailable, setShowUnavailable] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [selectionNotice, setSelectionNotice] = useState('')
 
   const exactCopyMode = selectionMode === 'collection-item'
   const aggregatedCollection = useMemo(
@@ -150,6 +178,12 @@ export default function CardListPicker({
     // Hidden until asked for: "Show unavailable" lists the copies filed elsewhere.
     return { item, normalized, alreadyAdded, unavailable, blocked: alreadyAdded || unavailable }
   }), [exactCopyMode, existingIds, filteredOwnedItems, maxQuantityById, selectionMode, unavailableIds])
+  const allOwnedEntries = useMemo(() => ownedItems.map(item => {
+    const normalized = pickerItem(item, selectionMode, maxQuantityById)
+    const alreadyAdded = !exactCopyMode && existingIds.has(String(normalized.card.id))
+    const unavailable = unavailableIds.has(String(normalized.id)) || binderPickerQuantityMaximum(normalized) < 1
+    return { item, normalized, alreadyAdded, unavailable, blocked: alreadyAdded || unavailable }
+  }), [exactCopyMode, existingIds, maxQuantityById, ownedItems, selectionMode, unavailableIds])
   const blockedOwnedCount = ownedEntries.filter(entry => entry.blocked).length
 
   useEffect(() => {
@@ -157,17 +191,37 @@ export default function CardListPicker({
   }, [source, search, type, set, language, variant, condition, showUnavailable])
 
   const displayedOwnedEntries = orderPickerEntries(ownedEntries, showUnavailable)
-  const catalogCards = catalogData?.data || []
-  const catalogEntries = catalogCards.map(card => ({ card, blocked: existingIds.has(String(card.id)) }))
+  const catalogCards = useMemo(() => catalogData?.data || [], [catalogData])
+  const catalogEntries = useMemo(
+    () => catalogCards.map(card => ({ card, blocked: existingIds.has(String(card.id)) })),
+    [catalogCards, existingIds],
+  )
   const blockedCatalogCount = catalogEntries.filter(entry => entry.blocked).length
   const displayedCatalogEntries = orderPickerEntries(catalogEntries, showUnavailable)
+  const displayedEntries = source === 'catalog' ? displayedCatalogEntries : displayedOwnedEntries
+  const selectionSummary = pickerSelectionSummary(selectedItems, displayedEntries)
+  const selectableCandidates = useMemo(() => pickerCandidates(
+    source === 'catalog' ? catalogEntries : ownedEntries,
+    entry => (
+      source === 'catalog'
+        ? { ...pickerItem(entry.card, selectionMode, maxQuantityById), origin: 'catalog' }
+        : { ...entry.normalized, origin: 'owned' }
+    ),
+  ), [catalogEntries, ownedEntries, maxQuantityById, selectionMode, source])
   const totalCatalogCards = Number(catalogData?.total_count) || catalogCards.length
   const hasMore = source === 'catalog'
     ? catalogCards.length < totalCatalogCards
     : false
   const hasFilters = Boolean(search || type || set || language || variant || condition)
 
-  const clearSelection = () => setSelectedItems({})
+  useEffect(() => {
+    setSelectionNotice('')
+  }, [source, search, type, set, language, variant, condition])
+
+  const clearSelection = () => {
+    setSelectedItems({})
+    setSelectionNotice('')
+  }
   const resetFilters = () => {
     setSearch('')
     setType('')
@@ -176,25 +230,35 @@ export default function CardListPicker({
     setVariant('')
     setCondition('')
     setShowUnavailable(false)
-    clearSelection()
+    setSelectionNotice('')
   }
   const switchSource = nextSource => {
     setSource(nextSource)
     resetFilters()
   }
-  const toggleSelection = item => {
+  const toggleSelection = (item, origin = 'owned') => {
     const normalized = pickerItem(item, selectionMode, maxQuantityById)
     const id = String(normalized.id)
     const alreadyAdded = !exactCopyMode && existingIds.has(String(normalized.card.id))
     const unavailable = unavailableIds.has(id) || binderPickerQuantityMaximum(normalized) < 1
     if (alreadyAdded || (unavailable && !selectedIds.has(id))) return
+    setSelectionNotice('')
 
     setSelectedItems(current => {
       const next = { ...current }
       if (next[id]) delete next[id]
-      else next[id] = normalized
+      else next[id] = { ...normalized, origin }
       return next
     })
+  }
+  const handleSelectAll = () => {
+    const result = selectAllPickerItems(selectedItems, selectableCandidates, PICKER_SELECTION_LIMIT)
+    if (result.limitExceeded) {
+      setSelectionNotice(t('bulkRemoval.limit'))
+      return
+    }
+    setSelectionNotice('')
+    setSelectedItems(result.selectedItems)
   }
   const prepareQuantities = () => {
     const items = Object.values(selectedItems).map(item => {
@@ -222,11 +286,30 @@ export default function CardListPicker({
       const succeeded = new Set((result?.succeededIds || items.map(item => item.id)).map(String))
       setSelectedItems(current => Object.fromEntries(Object.entries(current).filter(([id]) => !succeeded.has(id))))
       setQuantityItems([])
+      setSelectionNotice('')
       setQuantities(current => Object.fromEntries(Object.entries(current).filter(([id]) => !succeeded.has(id))))
+    } catch {
+      // Keep the selection so the caller's error state can be retried.
+      setQuantityItems([])
     } finally {
       setSubmitting(false)
     }
   }
+
+  useEffect(() => {
+    if (!open) return
+    const result = dropUnavailablePickerItems(selectedItems, (id, item) => {
+      if (item?.origin === 'catalog') {
+        const entry = catalogEntries.find(candidate => String(candidate.card.id) === id)
+        return entry ? !entry.blocked : true
+      }
+      const entry = allOwnedEntries.find(candidate => String(candidate.normalized.id) === id)
+      return entry ? !entry.blocked : false
+    })
+    if (!result.dropped.length) return
+    setSelectedItems(result.selectedItems)
+    onDroppedUnavailable?.(result.dropped)
+  }, [open, selectedItems, allOwnedEntries, catalogEntries, onDroppedUnavailable])
 
   if (!open) return null
 
@@ -264,17 +347,33 @@ export default function CardListPicker({
     )
   }
 
+  const selectionSummaryText = selectionSummary.notShown > 0
+    ? label('cardListPicker.selectedWithHidden', { selected: selectionSummary.count, notShown: selectionSummary.notShown })
+    : label('cardListPicker.selectedCount', { count: selectionSummary.count })
+  const selectAllLabel = label('cardListPicker.selectAllShown', { count: selectableCandidates.length })
+
   return (
     <>
-      <section className={`card border-brand-red/20 space-y-3 ${selectedIds.size ? 'pb-24 sm:pb-4' : ''}`}>
+      <section className={`card border-brand-red/20 space-y-3 pb-4`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold text-text-primary">{title}</h2>
-          <div className="flex items-center gap-2">
-            {hasFilters && <button type="button" className="btn-ghost px-2 text-xs" onClick={resetFilters}><RotateCcw size={13} /> {t('cardListPicker.clearFilters')}</button>}
-            <button type="button" className="btn-primary-sm hidden sm:inline-flex" disabled={selectedIds.size === 0 || isSubmitting || submitting} onClick={prepareQuantities}>{t('common.add')} {selectedIds.size > 0 ? `(${selectedIds.size})` : ''}</button>
-            {onOpenChange && <button type="button" className="btn-ghost px-2 text-xs" onClick={() => onOpenChange(false)} aria-expanded="true" aria-controls={contentId}><ChevronUp size={14} /> {t('cardListPicker.collapse')}</button>}
+          <div className="flex flex-wrap items-center gap-2">
+            {hasFilters && <button type="button" className="btn-ghost-sm px-2 text-xs" onClick={resetFilters}><RotateCcw size={13} /> {t('cardListPicker.clearFilters')}</button>}
+            {isWide && <div className="flex items-center gap-2">
+              <span className="text-sm text-text-secondary" aria-live="polite">{selectionSummaryText}</span>
+              <button type="button" className="btn-ghost-sm" disabled={selectionSummary.count === 0 || isSubmitting || submitting} onClick={clearSelection}>{t('common.clear')}</button>
+              {showSelectAll && <button type="button" className="btn-ghost-sm" disabled={selectableCandidates.length === 0 || isSubmitting || submitting} onClick={handleSelectAll}>{selectAllLabel}</button>}
+              <button type="button" className="btn-primary-sm" disabled={selectionSummary.count === 0 || isSubmitting || submitting} onClick={prepareQuantities}>{t('common.add')} ({selectionSummary.count})</button>
+            </div>}
           </div>
         </div>
+
+        {selectionNotice && <p role="alert" className="text-sm text-brand-red">{selectionNotice}</p>}
+        {feedback?.text && (
+          <p role={feedback.tone === 'success' ? 'status' : 'alert'} className={`rounded-lg px-3 py-2 text-sm ${feedback.tone === 'success' ? 'bg-green/10 text-green' : 'bg-brand-red/10 text-brand-red'}`}>
+            {feedback.text}
+          </p>
+        )}
 
         <div id={contentId} className="space-y-3">
           {allowCatalog && <div className="grid grid-cols-2 gap-2" role="tablist">
@@ -307,12 +406,12 @@ export default function CardListPicker({
             </div>
           )}
 
-          <div className="max-h-[38rem] overflow-y-auto pr-1">
+          <div className="max-h-[38rem] overflow-y-auto pr-1 pb-36 sm:pb-0">
             <WindowedCardGrid measureRows={exactCopyMode} className="grid grid-cols-3 items-start gap-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8" data-testid="card-list-picker-grid" items={source === 'owned' ? displayedOwnedEntries : displayedCatalogEntries} getKey={entry => entry.normalized ? String(entry.normalized.id) : String(entry.card?.id ?? entry.id)} renderItem={(entry, index) => {
                 if (source === 'owned') return renderOwnedCard(entry, index)
                 const { card, blocked } = entry
                 const selected = selectedIds.has(String(card.id))
-                return <CardDisplay key={card.id} card={card} image={resolveCardImageUrl(card)} selected={selected} unavailableReason={blocked ? t('binderTypes.alreadyUsed') : ''} actionLabel={label?.('cardListPicker.selectCardAction', { name: card.name })} onClick={() => toggleSelection(card)} />
+                return <CardDisplay key={card.id} card={card} image={resolveCardImageUrl(card)} selected={selected} unavailableReason={blocked ? t('binderTypes.alreadyUsed') : ''} actionLabel={label?.('cardListPicker.selectCardAction', { name: card.name })} onClick={() => toggleSelection(card, 'catalog')} />
               }} />
               {catalogLoading && <p className="col-span-full py-8 text-center text-xs text-text-muted">{t('common.loading')}</p>}
               {!catalogLoading && source === 'catalog' && debouncedSearch.length < 2 && <p className="col-span-full py-8 text-center text-xs text-text-muted">{t('cardListPicker.searchAllHint')}</p>}
@@ -325,9 +424,11 @@ export default function CardListPicker({
 
           {/* Portalled: the card's backdrop-filter would anchor a fixed bar to the
               card, and the app shell's overflow makes sticky inert. */}
-          {selectedIds.size > 0 && createPortal(<div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-3 right-3 z-40 flex items-center gap-3 rounded-xl border border-border bg-bg-surface/95 p-3 shadow-xl backdrop-blur sm:hidden">
-            <span className="min-w-0 flex-1 text-sm font-semibold text-text-primary">{selectedIds.size} {t('cardSearch.selected')}</span>
-            <button type="button" className="btn-primary-sm justify-center" disabled={selectedIds.size === 0 || isSubmitting || submitting} onClick={prepareQuantities}>{t('common.add')} ({selectedIds.size})</button>
+          {!isWide && createPortal(<div data-testid="card-list-picker-bar" className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-3 right-3 z-40 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-bg-surface/95 p-3 shadow-xl backdrop-blur">
+            <span className="min-w-0 flex-1 text-xs font-semibold text-text-primary" aria-live="polite">{selectionSummaryText}</span>
+            <button type="button" className="btn-ghost-sm" disabled={selectionSummary.count === 0 || isSubmitting || submitting} onClick={clearSelection}>{t('common.clear')}</button>
+            {showSelectAll && <button type="button" className="btn-ghost-sm" disabled={selectableCandidates.length === 0 || isSubmitting || submitting} onClick={handleSelectAll}>{selectAllLabel}</button>}
+            <button type="button" className="btn-primary-sm justify-center" disabled={selectionSummary.count === 0 || isSubmitting || submitting} onClick={prepareQuantities}>{t('common.add')} ({selectionSummary.count})</button>
           </div>, document.body)}
         </div>
       </section>

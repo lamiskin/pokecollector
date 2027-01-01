@@ -125,6 +125,10 @@ transform for display:
 - `binderCards.sortBinderCards`, `deckProgress`* and `productBatches.buildProductDisplayRows`
   reorder/reshape into display blocks (`productBatches` collapses ≥2 products sharing a
   `batch_id` into an expandable batch block, honouring `expandedBatchIds`).
+- Card-list picker selection helpers in `cardListPicker.js`: `pickerCandidates`
+  skips blocked entries, `selectAllPickerItems` adds every shown candidate or
+  nothing when it would exceed 500, `pickerSelectionSummary` reports hidden
+  picks, and `dropUnavailablePickerItems` keeps only still-available picks.
 
 **View → URL/API (write path).** Component state is serialised outward:
 
@@ -157,8 +161,10 @@ separates the prepare (downscale) and upload phases in the submit button.
 staged photo's tri-state choice (`null` follows the default, `true`/`false` is the
 user's), so local models default to individual scans without that ever being stored as
 a preference. `scanAllocationNotice` explains a short auto-file shortfall without
-implying the add failed, and `settledResults.partitionSettledResults` splits
-`Promise.allSettled` batches into succeeded ids and failed results.
+implying the add failed. `binderBulkAdd.addBinderSelection` builds the bulk
+payload for collection or planned Card Lists, sends sequential 500-item chunks,
+maps failed response indexes back to the selected ids, and reports a rejected
+chunk plus every later chunk as failed without rejecting.
 `scanPhotoSource.cropSourceFromHeader` reads the crop route's `X-Crop-Source`
 header: only `collectorvision` lets the rectified crop replace the scan review's
 raw upload, while `phone`, a missing header and any unknown value keep it.
@@ -194,7 +200,7 @@ Consumed from several places (all via relative import `../utils/...` / `../../ut
   `DeckEditor`, `ScanQueue`, `Settings`, `OfflineCenter`. These are the primary
   callers — e.g. `Trades` drives `tradeDraft`, `prices`, `cardVariants`; `Sets`
   drives `filterUrlState`; `BinderDetail` drives
-  `binderCards`/`binderQuantity`/`binderCounts`; `OfflineCenter` drives
+  `binderCards`/`binderQuantity`/`binderBulkAdd`/`binderCounts`; `OfflineCenter` drives
   `artworkRetry`.
 - **Hooks (`src/hooks/`)**: `useDynamicFilterUrlState` delegates directly to
   `filterUrlState.read/write` so list/boolean/scalar URL fields work generically.

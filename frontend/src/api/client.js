@@ -452,6 +452,7 @@ export const deleteBinder = (id, releasePlaced) => api.delete(`/binders/${id}`, 
 export const getBinderCards = (id, params = {}) => api.get(`/binders/${id}/cards`, { params })
 export const addCardToBinder = (binderId, cardId, requiredQuantity = 1, variant) => api.post(`/binders/${binderId}/cards`, null, { params: { card_id: cardId, required_quantity: requiredQuantity, ...(variant ? { variant } : {}) } })
 export const addCollectionItemToBinder = (binderId, collectionItemId, quantity = 1) => api.post(`/binders/${binderId}/collection-items`, null, { params: { collection_item_id: collectionItemId, quantity } })
+export const bulkAddBinderEntries = (binderId, items) => api.post(`/binders/${binderId}/entries/bulk-add`, { items }).then(r => r.data)
 export const addOwnedSetToBinder = (binderId, setId) => api.post(`/binders/${binderId}/add-owned-set?set_id=${encodeURIComponent(setId)}`).then(r => r.data)
 export const addOwnedSetToAutoBinder = (setId) => api.post(`/binders/add-owned-set?set_id=${encodeURIComponent(setId)}`).then(r => r.data)
 export const updateBinderEntry = (binderId, binderCardId, data, releasePlaced) => api.put(`/binders/${binderId}/entries/${binderCardId}`, data, placedParams(releasePlaced))

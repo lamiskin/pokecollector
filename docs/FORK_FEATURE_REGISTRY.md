@@ -76,6 +76,7 @@ Rules:
 | 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
 | 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | `fork-v1.67.1-12` |
 | 18 | Sort new cards guided filing | `fork-only` | `fork-v1.67.1-13`, changes to `fork-v1.67.1-14` |
+| 19 | Binder picker bulk add in one request | `fork-only` | unreleased |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
@@ -623,6 +624,36 @@ Rules:
 - **Evidence:** Workflow YAML validation and the release dry-run build; the
   deployed route and browser effect are recorded in the project notes (*not
   verified in this registry*).
+
+### 19. Binder picker bulk add in one request
+
+- **Purpose:** Add a whole binder-picker selection in one request instead of one
+  request per card, so selections over 60 cards no longer hit the 60/minute
+  default limiter.
+- **Upstream status:** `fork-only` — builds on the fork's bulk card-list actions
+  and picker; no upstream submission is planned. Next: none.
+- **Fork source:** `personal/binder-bulk-add`.
+- **Scope:** `api/binders.py` (`bulk_add_binder_entries` and the shared
+  collection capacity helper), `schemas.py`, `api/client.js`,
+  `utils/binderBulkAdd.js`, `utils/cardListPicker.js`, `CardListPicker.jsx`,
+  `BinderDetail.jsx`, `DeckEditor.jsx`; the single-card routes keep their
+  existing behaviour.
+- **Intentional behavior:** Collection binders keep the per-item increment rule
+  and planned binders keep the set-quantity rule, with failures reported per
+  index while valid items commit in one transaction. The picker splits
+  selections into 500-item chunks, keeps failed cards selected, and reports the
+  first failure reason. Adding cards is its own mode: it hides the binder list
+  and removal selection, offers Select all over every filtered match (up to
+  500), and keeps picks across filter changes. Decks keep their cards visible
+  and get no Select all. The limiter is unchanged; single-card requests still
+  count against it.
+- **Upstream overlap:** Upstream has single-card binder add routes; this route
+  and the add-mode picker are the fork's batch form of them.
+- **Evidence:** `backend/tests/test_binder_bulk_add.py`,
+  `test_binder_bulk_add_postgres.py` (opt-in), `frontend/src/utils/binderBulkAdd.test.js`,
+  `frontend/src/utils/cardListPicker.test.js`,
+  `frontend/tests/visual/binder-layout.spec.js`,
+  `frontend/tests/visual/card-pages.spec.js`.
 
 ## Small behaviour deltas
 

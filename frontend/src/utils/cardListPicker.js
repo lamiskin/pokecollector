@@ -1,6 +1,8 @@
 import { cardNumberMatches } from './cardNumbers'
 import { normalizeSearchText, textIncludes } from './textSearch'
 
+export const PICKER_SELECTION_LIMIT = 500
+
 export function aggregateCollectionItems(items = [], maximumQuantityField) {
   return Object.values(items.reduce((cards, item) => {
     const card = item.card || item
@@ -47,6 +49,60 @@ export function orderPickerEntries(entries = [], showBlocked = false) {
   const available = entries.filter(entry => !entry.blocked)
   const blocked = entries.filter(entry => entry.blocked)
   return showBlocked ? [...available, ...blocked] : available
+}
+
+export function pickerEntryId(entry) {
+  return String(entry?.normalized?.id ?? entry?.card?.id ?? entry?.id ?? '')
+}
+
+export function pickerCandidates(entries = [], candidateFor = entry => entry?.normalized ?? entry?.card) {
+  const candidates = []
+  const seen = new Set()
+  for (const entry of entries) {
+    if (!entry || entry.blocked) continue
+    const candidate = candidateFor(entry)
+    if (!candidate) continue
+    const id = String(candidate.id)
+    if (seen.has(id)) continue
+    seen.add(id)
+    candidates.push(candidate)
+  }
+  return candidates
+}
+
+export function selectAllPickerItems(selectedItems = {}, candidates = [], limit = PICKER_SELECTION_LIMIT) {
+  const next = { ...selectedItems }
+  const additions = new Map()
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    const id = String(candidate.id)
+    if (next[id] || additions.has(id)) continue
+    additions.set(id, candidate)
+  }
+  if (Object.keys(next).length + additions.size > limit) {
+    return { selectedItems, added: 0, limitExceeded: true }
+  }
+  for (const [id, candidate] of additions) next[id] = candidate
+  return { selectedItems: next, added: additions.size, limitExceeded: false }
+}
+
+export function pickerSelectionSummary(selectedItems = {}, shownEntries = []) {
+  const shown = new Set(shownEntries.map(pickerEntryId))
+  const ids = Object.keys(selectedItems)
+  return {
+    count: ids.length,
+    notShown: ids.filter(id => !shown.has(id)).length,
+  }
+}
+
+export function dropUnavailablePickerItems(selectedItems = {}, isAvailable = () => true) {
+  const kept = {}
+  const dropped = []
+  for (const [id, item] of Object.entries(selectedItems)) {
+    if (isAvailable(id, item)) kept[id] = item
+    else dropped.push({ id, item })
+  }
+  return { selectedItems: kept, dropped }
 }
 
 export function cardListPickerOptions(items = []) {

@@ -235,9 +235,9 @@ test('add later asks for a planned finish and sends it to the API', async ({ pag
     '/api/binders/1/cards': { binder: { id: 1, name: 'Finish plan', binder_type: 'wishlist' }, cards: [] },
   }) })
   const requests = []
-  await page.route(url => url.pathname === '/api/binders/1/cards' && url.searchParams.has('card_id'), route => {
-    requests.push(new URL(route.request().url()).searchParams.get('variant'))
-    return route.fulfill({ json: {} })
+  await page.route(url => url.pathname === '/api/binders/1/entries/bulk-add', route => {
+    requests.push(...route.request().postDataJSON().items.map(item => item.variant))
+    return route.fulfill({ json: { added: 1, updated: 0, failed: [] } })
   })
   await page.getByRole('button', { name: 'Add cards', exact: true }).click()
   await page.getByTestId('card-list-picker-grid').locator('[data-window-item]').first().click()

@@ -5,11 +5,11 @@ import BinderIcon from '../components/card-lists/BinderIcon'
 import { isCancelled, usePlacedRelease } from '../hooks/usePlacedRelease'
 import { useBulkRemoval } from '../hooks/useBulkRemoval'
 import BulkRemovalToolbar, { BulkRemovalToggle, BulkRemovalActions } from '../components/BulkRemovalToolbar'
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Plus, Minus, Trash2, Package, Star, Download, Upload, X, Heart, HelpCircle, Pencil, MoreHorizontal, CheckSquare, Move } from 'lucide-react'
-import { getBinderCards, getBinderLayout, removeCardFromBinder, removeBinderEntry, addCardToBinder, addCollectionItemToBinder, getCollection, updateBinderEntry, getBinderEntryEquivalentPrints, getBinderPrintOptimization, applyBinderPrintOptimization, switchBinderEntryCard, addBinderEntryToWishlist, addBinderCardsToWishlist, convertWishlistBinderToCollection, convertCollectionBinderToWishlist, importBinderCsv, exportBinderCsv, getApiErrorMessage } from '../api/client'
+import { getBinderCards, getBinderLayout, removeCardFromBinder, removeBinderEntry, getCollection, updateBinderEntry, getBinderEntryEquivalentPrints, getBinderPrintOptimization, applyBinderPrintOptimization, switchBinderEntryCard, addBinderEntryToWishlist, addBinderCardsToWishlist, convertWishlistBinderToCollection, convertCollectionBinderToWishlist, importBinderCsv, exportBinderCsv, getApiErrorMessage } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
 import toast from 'react-hot-toast'
 import clsx from 'clsx'
@@ -18,7 +18,7 @@ import { normalizeSearchText, textIncludes } from '../utils/textSearch'
 import { tcgdexLanguageLabel } from '../utils/tcgdexLanguages'
 import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { BINDER_SORT_OPTIONS, sortBinderCards } from '../utils/binderCards'
-import { partitionSettledResults } from '../utils/settledResults'
+import { addBinderSelection } from '../utils/binderBulkAdd'
 import { formatBinderCountSummary } from '../utils/binderCounts'
 import { binderPickerItemsWithQuantities, binderPickerQuantitiesAreValid, canConvertWishlistBinder } from '../utils/binderQuantity'
 import { CardDialog, CardLegend } from '../components/card-system'
@@ -76,6 +76,7 @@ export default function BinderDetail() {
   const withRelease = usePlacedRelease()
   const reportFailure = (error, fallback, options) => { if (!isCancelled(error)) toast.error(getApiErrorMessage(error, fallback), options) }
   const [showSearch, setShowSearch] = useState(false)
+  const [pickerOutcome, setPickerOutcome] = useState(null)
   const [binderView, setBinderView] = useState('cards')
   const [binderFilterQuery, setBinderFilterQuery] = useState('')
   const [binderSortBy, setBinderSortBy] = useState('recent')
@@ -143,25 +144,40 @@ export default function BinderDetail() {
     .map(item => ({ item, free: data?.available_collection_item_quantities?.[item.id] || 0 }))
     .filter(({ free }) => free > 0), [collectionData, data])
 
+  const failureReason = (failure) => (
+    typeof failure?.reason === 'string'
+      ? failure.reason
+      : apiErrorDetail(failure?.reason, '')
+  )
   const pickerSelectionMutation = useMutation({
     mutationFn: async ({ items }) => {
-      const pickerIds = items.map(item => item.id)
-      const requests = items.map(({ id, quantity, variant }) => (
-        isWishlist
-          ? addCardToBinder(parseInt(binderId), id, quantity, variant)
-          : addCollectionItemToBinder(parseInt(binderId), id, quantity)
-      ))
-      const results = await Promise.allSettled(requests)
-      return partitionSettledResults(pickerIds, results)
+      const result = await addBinderSelection({
+        binderId: parseInt(binderId),
+        items,
+        isWishlist,
+      })
+      if (result.succeededIds.length === 0 && result.failed.length > 0
+        && result.failed.every(failure => typeof failure.reason !== 'string')) {
+        throw result.failed[0].reason
+      }
+      return result
     },
     onSuccess: ({ succeededIds, failed }) => {
       if (failed.length === 0) {
-        toast.success(`${t('common.add')} ${succeededIds.length} ✓`)
-      } else if (succeededIds.length > 0) {
-        toast.error(`${succeededIds.length} ✓ · ${failed.length} ${t('card.addFailed')}`)
+        setPickerOutcome({ kind: 'success', added: succeededIds.length, failedIds: [], failedCount: 0, reason: '', droppedCount: 0 })
       } else {
-        toast.error(apiErrorDetail(failed[0]?.reason, t('card.addFailed')))
+        setPickerOutcome({
+          kind: 'partial',
+          added: succeededIds.length,
+          failedIds: failed.map(failure => String(failure.id)),
+          failedCount: failed.length,
+          reason: failureReason(failed[0]),
+          droppedCount: 0,
+        })
       }
+    },
+    onError: (error) => {
+      setPickerOutcome({ kind: 'error', message: apiErrorDetail(error, t('card.addFailed')) })
     },
     onSettled: async () => {
       await Promise.all([
@@ -171,6 +187,35 @@ export default function BinderDetail() {
       invalidateTcgdexFilterLanguages(queryClient)
     },
   })
+
+  const handlePickerDropped = useCallback((dropped) => {
+    setPickerOutcome(current => {
+      if (!current || current.kind !== 'partial' || !current.failedIds?.length) return current
+      const failed = new Set(current.failedIds)
+      const droppedFailed = dropped.filter(entry => failed.has(String(entry.id))).length
+      if (!droppedFailed) return current
+      return { ...current, droppedCount: current.droppedCount + droppedFailed }
+    })
+  }, [])
+
+  const pickerFeedback = useMemo(() => {
+    if (!pickerOutcome) return null
+    if (pickerOutcome.kind === 'success') {
+      return {
+        tone: 'success',
+        text: label('addMode.success', { count: pickerOutcome.added, binder: binder?.name || '' }),
+      }
+    }
+    if (pickerOutcome.kind === 'partial') {
+      const base = label('addMode.partial', { added: pickerOutcome.added, failed: pickerOutcome.failedCount })
+      const reason = pickerOutcome.reason ? `: ${pickerOutcome.reason}` : ''
+      const dropped = pickerOutcome.droppedCount > 0
+        ? ` ${label('addMode.droppedUnavailable', { count: pickerOutcome.droppedCount })}`
+        : ''
+      return { tone: 'error', text: `${base}${reason}.${dropped}` }
+    }
+    return { tone: 'error', text: pickerOutcome.message }
+  }, [pickerOutcome, binder?.name, t, label])
 
   const removeMutation = useMutation({
     mutationFn: ({ cardId, binderCardId }) => withRelease(token => binderCardId
@@ -474,13 +519,31 @@ export default function BinderDetail() {
   const bulkRemoval = useBulkRemoval({
     items: visibleCards, kind: 'binder', scopeKey: `binder:${binderId}`, t,
     remove: (ids, token, options) => bulkRemoveBinderEntries(binderId, ids, token, options),
-    blocked: removeMutation.isPending || updateEntryMutation.isPending || importMutation.isPending || applyPrintOptimizationMutation.isPending,
+    blocked: removeMutation.isPending || updateEntryMutation.isPending || importMutation.isPending || applyPrintOptimizationMutation.isPending || pickerSelectionMutation.isPending,
     offerCollectionRemoval: isCollection,
   })
 
   useEffect(() => {
     if (binderView === 'pages' && bulkRemoval.active) bulkRemoval.cancel()
   }, [binderView, bulkRemoval.active])
+
+  useEffect(() => {
+    if (showSearch && bulkRemoval.active) bulkRemoval.cancel()
+  }, [showSearch, bulkRemoval.active])
+
+  const toggleAddMode = () => {
+    if (showSearch) {
+      setShowSearch(false)
+      return
+    }
+    if (bulkRemoval.active) {
+      if (bulkRemoval.locked) return
+      bulkRemoval.cancel()
+    }
+    setShowActions(false)
+    setPickerOutcome(null)
+    setShowSearch(true)
+  }
 
   if (isLoading) return <div className="skeleton h-64 rounded-xl" />
   if (binderType === 'deck') return <div className="skeleton h-64 rounded-xl" />
@@ -518,7 +581,7 @@ export default function BinderDetail() {
   ].filter(Boolean)
 
   return (
-    <div className={`space-y-4 ${bulkRemoval.active ? 'pb-48 lg:pb-6' : 'pb-6'}`}>
+    <div className={`space-y-4 ${showSearch ? 'pb-56 sm:pb-6' : bulkRemoval.active ? 'pb-48 lg:pb-6' : 'pb-6'}`}>
       {!pagesView && <button onClick={() => navigate('/binders')} className="btn-ghost hidden py-1.5 text-sm sm:inline-flex">
         <ArrowLeft size={14} /> {t('nav.binders')}
       </button>}
@@ -545,13 +608,22 @@ export default function BinderDetail() {
           {binder?.description && <p className="text-sm text-text-secondary mt-1">{binder.description}</p>}
           <p className="text-xs text-text-muted mt-1">{formatBinderCountSummary(totalCount, uniqueCount, t)}{pagesView && ` · ${binderMessage(t, 'binderValueLine', { value: hasMissingPriceData ? t('binderTypes.noPriceData') : formatPrice(displayedValue) })}`}</p>
         </div>
+        {showSearch ? (
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="rounded-full bg-brand-red/15 px-2.5 py-1 text-xs font-medium text-brand-red">{t('binderTypes.addingCards')}</span>
+            <button type="button" onClick={toggleAddMode} className="btn-secondary min-h-11 flex-shrink-0 px-3 sm:min-h-0 sm:px-4" aria-expanded="true">
+              <X size={16} aria-hidden /> <span>{t('common.close')}</span>
+            </button>
+          </div>
+        ) : (
         <BulkRemovalActions selection={bulkRemoval} empty={visibleCards.length === 0}>
           <div className="flex shrink-0 items-center gap-2 sm:shrink sm:flex-wrap">
           {!pagesView && <div className="hidden sm:block"><BulkRemovalToggle selection={bulkRemoval} empty={visibleCards.length === 0} /></div>}
           <button
-            onClick={() => setShowSearch(!showSearch)}
+            onClick={toggleAddMode}
             className="btn-primary min-h-11 flex-shrink-0 px-3 sm:min-h-0 sm:px-4"
             title={t('binders.addCards')}
+            disabled={bulkRemoval.active && bulkRemoval.locked}
           >
             <Plus size={16} aria-hidden /> <span className="sr-only sm:not-sr-only">{t('binders.addCards')}</span>
           </button>
@@ -566,9 +638,30 @@ export default function BinderDetail() {
           <input ref={fileInputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={handleImportFile} />
         </div>
         </BulkRemovalActions>
+        )}
       </header>
 
-      <Modal isOpen={showActions} onClose={() => setShowActions(false)} title={t('binderTypes.moreActions')} size="sm">
+      <CardListPicker
+        key={binderType}
+        open={showSearch}
+        title={isWishlist ? t('binderTypes.addAnyCard') : t('binderTypes.addFromCollection')}
+        collection={collectionData || []}
+        existingCardIds={isWishlist ? [] : cards.map(card => card.id)}
+        chooseFinish={isWishlist}
+        unavailableCollectionItemIds={unavailableCollectionItemIds}
+        maxQuantityById={availableCollectionItemQuantities}
+        selectionMode={isWishlist ? 'card' : 'collection-item'}
+        allowCatalog={isWishlist}
+        showSelectAll
+        feedback={pickerFeedback}
+        onDroppedUnavailable={handlePickerDropped}
+        onSubmit={items => pickerSelectionMutation.mutateAsync({ items })}
+        isSubmitting={pickerSelectionMutation.isPending}
+        t={t}
+        label={label}
+      />
+
+      {!showSearch && <Modal isOpen={showActions} onClose={() => setShowActions(false)} title={t('binderTypes.moreActions')} size="sm">
         <div className="flex flex-col gap-2 p-4">
           {[
             ...(pagesView ? [] : [{ key: 'select', icon: CheckSquare, label: bulkRemoval.label('select'), disabled: visibleCards.length === 0 || bulkRemoval.locked, run: bulkRemoval.enter }]),
@@ -584,9 +677,9 @@ export default function BinderDetail() {
             </button>
           ))}
         </div>
-      </Modal>
+      </Modal>}
 
-      {!pagesView && <div className={isWishlist ? "grid grid-cols-2 md:grid-cols-5 gap-2" : "grid grid-cols-2 md:grid-cols-4 gap-2"}>
+      {!showSearch && !pagesView && <div data-testid="binder-stats" className={isWishlist ? "grid grid-cols-2 md:grid-cols-5 gap-2" : "grid grid-cols-2 md:grid-cols-4 gap-2"}>
         <div className="card p-3"><p className="text-xs text-text-muted">{t('binderTypes.required')}</p><p className="text-lg font-bold text-text-primary">{totalCount}</p></div>
         <div className="card p-3"><p className="text-xs text-text-muted">{t('binderTypes.owned')}</p><p className="text-lg font-bold text-green">{ownedCount}</p></div>
         <div className="card p-3"><p className="text-xs text-text-muted">{t('binderTypes.missing')}</p><p className="text-lg font-bold text-brand-red">{missingCount}</p></div>
@@ -606,7 +699,7 @@ export default function BinderDetail() {
         </div>
       </div>}
 
-      {isWishlist && cards.length > 0 && (
+      {!showSearch && isWishlist && cards.length > 0 && (
         <div className="card space-y-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-medium text-text-primary">{t('binderTypes.progress')}</span>
@@ -637,24 +730,7 @@ export default function BinderDetail() {
         </div>
       )}
 
-      <CardListPicker
-        key={binderType}
-        open={showSearch}
-        title={isWishlist ? t('binderTypes.addAnyCard') : t('binderTypes.addFromCollection')}
-        collection={collectionData || []}
-        existingCardIds={isWishlist ? [] : cards.map(card => card.id)}
-        chooseFinish={isWishlist}
-        unavailableCollectionItemIds={unavailableCollectionItemIds}
-        maxQuantityById={availableCollectionItemQuantities}
-        selectionMode={isWishlist ? 'card' : 'collection-item'}
-        allowCatalog={isWishlist}
-        onSubmit={items => pickerSelectionMutation.mutateAsync({ items })}
-        isSubmitting={pickerSelectionMutation.isPending}
-        t={t}
-        label={label}
-      />
-
-      {isCollection && binder && <BinderLayoutPanel
+      {!showSearch && isCollection && binder && <BinderLayoutPanel
         binder={binder}
         membershipSnapshot={data}
         onViewChange={setBinderView}
@@ -665,7 +741,7 @@ export default function BinderDetail() {
         onEdit={entry => editItem(entry.collection_item_id)}
       />}
 
-      {(binderView !== 'pages' || !isCollection) && <>
+      {!showSearch && (binderView !== 'pages' || !isCollection) && <>
 
       {cards.length > 0 && (
         <>
