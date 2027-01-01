@@ -19,6 +19,8 @@ import BulkCollectionAddReview from '../components/BulkCollectionAddReview'
 import SetSelectionListReview from '../components/SetSelectionListReview'
 import SelectionActions, { SelectionToggle } from '../components/SelectionActions'
 import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
+import { useRangeSelection } from '../hooks/useRangeSelection'
+import { preventShiftTextSelection } from '../utils/rangeSelection'
 
 const SET_SORT_OPTIONS = [
   'number',
@@ -94,6 +96,7 @@ function SetDetailContent({ setId }) {
   const [listDraft, setListDraft] = useState([])
 
   const exitSelectMode = () => {
+    rangeSelection.clear()
     setSelectMode(false)
     setSelectedItems(new Map())
     setReviewOpen(false)
@@ -109,12 +112,18 @@ function SetDetailContent({ setId }) {
           exitSelectMode()
 
   }
-  const toggleSelected = card => setSelectedItems(previous => {
-    const next = new Map(previous)
-    if (next.has(card.id)) next.delete(card.id)
-    else next.set(card.id, card)
-    return next
-  })
+  const toggleSelected = (card, event) => {
+    const { targets, selected } = rangeSelection.pick(card, event, selectedItems.has(card.id))
+    if (!targets.length) return
+    setSelectedItems(previous => {
+      const next = new Map(previous)
+      for (const target of targets) {
+        if (selected) next.set(target.id, target)
+        else next.delete(target.id)
+      }
+      return next
+    })
+  }
 
   const returnToSets = () => {
     flushSync(() => setIsReturningToSets(true))
@@ -127,6 +136,18 @@ function SetDetailContent({ setId }) {
   })
 
   const setLang = data?.set?.lang || 'en'
+  const { set, cards = [], owned_count, total_count, progress } = data || {}
+  const filteredCards = sortSetCards(cards.filter(card => {
+    if (filter === 'owned' && !card.owned) return false
+    if (filter === 'missing' && card.owned) return false
+    if (rarityFilter !== 'all' && card.rarity !== rarityFilter) return false
+    return true
+  }), sortBy, pricePrimaryField)
+  const rangeSelection = useRangeSelection({
+    items: filteredCards,
+    getId: card => card.id,
+    resetKey: `${setId}:${filter}:${rarityFilter}:${sortBy}:${pricePrimaryField}`,
+  })
 
   const bindersQuery = useQuery({
     queryKey: ['binders'],
@@ -187,7 +208,6 @@ function SetDetailContent({ setId }) {
     )
   }
 
-  const { set, cards = [], owned_count, total_count, progress } = data || {}
   const numericProgress = Number(progress)
   const safeProgress = Number.isFinite(numericProgress)
     ? Math.min(100, Math.max(0, numericProgress))
@@ -195,13 +215,6 @@ function SetDetailContent({ setId }) {
 
   const rarityOptions = [...new Set(cards.map(card => card.rarity).filter(Boolean))]
     .sort((a, b) => String(a).localeCompare(String(b), undefined, { sensitivity: 'base' }))
-
-  const filteredCards = sortSetCards(cards.filter(card => {
-    if (filter === 'owned' && !card.owned) return false
-    if (filter === 'missing' && card.owned) return false
-    if (rarityFilter !== 'all' && card.rarity !== rarityFilter) return false
-    return true
-  }), sortBy, pricePrimaryField)
 
   return (
     <div className={`space-y-4 ${selectMode ? 'pb-48 lg:pb-6' : 'pb-2'}`}>
@@ -218,14 +231,14 @@ function SetDetailContent({ setId }) {
       </div>
       <SelectionActions active={selectMode} enterMotion role="toolbar" label={t('setBulkAdd.select')} status={`${selectedItems.size} ${t('cardSearch.selected')}`}
         defaultActions={<div className="flex flex-wrap items-center gap-2">
-          <SelectionToggle label={t('setBulkAdd.select')} disabled={!filteredCards.length} onClick={() => { setSelectedItems(new Map()); setSelectMode(true) }} />
+          <SelectionToggle label={t('setBulkAdd.select')} disabled={!filteredCards.length} onClick={() => { rangeSelection.clear(); setSelectedItems(new Map()); setSelectMode(true) }} />
           <button type="button" onClick={() => setBinderPickerOpen(true)} className="btn-primary flex-shrink-0"><BookMarked size={16} /> {t('setDetail.addOwnedToBinder')}</button>
         </div>}>
-        <button type="button" className="btn-ghost text-sm" disabled={!filteredCards.length} onClick={() => setSelectedItems(previous => {
+        <button type="button" className="btn-ghost text-sm" disabled={!filteredCards.length} onClick={() => { rangeSelection.clear(); setSelectedItems(previous => {
           const next = new Map(previous)
           for (const card of filteredCards) next.set(card.id, card)
           return next
-        })}>{t('setBulkAdd.selectFiltered')} ({filteredCards.length})</button>
+        }) }}>{t('setBulkAdd.selectFiltered')} ({filteredCards.length})</button>
 
         <button type="button" className="btn-ghost text-sm" onClick={exitSelectMode}>{t('bulkRemoval.cancelSelection')}</button>
         <button type="button" className="btn-primary text-sm" disabled={!selectedItems.size} onClick={() => setReviewOpen(true)}><Plus size={16} />{t('setBulkAdd.review')}</button>
@@ -355,7 +368,7 @@ function SetDetailContent({ setId }) {
       </div>
 
       {/* Card Grid */}
-      <WindowedCardGrid className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2" items={filteredCards} renderItem={(card) => (
+      <WindowedCardGrid className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2" items={filteredCards} onMouseDown={selectMode ? event => preventShiftTextSelection(event) : undefined} renderItem={(card) => (
           <CardDisplay
             key={card.id}
             card={card}
@@ -364,8 +377,8 @@ function SetDetailContent({ setId }) {
             dimWhenUnowned
             variant={selectMode ? 'selectable' : 'grid'}
             selected={selectedItems.has(card.id)}
-            onSelect={selectMode ? () => toggleSelected(card) : undefined}
-            onClick={selectMode ? () => toggleSelected(card) : () => {
+            onSelect={selectMode ? event => toggleSelected(card, event) : undefined}
+            onClick={selectMode ? event => toggleSelected(card, event) : () => {
               setSelectedCardTab('add')
               setSelectedCard(card)
             }}

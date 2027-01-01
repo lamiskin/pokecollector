@@ -50,6 +50,7 @@ import { normalizePrintingDetailName, printingDetailNames, printingDetailValues,
 import { CARD_VARIANTS, getAvailableVariants, getEditableVariants } from '../utils/cardVariants'
 import CardLocations from '../components/binders/CardLocations'
 import { collectionItemLooseCopies, collectionPrintingQuantities } from '../utils/collectionLoose'
+import { preventShiftTextSelection } from '../utils/rangeSelection'
 
 const CONDITIONS = ['Mint', 'NM', 'LP', 'MP', 'HP']
 const CONDITION_COLORS = {
@@ -1450,7 +1451,7 @@ export default function Collection() {
   const selectionCheckbox = item => (
     <input type="checkbox" className="h-4 w-4 accent-brand-red" checked={bulkRemoval.selectedIds.has(item.id)}
       disabled={bulkRemoval.locked} aria-label={`${t('bulkRemoval.select')} ${item.card?.name || item.id}`}
-      onClick={event => event.stopPropagation()} onChange={() => bulkRemoval.toggle(item)} />
+      onClick={event => event.stopPropagation()} onChange={event => bulkRemoval.toggle(item, event)} />
   )
   const totalValue = filtered.reduce((sum, item) => sum + (getEffectivePrice(item.card, item.variant) * item.quantity), 0)
   const totalCards = filtered.reduce((sum, item) => sum + item.quantity, 0)
@@ -1495,7 +1496,8 @@ export default function Collection() {
     )
   }
 
-  const renderCollectionCard = item => {
+  const renderCollectionCard = (item, options) => {
+    const range = options?.range ?? true
     const card = item.card
     const marketPrice = getEffectivePrice(card, item.variant)
     const cardState = {
@@ -1531,7 +1533,7 @@ export default function Collection() {
           </span>
         ) : null}
         onClick={bulkRemoval.active ? undefined : () => setEditingCollectionItem(item)}
-        onSelect={bulkRemoval.active ? () => bulkRemoval.toggle(item) : undefined}
+        onSelect={bulkRemoval.active ? (range ? event => bulkRemoval.toggle(item, event) : () => bulkRemoval.toggle(item)) : undefined}
         selected={bulkRemoval.selectedIds.has(item.id)}
         unavailableReason={bulkRemoval.active && bulkRemoval.locked ? t('common.loading') : undefined}
         overlay={(
@@ -1722,10 +1724,12 @@ export default function Collection() {
         <>
           <p className="text-xs text-text-muted">{t('collection.speciesHint')}</p>
           {filtered.length === 0 ? <p className="card text-text-muted">{t('collection.empty')}</p> : (
-            <CollectionSpeciesView items={filtered} speciesByDexId={speciesByDexId}
-              language={settings?.language} t={t} formatPrice={formatPrice}
-              itemValue={item => getEffectivePrice(item.card, item.variant) * item.quantity}
-              renderItem={renderCollectionCard} />
+            <div onMouseDown={bulkRemoval.active ? event => preventShiftTextSelection(event) : undefined}>
+              <CollectionSpeciesView items={filtered} speciesByDexId={speciesByDexId}
+                language={settings?.language} t={t} formatPrice={formatPrice}
+                itemValue={item => getEffectivePrice(item.card, item.variant) * item.quantity}
+                renderItem={item => renderCollectionCard(item, { range: false })} />
+            </div>
           )}
           <div className="flex justify-between text-sm px-1">
             <span className="text-text-muted">{filtered.length} {t('collection.filtered')}</span>
@@ -1745,7 +1749,7 @@ export default function Collection() {
             </div>
           ) : (
             <div className="binder-grid">
-              <WindowedCardGrid listKey="collection" items={filtered} label={t('collection.title')} renderItem={renderCollectionCard} />
+              <WindowedCardGrid listKey="collection" items={filtered} label={t('collection.title')} onMouseDown={bulkRemoval.active ? event => preventShiftTextSelection(event) : undefined} renderItem={renderCollectionCard} />
             </div>
           )}
           {filtered.length > 0 && (
@@ -1770,7 +1774,7 @@ export default function Collection() {
             <div className="card p-0 overflow-hidden">
               {/* Desktop Table */}
               <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="w-full text-sm" onMouseDown={bulkRemoval.active ? event => preventShiftTextSelection(event) : undefined}>
                   <thead>
                     <tr className="border-b border-border bg-bg/50">
                       <th className="text-left px-4 py-3 text-text-muted font-medium">{t('collection.card')}</th>
@@ -1795,7 +1799,7 @@ export default function Collection() {
                         <tr
                           key={item.id}
                           className="border-b border-border/50 hover:bg-bg-elevated/50 transition-colors cursor-pointer"
-                          onClick={() => bulkRemoval.active ? bulkRemoval.toggle(item) : setEditingCollectionItem(item)}
+                          onClick={event => bulkRemoval.active ? bulkRemoval.toggle(item, event) : setEditingCollectionItem(item)}
                         >
                           <td className="px-4 py-3">
                             {bulkRemoval.active && <span className="mr-3 inline-flex">{selectionCheckbox(item)}</span>}
@@ -1848,7 +1852,7 @@ export default function Collection() {
                               className="rounded-lg p-2 text-text-muted transition-colors hover:bg-bg-card hover:text-text-primary"
                               onClick={(event) => {
                                 event.stopPropagation()
-                                if (bulkRemoval.active) bulkRemoval.toggle(item)
+                                if (bulkRemoval.active) bulkRemoval.toggle(item, event)
                                 else setEditingCollectionItem(item)
                               }}
                               aria-label={`${t('common.edit')} ${card?.name || ''}`}
@@ -1872,7 +1876,7 @@ export default function Collection() {
               </div>
 
               {/* Mobile Card Layout */}
-              <div className="md:hidden space-y-2 p-2">
+              <div className="md:hidden space-y-2 p-2" onMouseDown={bulkRemoval.active ? event => preventShiftTextSelection(event) : undefined}>
                 {filtered.map((item) => {
                   const card = item.card
                   const marketPrice = getEffectivePrice(card, item.variant)
@@ -1900,7 +1904,7 @@ export default function Collection() {
                       badges={badges}
                       value={marketPrice > 0 ? formatPrice(totalVal) : '-'}
                       valueSecondary={pnl !== null ? `${pnl >= 0 ? '+' : ''}${formatPrice(pnl)}` : undefined}
-                      onClick={() => bulkRemoval.active ? bulkRemoval.toggle(item) : setEditingCollectionItem(item)}
+                      onClick={event => bulkRemoval.active ? bulkRemoval.toggle(item, event) : setEditingCollectionItem(item)}
                       rightAction={bulkRemoval.active ? selectionCheckbox(item) : undefined}
                       variantEffectSource={item}
                     />

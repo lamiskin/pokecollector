@@ -15,10 +15,17 @@ and the same rule is applied identically everywhere.
   applies a session for a token response; allowlisted status/code pairs identify
   retryable name errors without rendering provider/server detail text.
 
+- `rangeSelection.js`: pure Shift-click range helpers — `itemsBetween` returns
+  the inclusive slice between two ids in the displayed array either direction
+  (null if either is absent), `isRangeEvent` reads React or native Shift events,
+  and `preventShiftTextSelection` suppresses a Shift-mousedown's text selection
+  and focuses the control under it. Re-used by `scanGroups.js` and paired with
+  `hooks/useRangeSelection`.
+
 - `scanGroups.js`: the scan queue's review groups for one job (Auto-approved,
   Set aside, Already own, Needs review, Still recognising, Failed, Done), the Add-all and
   set/range selections, and per-item capture destinations. Pure; drives
-  `pages/ScanQueue.jsx`.
+  `pages/ScanQueue.jsx`. Its range uses `rangeSelection.itemsBetween`.
 - Live scan helpers: `liveScanSetup.js` (setup sheet defaults, saved in
   localStorage), `captureTray.js` (the tray's pure order, rotation and capacity
   rules) with `captureTrayStore.js` (its on-device store), `cardIdentity.js`
@@ -59,7 +66,7 @@ and the same rule is applied identically everywhere.
 
 ## Design
 
-Consistent, deliberate patterns across all 50 modules:
+Consistent, deliberate patterns across all modules:
 
 - **Pure by default.** Almost everything is a deterministic input→output
 transform. The documented exceptions are `cardLookup.searchGoogleByPhoto`
@@ -218,7 +225,7 @@ frames), `authenticatedCardImage` (signed-in card proxy loading, backed by
 `offline/accountArtwork`), `cardmarket`, `cardLookup` and the three URL-state modules are leaf
 dependencies used widely and imported by nothing else in this folder.
 
-Most modules (42 of 50) ship a matching `*.test.js` (Vitest) that locks the behaviour;
+Most modules ship a matching `*.test.js` (Vitest) that locks the behaviour;
 the tests are the only other files in this directory. `appLanguages`, `artworkRetry`,
 `cardmarket`, `cardNumbers`, `holoMotion`, `navigation`, `scannerTimeout` and
 `tcgdexLanguages` have no dedicated test file.

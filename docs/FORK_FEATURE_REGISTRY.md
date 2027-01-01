@@ -76,6 +76,7 @@ Rules:
 | 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
 | 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | `fork-v1.67.1-12` |
 | 18 | Sort new cards guided filing | `fork-only` | `fork-v1.67.1-13`, changes to `fork-v1.67.1-14` |
+| 19 | Shift-click range selection | `upstream-candidate` | unreleased |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
@@ -619,6 +620,35 @@ Rules:
 - **Evidence:** Workflow YAML validation and the release dry-run build; the
   deployed route and browser effect are recorded in the project notes (*not
   verified in this registry*).
+
+### 19. Shift-click range selection
+
+- **Purpose:** Select a run of cards in bulk removal, set/card selection, search,
+  wishlist, product linking and scan review with an anchor and Shift-click, over
+  the current filtered and sorted list rather than the rendered DOM.
+- **Upstream status:** `upstream-candidate` — generic list-selection UX with no
+  personal-only policy; not yet submitted upstream.
+- **Next:** propose the pure range helpers and surface wiring as an upstream PR.
+- **Fork source:** `personal/range-select`.
+- **Scope:** `utils/rangeSelection.js` (`itemsBetween`, `isRangeEvent`,
+  `preventShiftTextSelection`), `hooks/useRangeSelection.js`, `useBulkRemoval.js`,
+  `utils/scanGroups.js` (re-uses `itemsBetween` while keeping review drag), and
+  `CardListGallery.jsx`, `Collection.jsx`, `SetDetail.jsx`, `CardSearch.jsx`,
+  `Wishlist.jsx`, `Products.jsx`.
+- **Intentional behavior:** A plain click toggles a card and sets the anchor;
+  Shift-click gives the inclusive run between anchor and clicked card the
+  clicked card's new state and moves the anchor there, from the filtered+sorted
+  item array. Blocked cards are skipped; a missing anchor is a plain toggle.
+  The anchor is ignored after filter/sort/source/page change and cleared when
+  leaving select mode, and survives refetches and loading more cards. A bulk
+  removal range that would exceed 500 is rejected with the existing limit
+  error; Products fills partially up to 200 and shows the limit notice.
+  Shift+mousedown suppresses text selection on those surfaces only while
+  selecting.
+- **Upstream overlap:** none.
+- **Evidence:** `frontend/src/utils/rangeSelection.test.js`,
+  `frontend/tests/visual/range-selection.spec.js`, and the existing
+  `scripts/check-scan-groups.mjs` range checks.
 
 ## Small behaviour deltas
 

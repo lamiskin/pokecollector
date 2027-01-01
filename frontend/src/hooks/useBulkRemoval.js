@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useRangeSelection } from './useRangeSelection'
 import { isCancelled, usePlacedRelease } from './usePlacedRelease'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { getApiErrorMessage, releaseCollectionAssignments, unlinkProductCard, bulkUnlinkProductCards } from '../api/client'
@@ -30,6 +31,11 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
   latest.current = { scopeKey, items, blocked, looseOnly }
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const visibleKey = items.map(removalEntryId).join(',')
+  const rangeSelection = useRangeSelection({
+    items,
+    getId: removalEntryId,
+    resetKey: `${scopeKey}:${visibleKey}`,
+  })
   useEffect(() => {
     setSelection(previous => {
       if (previous.scopeKey !== scopeKey) return { scopeKey, active: false, ids: new Set() }
@@ -40,6 +46,7 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
     setError(''); setConflict(null)
   }, [scopeKey, visibleKey])
   const active = selection.scopeKey === scopeKey && selection.active
+  useEffect(() => { if (!active) rangeSelection.clear() }, [active, rangeSelection.clear])
   const selected = active ? items.filter(item => selection.ids.has(removalEntryId(item))) : []
   const selectedIds = new Set(selected.map(removalEntryId))
   const looseCollection = looseOnly && kind === 'collection'
@@ -57,22 +64,32 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
   const locked = busy || blocked
   const cancel = () => {
     if (pending.current || blocked) return
+    rangeSelection.clear()
     setSelection({ scopeKey, active: false, ids: new Set() }); setError(''); setConflict(null)
   }
-  const toggle = item => {
+  const toggle = (item, event) => {
     if (pending.current || blocked) return
     const id = removalEntryId(item)
-    if (!selectedIds.has(id) && selectedIds.size >= 500) { setError(label('limit')); return }
+    const { targets, selected: nextSelected } = rangeSelection.pick(item, event, selectedIds.has(id))
+    if (!targets.length) return
+    const targetIds = [...new Set(targets.map(removalEntryId).filter(targetId => targetId != null))]
+    if (nextSelected) {
+      const additions = targetIds.filter(targetId => !selectedIds.has(targetId))
+      if (selectedIds.size + additions.length > 500) { setError(label('limit')); return }
+    }
     setSelection(previous => {
       const ids = new Set(previous.ids)
-      if (ids.has(id)) ids.delete(id)
-      else if (ids.size < 500) ids.add(id)
+      for (const targetId of targetIds) {
+        if (nextSelected) ids.add(targetId)
+        else ids.delete(targetId)
+      }
       return { scopeKey, active: true, ids }
     })
   }
   const selectVisible = () => {
     if (pending.current || blocked) return
     if (items.length > 500) { setError(label('limit')); return }
+    rangeSelection.clear()
     setSelection({ scopeKey, active: true, ids: new Set(items.map(removalEntryId)) })
   }
   const submit = async () => {
@@ -123,7 +140,10 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
       invalidateTcgdexFilterLanguages(queryClient)
       const affected = new Set(['binders', 'binder-cards', 'binder-entry-equivalents', 'binder-print-optimization', 'decks', 'deck', 'deck-allocation', 'deck-picker-collection', 'duplicates'])
       queryClient.invalidateQueries({ predicate: query => affected.has(query.queryKey[0]) })
-      if (mounted.current) setSelection(previous => previous.scopeKey === scopeKey ? { scopeKey, active: false, ids: new Set() } : previous)
+      if (mounted.current) {
+        rangeSelection.clear()
+        setSelection(previous => previous.scopeKey === scopeKey ? { scopeKey, active: false, ids: new Set() } : previous)
+      }
     } catch (reason) {
       if (!isCancelled(reason) && mounted.current && latest.current.scopeKey === scopeKey) {
         const detail = reason.response?.data?.detail
@@ -198,6 +218,6 @@ export function useBulkRemoval({ items, kind, scopeKey, remove, t, blocked = fal
   const retryRemoval = () => { if (!pending.current) { setConflict(null); submit() } }
   return { active, selectedIds, locked, busy, error, conflict, closeConflict, releaseAssignments, unlinkProduct, unlinkProducts, retryRemoval, toggle, cancel, selectVisible, submit, label,
     count: selected.length, copies: selected.reduce((sum, item) => sum + copiesFor(item, kind, looseOnly), 0),
-    enter: () => { if (!pending.current && !blocked) { setSelection({ scopeKey, active: true, ids: new Set() }); setError('') } },
+    enter: () => { if (!pending.current && !blocked) { rangeSelection.clear(); setSelection({ scopeKey, active: true, ids: new Set() }); setError('') } },
   }
 }

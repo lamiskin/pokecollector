@@ -37,7 +37,10 @@ Two components share this job:
 - **Gallery is dumb; picker is the brain.** `CardListGallery` has no hooks and
   no side effects — it is a pure function of `entries` + render helpers, which
   makes it trivially testable via `renderToStaticMarkup` (see
-  `CardListGallery.test.jsx`). All interactivity lives in `CardListPicker`.
+  `CardListGallery.test.jsx`). Its only interactive path forwards selection
+  calls and the click event to `selection.toggle(entry, event)` when a bulk
+  selection is active, and it suppresses Shift text selection on its grid while
+  selecting. All other interactivity lives in `CardListPicker`.
 - **Normalization at the edges.** Both files defensively unwrap two API shapes:
   an entry may nest the card under `entry.card`, or flatten card fields onto the
   entry itself (`const card = entry.card || entry`). `CardListGallery` and

@@ -29,6 +29,8 @@ import {
 import { invalidateCardState, invalidateTcgdexFilterLanguages } from '../utils/queryInvalidation'
 import { buildProductDisplayRows, summarizeProductBatch } from '../utils/productBatches'
 import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
+import { useRangeSelection } from '../hooks/useRangeSelection'
+import { isRangeEvent, preventShiftTextSelection } from '../utils/rangeSelection'
 import PrintingDetailBadges from '../components/PrintingDetailBadges'
 
 const PRODUCT_TYPES = ['Booster Pack', 'Booster Box', 'Elite Trainer Box', 'Tin', 'Bundle', 'Collection Box', 'Blister', 'Other']
@@ -271,6 +273,12 @@ function ProductCardPicker({ isOpen, onClose, product, candidates, formatPrice, 
     () => filterProductCardCandidates(candidates, { search, timeRange }),
     [candidates, search, timeRange],
   )
+  const rangeSelection = useRangeSelection({
+    items: filteredCandidates,
+    getId: entry => entry.item.id,
+    canSelect: entry => Number(entry.available) > 0,
+    resetKey: `${product?.id}:${search}:${timeRange}`,
+  })
   const selectedCount = Object.keys(selections).length
   const visibleUnselectedCount = filteredCandidates.filter(({ item }) => selections[item.id] == null).length
   const displayedSelectionNotice = selectionNotice || (
@@ -281,26 +289,54 @@ function ProductCardPicker({ isOpen, onClose, product, candidates, formatPrice, 
 
   useEffect(() => {
     if (isOpen) return
+    rangeSelection.clear()
     setSearch('')
     setTimeRange('all')
     setSelections({})
     setSelectionNotice('')
-  }, [isOpen])
+  }, [isOpen, rangeSelection.clear])
 
-  const toggleSelection = (itemId, available) => {
+  const toggleSelection = (entry, event) => {
     setSelectionNotice('')
-    setSelections(current => {
-      if (current[itemId]) {
-        const next = { ...current }
-        delete next[itemId]
-        return next
+    const itemId = entry.item.id
+    const isSelected = selections[itemId] != null
+    const { targets, selected: nextSelected } = rangeSelection.pick(entry, event, isSelected)
+    if (!targets.length) return
+    if (nextSelected) {
+      const remainingSlots = Math.max(PRODUCT_CARD_SELECTION_LIMIT - selectedCount, 0)
+      const additions = {}
+      let slots = remainingSlots
+      let newlySelected = 0
+      let skipped = 0
+      for (const target of targets) {
+        const id = target.item.id
+        if (selections[id] != null) continue
+        if (slots === 0) { skipped += 1; continue }
+        additions[id] = Math.min(1, target.available)
+        slots -= 1
+        newlySelected += 1
       }
-      if (Object.keys(current).length >= PRODUCT_CARD_SELECTION_LIMIT) return current
-      return { ...current, [itemId]: Math.min(1, available) }
+      if (Object.keys(additions).length) setSelections(current => ({ ...current, ...additions }))
+      if (skipped > 0 && isRangeEvent(event)) {
+        setSelectionNotice(
+          t('products.selectVisibleLimit')
+            .replace('{selected}', newlySelected)
+            .replace('{skipped}', skipped)
+            .replace('{limit}', PRODUCT_CARD_SELECTION_LIMIT),
+        )
+      }
+      return
+    }
+    const removals = new Set(targets.map(target => target.item.id))
+    setSelections(current => {
+      const next = { ...current }
+      for (const id of removals) delete next[id]
+      return next
     })
   }
 
   const selectAllVisible = () => {
+    rangeSelection.clear()
     const remainingSlots = Math.max(PRODUCT_CARD_SELECTION_LIMIT - selectedCount, 0)
     const newlySelected = Math.min(visibleUnselectedCount, remainingSlots)
     const skipped = Math.max(visibleUnselectedCount - newlySelected, 0)
@@ -316,6 +352,7 @@ function ProductCardPicker({ isOpen, onClose, product, candidates, formatPrice, 
   }
 
   const clearSelections = () => {
+    rangeSelection.clear()
     setSelections({})
     setSelectionNotice('')
   }
@@ -411,8 +448,9 @@ function ProductCardPicker({ isOpen, onClose, product, candidates, formatPrice, 
           </p>
         )}
 
-        <div className="max-h-[48vh] divide-y divide-border overflow-y-auto rounded-xl border border-border bg-bg-elevated/30">
-          {filteredCandidates.length ? filteredCandidates.map(({ item, available }) => {
+        <div className="max-h-[48vh] divide-y divide-border overflow-y-auto rounded-xl border border-border bg-bg-elevated/30" onMouseDown={isOpen ? event => preventShiftTextSelection(event) : undefined}>
+          {filteredCandidates.length ? filteredCandidates.map((entry) => {
+            const { item, available } = entry
             const card = item.card || {}
             const selected = selections[item.id] != null
             const addedAtTimestamp = parseCollectionAddedAt(item.added_at)
@@ -422,7 +460,7 @@ function ProductCardPicker({ isOpen, onClose, product, candidates, formatPrice, 
                 <input
                   type="checkbox"
                   checked={selected}
-                  onChange={() => toggleSelection(item.id, available)}
+                  onChange={event => toggleSelection(entry, event)}
                   className="h-5 w-5 flex-shrink-0 accent-brand-red"
                   aria-label={t('products.selectCard').replace('{card}', card.name || item.card_id)}
                 />
@@ -435,7 +473,7 @@ function ProductCardPicker({ isOpen, onClose, product, candidates, formatPrice, 
                 </div>
                 <button
                   type="button"
-                  onClick={() => toggleSelection(item.id, available)}
+                  onClick={event => toggleSelection(entry, event)}
                   className="min-w-0 flex-1 text-left"
                 >
                   <p className="truncate text-sm font-semibold text-text-primary">{card.name || item.card_id}</p>

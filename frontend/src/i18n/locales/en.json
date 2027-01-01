@@ -983,6 +983,7 @@
     "empty": "Your wishlist is empty",
     "emptyHint": "Use Add a wish to find cards you want",
     "addWish": "Add a wish",
+    "selectAllShown": "Select all shown",
     "addHeading": "Which card do you want?",
     "addScope": "This searches every Pokémon card, not your collection.",
     "exactHelp": "You can set price alerts for this card on your wishlist.",
