@@ -66,7 +66,7 @@ class SortOrganisePostgresTests(unittest.TestCase):
         self.black = Binder(
             name="Black Binder", user_id=self.user.id, binder_type="collection",
             layout_pages=8, layout_rows=3, layout_columns=4,
-            page_sections={"1": "fire"},
+            page_sections={"1": "fire", "2": "lightning", "3": "darkness"},
         )
         self.db.add_all([self.hold, self.box, self.red, self.black])
         self.db.flush()
@@ -100,10 +100,16 @@ class SortOrganisePostgresTests(unittest.TestCase):
             conn.execute(text(f'DROP SCHEMA "{self.schema}" CASCADE'))
         self.admin_engine.dispose()
 
-    def _make_card(self, card_id="pg-org-card_en", name="PG Organise Card"):
+    def _make_card(
+        self, card_id="pg-org-card_en", name="PG Organise Card", *,
+        types=None, dex_ids=None, binder=None, page=1, slot=1,
+    ):
+        binder = binder or self.red
         card = Card(
             id=card_id, tcg_card_id=card_id.rsplit("_", 1)[0], name=name,
-            supertype="Pokémon", trainer_type=None, types=["Fire"], dex_ids=[],
+            supertype="Pokémon", trainer_type=None,
+            types=types if types is not None else ["Fire"],
+            dex_ids=dex_ids if dex_ids is not None else [],
             pokedex_entry_ids=None, suffix=None, stage=None, lang="en",
             is_custom=False, rarity="Common",
         )
@@ -116,15 +122,15 @@ class SortOrganisePostgresTests(unittest.TestCase):
         self.db.add(item)
         self.db.flush()
         entry = BinderCard(
-            binder_id=self.red.id, card_id=card.id,
+            binder_id=binder.id, card_id=card.id,
             collection_item_id=item.id, required_quantity=1,
             added_at=datetime.datetime(2026, 12, 1, 8, 0, 0),
         )
         self.db.add(entry)
         self.db.flush()
         self.db.add(BinderPlacement(
-            id=str(uuid.uuid4()), binder_id=self.red.id,
-            binder_card_id=entry.id, page=1, slot=1,
+            id=str(uuid.uuid4()), binder_id=binder.id,
+            binder_card_id=entry.id, page=page, slot=slot,
         ))
         self.db.commit()
         return card, item
@@ -224,6 +230,35 @@ class SortOrganisePostgresTests(unittest.TestCase):
             self.db.query(CollectionItem).filter(CollectionItem.id == item.id).one().quantity,
             1,
         )
+
+    def test_pg_anchor_requires_matching_printed_colour(self):
+        sneasel, _item = self._make_card(
+            "pg-hisui-sneasel_en", "Hisuian Sneasel", types=["Darkness"],
+            dex_ids=[215], binder=self.black, page=2, slot=1,
+        )
+        sneasler, _item2 = self._make_card(
+            "pg-sneasler_en", "Sneasler", types=["Fighting"], dex_ids=[903],
+            binder=self.black, page=2, slot=2,
+        )
+        response = self.client.post(
+            "/api/sort/organise/start",
+            json={
+                "binder_ids": [self.black.id],
+                "sections": ["darkness"],
+                "special_copy_ids": [],
+                "answers": {},
+                "add_wishes": True,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        tasks = response.json()["tasks"]
+        self.assertEqual(len(tasks), 2, response.json())
+        self.assertEqual({task["card_id"] for task in tasks}, {sneasel.id, sneasler.id})
+        for task in tasks:
+            self.assertEqual(task["section"], "darkness")
+            self.assertEqual(task["from"]["page"], 2)
+            self.assertEqual(task["to"]["binder_id"], self.black.id)
+            self.assertEqual(task["to"]["page"], 3)
 
     def test_pg_error_after_move_one_copy_leaves_nothing_changed(self):
         card, item, view, task = self._start_list()

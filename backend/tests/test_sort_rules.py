@@ -376,9 +376,10 @@ class SortRulesTests(unittest.TestCase):
                 "section": section, "name": name, "card_id": card_id,
             }
 
-        def anchor(section, binder_id=1, page=1, line_id="1", lang="en"):
+        def anchor(section, binder_id=1, page=1, line_id="1", lang="en", copy_section=None):
             return {
                 "line_id": line_id, "lang": lang, "section": section,
+                "copy_section": section if copy_section is None else copy_section,
                 "binder_id": binder_id, "page": page,
             }
 
@@ -458,6 +459,46 @@ class SortRulesTests(unittest.TestCase):
         self.assertEqual(family_sections(single, [])[("648", "en")], "psychic")
         colourless = [member("648", None, line_id="648")]
         self.assertIsNone(family_sections(colourless, [])[("648", "en")])
+
+    def test_family_sections_anchor_needs_matching_printed_colour(self):
+        def member(key, section, name="Variant", card_id=1, line_id="215:hisui", lang="en"):
+            return {
+                "line_id": line_id, "lang": lang, "member_key": key,
+                "section": section, "name": name, "card_id": card_id,
+            }
+
+        def anchor(section, copy_section, binder_id=1, page=1, line_id="215:hisui", lang="en"):
+            return {
+                "line_id": line_id, "lang": lang, "section": section,
+                "copy_section": copy_section,
+                "binder_id": binder_id, "page": page,
+            }
+
+        # A Darkness copy on a Lightning page does not anchor its family.
+        hisuian = [
+            member("215:hisui", "darkness", name="Hisuian Sneasel"),
+            member("903", "fighting", name="Sneasler", card_id=2),
+        ]
+        result = family_sections(
+            hisuian, [anchor("lightning", "darkness")],
+        )
+        self.assertEqual(result[("215:hisui", "en")], "darkness")
+
+        # A matching page still anchors a mixed-colour family.
+        mixed = [
+            member("1", "grass", name="Grass Basic", line_id="1"),
+            member("2", "water", name="Water Evolution", card_id=2, line_id="1"),
+        ]
+        result = family_sections(
+            mixed, [anchor("grass", "grass", line_id="1")],
+        )
+        self.assertEqual(result[("1", "en")], "grass")
+
+        # A mismatched page mark falls back to the earliest owned stage.
+        result = family_sections(
+            mixed, [anchor("fire", "grass", line_id="1")],
+        )
+        self.assertEqual(result[("1", "en")], "grass")
 
     def test_state_and_setup_options(self):
         rules = all_kinds_rules(kinds=frozenset({"ace", "ex"}), holo=False,

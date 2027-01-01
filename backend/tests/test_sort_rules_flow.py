@@ -633,11 +633,12 @@ class SortRulesFlowTests(unittest.TestCase):
         self.assertEqual([q for q in view["questions"] if q["type"] == "colour"], [])
         self.close_sort(job)
 
-        # A family already on a page marked for another colour stays there.
+        # A page mark matching no family member's printed colour does not
+        # anchor the family: the earliest owned stage colour wins.
         self.place_owned(earliest, binder=self.red, page=1, slots=(1,))
         job2, items2 = self.make_job([{"card": later}])
         view2 = self.begin(job2)
-        self.assertEqual(view2["verdicts"][str(items2[0].id)]["section"], "fire")
+        self.assertEqual(view2["verdicts"][str(items2[0].id)]["section"], "grass")
         self.close_sort(job2)
 
         # Missing colour asks once for two pile members; answer applies to both.
@@ -695,6 +696,67 @@ class SortRulesFlowTests(unittest.TestCase):
         colour_questions4 = [q for q in view4["questions"] if q["type"] == "colour"]
         self.assertEqual(len(colour_questions4), 1)
         self.assertEqual(colour_questions4[0]["item_ids"], [items4[0].id])
+
+    def test_hisuian_family_on_lightning_page_is_darkness_in_new_scan_sort(self):
+        owned = self.add_card(
+            "flow-hisui-sneasel_en", "Hisuian Sneasel", dex_ids=[215],
+            types=["Darkness"], rarity="Common",
+        )
+        sneasler = self.add_card(
+            "flow-sneasler_en", "Sneasler", dex_ids=[903],
+            types=["Fighting"], rarity="Common",
+        )
+        red = self.db.get(Binder, self.red.id)
+        red.page_sections = {**(red.page_sections or {}), "5": "darkness"}
+        self.db.commit()
+        self.place_owned(owned, binder=self.red, page=4, slots=(1,))
+        job, items = self.make_job([{"card": sneasler}])
+        self.mark_filed(items)
+        view = self.begin(job)
+        record = view["verdicts"][str(items[0].id)]
+        self.assertEqual(record["section"], "darkness")
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        tasks = planned.json()["plan"]["tasks"]
+        self.assertTrue(tasks)
+        self.assertEqual({task["section"] for task in tasks}, {"darkness"})
+        self.assertEqual(
+            {task["card_id"] for task in tasks}, {owned.id, sneasler.id},
+        )
+        moves = [task for task in tasks if task["kind"] == "move"]
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(moves[0]["from"]["page"], 4)
+        self.assertEqual(moves[0]["to"]["page"], 5)
+        self.assertTrue(all(task["to"]["page"] == 5 for task in tasks))
+        self.close_sort(job)
+
+    def test_correctly_placed_mixed_colour_family_stays_put(self):
+        basic = self.add_card(
+            "flow-mixed-basic_en", "Test Mixed Basic", dex_ids=[1],
+            types=["Grass"], rarity="Common",
+        )
+        evolution = self.add_card(
+            "flow-mixed-evolution_en", "Test Mixed Evolution", dex_ids=[2],
+            types=["Water"], rarity="Common",
+        )
+        third = self.add_card(
+            "flow-mixed-third_en", "Test Mixed Third", dex_ids=[3],
+            types=["Grass"], rarity="Common",
+        )
+        self.place_owned(basic, binder=self.red, page=2, slots=(1,))
+        self.place_owned(evolution, binder=self.red, page=2, slots=(2,))
+        job, items = self.make_job([{"card": third}])
+        self.mark_filed(items)
+        view = self.begin(job)
+        record = view["verdicts"][str(items[0].id)]
+        self.assertEqual(record["section"], "grass")
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        tasks = planned.json()["plan"]["tasks"]
+        self.assertEqual({task["section"] for task in tasks}, {"grass"})
+        self.assertTrue(all(task["to"]["binder_id"] == self.red.id for task in tasks))
+        self.assertTrue(all(task["to"]["page"] == 2 for task in tasks))
+        self.close_sort(job)
 
     # ── 9. section is stable before filing, after filing and in the plan ──
 

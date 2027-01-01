@@ -531,7 +531,8 @@ def _apply_family_sections(entries: list[dict], copies_all: list[dict], facts_by
             continue
         anchors.append({
             "line_id": str(facts.line_id), "lang": lang,
-            "section": mark, "binder_id": binder_id, "page": page,
+            "section": mark, "copy_section": facts.section,
+            "binder_id": binder_id, "page": page,
         })
     for entry in entries:
         facts = entry["facts"]

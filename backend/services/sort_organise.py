@@ -772,6 +772,7 @@ def plan_organise(db, user, setup: dict, request) -> dict:
             "line_id": str(facts.line_id),
             "lang": lang,
             "section": mark,
+            "copy_section": facts.section,
             "binder_id": binder_id,
             "page": page,
         })
