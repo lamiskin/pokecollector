@@ -5,7 +5,7 @@ import BulkRemovalToolbar, { BulkRemovalToggle, BulkRemovalActions } from '../co
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Copy, Download, Heart, Layers3, PackageCheck, Pencil, Plus, Trash2, Upload } from 'lucide-react'
+import { ArrowLeft, Copy, Download, Heart, Layers3, PackageCheck, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { addBinderCardsToWishlist, addDeckEntry, convertDeckToPlanned, convertDeckToReal, deleteDeck, deleteDeckEntry, duplicateDeck, exportBinderCsv, getApiErrorMessage, getBinderEntryEquivalentPrints, getCollection, getDeck, importBinderCsv, switchBinderEntryCard, updateDeck } from '../api/client'
 import { useSettings } from '../contexts/SettingsContext'
@@ -179,8 +179,12 @@ export default function DeckEditor() {
           </div>
           <BulkRemovalActions selection={bulkRemoval} empty={entries.length === 0}>
           <div className="flex flex-wrap items-center gap-2">
-            <BulkRemovalToggle selection={bulkRemoval} empty={entries.length === 0} />
-            <button className="btn-primary flex-shrink-0" onClick={() => setDeckPickerOpen(!pickerOpen)} aria-expanded={pickerOpen} aria-controls="deck-owned-cards-content"><Plus size={16} /> {t('decks.addCards')}</button>
+            {!pickerOpen && <BulkRemovalToggle selection={bulkRemoval} empty={entries.length === 0} />}
+            {pickerOpen ? (
+              <button className="btn-secondary flex-shrink-0" onClick={() => setDeckPickerOpen(false)} aria-expanded="true" aria-controls="deck-owned-cards-content"><X size={16} aria-hidden /> {t('common.close')}</button>
+            ) : (
+              <button className="btn-primary flex-shrink-0" onClick={() => setDeckPickerOpen(true)} aria-expanded="false" aria-controls="deck-owned-cards-content"><Plus size={16} /> {t('decks.addCards')}</button>
+            )}
             {isRealDeck ? (
               <button className="btn-ghost flex-shrink-0 px-2" disabled={convertMutation.isPending} onClick={async () => { if (await confirm({ title: t('decks.convertToPlanned'), message: t('decks.convertToPlannedConfirm') })) convertMutation.mutate('deck') }}><Layers3 size={16} /> {t('decks.convertToPlanned')}</button>
             ) : (
@@ -222,9 +226,9 @@ export default function DeckEditor() {
           limitOwnedQuantity={isRealDeck}
           maximumQuantityField={isRealDeck ? 'available_quantity' : undefined}
           unavailableReason={isRealDeck ? t('decks.noFreeCopies') : undefined}
+          showSelectAll={false}
           onSubmit={items => addEntriesMutation.mutateAsync(items)}
           isSubmitting={addEntriesMutation.isPending}
-          onOpenChange={setDeckPickerOpen}
           sectionId="deck-owned-cards-content"
           t={t}
           label={label}

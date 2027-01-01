@@ -1109,7 +1109,15 @@
     "openCard": "Open {name}",
     "collapse": "Collapse",
     "progress": "Progress",
-    "available": "available"
+    "available": "available",
+    "selectedCount": "{count} selected",
+    "selectedWithHidden": "{selected} selected · {notShown} not shown",
+    "selectAllShown": "Select all {count} shown"
+  },
+  "addMode": {
+    "success": "Added {count} cards to {binder}",
+    "partial": "Added {added}. {failed} could not be added",
+    "droppedUnavailable": "{count} no longer available and removed from the selection."
   },
   "decks": {
     "name": "Deck name",
@@ -2797,6 +2805,7 @@
     "searchAll": "Search all cards...",
     "addFromCollection": "Add from collection",
     "addAnyCard": "Add any card",
+    "addingCards": "Adding cards",
     "required": "Required",
     "binderValue": "Binder value",
     "currentValue": "Current value",

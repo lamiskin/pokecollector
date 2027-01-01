@@ -1623,6 +1623,18 @@ test('Deck editor preserves rapid quantity changes above a 60-card target', asyn
   await expect.poll(() => requests).toEqual([70, 55])
 })
 
+test('Deck picker shows Close, hides Select cards and has no Select all while open', async ({ page }) => {
+  await page.goto('/decks/1')
+  await expandDeckPicker(page)
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Select cards', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Select all/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Open Visual card 1' })).toBeVisible()
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Add cards', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Select cards', exact: true })).toBeVisible()
+})
+
 test('Deck picker adds a selected card with its chosen quantity without detail refetches', async ({ page }) => {
   const updatedDeck = JSON.parse(JSON.stringify(deck))
   const requests = []
@@ -1802,4 +1814,90 @@ test('shared picker keeps exact physical Binder copies independently selectable'
   await expect(copies).toHaveCount(2)
   await expect(copies.nth(0)).toBeEnabled()
   await expect(copies.nth(1)).toBeDisabled()
+})
+
+test('Select all picks all 80 cards and Clear filters keeps picks', async ({ page }) => {
+  const largeCollection = Array.from({ length: 80 }, (_, index) => ({
+    ...collection[index % collection.length],
+    id: 3000 + index,
+    card_id: `select-all-${index + 1}`,
+    quantity: 1,
+    card: card(index + 1, { id: `select-all-${index + 1}`, card_id: `select-all-${index + 1}`, name: `Select card ${index + 1}` }),
+  }))
+  await page.route('**/api/collection/', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(largeCollection) }))
+
+  await page.goto('/binders/10')
+  await page.getByRole('button', { name: 'Add cards', exact: true }).click()
+  await page.getByRole('button', { name: 'Select all 80 shown', exact: true }).click()
+  await expect(page.getByText('80 selected')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add (80)', exact: true })).toBeVisible()
+
+  await page.getByPlaceholder('Search your collection').fill('Select card 7')
+  await expect(page.getByText(/80 selected · \d+ not shown/)).toBeVisible()
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+  await expect(page.getByText('80 selected', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add (80)', exact: true })).toBeVisible()
+})
+
+test('planned Binder partial add keeps failed cards selected and shows the reason', async ({ page }) => {
+  const requests = []
+  await page.route('**/api/binders/10/entries/bulk-add', route => {
+    const body = route.request().postDataJSON()
+    requests.push(body)
+    return route.fulfill({ json: { added: 1, updated: 0, failed: [{ index: 1, detail: 'Card is unavailable' }] } })
+  })
+
+  await page.goto('/binders/10')
+  await page.getByRole('button', { name: 'Add cards', exact: true }).click()
+  await page.getByRole('button', { name: 'Select Visual card 4', exact: true }).click()
+  await page.getByRole('button', { name: 'Select Visual card 5', exact: true }).click()
+  await page.getByRole('button', { name: 'Add (2)', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click()
+
+  await expect(page.getByText(/Added 1\. 1 could not be added: Card is unavailable/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add (1)', exact: true })).toBeVisible()
+  expect(requests).toHaveLength(1)
+  expect(requests[0].items).toHaveLength(2)
+})
+
+test('planned Binder whole-request failure shows an error and keeps every selection', async ({ page }) => {
+  await page.route('**/api/binders/10/entries/bulk-add', route => route.fulfill({
+    status: 500,
+    contentType: 'application/json',
+    body: JSON.stringify({ detail: 'Bulk add failed' }),
+  }))
+
+  await page.goto('/binders/10')
+  await page.getByRole('button', { name: 'Add cards', exact: true }).click()
+  await page.getByRole('button', { name: 'Select Visual card 4', exact: true }).click()
+  await page.getByRole('button', { name: 'Select Visual card 5', exact: true }).click()
+  await page.getByRole('button', { name: 'Add (2)', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click()
+
+  await expect(page.getByText('Bulk add failed')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add (2)', exact: true })).toBeVisible()
+  await expect(page.getByText('2 selected')).toBeVisible()
+})
+
+test('Binder picker Shift-click selects a range across unmounted cards', async ({ page }) => {
+  const largeCollection = Array.from({ length: 80 }, (_, index) => ({
+    ...collection[index % collection.length],
+    id: 4000 + index,
+    card_id: `range-${index + 1}`,
+    quantity: 1,
+    card: card(index + 1, { id: `range-${index + 1}`, card_id: `range-${index + 1}`, name: `Range card ${index + 1}` }),
+  }))
+  await page.route('**/api/collection/', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(largeCollection) }))
+
+  await page.goto('/binders/10')
+  await page.getByRole('button', { name: 'Add cards', exact: true }).click()
+  const grid = page.getByTestId('card-list-picker-grid')
+  await page.getByRole('button', { name: 'Select Range card 1', exact: true }).click()
+  await grid.evaluate(element => { element.parentElement.scrollTop = element.parentElement.scrollHeight })
+  const last = page.getByRole('button', { name: 'Select Range card 80', exact: true })
+  await last.click({ modifiers: ['Shift'] })
+  await expect(page.getByRole('button', { name: 'Add (80)', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => String(window.getSelection()))).toBe('')
+  await last.click({ modifiers: ['Shift'] })
+  await expect(page.getByRole('button', { name: 'Add (79)', exact: true })).toBeVisible()
 })
