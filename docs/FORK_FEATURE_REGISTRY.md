@@ -75,9 +75,9 @@ Rules:
 | 15 | Non-blocking own-photo upload on scan add | `fork-only` | `fork-v1.67.1-10` |
 | 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
 | 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | `fork-v1.67.1-12` |
-| 18 | Sort new cards guided filing | `fork-only` | `fork-v1.67.1-13`, changes to `fork-v1.67.1-14` |
-| 19 | Shift-click range selection | `upstream-candidate` | unreleased |
-| 20 | Binder picker bulk add in one request | `fork-only` | unreleased |
+| 18 | Sort new cards guided filing | `fork-only` | `fork-v1.67.1-13`, changes to `fork-v1.67.1-15` |
+| 19 | Shift-click range selection | `upstream-candidate` | `fork-v1.67.1-15` |
+| 20 | Binder picker bulk add in one request | `fork-only` | `fork-v1.67.1-15` |
 
 ### 1. Batch-scan binder ordering, destination override and request identity
 
@@ -600,11 +600,11 @@ Rules:
   "never pull" page sections with a Pokédex range; a one-off Organise my
   cards pass over existing cards with a preview and a one-move-per-tick
   list; sections settable and visible inside a binder.
-- **Regional forms (after fork-v1.67.1-14):** optional off-by-default
+- **Regional forms (fork-v1.67.1-15):** optional off-by-default
   `regional` section for Alolan, Galarian, Hisuian and Paldean Pokémon,
   below Character Pokémon and above colour; a family page anchor now needs
   the page mark to match that copy's printed colour.
-- **Fossil Items:** species-specific fossil Item cards (classic and Antique
+- **Fossil Items (fork-v1.67.1-15):** species-specific fossil Item cards (classic and Antique
   Helix/Dome/Old Amber/Root/Claw/Skull/Armor/Cover/Plume/Jaw/Sail) count as
   the first family step when a Pokémon of that line is owned in a family
   section; one copy joins the family, spare copies and generic fossils stay
