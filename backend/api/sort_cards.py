@@ -1702,6 +1702,42 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
     for key in lone_units:
         if isinstance(places.get(key), dict):
             places[key]["lone"] = True
+    # An accepted spare page is not marked yet at preview time; simulate the
+    # mark so the preview names the same pocket the frozen plan will use.
+    accepted_spare_places = {}
+    for unit_key_value, records in unit_records.items():
+        unit_result = places.get(unit_key_value)
+        if not isinstance(unit_result, dict):
+            continue
+        if (
+            unit_key_value in lone_units
+            or not unit_result.get("full")
+            or not unit_result.get("spare")
+            or unit_result.get("duplicate_spare")
+        ):
+            continue
+        answers = [
+            choices.get(str(record["item_id"]), {}).get("accept_spare")
+            for record in records
+        ]
+        if not any(answer is True for answer in answers):
+            continue
+        unit = units.get(unit_key_value)
+        if unit is None:
+            continue
+        spare = unit_result["spare"]
+        sim_world = copy.deepcopy(world)
+        mark = records[0].get("section")
+        for binder in sim_world.get("binders", []) or []:
+            if int(binder["id"]) != int(spare["binder_id"]):
+                continue
+            pages_map = dict(binder.get("pages") or {})
+            pages_map[str(spare["page"])] = effective_mark(mark, rules)
+            binder["pages"] = pages_map
+            break
+        simulated = find_places(sim_world, [unit]).get(unit_key_value) or {}
+        if simulated.get("place"):
+            accepted_spare_places[unit_key_value] = simulated["place"]
     for record in verdicts.values():
         if record.get("verdict") == "swap" and record.get("place") is not None:
             continue
@@ -1711,7 +1747,11 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             record["place"] = None
             continue
         unit_result = places.get(record.get("unit_key")) or {}
-        record["place"] = None if record.get("unit_key") in lone_units else unit_result.get("place")
+        record["place"] = (
+            None
+            if record.get("unit_key") in lone_units
+            else accepted_spare_places.get(record.get("unit_key"), unit_result.get("place"))
+        )
 
     # A full section with a spare page asks once per unit whether to use it.
     offered_spares = set()

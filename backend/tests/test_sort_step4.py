@@ -661,17 +661,6 @@ class SortStep4Tests(unittest.TestCase):
             to = task.get("to") or {}
             place = record.get("place") or {}
             if task["kind"] == "put":
-                if not place.get("binder_id"):
-                    # An accepted spare page: the preview says the spare page
-                    # from places + choices; the task marks and uses it.
-                    unit = (view.get("places") or {}).get(record.get("unit_key")) or {}
-                    spare = unit.get("spare") or {}
-                    choice = (view.get("choices") or {}).get(str(record["item_id"])) or {}
-                    self.assertTrue(unit.get("full") and spare, (record, task))
-                    self.assertIs(choice.get("accept_spare"), True, (record, task))
-                    self.assertEqual(spare.get("binder_id"), to.get("binder_id"), (record, task))
-                    self.assertEqual(spare.get("page"), to.get("page"), (record, task))
-                    continue
                 self.assertEqual(place.get("binder_id"), to.get("binder_id"), (record, task))
                 self.assertEqual(place.get("page"), to.get("page"), (record, task))
                 self.assertEqual(self._preview_slot(record), to.get("slot"), (record, task))
