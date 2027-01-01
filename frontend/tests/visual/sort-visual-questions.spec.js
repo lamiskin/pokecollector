@@ -62,6 +62,7 @@ function handleCommon(path, method, json, route, { sets = false } = {}) {
     return json({
       binders: [
         { id: 3, name: 'Hold Binder', color: '#22c55e', layout: null, protected: false, pages: [] },
+        { id: 4, name: 'Black Binder', color: '#111111', layout: { page_count: 40, rows: 3, columns: 4 }, protected: false, pages: [] },
         { id: 5, name: 'Singles Box', color: '#eab308', layout: null, protected: false, pages: [] },
       ],
       room: {},
@@ -189,6 +190,16 @@ test('which card compares, zooms, collapses in reverse scan order and finds a se
   await top.getByRole('button', { name: 'Use Top Scan B', exact: true }).click()
   const topSummary = page.locator('[data-sort-match="203"][data-sort-match-answered="true"]')
   await expect(topSummary).toContainText('Top Scan B')
+  const summaryZoom = topSummary.locator('button[aria-label^="Zoom"]')
+  await expect(summaryZoom).toBeVisible()
+  await summaryZoom.click()
+  const fullImage = page.getByRole('dialog')
+  await expect(fullImage).toBeVisible()
+  await expect(fullImage).toBeFocused()
+  await expect(fullImage.locator('img').first()).toHaveCSS('object-fit', 'contain')
+  await page.keyboard.press('Escape')
+  await expect(fullImage).toHaveCount(0)
+  await expect(page.locator('[data-sort-match="203"][data-sort-match-answered="true"]')).toBeVisible()
   await topSummary.getByRole('button', { name: 'Change chosen card: Top Scan B' }).click()
   await expect(page.locator('[data-sort-match="203"]').getByRole('button', { name: 'Use Top Scan A', exact: true })).toBeVisible()
   await page.locator('[data-sort-match="203"]').getByRole('button', { name: 'Use Top Scan A', exact: true }).click()
@@ -207,6 +218,66 @@ test('which card compares, zooms, collapses in reverse scan order and finds a se
   expect(candidateWrites).toEqual([{ card_id: 'card-found_en' }])
   await expect(page.locator('[data-sort-match="201"]')).toBeVisible()
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
+})
+
+test('place rows show each family card its own pocket', async ({ page }, testInfo) => {
+  await installCommon(page)
+  const project = testInfo.project.name
+  const place = {
+    binder_id: 4,
+    page: 28,
+    slots: [2, 6, 10],
+    member_slots: { '4': 2, '5': 6, '6': 10 },
+  }
+  const items = [
+    {
+      id: 501, position: 0, status: 'done', resolved: true,
+      matches: [match('card-deino_en', 'Deino')], has_image: false,
+    },
+    {
+      id: 502, position: 1, status: 'done', resolved: true,
+      matches: [match('card-hydreigon_en', 'Hydreigon')], has_image: false,
+    },
+  ]
+  const verdict = (item, name, memberKey) => ({
+    item_id: item.id, position: item.position, card_id: `card-${name.toLowerCase()}_en`,
+    tcg_card_id: `card-${name.toLowerCase()}`, name, lang: 'en', rarity: 'Rare',
+    variant: 'Normal', condition: 'NM', section: 'darkness', member_key: memberKey,
+    images_small: `/api/images/card/card-${name.toLowerCase()}_en/small`,
+    verdict: 'new', question: null, question_id: null, reason: null,
+    unit_key: 'line:246:en', chosen_copy: null, copies: [], place,
+  })
+  const view = {
+    job_id: 142, status: 'open', rev: 1,
+    choices: { _stage: 'place' },
+    items,
+    verdicts: {
+      501: verdict(items[0], 'Deino', '5'),
+      502: verdict(items[1], 'Hydreigon', '6'),
+    },
+    questions: [], places: {}, sections: ['darkness'], holos: [], plan: null, ticks: {},
+  }
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    const json = (body, status = 200) => route.fulfill({ status, json: body })
+    if (!path.startsWith('/api/')) return route.continue()
+    const common = handleCommon(path, method, json, route)
+    if (common) return common
+    if (path === '/api/sort/jobs/142' && method === 'GET') return json(view)
+    if (path === '/api/sort/jobs/142/begin' && method === 'POST') return json(view)
+    return json([])
+  })
+  await page.goto('/sort/142')
+  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
+  const deino = page.locator('article', { hasText: 'Deino' })
+  const hydreigon = page.locator('article', { hasText: 'Hydreigon' })
+  await expect(deino).toContainText('Black Binder, page 28, pocket 6')
+  await expect(deino).not.toContainText('pockets')
+  await expect(hydreigon).toContainText('Black Binder, page 28, pocket 10')
+  await expect(hydreigon).not.toContainText('pockets')
+  await page.screenshot({ path: `${SHOTS}/${project}-guide-place-own-pocket.png`, fullPage: true })
 })
 
 test('preference answers collapse and reopen in reverse scan order with screenshots', async ({ page }, testInfo) => {
@@ -322,6 +393,14 @@ test('preference answers collapse and reopen in reverse scan order with screensh
   await expect(middleSummary).toContainText('Middle Choice')
   await expect(middleSummary).toContainText('Keep both')
   await expect(page.locator('article', { hasText: 'Bottom Choice' })).toBeVisible()
+  const preferenceThumb = middleSummary.locator('button[aria-label^="Zoom"]')
+  await preferenceThumb.click()
+  const preferenceZoom = page.getByRole('dialog')
+  await expect(preferenceZoom).toBeVisible()
+  await expect(preferenceZoom).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('[data-sort-answered="choose:402"]')).toBeVisible()
   await middleSummary.getByRole('button', { name: 'Change answer' }).click()
   const reopened = page.locator('article', { hasText: 'Middle Choice' })
   await expect(reopened).toBeVisible()

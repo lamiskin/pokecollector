@@ -4,6 +4,7 @@ import { Check, Loader2, Search } from 'lucide-react'
 
 import CardImage from '../CardImage'
 import { CardZoomModal, PhotoThumb } from '../ScanReview'
+import { SortThumbnail, ZoomableImage } from '../SortArtwork'
 import { useScanItemPhoto } from '../../hooks/useScanItemPhoto'
 import AnsweredSummary from './AnsweredSummary'
 
@@ -87,17 +88,26 @@ export default function SortCardMatch({
   if (answered && !reopened) {
     const chosenMatch = list.find(match => String(match.id) === String(choiceCardId))
     const chosenName = chosenMatch?.name || record?.name || t('sortCards.guide.newCard')
-    const chosenImage = candidateImage(chosenMatch) || record?.images_small || null
     const number = Number(item.position ?? 0) + 1
     return (
       <div data-sort-match={item.id} data-sort-match-answered="true">
         <AnsweredSummary
           thumbnail={(
-            <span className="block h-12 w-9 flex-shrink-0 overflow-hidden rounded-md border border-white/10 bg-bg-primary/60">
-              {chosenImage ? (
-                <CardImage src={chosenImage} alt="" className="h-full w-full object-contain" compactError />
-              ) : null}
-            </span>
+            <SortThumbnail
+              jobId={jobId}
+              item={item}
+              record={
+                chosenMatch
+                  ? {
+                    ...record,
+                    card_id: chosenMatch.id,
+                    name: chosenName,
+                    images_small: chosenMatch.image || chosenMatch.images_small || record?.images_small,
+                    images_large: chosenMatch.image_hd || chosenMatch.image || chosenMatch.images_large || record?.images_large,
+                  }
+                  : record
+              }
+            />
           )}
           title={chosenName}
           subtitle={fill(t('sortCards.guide.photoNumber'), { number })}
@@ -215,22 +225,19 @@ export default function SortCardMatch({
                         : 'border-border bg-bg-elevated'
                     }`}
                   >
+                    <ZoomableImage
+                      src={candidateImage(match)}
+                      alt={name}
+                      zoomLabel={t('card.zoomImage')}
+                      className="block h-12 w-9 flex-shrink-0 overflow-hidden rounded-md border border-white/10 bg-bg-surface"
+                      imgClassName="h-full w-full object-cover"
+                    />
                     <button
                       type="button"
                       onClick={() => setActiveIndex(index)}
                       aria-pressed={selected}
                       className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left"
                     >
-                      <span className="block h-12 w-9 flex-shrink-0 overflow-hidden rounded-md border border-white/10 bg-bg-surface">
-                        {candidateImage(match) ? (
-                          <CardImage
-                            src={candidateImage(match)}
-                            alt=""
-                            className="h-full w-full object-cover"
-                            compactError
-                          />
-                        ) : null}
-                      </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-xs font-semibold text-text-primary">
                           {name}

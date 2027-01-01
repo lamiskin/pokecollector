@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
-import { Check, Loader2 } from 'lucide-react'
+import { Check, Loader2, Maximize2 } from 'lucide-react'
 
 import { getBinderLayout } from '../../api/client'
 import { useSettings } from '../../contexts/SettingsContext'
-import { CopyArtwork, NewCardArtwork, SortThumbnail } from '../SortArtwork'
+import ImageZoomOverlay from '../ImageZoomOverlay'
+import {
+  SortThumbnail,
+  useCopyArtSource,
+  useNewCardArtSource,
+} from '../SortArtwork'
 import { firstAfterBlocker, tickSet } from '../../utils/sortOrganise'
 import {
   binderOrderIndexFor,
@@ -87,44 +92,68 @@ function sourceBinderName(t, task, bindersById, holdName) {
   return t('sortCards.spread.looseSource')
 }
 
+function PocketArtDisplay({ src, alt, loading }) {
+  const [zoom, setZoom] = useState(null)
+  return (
+    <>
+      <span className="sort-pocket-art">
+        {src ? (
+          <img src={src} alt="" className="h-full w-full object-contain" draggable={false} />
+        ) : loading ? (
+          <span className="unified-card-skeleton absolute inset-0 block" aria-hidden="true" />
+        ) : null}
+      </span>
+      {src ? (
+        <button
+          type="button"
+          onClick={event => {
+            event.stopPropagation()
+            setZoom({ src, alt })
+          }}
+          aria-label={`Zoom ${alt}`}
+          title={`Zoom ${alt}`}
+          className="sort-pocket-zoom"
+        >
+          <span aria-hidden="true"><Maximize2 size={12} /></span>
+        </button>
+      ) : null}
+      {zoom ? (
+        <ImageZoomOverlay src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />
+      ) : null}
+    </>
+  )
+}
+
+function ScanCardArt({ record, scanItem, jobId }) {
+  const art = useNewCardArtSource(jobId, scanItem, record, 'large')
+  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} />
+}
+
+function CopyCardArt({ copy }) {
+  const art = useCopyArtSource(copy, 'large')
+  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} />
+}
+
 function CardArt({ record, artKind, scanItem, jobId }) {
   if (artKind === 'scan') {
-    return (
-      <span className="sort-pocket-art">
-        <NewCardArtwork
-          jobId={jobId}
-          item={scanItem}
-          record={record}
-          zoomable={false}
-          className="h-full w-full"
-        />
-      </span>
-    )
+    return <ScanCardArt record={record} scanItem={scanItem} jobId={jobId} />
   }
   if (artKind === 'occupant') {
     const entry = record || {}
     return (
-      <span className="sort-pocket-art">
-        <CopyArtwork
-          copy={{
-            card_id: entry.card_id,
-            item_id: entry.collection_item_id ?? entry.item_id,
-            has_scan_photo: Boolean(entry.has_scan_photo),
-            name: entry.name,
-            images_small: entry.images_small,
-            images_large: entry.images_large,
-          }}
-          zoomable={false}
-          className="h-full w-full"
-        />
-      </span>
+      <CopyCardArt
+        copy={{
+          card_id: entry.card_id,
+          item_id: entry.collection_item_id ?? entry.item_id,
+          has_scan_photo: Boolean(entry.has_scan_photo),
+          name: entry.name,
+          images_small: entry.images_small,
+          images_large: entry.images_large,
+        }}
+      />
     )
   }
-  return (
-    <span className="sort-pocket-art">
-      <CopyArtwork copy={record} zoomable={false} className="h-full w-full" />
-    </span>
-  )
+  return <CopyCardArt copy={record} />
 }
 
 function RowTick({ ticked, busy }) {
@@ -343,59 +372,65 @@ export default function SortSpreadBoard({
         data-sort-ticked={ticked ? 'true' : 'false'}
         className="space-y-1"
       >
-        <button
-          type="button"
-          aria-pressed={ticked}
-          disabled={disabled}
-          onClick={() => toggleTask(task)}
-          className={`flex min-h-14 w-full items-center gap-3 rounded-xl border p-2 text-left transition-colors disabled:cursor-default disabled:opacity-60 ${
+        <div
+          className={`flex min-h-14 w-full items-center gap-2 rounded-xl border p-2 transition-colors ${
+            disabled ? 'opacity-60' : ''
+          } ${
             ticked
               ? 'border-green bg-green/10'
               : 'border-border bg-bg-card hover:border-text-muted'
           }`}
         >
-          {number != null ? (
-            <span
-              className={`grid h-7 w-7 flex-shrink-0 place-items-center rounded-full border text-[11px] font-black ${
-                ticked
-                  ? 'border-green bg-green text-white'
-                  : 'border-yellow bg-yellow/15 text-yellow'
-              }`}
-              aria-hidden="true"
-            >
-              {number}
-            </span>
-          ) : null}
           <SortThumbnail
             jobId={task.jobId}
             item={task.scanItem}
             record={task.card}
           />
-          <span className="min-w-0 flex-1 space-y-0.5">
-            <span className="block break-words text-sm font-semibold text-text-primary">
-              {task.name || t('sortCards.guide.newCard')}
+          <button
+            type="button"
+            aria-pressed={ticked}
+            disabled={disabled}
+            onClick={() => toggleTask(task)}
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
+          >
+            {number != null ? (
+              <span
+                className={`grid h-7 w-7 flex-shrink-0 place-items-center rounded-full border text-[11px] font-black ${
+                  ticked
+                    ? 'border-green bg-green text-white'
+                    : 'border-yellow bg-yellow/15 text-yellow'
+                }`}
+                aria-hidden="true"
+              >
+                {number}
+              </span>
+            ) : null}
+            <span className="min-w-0 flex-1 space-y-0.5">
+              <span className="block break-words text-sm font-semibold text-text-primary">
+                {task.name || t('sortCards.guide.newCard')}
+              </span>
+              {rowDetail ? (
+                <span className="block break-words text-xs text-text-secondary">{rowDetail}</span>
+              ) : null}
+              {note ? (
+                <span className="block break-words text-[11px] text-text-muted">{note}</span>
+              ) : null}
+              {changed && changedMessage ? (
+                <span className="block break-words text-[11px] font-semibold text-yellow">
+                  {changedMessage}
+                </span>
+              ) : null}
+              {blocker ? (
+                <span className="block break-words text-[11px] font-semibold text-yellow">
+                  {fill(t('sortCards.spread.after'), {
+                    name: blocker.name || t('sortCards.guide.newCard'),
+                  })}
+                </span>
+              ) : null}
             </span>
-            {rowDetail ? (
-              <span className="block break-words text-xs text-text-secondary">{rowDetail}</span>
-            ) : null}
-            {note ? (
-              <span className="block break-words text-[11px] text-text-muted">{note}</span>
-            ) : null}
-            {changed && changedMessage ? (
-              <span className="block break-words text-[11px] font-semibold text-yellow">
-                {changedMessage}
-              </span>
-            ) : null}
-            {blocker ? (
-              <span className="block break-words text-[11px] font-semibold text-yellow">
-                {fill(t('sortCards.spread.after'), {
-                  name: blocker.name || t('sortCards.guide.newCard'),
-                })}
-              </span>
-            ) : null}
-          </span>
-          <RowTick ticked={ticked} busy={isBusy} />
-        </button>
+            <RowTick ticked={ticked} busy={isBusy} />
+          </button>
+        </div>
         {error ? (
           <p role="alert" className="break-words rounded-lg border border-brand-red/40 bg-brand-red/10 px-2 py-1 text-xs text-brand-red-light">
             {error}
@@ -455,13 +490,8 @@ export default function SortSpreadBoard({
         ? fill(t('sortCards.spread.pocketTargetDone'), { page, slot, name: cardName })
         : fill(t('sortCards.spread.pocketTarget'), { page, slot, name: cardName })
       return (
-        <button
+        <div
           key={pocketKey}
-          type="button"
-          aria-pressed={ticked}
-          aria-label={label}
-          disabled={disabled}
-          onClick={() => toggleTask(targetTask)}
           data-pocket-state={state}
           data-task-id={taskId}
           data-page={page}
@@ -470,6 +500,12 @@ export default function SortSpreadBoard({
             ticked ? 'sort-pocket--picked-out' : ''
           }`}
         >
+          <CardArt
+            record={targetTask.card}
+            artKind={targetTask.artKind}
+            scanItem={targetTask.scanItem}
+            jobId={targetTask.jobId}
+          />
           <span className="sort-pocket-number" aria-hidden="true">{number}</span>
           {ticked ? (
             <span className="sort-pocket-check" aria-hidden="true">
@@ -480,12 +516,6 @@ export default function SortSpreadBoard({
               <Loader2 size={11} className="animate-spin" />
             </span>
           ) : null}
-          <CardArt
-            record={targetTask.card}
-            artKind={targetTask.artKind}
-            scanItem={targetTask.scanItem}
-            jobId={targetTask.jobId}
-          />
           {leavingHere ? (
             <span
               className="sort-pocket-leaving-chip"
@@ -495,7 +525,15 @@ export default function SortSpreadBoard({
               {t('sortCards.spread.leaves')}
             </span>
           ) : null}
-        </button>
+          <button
+            type="button"
+            className="sort-pocket-hit"
+            aria-pressed={ticked}
+            aria-label={label}
+            disabled={disabled}
+            onClick={() => toggleTask(targetTask)}
+          />
+        </div>
       )
     }
 
@@ -692,31 +730,37 @@ export default function SortSpreadBoard({
           data-sort-ticked={ticked ? 'true' : 'false'}
           className="space-y-1"
         >
-          <button
-            type="button"
-            aria-pressed={ticked}
-            disabled={disabled}
-            onClick={() => toggleTask(task)}
-            className={`flex min-h-14 w-full items-center gap-3 rounded-xl border p-2 text-left transition-colors disabled:cursor-default disabled:opacity-60 ${
+          <div
+            className={`flex min-h-14 w-full items-center gap-2 rounded-xl border p-2 transition-colors ${
+              disabled ? 'opacity-60' : ''
+            } ${
               ticked
                 ? 'border-green bg-green/10'
                 : 'border-border bg-bg-card hover:border-text-muted'
             }`}
           >
             <SortThumbnail jobId={oldCopy.jobId} item={oldCopy.scanItem} record={oldCopy.card} />
-            <span className="min-w-0 flex-1 space-y-0.5">
-              <span className="block break-words text-sm font-semibold text-text-primary">
-                {oldCopy.name || t('sortCards.guide.newCard')}
+            <button
+              type="button"
+              aria-pressed={ticked}
+              disabled={disabled}
+              onClick={() => toggleTask(task)}
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
+            >
+              <span className="min-w-0 flex-1 space-y-0.5">
+                <span className="block break-words text-sm font-semibold text-text-primary">
+                  {oldCopy.name || t('sortCards.guide.newCard')}
+                </span>
+                <span className="block break-words text-xs text-text-secondary">
+                  {fill(t('sortCards.spread.moveFromTo'), {
+                    from: destinationText(t, oldCopy.from, bindersById, { holdName, boxName }),
+                    to: destinationText(t, oldCopy.to, bindersById, { holdName, boxName }),
+                  })}
+                </span>
               </span>
-              <span className="block break-words text-xs text-text-secondary">
-                {fill(t('sortCards.spread.moveFromTo'), {
-                  from: destinationText(t, oldCopy.from, bindersById, { holdName, boxName }),
-                  to: destinationText(t, oldCopy.to, bindersById, { holdName, boxName }),
-                })}
-              </span>
-            </span>
-            <RowTick ticked={ticked} busy={isBusy} />
-          </button>
+              <RowTick ticked={ticked} busy={isBusy} />
+            </button>
+          </div>
         </li>
       )
     }

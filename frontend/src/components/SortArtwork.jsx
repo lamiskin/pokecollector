@@ -30,6 +30,60 @@ function useCatalogueArt(card, size) {
   }
 }
 
+export function useNewCardArtSource(jobId, item, record, size = 'large') {
+  const photo = useScanItemPhoto(jobId, item)
+  const catalogue = useCatalogueArt(record, size)
+  const photoLoading = Boolean(item?.has_image) && photo.status === 'loading'
+  const src = photo.status === 'ready' && photo.url
+    ? photo.url
+    : (photoLoading ? null : (catalogue.src || (!catalogue.loading ? CARD_BACK : null)))
+  return {
+    src,
+    alt: record?.name || '',
+    loading: photoLoading || catalogue.loading,
+  }
+}
+
+export function useCopyArtSource(copy, size = 'large') {
+  const ownPhoto = useCollectionPhotoUrl({
+    id: copy?.item_id,
+    card_id: copy?.card_id,
+    has_scan_photo: Boolean(copy?.has_scan_photo),
+  }, { eager: true })
+  const catalogue = useCatalogueArt(copy, size)
+  return {
+    src: ownPhoto || catalogue.src || (!catalogue.loading ? CARD_BACK : null),
+    alt: copy?.name || '',
+    loading: !ownPhoto && catalogue.loading,
+    onOwnPhoto: Boolean(ownPhoto),
+  }
+}
+
+export function ZoomableImage({
+  src, alt = '', zoomLabel = 'Zoom', className = '', imgClassName = 'h-full w-full object-contain', children,
+}) {
+  const [zoom, setZoom] = useState(null)
+  if (!src) return children ? <span className={className}>{children}</span> : null
+  return (
+    <>
+      <button
+        type="button"
+        onClick={event => {
+          event.stopPropagation()
+          setZoom({ src, alt })
+        }}
+        aria-label={`${zoomLabel} — ${alt}`}
+        className={`${className} cursor-zoom-in`}
+      >
+        {children || <img src={src} alt={alt} loading="lazy" className={imgClassName} draggable={false} />}
+      </button>
+      {zoom ? (
+        <ImageZoomOverlay src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />
+      ) : null}
+    </>
+  )
+}
+
 function ArtFrame({ src, alt, loading, zoomable = true, zoomLabel = 'Zoom', className = '', onOwnPhoto = false }) {
   const [zoom, setZoom] = useState(null)
   const image = src ? (
@@ -56,7 +110,10 @@ function ArtFrame({ src, alt, loading, zoomable = true, zoomLabel = 'Zoom', clas
       {zoomable && src ? (
         <button
           type="button"
-          onClick={() => setZoom({ src, alt })}
+          onClick={event => {
+            event.stopPropagation()
+            setZoom({ src, alt })
+          }}
           aria-label={`${zoomLabel} — ${alt}`}
           className={`relative block aspect-[2.5/3.5] w-full overflow-hidden rounded-xl border border-white/10 bg-black/40 ${className}`}
         >
@@ -78,17 +135,12 @@ function ArtFrame({ src, alt, loading, zoomable = true, zoomLabel = 'Zoom', clas
 export function NewCardArtwork({
   jobId, item, record, size = 'large', zoomable = true, zoomLabel = 'Zoom', className = '',
 }) {
-  const photo = useScanItemPhoto(jobId, item)
-  const catalogue = useCatalogueArt(record, size)
-  const photoLoading = Boolean(item?.has_image) && photo.status === 'loading'
-  const src = photo.status === 'ready' && photo.url
-    ? photo.url
-    : (photoLoading ? null : (catalogue.src || (!catalogue.loading ? CARD_BACK : null)))
+  const { src, alt, loading } = useNewCardArtSource(jobId, item, record, size)
   return (
     <ArtFrame
       src={src}
-      alt={record?.name || ''}
-      loading={photoLoading || catalogue.loading}
+      alt={alt}
+      loading={loading}
       zoomable={zoomable && Boolean(src)}
       zoomLabel={zoomLabel}
       className={className}
@@ -100,22 +152,16 @@ export function NewCardArtwork({
 export function CopyArtwork({
   copy, size = 'large', zoomable = true, zoomLabel = 'Zoom', className = '',
 }) {
-  const ownPhoto = useCollectionPhotoUrl({
-    id: copy?.item_id,
-    card_id: copy?.card_id,
-    has_scan_photo: Boolean(copy?.has_scan_photo),
-  }, { eager: true })
-  const catalogue = useCatalogueArt(copy, size)
-  const src = ownPhoto || catalogue.src || (!catalogue.loading ? CARD_BACK : null)
+  const { src, alt, loading, onOwnPhoto } = useCopyArtSource(copy, size)
   return (
     <ArtFrame
       src={src}
-      alt={copy?.name || ''}
-      loading={!ownPhoto && catalogue.loading}
+      alt={alt}
+      loading={loading}
       zoomable={zoomable && Boolean(src)}
       zoomLabel={zoomLabel}
       className={className}
-      onOwnPhoto={Boolean(ownPhoto)}
+      onOwnPhoto={onOwnPhoto}
     />
   )
 }
@@ -140,23 +186,42 @@ export function CatalogueArtwork({
 
 /** Small list thumbnail: scan photo for a new card, else catalogue art. */
 export function SortThumbnail({
-  jobId, item, record, className = '',
+  jobId, item, record, className = '', zoomable = true, zoomLabel = 'Zoom',
 }) {
   const catalogue = useCatalogueArt(record, 'small')
   const photo = useScanItemPhoto(jobId, item || null)
+  const [zoom, setZoom] = useState(null)
   const photoLoading = Boolean(item?.has_image) && photo.status === 'loading'
   const src = photo.status === 'ready' && photo.url
     ? photo.url
     : (photoLoading ? null : (catalogue.src || (!catalogue.loading ? CARD_BACK : null)))
+  const alt = record?.name || ''
+  const frame = `relative flex h-[52px] w-[44px] min-h-11 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/10 bg-black/40 ${className}`
+  const inner = src ? (
+    <img src={src} alt={zoomable ? alt : ''} className="h-full w-[37px] object-contain" draggable={false} />
+  ) : photoLoading || catalogue.loading ? (
+    <span className="unified-card-skeleton absolute inset-0 block" aria-hidden="true" />
+  ) : (
+    <Camera size={14} className="text-text-muted" aria-hidden="true" />
+  )
+  if (!zoomable || !src) return <span className={frame}>{inner}</span>
   return (
-    <span className={`relative block h-[52px] w-[37px] flex-shrink-0 overflow-hidden rounded-lg border border-white/10 bg-black/40 ${className}`}>
-      {src ? (
-        <img src={src} alt="" className="h-full w-full object-contain" draggable={false} />
-      ) : photoLoading || catalogue.loading ? (
-        <span className="unified-card-skeleton absolute inset-0 block" aria-hidden="true" />
-      ) : (
-        <Camera size={14} className="absolute inset-0 m-auto text-text-muted" aria-hidden="true" />
-      )}
-    </span>
+    <>
+      <button
+        type="button"
+        onClick={event => {
+          event.stopPropagation()
+          setZoom({ src, alt })
+        }}
+        aria-label={`${zoomLabel} — ${alt}`}
+        title={`${zoomLabel} — ${alt}`}
+        className={`${frame} cursor-zoom-in`}
+      >
+        {inner}
+      </button>
+      {zoom ? (
+        <ImageZoomOverlay src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />
+      ) : null}
+    </>
   )
 }

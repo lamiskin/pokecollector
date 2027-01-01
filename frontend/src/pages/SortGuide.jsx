@@ -55,6 +55,7 @@ import {
   sortQuestionsReverseScan,
   sortVerdictsReverseScan,
 } from '../utils/sortOrder'
+import { formatPlaceText } from '../utils/sortPlace'
 import { isAutoApproved } from '../utils/scanGroups'
 import { SORT_SECTIONS, SORT_SECTION_COLORS, sortSectionLabel } from '../utils/sortSections'
 
@@ -177,16 +178,7 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
     return fill(t('sortCards.guide.placeBox'), { box: boxName || holdName })
   }
   if (place.binder_id == null || place.page == null) return t('sortCards.guide.placeNoBinder')
-  const slots = Array.isArray(place.slots) ? place.slots : []
-  const name = binderName(t, bindersById, place.binder_id)
-  if (slots.length === 1) {
-    return fill(t('sortCards.guide.placeFor'), {
-      binder: name, page: place.page, slot: slots[0],
-    })
-  }
-  return fill(t('sortCards.guide.placeForSlots'), {
-    binder: name, page: place.page, slots: slots.join(', '),
-  })
+  return formatPlaceText(t, binderName(t, bindersById, place.binder_id), record, place)
 }
 
 function taskTargetText(t, bindersById, task) {
@@ -911,6 +903,7 @@ function SortGuideInner() {
   const verdictsById = new Map(verdicts.map(record => [String(record.item_id), record]))
   const chooseCards = verdicts.filter(record => (
     record.reason !== 'duplicate'
+    && record.reason !== 'duplicate_owned'
     && !['finish', 'duplicate'].includes(record.question)
     && (Array.isArray(record.copies) && record.copies.length > 0
       || ['swap', 'keep', 'same', 'keep_both'].includes(record.verdict))
@@ -1096,39 +1089,45 @@ function SortGuideInner() {
                 .join(' · ')
               const ticked = holoTicks[itemId] === true
               return (
-                <button
+                <div
                   key={itemId}
-                  type="button"
-                  aria-pressed={ticked}
-                  disabled={saving}
-                  onClick={() => setHoloTicks(previous => ({
-                    ...previous,
-                    [itemId]: previous[itemId] !== true,
-                  }))}
-                  className={`flex min-h-[64px] w-full items-center gap-3 rounded-2xl border p-2 text-left transition-colors disabled:opacity-60 ${
+                  className={`flex min-h-[64px] w-full items-center gap-2 rounded-2xl border p-2 transition-colors ${
+                    saving ? 'opacity-60' : ''
+                  } ${
                     ticked
                       ? 'border-green bg-green/10'
                       : 'border-border bg-bg-card hover:border-text-muted'
                   }`}
                 >
                   <SortThumbnail jobId={jobId} item={item} record={record} />
-                  <span className="min-w-0 flex-1 space-y-0.5">
-                    <span className="block break-words text-sm font-semibold text-text-primary">
-                      {name}
-                    </span>
-                    {meta ? (
-                      <span className="block truncate text-xs text-text-secondary">{meta}</span>
-                    ) : null}
-                  </span>
-                  <span
-                    className={`grid h-11 w-11 flex-shrink-0 place-items-center rounded-xl border-2 transition-colors ${
-                      ticked ? 'border-green bg-green text-white' : 'border-border'
-                    }`}
-                    aria-hidden="true"
+                  <button
+                    type="button"
+                    aria-pressed={ticked}
+                    disabled={saving}
+                    onClick={() => setHoloTicks(previous => ({
+                      ...previous,
+                      [itemId]: previous[itemId] !== true,
+                    }))}
+                    className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 text-left disabled:cursor-default"
                   >
-                    {ticked ? <Check size={22} /> : null}
-                  </span>
-                </button>
+                    <span className="min-w-0 flex-1 space-y-0.5">
+                      <span className="block break-words text-sm font-semibold text-text-primary">
+                        {name}
+                      </span>
+                      {meta ? (
+                        <span className="block truncate text-xs text-text-secondary">{meta}</span>
+                      ) : null}
+                    </span>
+                    <span
+                      className={`grid h-11 w-11 flex-shrink-0 place-items-center rounded-xl border-2 transition-colors ${
+                        ticked ? 'border-green bg-green text-white' : 'border-border'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {ticked ? <Check size={22} /> : null}
+                    </span>
+                  </button>
+                </div>
               )
             })}
           </div>
@@ -1737,6 +1736,7 @@ function SortGuideInner() {
       { key: 'unplaced', title: t('sortCards.guide.checkUnplaced'), records: unplaced },
     ]
     const stayingReason = record => {
+      if (record.reason === 'duplicate_owned') return t('sortCards.guide.stayReasonDuplicateOwned')
       if (record.reason === 'duplicate') return t('sortCards.guide.stayReasonDuplicate')
       if (record.verdict === 'same') return t('sortCards.guide.stayReasonSame')
       return t('sortCards.guide.stayReasonKeep')
@@ -1850,6 +1850,7 @@ function SortGuideInner() {
       boxName: planBoxName || boxName,
     })
     const stayingReason = record => {
+      if (record.reason === 'duplicate_owned') return t('sortCards.guide.stayReasonDuplicateOwned')
       if (record.reason === 'duplicate') return t('sortCards.guide.stayReasonDuplicate')
       if (record.verdict === 'same') return t('sortCards.guide.stayReasonSame')
       return t('sortCards.guide.stayReasonKeep')

@@ -14,7 +14,9 @@ from services.binder_places import (
     find_places, load_binder_world, ordered_card_target,
 )
 from services.card_sections import evolution_lines_by_id, is_fossil_member_key
-from services.sort_copies import facts_for_copies, load_owned_copies, special_pages
+from services.sort_copies import (
+    facts_for_copies, load_owned_copies, special_pages, without_job_scanned_copies,
+)
 from services.sort_moves import wish_matches_task_member
 from services.sort_rules import TYPE_SECTIONS, rules_of
 
@@ -234,11 +236,11 @@ def _card_snapshot(record):
 
 def _plan_context(db, user, setup, view):
     rules = rules_of(setup)
-    copies = load_owned_copies(
+    copies = without_job_scanned_copies(load_owned_copies(
         db, user.id,
         start_binder_id=setup.get("holdBinderId"),
         box_binder_id=setup.get("boxBinderId"),
-    )
+    ), view, setup)
     copies_by_id = {copy_item["copy_id"]: copy_item for copy_item in copies}
     world = load_binder_world(
         db, user.id,
@@ -1394,7 +1396,7 @@ def _location_matches(live, expected):
     return True
 
 
-def annotate_plan(db, user, setup, plan, job_id=None):
+def annotate_plan(db, user, setup, plan, job_id=None, ticks=None):
     """Return the frozen plan with a live `changed` flag on each task."""
     if not isinstance(plan, dict):
         return plan
@@ -1424,11 +1426,11 @@ def annotate_plan(db, user, setup, plan, job_id=None):
             )] = placement
         except (KeyError, TypeError, ValueError):
             continue
-    copies = load_owned_copies(
+    copies = without_job_scanned_copies(load_owned_copies(
         db, user.id,
         start_binder_id=setup.get("holdBinderId"),
         box_binder_id=setup.get("boxBinderId"),
-    )
+    ), {"ticks": ticks or {}, "plan": plan}, setup)
     copies_by_id = {copy_item["copy_id"]: copy_item for copy_item in copies}
     facts_by_copy = facts_for_copies(
         db, copies, rules, special_pages(world, rules),

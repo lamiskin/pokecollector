@@ -18,34 +18,38 @@ export default function AnsweredSummary({
       {...dataAttribute}
       className={`rounded-2xl border border-border bg-bg-card transition-colors hover:border-text-muted ${className}`}
     >
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label={openLabel}
-        title={openLabel}
-        aria-expanded="false"
-        className="flex min-h-14 w-full items-center gap-3 px-3 py-2 text-left"
-      >
-        <span
-          className="grid h-7 w-7 flex-shrink-0 place-items-center rounded-full border border-green/50 bg-green/15 text-green"
-          aria-hidden="true"
+      <div className="flex min-h-14 w-full items-center gap-2 py-2 pl-3 pr-2">
+        {thumbnail ? (
+          <span className="flex-shrink-0">{thumbnail}</span>
+        ) : null}
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={openLabel}
+          title={openLabel}
+          aria-expanded="false"
+          className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left"
         >
-          <Check size={15} />
-        </span>
-        {thumbnail}
-        <span className="min-w-0 flex-1 space-y-0.5">
-          <span className="block break-words text-sm font-semibold text-text-primary">
-            {title}
+          <span
+            className="grid h-7 w-7 flex-shrink-0 place-items-center rounded-full border border-green/50 bg-green/15 text-green"
+            aria-hidden="true"
+          >
+            <Check size={15} />
           </span>
-          {subtitle ? (
-            <span className="block break-words text-xs text-text-secondary">{subtitle}</span>
-          ) : null}
-          {detail ? (
-            <span className="block break-words text-[11px] text-text-muted">{detail}</span>
-          ) : null}
-        </span>
-        <ChevronDown size={16} className="flex-shrink-0 text-text-muted" aria-hidden="true" />
-      </button>
+          <span className="min-w-0 flex-1 space-y-0.5">
+            <span className="block break-words text-sm font-semibold text-text-primary">
+              {title}
+            </span>
+            {subtitle ? (
+              <span className="block break-words text-xs text-text-secondary">{subtitle}</span>
+            ) : null}
+            {detail ? (
+              <span className="block break-words text-[11px] text-text-muted">{detail}</span>
+            ) : null}
+          </span>
+          <ChevronDown size={16} className="flex-shrink-0 text-text-muted" aria-hidden="true" />
+        </button>
+      </div>
     </div>
   )
 }

@@ -35,6 +35,7 @@ from services.sort_compare import (
 )
 from services.sort_copies import (
     copies_for_card, facts_for_copies, find_copy, load_owned_copies, special_pages,
+    without_job_scanned_copies,
 )
 from services.sort_moves import SortMoveError, apply_tick
 from services.sort_plan import (
@@ -587,6 +588,26 @@ def _duplicate_same_identity(card, other, left_facts=None, right_facts=None) -> 
     return same_name(card, other)
 
 
+def _exact_owned_duplicate(card, variant, condition, owned) -> dict | None:
+    """The owned copy that is the same printing, finish and condition.
+
+    Only this exact match skips the preference question: the new copy is a
+    duplicate that can go straight to the extras (starting) binder.
+    """
+    card_id = str(getattr(card, "id", ""))
+    want_variant = str(variant or "Normal")
+    want_condition = str(condition or "NM")
+    for copy_item in owned:
+        if str(copy_item.get("card_id")) != card_id:
+            continue
+        if str(copy_item.get("variant") or "Normal") != want_variant:
+            continue
+        if str(copy_item.get("condition") or "NM") != want_condition:
+            continue
+        return copy_item
+    return None
+
+
 def _duplicate_group_key(entry: dict):
     card = entry["card"]
     facts = entry.get("facts")
@@ -708,11 +729,11 @@ def _validate_sort_choices(db: Session, user: User, job: ScanJob, setup: dict, s
     items_by_id = {item.id: item for item in items}
     preview = _preview_choices(state, changes)
     rules = rules_of(setup)
-    copies_all = load_owned_copies(
+    copies_all = without_job_scanned_copies(load_owned_copies(
         db, user.id,
         start_binder_id=setup.get("holdBinderId"),
         box_binder_id=setup.get("boxBinderId"),
-    )
+    ), state, setup)
     world = load_binder_world(
         db, user.id,
         box_binder_id=setup.get("boxBinderId"),
@@ -839,11 +860,11 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
     )
     choices = state.get("choices") if isinstance(state.get("choices"), dict) else {}
     rules = rules_of(setup)
-    copies_all = load_owned_copies(
+    copies_all = without_job_scanned_copies(load_owned_copies(
         db, user.id,
         start_binder_id=setup.get("holdBinderId"),
         box_binder_id=setup.get("boxBinderId"),
-    )
+    ), state, setup)
     world = load_binder_world(
         db, user.id,
         box_binder_id=setup.get("boxBinderId"),
@@ -1181,6 +1202,42 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             verdicts[str(item_id)] = record
             continue
 
+        possible_finishes = available_finishes(card)
+        duplicate_variant = entry["variant"]
+        if duplicate_variant is not None and possible_finishes and duplicate_variant not in possible_finishes and not entry["explicit_variant"]:
+            duplicate_variant = possible_finishes[0]
+        if duplicate_variant is None and len(possible_finishes) == 1:
+            duplicate_variant = possible_finishes[0]
+        exact_copy = (
+            _exact_owned_duplicate(card, duplicate_variant, entry["condition"], owned)
+            if entry.get("holo_state") != "finish" and duplicate_variant is not None
+            else None
+        )
+        if exact_copy is not None:
+            verdicts[str(item_id)] = {
+                "item_id": item_id,
+                "position": item.position,
+                "card_id": card.id,
+                "name": card.name,
+                "lang": card.lang,
+                "rarity": card.rarity,
+                "variant": duplicate_variant,
+                "condition": entry["condition"],
+                "section": facts.section,
+                "member_key": facts.member_key,
+                "line_id": str(facts.line_id) if facts.line_id is not None else None,
+                **(_record_card_fields(card)),
+                "verdict": "same",
+                "question": None,
+                "question_id": None,
+                "reason": "duplicate_owned",
+                "unit_key": entry_unit_key,
+                "chosen_copy": exact_copy.get("copy_id"),
+                "copies": owned_summary,
+                "place": None,
+            }
+            continue
+
         if facts.section is None and facts.reason in {"trainer_kind", "unknown"}:
             section_question_id = f"section:{item_id}"
             questions.append({
@@ -1221,7 +1278,6 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                 selected_copy = candidate_copy
         compare_copies = [selected_copy] if selected_copy is not None else owned
 
-        possible_finishes = available_finishes(card)
         new_facts = _entry_facts(entry)
         holo_finish = entry.get("holo_state") == "finish"
         finish_unknown = holo_finish or (
@@ -1695,7 +1751,10 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         })
 
     plan_payload = (
-        annotate_plan(db, user, setup, state.get("plan"), job_id=job.id)
+        annotate_plan(
+            db, user, setup, state.get("plan"), job_id=job.id,
+            ticks=state.get("ticks"),
+        )
         if isinstance(state.get("plan"), dict)
         else None
     )
@@ -1705,6 +1764,11 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             if str(task.get("id")) in ticked_ids:
                 task["changed"] = False
                 task["changed_reason"] = None
+    frozen = state.get("frozen_view") if isinstance(state.get("frozen_view"), dict) else None
+    if isinstance(state.get("plan"), dict) and frozen:
+        verdicts = copy.deepcopy(frozen.get("verdicts") if isinstance(frozen.get("verdicts"), dict) else verdicts)
+        questions = copy.deepcopy(frozen.get("questions") if isinstance(frozen.get("questions"), list) else questions)
+        places = copy.deepcopy(frozen.get("places") if isinstance(frozen.get("places"), dict) else places)
     return {
         "job_id": job.id,
         "status": state["status"],
@@ -1998,6 +2062,14 @@ def plan_sort_job(
         new_plan = replan_unit(db, current_user, setup, view, state["plan"], unit_key)
         updated = copy.deepcopy(state)
         updated["plan"] = new_plan
+        live_state = copy.deepcopy(updated)
+        live_state.pop("frozen_view", None)
+        fresh = _sort_view(db, current_user, job, live_state, setup)
+        updated["frozen_view"] = {
+            "verdicts": fresh["verdicts"],
+            "questions": fresh["questions"],
+            "places": fresh["places"],
+        }
         updated["rev"] = int(state.get("rev", 0)) + 1
         job.sort_state = updated
         job.updated_at = datetime.datetime.utcnow()
@@ -2030,6 +2102,14 @@ def plan_sort_job(
     plan = build_plan(db, current_user, setup, view)
     updated = copy.deepcopy(state)
     updated["plan"] = plan
+    updated["frozen_view"] = {
+        "verdicts": copy.deepcopy(view.get("verdicts") or {}),
+        "questions": copy.deepcopy([
+            question for question in (view.get("questions") or [])
+            if question.get("type") != "spare"
+        ]),
+        "places": copy.deepcopy(view.get("places") or {}),
+    }
     updated["rev"] = int(state.get("rev", 0)) + 1
     job.sort_state = updated
     job.updated_at = datetime.datetime.utcnow()

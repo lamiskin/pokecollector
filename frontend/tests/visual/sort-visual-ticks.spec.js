@@ -242,6 +242,15 @@ test('organise visual spread board, box check and screenshots', async ({ page },
   await expect(page.locator('[data-pocket-state="incoming"] .sort-pocket-number').first()).toHaveText('1')
 
   await expect(page.locator('.sort-pocket--incoming .sort-pocket-art').first()).toHaveCSS('transform', /matrix/)
+  await page.locator('[data-task-id="organise:a"] .sort-pocket-zoom').click()
+  const pocketZoom = page.getByRole('dialog')
+  await expect(pocketZoom).toBeVisible()
+  await expect(pocketZoom).toBeFocused()
+  await expect(pocketZoom.locator('img').first()).toHaveCSS('object-fit', 'contain')
+  await page.keyboard.press('Escape')
+  await expect(pocketZoom).toHaveCount(0)
+  await expect(page.locator('[data-task-id="organise:a"] .sort-pocket-zoom')).toBeFocused()
+  await expect(page.locator('[data-sort-task="organise:a"] button[aria-pressed]')).toHaveAttribute('aria-pressed', 'false')
   const reduced = await page.evaluate(() => {
     const style = document.styleSheets
     return Array.from(style).some(sheet => {
@@ -284,6 +293,12 @@ test('organise visual spread board, box check and screenshots', async ({ page },
   await expect(page.locator('[data-sort-staying]')).toHaveCount(2)
   await expect(page.locator('[data-sort-staying]').first()).toContainText('Full Family')
   await expect(page.locator('[data-sort-staying]').first()).toContainText('No room in the section')
+  await page.locator('[data-sort-staying] button[aria-label^="Zoom"]').first().click()
+  const boxZoom = page.getByRole('dialog')
+  await expect(boxZoom).toBeVisible()
+  await expect(boxZoom).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(boxZoom).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Finish', exact: true })).toBeVisible()
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
   await page.screenshot({ path: `${SHOTS}/${project}-organise-box.png`, fullPage: true })
@@ -365,7 +380,7 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
     102: { item_id: 102, ...tide, verdict: 'new', reason: null, copies: [] },
     103: { item_id: 103, ...compare, verdict: 'swap', reason: null, copies: [] },
     104: { item_id: 104, ...trainer, verdict: 'new', reason: null, copies: [] },
-    105: { item_id: 105, ...kept, verdict: 'keep', reason: null, copies: [] },
+    105: { item_id: 105, ...kept, verdict: 'same', reason: 'duplicate_owned', copies: [] },
   }
   let rev = 1
   let ticks = {}
@@ -431,6 +446,12 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
 
   await page.goto('/sort/42')
   await expect(page.getByRole('heading', { name: 'Red Binder, pages 1–2' })).toBeVisible()
+  await page.locator('.sort-pocket-zoom').first().click()
+  const spreadZoom = page.getByRole('dialog')
+  await expect(spreadZoom).toBeVisible()
+  await expect(spreadZoom).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(spreadZoom).toHaveCount(0)
   await expect(page.getByText('0 of 4 moved')).toBeVisible()
   await expect(page.locator('.sort-pocket--incoming')).toHaveCount(3)
   await expect(page.locator('.sort-pocket--there')).toHaveCount(1)
@@ -452,7 +473,13 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
   await expect(page.locator('[data-sort-old-copy="true"]')).toContainText('Finish Friend')
   await expect(page.locator('[data-sort-staying]')).toHaveCount(1)
   await expect(page.locator('[data-sort-staying]')).toContainText('Kept Friend')
-  await expect(page.locator('[data-sort-staying]')).toContainText('You kept yours')
+  await expect(page.locator('[data-sort-staying]')).toContainText('Duplicate: same card, finish and condition as one you already own')
+  await page.locator('[data-sort-staying] button[aria-label^="Zoom"]').first().click()
+  const guideBoxZoom = page.getByRole('dialog')
+  await expect(guideBoxZoom).toBeVisible()
+  await expect(guideBoxZoom).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(guideBoxZoom).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Finish', exact: true })).toBeVisible()
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
   await page.screenshot({ path: `${SHOTS}/${project}-guide-box.png`, fullPage: true })
@@ -460,5 +487,5 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Box check' })).toBeVisible()
   await expect(page.locator('[data-sort-staying]')).toContainText('Kept Friend')
-  await expect(page.locator('[data-sort-staying]')).toContainText('You kept yours')
+  await expect(page.locator('[data-sort-staying]')).toContainText('Duplicate: same card, finish and condition as one you already own')
 })

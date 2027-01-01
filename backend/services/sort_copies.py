@@ -282,6 +282,96 @@ def copies_for_card(copies: list[dict], card, facts, facts_by_copy: dict) -> lis
     return matches
 
 
+def _same_copy_location(copy_location: dict, destination: dict) -> bool:
+    left = copy_location if isinstance(copy_location, dict) else {}
+    right = destination if isinstance(destination, dict) else {}
+    if left.get("binder_id") is not None and right.get("binder_id") is not None:
+        if int(left["binder_id"]) != int(right["binder_id"]):
+            return False
+    for key in ("page", "slot"):
+        if left.get(key) is not None and right.get(key) is not None:
+            if int(left[key]) != int(right[key]):
+                return False
+    if left.get("placement_id") and right.get("placement_id"):
+        return str(left["placement_id"]) == str(right["placement_id"])
+    if left.get("binder_card_id") and right.get("binder_card_id"):
+        # The same collection row can hold both an old copy and the scanned
+        # copy; a moved copy's location page/slot still separates them.
+        if left.get("page") is None and right.get("page") is None:
+            return (
+                left.get("kind") == right.get("kind")
+                or (left.get("kind") in {"box", "not_placed"} and right.get("kind") in {"box", "not_placed"})
+            )
+    return True
+
+
+def _moved_scanned_copy_destinations(state: dict | None, setup: dict | None) -> list[dict]:
+    """Destination locations of this job's scanned copies that have left the hold."""
+    if not isinstance(state, dict):
+        return []
+    ticks = state.get("ticks") if isinstance(state.get("ticks"), dict) else {}
+    if not ticks:
+        return []
+    plan = state.get("plan") if isinstance(state.get("plan"), dict) else {}
+    setup = setup if isinstance(setup, dict) else {}
+    hold_id = plan.get("holdBinderId") or setup.get("holdBinderId")
+    try:
+        hold_id = int(hold_id) if hold_id is not None else None
+    except (TypeError, ValueError):
+        hold_id = None
+    destinations = []
+    for task_id in sorted(ticks, key=str):
+        record = ticks.get(task_id)
+        if not isinstance(record, dict):
+            continue
+        for move in record.get("moves") or []:
+            if not isinstance(move, dict):
+                continue
+            source = move.get("from") if isinstance(move.get("from"), dict) else {}
+            source_binder = source.get("binder_id")
+            try:
+                source_binder = int(source_binder) if source_binder is not None else None
+            except (TypeError, ValueError):
+                source_binder = None
+            from_hold = source.get("kind") == "hold" or (
+                hold_id is not None and source_binder == hold_id
+            )
+            target = move.get("to") if isinstance(move.get("to"), dict) else {}
+            if not from_hold or not target:
+                continue
+            destinations.append({
+                "item_id": move.get("item_id"),
+                "card_id": move.get("card_id"),
+                "location": target,
+            })
+    return destinations
+
+
+def without_job_scanned_copies(copies: list[dict], state: dict | None, setup: dict | None) -> list[dict]:
+    """Drop the physical copies this scan job brought into the collection.
+
+    They count as owned in the collection, but not as somebody else to compare
+    a pile's own card against. Per physical location, so a collection row that
+    merged scan copies with an existing owned quantity keeps the owned ones.
+    """
+    destinations = _moved_scanned_copy_destinations(state, setup)
+    if not destinations:
+        return list(copies or [])
+    remaining = list(destinations)
+    kept = []
+    for copy in copies or []:
+        match_index = next((
+            index for index, entry in enumerate(remaining)
+            if str(entry.get("item_id")) == str(copy.get("item_id"))
+            and _same_copy_location(copy.get("location"), entry.get("location"))
+        ), None)
+        if match_index is not None:
+            remaining.pop(match_index)
+            continue
+        kept.append(copy)
+    return kept
+
+
 def find_copy(copies: list[dict], copy_id: str | None) -> dict | None:
     if not copy_id:
         return None

@@ -329,6 +329,65 @@ class SortStep5Tests(unittest.TestCase):
         view = self.plan(job)
         return card, job, items, view
 
+    def test_ticked_task_keeps_preview_and_never_matches_its_own_scan(self):
+        card, job, items, view = self.make_single_job(
+            "self-match_en", "Self Match", dex_ids=[], types=["Fire"], rarity="Common",
+        )
+        before = view["verdicts"][str(items[0].id)]
+        self.assertEqual(before["verdict"], "new")
+        task = next(task for task in view["plan"]["tasks"] if task["kind"] == "put")
+        ticked = self.tick(job, view, task["id"], True)
+        self.assertEqual(ticked.status_code, 200, ticked.text)
+        record = ticked.json()["verdicts"][str(items[0].id)]
+        self.assertEqual(record["verdict"], "new")
+        self.assertIsNone(record["reason"])
+        self.assertIsNone(record["question"])
+        self.assertEqual(
+            (record["place"]["binder_id"], record["place"]["page"]),
+            (task["to"]["binder_id"], task["to"]["page"]),
+        )
+        reread = self.client.get(f"/api/sort/jobs/{job.id}").json()
+        again = reread["verdicts"][str(items[0].id)]
+        self.assertEqual(again["verdict"], "new")
+        self.assertIsNone(again["reason"])
+        self.assertEqual(again["place"], record["place"])
+
+    def test_ticked_swap_keeps_its_frozen_preview_verdict(self):
+        card = self.add_card("swap-preview_en", "Swap Preview", dex_ids=[], types=["Water"], rarity="Common")
+        self.place_owned(card, binder=self.red, page=3, slots=(4,), condition="LP")
+        job, items = self.make_job([
+            {"card": card, "capture": {"variant": "Normal", "condition": "NM"}},
+        ])
+        self.mark_filed(items)
+        view = self.begin(job)
+        self.assertEqual(view["verdicts"][str(items[0].id)]["verdict"], "swap")
+        view = self.plan(job)
+        task = next(task for task in view["plan"]["tasks"] if task["kind"] == "swap")
+        ticked = self.tick(job, view, task["id"], True)
+        self.assertEqual(ticked.status_code, 200, ticked.text)
+        after = ticked.json()["verdicts"][str(items[0].id)]
+        self.assertEqual(after["verdict"], "swap")
+        self.assertEqual(after["place"]["location"]["binder_id"], self.red.id)
+        reread = self.client.get(f"/api/sort/jobs/{job.id}").json()["verdicts"][str(items[0].id)]
+        self.assertEqual(reread["verdict"], "swap")
+        self.assertEqual(reread["place"], after["place"])
+
+    def test_ticked_pile_winner_does_not_turn_loser_into_owned_duplicate(self):
+        card = self.add_card("pile-same_en", "Pile Same", dex_ids=[], types=["Fire"], rarity="Common")
+        job, items = self.make_job([{"card": card}, {"card": card}])
+        self.mark_filed(items)
+        view = self.begin(job)
+        view = self.plan(job)
+        before = {str(items[0].id): view["verdicts"][str(items[0].id)]}
+        self.assertEqual(before[str(items[0].id)]["verdict"], "new")
+        self.assertEqual(view["verdicts"][str(items[1].id)]["reason"], "duplicate")
+        task = next(task for task in view["plan"]["tasks"] if task.get("item_id") == items[0].id)
+        ticked = self.tick(job, view, task["id"], True)
+        self.assertEqual(ticked.status_code, 200, ticked.text)
+        after = ticked.json()["verdicts"]
+        self.assertEqual(after[str(items[0].id)]["verdict"], "new")
+        self.assertEqual(after[str(items[1].id)]["reason"], "duplicate")
+
     # ── put/untick, exact restore and layout invalidation ────────────────
 
     def test_put_tick_and_untick_restore_exact_rows_placements_and_quantities(self):

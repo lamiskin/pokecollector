@@ -14,7 +14,7 @@ import {
   tickOrganise,
 } from '../api/client'
 import SortSpreadBoard from '../components/sort/SortSpreadBoard'
-import { SortThumbnail } from '../components/SortArtwork'
+import { SortThumbnail, ZoomableImage } from '../components/SortArtwork'
 import { Toggle } from '../components/ui/SettingsControls'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { useSettings } from '../contexts/SettingsContext'
@@ -89,19 +89,19 @@ function useOnline() {
   return online
 }
 
-function SlotCell({ slot, styleClass }) {
+function SlotCell({ slot, styleClass, zoomLabel }) {
   return (
     <div
       className={`flex aspect-[2.5/3.5] min-w-0 items-center justify-center overflow-hidden rounded-md border ${styleClass}`}
       title={slot?.name || ''}
     >
       {slot?.images_small ? (
-        <img
+        <ZoomableImage
           src={slot.images_small}
           alt={slot.name || ''}
-          loading="lazy"
-          className="h-full w-full object-contain"
-          draggable={false}
+          zoomLabel={zoomLabel}
+          className="block h-full w-full"
+          imgClassName="h-full w-full object-contain"
         />
       ) : null}
     </div>
@@ -165,13 +165,14 @@ function SectionPreview({ section, open, onToggle, t, binderName }) {
                     const slotNumber = index + 1
                     const slot = slotsByNumber.get(slotNumber)
                     if (!slot) {
-                      return <SlotCell key={slotNumber} slot={null} styleClass="border-border/40 bg-bg-elevated/30" />
+                      return <SlotCell key={slotNumber} slot={null} styleClass="border-border/40 bg-bg-elevated/30" zoomLabel={t('card.zoomImage')} />
                     }
                     return (
                       <SlotCell
                         key={slotNumber}
                         slot={slot}
                         styleClass={SLOT_STYLES[slot.state] || 'border-border bg-bg-elevated/40'}
+                        zoomLabel={t('card.zoomImage')}
                       />
                     )
                   })}
@@ -885,30 +886,34 @@ export default function SortOrganise() {
                     name: entry?.name || '',
                   }
                   return (
-                    <button
+                    <div
                       key={id}
-                      type="button"
-                      aria-pressed={ticked}
-                      onClick={() => toggleHolosSection(entry)}
-                      className={`flex min-h-12 w-full items-center gap-3 rounded-xl border p-2 text-left transition-colors ${
+                      className={`flex min-h-12 w-full items-center gap-2 rounded-xl border p-2 transition-colors ${
                         ticked
                           ? 'border-green bg-green/10'
                           : 'border-border bg-bg-card hover:border-text-muted'
                       }`}
                     >
                       <SortThumbnail jobId={null} item={null} record={record} />
-                      <span className="min-w-0 flex-1 break-words text-sm font-semibold text-text-primary">
-                        {entry?.name || t('sortCards.guide.newCard')}
-                      </span>
-                      <span
-                        className={`grid h-7 w-7 flex-shrink-0 place-items-center rounded-md border-2 ${
-                          ticked ? 'border-green bg-green text-white' : 'border-border'
-                        }`}
-                        aria-hidden="true"
+                      <button
+                        type="button"
+                        aria-pressed={ticked}
+                        onClick={() => toggleHolosSection(entry)}
+                        className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 text-left"
                       >
-                        {ticked ? <Check size={16} /> : null}
-                      </span>
-                    </button>
+                        <span className="min-w-0 flex-1 break-words text-sm font-semibold text-text-primary">
+                          {entry?.name || t('sortCards.guide.newCard')}
+                        </span>
+                        <span
+                          className={`grid h-7 w-7 flex-shrink-0 place-items-center rounded-md border-2 ${
+                            ticked ? 'border-green bg-green text-white' : 'border-border'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {ticked ? <Check size={16} /> : null}
+                        </span>
+                      </button>
+                    </div>
                   )
                 })}
               </div>
