@@ -1222,7 +1222,7 @@ test('adding single copies skips the quantity step and hides used cards', async 
   await expect(add).toBeInViewport()
   await add.click()
   await expect.poll(() => added).toEqual([{ items: [{ collection_item_id: 23, quantity: 1 }] }])
-  await toggle.click()
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(grid).toHaveCount(0)
 })
 
@@ -1237,20 +1237,13 @@ test('adding more than 60 copies posts the whole selection once', async ({ page 
   await page.goto('/binders/11')
   await page.getByRole('button', { name: /^Add cards?$/i }).click()
   const grid = page.getByTestId('card-list-picker-grid')
-  // Show every virtualised row so all 61 cards can be selected directly.
-  await grid.evaluate(element => {
-    element.parentElement.style.maxHeight = 'none'
-    element.parentElement.style.overflow = 'visible'
-  })
-  await page.setViewportSize({ width: page.viewportSize().width, height: 6000 })
-  const cards = grid.getByRole('button')
-  await expect(cards).toHaveCount(61)
-  for (let index = 0; index < 61; index += 1) await cards.nth(index).click()
+  await expect(grid.locator('[data-window-item]').first()).toHaveAttribute('aria-setsize', '61')
+  await page.getByRole('button', { name: 'Select all 61 shown', exact: true }).click()
   await page.getByRole('button', { name: 'Add (61)', exact: true }).click()
   await expect.poll(() => requests.length).toBe(1)
   expect(requests[0].items).toHaveLength(61)
   expect(new Set(requests[0].items.map(item => item.collection_item_id)).size).toBe(61)
-  await expect(page.getByText('Add 61 ✓')).toBeVisible()
+  await expect(page.getByText('Added 61 cards to Sample physical binder')).toBeVisible()
 })
 
 test('a partially failed add keeps only the failed cards selected', async ({ page }) => {
@@ -1271,9 +1264,105 @@ test('a partially failed add keeps only the failed cards selected', async ({ pag
   await page.getByRole('button', { name: 'Add (2)', exact: true }).click()
   await expect.poll(() => requests.length).toBe(1)
   expect(requests[0].items).toHaveLength(2)
-  await expect(page.getByText('1 ✓ · 1 Failed to add to collection · Not enough copies')).toBeVisible()
+  await expect(page.getByText('Added 1. 1 could not be added: Not enough copies')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add (1)', exact: true })).toBeVisible()
   await expect(grid).toHaveCount(1)
+})
+
+test('a failed copy that is no longer available is dropped and mentioned', async ({ page }) => {
+  await install(page, { freeCount: 2 })
+  let binderCardsCalls = 0
+  await page.route(url => url.pathname === '/api/binders/11/cards', route => {
+    binderCardsCalls += 1
+    const free = binderCardsCalls === 1 ? { 100: 1, 101: 1 } : { 100: 0, 101: 0 }
+    return route.fulfill({ json: { binder, cards: [], total_count: 2, unique_count: 2, owned_count: 2, available_collection_item_quantities: free } })
+  })
+  await page.route('**/api/binders/11/entries/bulk-add', route =>
+    route.fulfill({ json: { added: 1, updated: 0, failed: [{ index: 1, detail: 'Not enough copies' }] } }))
+  await page.goto('/binders/11')
+  await page.getByRole('button', { name: /^Add cards?$/i }).click()
+  const grid = page.getByTestId('card-list-picker-grid')
+  const cards = grid.getByRole('button')
+  await expect(cards).toHaveCount(2)
+  await cards.nth(0).click()
+  await cards.nth(1).click()
+  await page.getByRole('button', { name: 'Add (2)', exact: true }).click()
+  await expect(page.getByText(/Added 1\. 1 could not be added: Not enough copies\. 1 no longer available and removed from the selection\./)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add (0)', exact: true })).toBeVisible()
+})
+
+for (const view of ['pages', 'cards']) test(`add mode hides the ${view} view and Close restores it`, async ({ page, isMobile }) => {
+  await install(page, { free: 1 })
+  await page.goto(`/binders/11?view=${view}`)
+  if (view === 'pages') await expect(page.locator('[data-page="1"]').first()).toBeVisible({ timeout: 15000 })
+  else await expect(page.getByTestId('card-list-gallery')).toBeVisible({ timeout: 15000 })
+
+  await page.getByRole('button', { name: 'Add cards', exact: true }).click()
+  await expect(page.getByText('Adding cards', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
+  await expect(page.getByTestId('card-list-picker-grid')).toBeVisible()
+  await expect(page.getByTestId('binder-stats')).toHaveCount(0)
+  await expect(page.locator('[data-page="1"]')).toHaveCount(0)
+  await expect(page.getByTestId('card-list-gallery')).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'Binder view' })).toHaveCount(0)
+  await expect(page.getByPlaceholder('Filter binder cards...')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Select cards', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'More actions', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /CSV/ })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.getByTestId('card-list-picker-grid')).toHaveCount(0)
+  await expect(page.getByText('Adding cards', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add cards', exact: true })).toBeVisible()
+  if (view === 'pages') {
+    await expect(page.locator('[data-page="1"]').first()).toBeVisible()
+    await expect(page.getByRole('group', { name: 'Binder view' })).toBeVisible()
+  } else {
+    await expect(page.getByTestId('card-list-gallery')).toBeVisible()
+    await expect(page.getByTestId('binder-stats')).toBeVisible()
+    await expect(page.getByPlaceholder('Filter binder cards...')).toBeVisible()
+  }
+})
+
+test('entering add mode cancels an active removal selection', async ({ page, isMobile }) => {
+  await install(page)
+  await page.goto('/binders/11?view=cards')
+  if (isMobile) {
+    await page.getByRole('button', { name: 'More actions', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Select cards', exact: true }).click()
+  } else {
+    await page.getByRole('button', { name: 'Select cards', exact: true }).click()
+  }
+  await expect(page.getByRole('region', { name: 'Selection actions' })).toBeVisible()
+  await page.getByRole('button', { name: 'Add cards', exact: true }).click()
+  await expect(page.getByText('Adding cards', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Selection actions' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  if (isMobile) await expect(page.getByRole('button', { name: 'More actions', exact: true })).toBeVisible()
+  else await expect(page.getByRole('button', { name: 'Select cards', exact: true })).toBeVisible()
+})
+
+test('add mode keeps one phone bottom bar and the last card reachable at 390px', async ({ page }) => {
+  await install(page, { freeCount: 40 })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/binders/11?view=cards')
+  await page.getByRole('button', { name: 'Add cards', exact: true }).click()
+  const bar = page.getByTestId('card-list-picker-bar')
+  await expect(bar).toBeVisible()
+  await expect(page.getByTestId('card-list-picker-bar')).toHaveCount(1)
+  await expect(bar.getByRole('button', { name: 'Clear', exact: true })).toBeVisible()
+  await expect(bar.getByRole('button', { name: 'Select all 40 shown', exact: true })).toBeVisible()
+  await expect(bar.getByRole('button', { name: 'Add (0)', exact: true })).toBeVisible()
+  const grid = page.getByTestId('card-list-picker-grid')
+  await grid.evaluate(element => { element.parentElement.scrollTop = element.parentElement.scrollHeight })
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  const last = grid.getByRole('button').last()
+  await expect(last).toBeVisible()
+  const lastBox = await last.boundingBox()
+  const barBox = await bar.boundingBox()
+  expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(barBox.y + 1)
+  await last.click()
+  await expect(bar.getByRole('button', { name: 'Add (1)', exact: true })).toBeVisible()
 })
 
 const speciesWish = { id: 'wish-a', page: 1, slot: 4, card_id: null, dex_id: 6, variant: null, condition: null, name: 'Charizard', matches: [] }

@@ -631,19 +631,25 @@ Rules:
 - **Fork source:** `personal/binder-bulk-add`.
 - **Scope:** `api/binders.py` (`bulk_add_binder_entries` and the shared
   collection capacity helper), `schemas.py`, `api/client.js`,
-  `utils/binderBulkAdd.js`, `BinderDetail.jsx`; the single-card routes keep their
+  `utils/binderBulkAdd.js`, `utils/cardListPicker.js`, `CardListPicker.jsx`,
+  `BinderDetail.jsx`, `DeckEditor.jsx`; the single-card routes keep their
   existing behaviour.
 - **Intentional behavior:** Collection binders keep the per-item increment rule
   and planned binders keep the set-quantity rule, with failures reported per
   index while valid items commit in one transaction. The picker splits
-  selections into 500-item chunks, keeps failed cards selected, and shows the
-  first failure reason in the partial-success toast. The limiter is unchanged;
-  single-card requests still count against it.
+  selections into 500-item chunks, keeps failed cards selected, and reports the
+  first failure reason. Adding cards is its own mode: it hides the binder list
+  and removal selection, offers Select all over every filtered match (up to
+  500), and keeps picks across filter changes. Decks keep their cards visible
+  and get no Select all. The limiter is unchanged; single-card requests still
+  count against it.
 - **Upstream overlap:** Upstream has single-card binder add routes; this route
-  is the fork's batch form of them.
+  and the add-mode picker are the fork's batch form of them.
 - **Evidence:** `backend/tests/test_binder_bulk_add.py`,
   `test_binder_bulk_add_postgres.py` (opt-in), `frontend/src/utils/binderBulkAdd.test.js`,
-  `frontend/tests/visual/binder-layout.spec.js`.
+  `frontend/src/utils/cardListPicker.test.js`,
+  `frontend/tests/visual/binder-layout.spec.js`,
+  `frontend/tests/visual/card-pages.spec.js`.
 
 ## Small behaviour deltas
 

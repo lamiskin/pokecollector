@@ -125,6 +125,10 @@ transform for display:
 - `binderCards.sortBinderCards`, `deckProgress`* and `productBatches.buildProductDisplayRows`
   reorder/reshape into display blocks (`productBatches` collapses ≥2 products sharing a
   `batch_id` into an expandable batch block, honouring `expandedBatchIds`).
+- Card-list picker selection helpers in `cardListPicker.js`: `pickerCandidates`
+  skips blocked entries, `selectAllPickerItems` adds every shown candidate or
+  nothing when it would exceed 500, `pickerSelectionSummary` reports hidden
+  picks, and `dropUnavailablePickerItems` keeps only still-available picks.
 
 **View → URL/API (write path).** Component state is serialised outward:
 
