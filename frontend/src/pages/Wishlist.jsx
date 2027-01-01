@@ -458,7 +458,6 @@ export default function Wishlist() {
             <button type="button" className="btn-primary min-h-11" onClick={() => setWishForm(true)}><Plus size={16} aria-hidden /> {t('wishlist.addWish')}</button>
           </div>}>
           <button type="button" className="btn-ghost text-sm" disabled={removeMutation.isPending || !shown.length} onClick={() => { rangeSelection.clear(); setPicked(new Set(shown.map(entry => entry.key))) }}>{t('bulkRemoval.selectVisible')}</button>
-          <button type="button" className="btn-ghost text-sm" disabled={removeMutation.isPending || !shown.length} onClick={() => { rangeSelection.clear(); setPicked(new Set(shown.map(entry => entry.key))) }}>{t('wishlist.selectAllShown')}</button>
           <button type="button" className="btn-ghost text-sm" disabled={removeMutation.isPending} onClick={() => { rangeSelection.clear(); setPicked(null) }}>{t('bulkRemoval.cancelSelection')}</button>
           <button type="button" className="btn-danger text-sm" disabled={removeMutation.isPending || !selected.length} onClick={removeSelected}>{t('bulkRemoval.removeSelected')}</button>
         </SelectionActions>
