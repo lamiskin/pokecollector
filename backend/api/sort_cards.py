@@ -22,6 +22,7 @@ from services.binder_wishes import CONDITION_ORDER
 from services.card_match import same_name, same_name_key
 from services.card_sections import (
     SECTIONS, SECTION_SET, CardPlacementFacts, card_facts, evolution_lines_by_id,
+    family_pokemon_keys, is_fossil_facts, resolve_fossil_members,
 )
 from services.collection_variants import CANONICAL_VARIANT_SET
 from services.family_sections import family_sections
@@ -565,7 +566,7 @@ def _apply_family_sections(entries: list[dict], copies_all: list[dict], facts_by
         if family in section_map:
             entry["facts"] = CardPlacementFacts(
                 section_map[family], facts.line_id, facts.member_key,
-                facts.reason, facts.special_kind,
+                facts.reason, facts.special_kind, facts.fossil,
             )
 
 
@@ -870,8 +871,6 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             continue
         entries.append(_make_entry(item, card, choice, setup, rules))
 
-    _apply_family_sections(entries, copies_all, facts_by_copy, world)
-
     holo_ask_ids = [entry["item"].id for entry in entries if entry.get("holo_state") == "ask"]
     holos = []
     for entry in entries:
@@ -952,6 +951,115 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             for entry in group:
                 if entry is not best:
                     duplicate_stay_ids.add(entry["item"].id)
+
+    pages_by_binder = {}
+    for binder in world.get("binders", []) or []:
+        try:
+            binder_id = int(binder.get("id"))
+        except (TypeError, ValueError):
+            continue
+        pages = {}
+        for raw_page, mark in (binder.get("pages") or {}).items():
+            try:
+                pages[int(raw_page)] = mark
+            except (TypeError, ValueError):
+                continue
+        pages_by_binder[binder_id] = pages
+
+    member_records = []
+    fossil_records = []
+    for copy_item in copies_all:
+        facts = facts_by_copy.get(copy_item.get("copy_id"))
+        if facts is None:
+            continue
+        location = copy_item.get("location") if isinstance(copy_item.get("location"), dict) else {}
+        kind = location.get("kind")
+        mark = None
+        if kind == "pocket":
+            try:
+                mark = pages_by_binder.get(
+                    int(location.get("binder_id")), {},
+                ).get(int(location.get("page")))
+            except (TypeError, ValueError):
+                mark = None
+        ordered = location.get("reason") == "ordered" or mark == "ordered"
+        lang = copy_item.get("lang") or ""
+        record_id = f"copy:{copy_item.get('copy_id')}"
+        member_records.append({
+            "id": record_id, "facts": facts, "lang": lang, "ordered": ordered,
+        })
+        if not is_fossil_facts(facts):
+            continue
+        kept_family_page = kind == "pocket" and not ordered and mark in TYPE_SECTIONS
+        kind_rank = (
+            0 if kind == "box" else 1 if (kind == "pocket" and kept_family_page)
+            else 2 if kind in {"not_placed", "none"} else 3
+        )
+        fossil_records.append({
+            "id": record_id,
+            "facts": facts,
+            "lang": lang,
+            "rank": (
+                0 if kept_family_page else 1,
+                1,
+                0 if copy_item.get("movable") else 1,
+                kind_rank,
+                str(copy_item.get("copy_id")),
+            ),
+        })
+    for entry in entries:
+        item = entry["item"]
+        facts = entry["facts"]
+        card = entry["card"]
+        lang = card.lang or ""
+        item_id = item.id
+        record_id = f"entry:{item_id}"
+        pending = item_id in duplicate_stay_ids or item_id in duplicate_ask_ids
+        choice_value = entry["choice"] if isinstance(entry["choice"], dict) else {}
+        ordered_action = choice_value.get("ordered_action")
+        if ordered_action not in ORDERED_ACTIONS:
+            ordered_action = None
+        ordered = pending
+        if not ordered and not is_fossil_facts(facts) and facts.line_id and facts.section in TYPE_SECTIONS:
+            ordered_card = {
+                "id": card.id,
+                "card_id": card.id,
+                "name": card.name,
+                "lang": lang or "en",
+                "member_key": facts.member_key,
+                "section": facts.section,
+                "rarity": card.rarity,
+                "variant": entry.get("variant"),
+                "condition": entry.get("condition"),
+            }
+            status = ordered_card_target(
+                world, ordered_card, action=ordered_action,
+            )
+            ordered = status.get("status") in {"place", "after", "upgrade", "hold", "ask", "skip"}
+        member_records.append({
+            "id": record_id, "facts": facts, "lang": lang, "ordered": ordered,
+        })
+        if not is_fossil_facts(facts):
+            continue
+        fossil_records.append({
+            "id": record_id,
+            "facts": facts,
+            "lang": lang,
+            "rank": (2 if pending else 1, 0, 0, 0, str(item_id)),
+        })
+    resolved_fossils = resolve_fossil_members(
+        fossil_records, family_pokemon_keys(member_records),
+    )
+    for entry in entries:
+        record_id = f"entry:{entry['item'].id}"
+        if record_id in resolved_fossils:
+            entry["facts"] = resolved_fossils[record_id]
+    for copy_item in copies_all:
+        record_id = f"copy:{copy_item.get('copy_id')}"
+        if record_id in resolved_fossils:
+            facts_by_copy[copy_item.get("copy_id")] = resolved_fossils[record_id]
+
+    _apply_family_sections(entries, copies_all, facts_by_copy, world)
 
     verdicts = {}
     units = {}

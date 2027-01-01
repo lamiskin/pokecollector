@@ -704,8 +704,18 @@ class SortReview2Tests(unittest.TestCase):
                 [("Eevee", 133), ("Vaporeon", 134), ("Jolteon", 135)],
                 [("Tauros", 128)],
             ],
+            "fighting": [
+                [("Tyrunt", 696), ("Tyrantrum", 697)],
+            ],
         }
-        types = {"fire": ["Fire"], "lightning": ["Lightning"], "colorless": ["Colorless"]}
+        types = {
+            "fire": ["Fire"], "lightning": ["Lightning"],
+            "colorless": ["Colorless"], "fighting": ["Fighting"],
+        }
+        fossils = [
+            ("Jaw Fossil", 696), ("Antique Jaw Fossil", 696),
+            ("Armor Fossil", 410),
+        ]
         rarities = ["Common", "Rare", "Ultra Rare"]
         pages = rnd.randint(1, 3)
         marks = {str(page): rnd.choice(list(families))
@@ -753,6 +763,26 @@ class SortReview2Tests(unittest.TestCase):
                 self.place_owned(card, protected, page=1, slot=slot)
             else:
                 self.place_owned(card)
+        for _ in range(rnd.randint(0, 3)):
+            name, _line_dex = rnd.choice(fossils)
+            card = self.add_card(
+                f"fz-{seed}-own-fossil-{self._place_seq}-{rnd.randint(0, 10**6)}_en",
+                name, supertype="Trainer", trainer_type="Item", types=None,
+                dex_ids=[], rarity="Common",
+            )
+            choice = rnd.random()
+            if choice < 0.65:
+                binder = rnd.choice(binders)
+                page = rnd.randint(1, binder.layout_pages)
+                slot = rnd.randint(1, 12)
+                if (binder.id, page, slot) in used:
+                    continue
+                used.add((binder.id, page, slot))
+                self.place_owned(card, binder, page=page, slot=slot)
+            elif choice < 0.8:
+                self.place_owned(card, self.box)
+            else:
+                self.place_owned(card)
         chosen_sections = rnd.sample(list(families), rnd.randint(1, 2))
         pile = []
         for section in chosen_sections:
@@ -765,6 +795,13 @@ class SortReview2Tests(unittest.TestCase):
                             card_name, dex_ids=[dex], types=types[section],
                             rarity=rnd.choice(rarities),
                         ))
+        for name, _line_dex in fossils:
+            if rnd.random() < 0.45:
+                pile.append(self.add_card(
+                    f"fz-{seed}-new-fossil-{len(pile)}-{rnd.randint(0, 10**6)}_en",
+                    name, supertype="Trainer", trainer_type="Item", types=None,
+                    dex_ids=[], rarity="Common",
+                ))
         if not pile:
             pile = [self.add_card(f"fz-{seed}-fallback_en", "Torkoal",
                                   dex_ids=[324], types=["Fire"])]

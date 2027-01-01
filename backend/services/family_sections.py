@@ -10,7 +10,11 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from services.card_sections import evolution_lines_by_id, plain_species_name
+from services.card_sections import (
+    evolution_lines_by_id,
+    is_fossil_member_key,
+    plain_species_name,
+)
 from services.sort_rules import TYPE_SECTIONS
 
 _TYPE_SECTIONS = frozenset(TYPE_SECTIONS)
@@ -118,6 +122,8 @@ def _section_for_family(
     depths = _depths_for_line(line_id)
     earliest_depth = None
     for member in members:
+        if is_fossil_member_key(member.get("member_key")):
+            continue
         depth = _member_depth(member.get("member_key"), depths)
         if earliest_depth is None or depth < earliest_depth:
             earliest_depth = depth
@@ -125,7 +131,8 @@ def _section_for_family(
         return _answer(answer_map, family)
     earliest = [
         member for member in members
-        if _member_depth(member.get("member_key"), depths) == earliest_depth
+        if not is_fossil_member_key(member.get("member_key"))
+        and _member_depth(member.get("member_key"), depths) == earliest_depth
     ]
     coloured = [
         member for member in earliest

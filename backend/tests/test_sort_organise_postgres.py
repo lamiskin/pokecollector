@@ -103,12 +103,16 @@ class SortOrganisePostgresTests(unittest.TestCase):
     def _make_card(
         self, card_id="pg-org-card_en", name="PG Organise Card", *,
         types=None, dex_ids=None, binder=None, page=1, slot=1,
+        supertype="Pokémon", trainer_type=None,
     ):
         binder = binder or self.red
+        card_types = types if types is not None else (
+            ["Fire"] if supertype == "Pokémon" else None
+        )
         card = Card(
             id=card_id, tcg_card_id=card_id.rsplit("_", 1)[0], name=name,
-            supertype="Pokémon", trainer_type=None,
-            types=types if types is not None else ["Fire"],
+            supertype=supertype, trainer_type=trainer_type,
+            types=card_types,
             dex_ids=dex_ids if dex_ids is not None else [],
             pokedex_entry_ids=None, suffix=None, stage=None, lang="en",
             is_custom=False, rarity="Common",
@@ -259,6 +263,70 @@ class SortOrganisePostgresTests(unittest.TestCase):
             self.assertEqual(task["from"]["page"], 2)
             self.assertEqual(task["to"]["binder_id"], self.black.id)
             self.assertEqual(task["to"]["page"], 3)
+
+    def test_pg_fossil_family_reshapes_filed_pair_into_column(self):
+        tyrunt, _ = self._make_card(
+            "pg-org-tyrunt_en", "Tyrunt", dex_ids=[696],
+            binder=self.black, page=1, slot=1,
+        )
+        tyrantrum, _ = self._make_card(
+            "pg-org-tyrantrum_en", "Tyrantrum", dex_ids=[697],
+            binder=self.black, page=1, slot=2,
+        )
+        self._make_card(
+            "pg-org-fossil_en", "Antique Jaw Fossil",
+            supertype="Trainer", trainer_type="Item", types=[],
+            binder=self.red, page=1, slot=1,
+        )
+        response = self.client.post(
+            "/api/sort/organise/start",
+            json={
+                "binder_ids": [self.red.id],
+                "sections": ["fire"],
+                "special_copy_ids": [],
+                "answers": {},
+                "add_wishes": True,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        started = response.json()
+        tasks = started["tasks"]
+        self.assertEqual(len(tasks), 3, tasks)
+        slots = []
+        for task in tasks:
+            self.assertEqual(task["to"]["binder_id"], self.black.id)
+            self.assertEqual(task["to"]["page"], 1)
+            slots.append(int(task["to"]["slot"]))
+        self.assertEqual(len(set(slots)), 3, tasks)
+        self.assertEqual(
+            sorted(slots),
+            [sorted(slots)[0], sorted(slots)[0] + 4, sorted(slots)[0] + 8],
+            tasks,
+        )
+        rev = started["rev"]
+        remaining = list(tasks)
+        done = set()
+        while remaining:
+            task = next(
+                (entry for entry in remaining
+                 if all(str(blocker) in done for blocker in (entry.get("after") or []))),
+                remaining[0],
+            )
+            tick = self.client.post(
+                "/api/sort/organise/ticks",
+                json={"task_id": task["id"], "on": True, "rev": rev},
+            )
+            self.assertEqual(tick.status_code, 200, tick.text)
+            done.add(str(task["id"]))
+            remaining.remove(task)
+            rev = tick.json()["rev"]
+        self.db.expire_all()
+        placements = self.db.query(BinderPlacement).filter(
+            BinderPlacement.binder_id == self.black.id,
+            BinderPlacement.page == 1,
+        ).all()
+        self.assertEqual(len(placements), 3)
+        self.assertEqual(len({placement.slot for placement in placements}), 3)
 
     def test_pg_error_after_move_one_copy_leaves_nothing_changed(self):
         card, item, view, task = self._start_list()

@@ -589,9 +589,10 @@ Rules:
 - **Evidence:** `test_sort_cards.py`, `test_sort_places.py`, `test_sort_step2.py`
   through `test_sort_step6_postgres.py`, `test_sort_review_postgres.py`,
   `test_existing_endpoints_postgres.py`, `test_sort_rules.py`,
-  `test_sort_rules_flow.py`, `test_sort_ordered.py`, `test_sort_organise.py`
-  (plus their PostgreSQL suites); frontend sort unit and visual specs
-  including `sort-organise.spec.js` and `sort-ordered.spec.js`.
+  `test_sort_rules_flow.py`, `test_sort_ordered.py`, `test_sort_organise.py`,
+  `test_sort_fossils.py` (plus their PostgreSQL suites); frontend sort unit
+  and visual specs including `sort-organise.spec.js` and
+  `sort-ordered.spec.js`.
 - **Changes in fork-v1.67.1-14:** sections are chosen by the colour printed
   on the card (families follow the earliest owned stage; missing colours
   ask once per sort); optional Special cards and Character Pokémon sections,
@@ -603,6 +604,13 @@ Rules:
   `regional` section for Alolan, Galarian, Hisuian and Paldean Pokémon,
   below Character Pokémon and above colour; a family page anchor now needs
   the page mark to match that copy's printed colour.
+- **Fossil Items:** species-specific fossil Item cards (classic and Antique
+  Helix/Dome/Old Amber/Root/Claw/Skull/Armor/Cover/Plume/Jaw/Sail) count as
+  the first family step when a Pokémon of that line is owned in a family
+  section; one copy joins the family, spare copies and generic fossils stay
+  Items, and a missing fossil leaves a wished gap. Fossil wishes are
+  card-based because fossils have no dex number; Japanese fossil Item names
+  are not in the bundled data yet.
 
 ### 17. Same-origin Advanced Holo publisher in fork builds
 
