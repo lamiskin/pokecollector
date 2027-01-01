@@ -16,8 +16,10 @@ from collections import defaultdict
 
 from services.card_sections import (
     SECTIONS,
+    CardPlacementFacts,
     card_facts,
     evolution_lines_by_id,
+    is_fossil_member_key,
     plain_species_name,
 )
 from services.sort_rules import DEFAULT_RULES, TYPE_SECTIONS, effective_mark
@@ -566,6 +568,8 @@ def _unit_tasks(unit: dict) -> list[dict]:
         }]
         for card in sorted(extras, key=lambda item: str(item.get("id", ""))):
             extra_unit = {**unit, "_extra": True}
+            if is_fossil_member_key(card.get("member_key")):
+                extra_unit = {**extra_unit, "section": "items", "line_id": None, "line": None}
             tasks.append(_single_task(f"{unit_id}#single:{card.get('id')}", extra_unit, card))
         return tasks
 
@@ -1151,14 +1155,40 @@ def load_binder_world(
             if key in special_page_set:
                 special_owned_counts[int(collection_item_id)] += 1
 
-    owned_by_unit = defaultdict(set)
-    owned_lines_by_lang = defaultdict(set)
+    ordered_items = set()
+    for row in placement_rows:
+        try:
+            binder_id = int(row[2])
+            page = int(row[3])
+        except (TypeError, ValueError):
+            continue
+        if pages_by_binder.get(binder_id, {}).get(page) != ORDERED_MARK:
+            continue
+        if row[5] is not None:
+            ordered_items.add(int(row[5]))
+
+    owned_rows_marked = []
+    family_keys = set()
     for row in owned_rows:
         card = _Fields(row[:12])
         item_id, quantity = row[12], row[13]
         if int(quantity or 0) > 0 and special_owned_counts.get(int(item_id), 0) >= int(quantity):
             continue
         facts = card_facts(card, rules)
+        owned_rows_marked.append((card, item_id, facts))
+        if (
+            not facts.fossil
+            and facts.line_id
+            and facts.section in TYPE_SECTIONS
+            and int(item_id) not in ordered_items
+        ):
+            family_keys.add((str(facts.line_id), str(card.lang or "")))
+
+    owned_by_unit = defaultdict(set)
+    owned_lines_by_lang = defaultdict(set)
+    for card, _item_id, facts in owned_rows_marked:
+        if facts.fossil and (str(facts.line_id), str(card.lang or "")) not in family_keys:
+            facts = CardPlacementFacts("items")
         if facts.line_id and facts.member_key:
             owned_by_unit[(facts.line_id, card.lang)].add(str(facts.member_key))
             owned_lines_by_lang[card.lang].add(facts.line_id)
@@ -1186,6 +1216,8 @@ def load_binder_world(
         page_mark = pages_by_binder.get(int(binder_id), {}).get(int(page))
         on_special_page = rules.special_on and page_mark == "special"
         facts = card_facts(card, rules, special=on_special_page)
+        if facts.fossil and (str(facts.line_id), str(card.lang or "")) not in family_keys:
+            facts = CardPlacementFacts("items")
         section = facts.section
         unit, shape = shape_and_unit(facts, card.lang, facts.member_key, card_id)
         placements.append({
@@ -1209,6 +1241,8 @@ def load_binder_world(
             card = _Fields(card_fields)
             card.id = card_id
             facts = card_facts(card, rules)
+            if facts.fossil and (str(facts.line_id), str(card.lang or "")) not in family_keys:
+                facts = CardPlacementFacts("items")
             lang = card.lang
             member_key = facts.member_key
             line = evolution_lines_by_id().get(str(facts.line_id)) if facts.line_id else None

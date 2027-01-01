@@ -17,7 +17,14 @@ from sqlalchemy import String, cast, func, or_
 
 from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionItem, ScanJobItem
 from services.binder_allocations import collection_binder_allocation_counts, stored_binder_quantity
-from services.card_sections import card_facts, evolution_lines_by_id, plain_species_name
+from services.card_sections import (
+    card_facts,
+    evolution_lines_by_id,
+    fossil_line_for_member_key,
+    fossil_names_for_line,
+    is_fossil_member_key,
+    plain_species_name,
+)
 from services.sort_rules import DEFAULT_RULES, effective_mark, rules_of
 
 
@@ -555,8 +562,40 @@ def _owned_member_keys(
     return keys
 
 
+def _fossil_catalogue_cards(db, member_key: str, lang: str, rules=DEFAULT_RULES):
+    """Catalogue cards for one species-specific fossil member in one language."""
+    line_id = fossil_line_for_member_key(member_key)
+    names = fossil_names_for_line(line_id) if line_id is not None else ()
+    if not names:
+        return []
+    cards = (
+        db.query(Card)
+        .filter(
+            Card.lang == lang,
+            Card.is_custom.is_(False),
+            func.lower(Card.name).in_([name.casefold() for name in names]),
+        )
+        .order_by(Card.id.asc())
+        .limit(200)
+        .all()
+    )
+    matched = []
+    for card in cards:
+        facts = card_facts(card, rules)
+        if (
+            facts.fossil
+            and facts.member_key is not None
+            and str(facts.member_key) == str(member_key)
+        ):
+            matched.append(card)
+    return matched
+
+
 def _catalogue_card_for_member(db, member_key: str, line_id, lang: str, rules=DEFAULT_RULES):
     """Find one catalogue card for a regional member with a bounded SQL filter."""
+    if is_fossil_member_key(member_key):
+        cards = _fossil_catalogue_cards(db, str(member_key), lang, rules)
+        return cards[0] if cards else None
     base = str(member_key).split(":", 1)[0]
     filters = []
     if base.isdigit():
@@ -592,6 +631,16 @@ def _catalogue_card_for_member(db, member_key: str, line_id, lang: str, rules=DE
 
 
 def _wish_for_member(db, member_key: str, line_id, lang: str, rules=DEFAULT_RULES) -> dict | None:
+    if is_fossil_member_key(member_key):
+        cards = _fossil_catalogue_cards(db, str(member_key), lang, rules)
+        if not cards:
+            return None
+        return {
+            "card_id": cards[0].id,
+            "alternate_card_ids": [card.id for card in cards[1:]] or None,
+            "dex_id": None,
+            "rule": "name",
+        }
     if ":" in str(member_key):
         card = _catalogue_card_for_member(db, str(member_key), line_id, lang, rules)
         if card is None:
@@ -661,6 +710,21 @@ def wish_matches_task_member(db, wish, task, slot=None, rules=DEFAULT_RULES):
         return True
     line_id, lang = _task_unit_identity(task)
     key = str(member_key)
+    if is_fossil_member_key(key):
+        ids = [] if wish.card_id is None else [wish.card_id]
+        ids.extend(wish.alternate_card_ids or [])
+        for card_id in ids:
+            card = db.query(Card).filter(Card.id == str(card_id)).first()
+            if card is None or bool(card.is_custom):
+                continue
+            facts = card_facts(card, rules)
+            if (
+                facts.fossil
+                and facts.member_key is not None
+                and str(facts.member_key) == key
+            ):
+                return True
+        return False
     if ":" in key:
         target = _wish_for_member(db, key, line_id, lang, rules)
         if target is None or not target.get("card_id"):
@@ -725,7 +789,7 @@ def create_unit_wishes(db, user_id: int, task: dict, rules=DEFAULT_RULES) -> lis
             slot=slot,
             card_id=target.get("card_id"),
             dex_id=target.get("dex_id"),
-            alternate_card_ids=None,
+            alternate_card_ids=target.get("alternate_card_ids"),
             rule=target.get("rule"),
             variant=None,
             condition=None,

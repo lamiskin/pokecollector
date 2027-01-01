@@ -13,7 +13,7 @@ from services.binder_allocations import stored_binder_quantity
 from services.binder_places import (
     find_places, load_binder_world, ordered_card_target,
 )
-from services.card_sections import evolution_lines_by_id
+from services.card_sections import evolution_lines_by_id, is_fossil_member_key
 from services.sort_copies import facts_for_copies, load_owned_copies, special_pages
 from services.sort_moves import wish_matches_task_member
 from services.sort_rules import TYPE_SECTIONS, rules_of
@@ -767,6 +767,9 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
         member_key = str(record.get("member_key") or record.get("card_id"))
         extra_result = results.get(f"{unit_key_value}#single:{record.get('card_id')}") or {}
         extra_place = extra_result.get("place") if extra_result.get("place") is not None else None
+        spare_fossil = bool(extra_place is not None and is_fossil_member_key(record.get("member_key")))
+        task_section = "items" if spare_fossil else unit.get("section")
+        task_member_key = str(record.get("card_id")) if spare_fossil else member_key
         rec_slots = [int(slot) for slot in ((extra_place or place).get("slots") or [])]
         rec_member_slots = {
             str(key): int(slot)
@@ -784,8 +787,8 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
             _add_placement(
                 world_state,
                 binder_id=rec_place["binder_id"], page=rec_place["page"], slot=int(slot),
-                card_id=record.get("card_id"), section=unit.get("section"), shape=1,
-                unit_key_value=unit_key_value, member_key=member_key,
+                card_id=record.get("card_id"), section=task_section, shape=1,
+                unit_key_value=unit_key_value, member_key=task_member_key,
                 name=record.get("name"), lang=unit.get("lang"),
                 placement_id=f"planned-extra:{unit_key_value}:{record['item_id']}:{slot}",
             )
@@ -794,7 +797,7 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
             task_meta = {
                 **unit_meta,
                 "is_family": False,
-                "member_slots": {member_key: int(slot)},
+                "member_slots": {task_member_key: int(slot)},
                 "slots": [int(slot)],
                 "binder_id": int(rec_place["binder_id"]),
                 "page": int(rec_place["page"]),
@@ -813,10 +816,10 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
                 "page": rec_place["page"],
                 "slot": slot,
             },
-            "section": unit.get("section"),
+            "section": task_section,
             "shape": 1 if extra_place is not None else shape,
             "reason": None,
-            "member_key": member_key,
+            "member_key": task_member_key,
             "unit": task_meta,
         })
     selected_by_member = {

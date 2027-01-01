@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections import defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -21,7 +22,7 @@ from services.pokedex_forms import (
     _normalize,
     classify_pokedex_entries,
 )
-from services.sort_rules import DEFAULT_RULES, SortRules, special_kind
+from services.sort_rules import DEFAULT_RULES, TYPE_SECTIONS, SortRules, special_kind
 
 SECTIONS = (
     "grass", "fire", "water", "lightning", "psychic", "fighting",
@@ -61,6 +62,7 @@ class CardPlacementFacts:
     member_key: str | None = None
     reason: str | None = None
     special_kind: str | None = None
+    fossil: bool = False
 
 
 def _normalize_text(value) -> str:
@@ -98,6 +100,95 @@ def _line_id_by_member_key() -> dict[str, str]:
 
 
 @lru_cache(maxsize=1)
+def _fossil_data():
+    by_name: dict[str, tuple[str, str]] = {}
+    names_by_line: dict[str, tuple[str, ...]] = {}
+    line_by_member: dict[str, str] = {}
+    for line in load_evolution_lines():
+        fossil = line.get("fossil") if isinstance(line.get("fossil"), dict) else None
+        if not fossil:
+            continue
+        line_id = str(line["id"])
+        member = str(fossil.get("member") or f"fossil:{line_id}")
+        names = tuple(
+            str(name).strip() for name in (fossil.get("names") or [])
+            if str(name).strip()
+        )
+        names_by_line[line_id] = names
+        line_by_member[member] = line_id
+        for name in names:
+            by_name[_normalize_text(name)] = (line_id, member)
+    return by_name, names_by_line, line_by_member
+
+
+def fossil_member_for_name(name) -> tuple[str, str] | None:
+    """(line_id, member_key) for a species-specific fossil Item name."""
+    normalized = _normalize_text(name)
+    if not normalized:
+        return None
+    return _fossil_data()[0].get(normalized)
+
+
+def is_fossil_member_key(member_key) -> bool:
+    return member_key is not None and str(member_key) in _fossil_data()[2]
+
+
+def is_fossil_facts(facts) -> bool:
+    return bool(getattr(facts, "fossil", False))
+
+
+def fossil_line_for_member_key(member_key) -> str | None:
+    if member_key is None:
+        return None
+    return _fossil_data()[2].get(str(member_key))
+
+
+def fossil_names_for_line(line_id) -> tuple[str, ...]:
+    return _fossil_data()[1].get(str(line_id), ())
+
+
+def is_fossil_line(line_id) -> bool:
+    return str(line_id) in _fossil_data()[1]
+
+
+def family_pokemon_keys(records) -> set[tuple[str, str]]:
+    """(line_id, lang) families that have an ordinary owned Pokémon."""
+    keys: set[tuple[str, str]] = set()
+    for record in records or ():
+        facts = record.get("facts")
+        if facts is None or is_fossil_facts(facts):
+            continue
+        line_id = getattr(facts, "line_id", None)
+        if not line_id or getattr(facts, "section", None) not in TYPE_SECTIONS:
+            continue
+        if record.get("ordered"):
+            continue
+        keys.add((str(line_id), str(record.get("lang") or "")))
+    return keys
+
+
+def resolve_fossil_members(records, family_keys) -> dict:
+    """One fossil joins each family that has a Pokémon; the rest are Items."""
+    grouped = defaultdict(list)
+    for record in records or ():
+        facts = record.get("facts")
+        if not is_fossil_facts(facts):
+            continue
+        key = (str(facts.line_id), str(record.get("lang") or ""))
+        grouped[key].append(record)
+    resolved = {}
+    for key, group in grouped.items():
+        if key not in family_keys:
+            for record in group:
+                resolved[record["id"]] = CardPlacementFacts("items")
+            continue
+        chosen = min(group, key=lambda record: (record.get("rank") or (), str(record.get("id"))))
+        for record in group:
+            resolved[record["id"]] = record["facts"] if record is chosen else CardPlacementFacts("items")
+    return resolved
+
+
+@lru_cache(maxsize=1)
 def load_species_names_ja() -> dict[str, str]:
     return json.loads(_data_path("species_names_ja.json").read_text(encoding="utf-8"))
 
@@ -105,6 +196,7 @@ def load_species_names_ja() -> dict[str, str]:
 def validate_evolution_lines(lines, expected_species=None) -> dict:
     """Raise ValueError when the family data repeats or misses a species."""
     seen: dict[str, str] = {}
+    _fossil_names_seen: set[str] = set()
     line_ids: set[str] = set()
     for line in lines:
         line_id = str(line.get("id", ""))
@@ -128,6 +220,25 @@ def validate_evolution_lines(lines, expected_species=None) -> dict:
             if key in seen:
                 raise ValueError(f"Duplicate species key: {key}")
             seen[key] = line_id
+        fossil = line.get("fossil")
+        if fossil is not None:
+            if not isinstance(fossil, dict):
+                raise ValueError(f"Malformed fossil in line {line_id}: {fossil!r}")
+            member = str(fossil.get("member") or "")
+            member_keys = {str(entry[0]) for entry in members}
+            if not member or member not in member_keys:
+                raise ValueError(f"Unknown fossil member in line {line_id}: {fossil!r}")
+            names = fossil.get("names")
+            if (
+                not isinstance(names, (list, tuple)) or not names
+                or any(not isinstance(name, str) or not name.strip() for name in names)
+            ):
+                raise ValueError(f"Malformed fossil names in line {line_id}: {names!r}")
+            for name in names:
+                normalized = _normalize_text(name)
+                if normalized in _fossil_names_seen:
+                    raise ValueError(f"Duplicate fossil name: {name}")
+                _fossil_names_seen.add(normalized)
     expected = {
         str(dex_id) for dex_id in
         (pokedex_by_id().keys() if expected_species is None else expected_species)
@@ -329,6 +440,14 @@ def card_facts(card, rules: SortRules = DEFAULT_RULES, *, special=False) -> Card
     if supertype in _TRAINER_TYPES:
         section = _trainer_section(getattr(card, "trainer_type", None))
         if section:
+            if section == "items":
+                fossil = fossil_member_for_name(getattr(card, "name", None))
+                if fossil is not None:
+                    line_id, member_key = fossil
+                    return CardPlacementFacts(
+                        "items", line_id=line_id, member_key=member_key,
+                        reason="fossil", fossil=True,
+                    )
             return CardPlacementFacts(section)
         return CardPlacementFacts(None, reason="trainer_kind")
     if supertype and supertype not in _POKEMON_TYPES:
@@ -371,6 +490,10 @@ def plain_species_name(member_key: str | None, lang: str | None = "en") -> str |
     """The plain species name for a member key, used to choose its pocket card."""
     if not member_key:
         return None
+    if is_fossil_member_key(member_key):
+        line_id = fossil_line_for_member_key(member_key)
+        names = fossil_names_for_line(line_id)
+        return names[0] if names else None
     base = str(member_key).split(":", 1)[0]
     try:
         dex_id = int(base)

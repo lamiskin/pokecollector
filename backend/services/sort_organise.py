@@ -16,14 +16,24 @@ from sqlalchemy import or_
 
 from models import Binder, BinderCard, BinderWish, Card, UserSetting
 from services.binder_allocations import stored_binder_quantity
-from services.binder_places import ORDERED_MARK, load_binder_world, unit_key
+from services.binder_places import (
+    ORDERED_MARK,
+    load_binder_world,
+    pocket_groups,
+    pockets_for_line,
+    unit_key,
+)
 from services.card_match import same_name_key
 from services.card_sections import (
     SECTIONS,
     CardPlacementFacts,
     card_facts,
     evolution_lines_by_id,
+    family_pokemon_keys,
+    is_fossil_facts,
+    is_fossil_line,
     plain_species_name,
+    resolve_fossil_members,
 )
 from services.family_sections import family_sections
 from services.sort_compare import better_new_copy, compare_new_to_owned
@@ -404,6 +414,36 @@ def _left_entry(copy_item: dict, reason: str) -> dict:
     }
 
 
+def _fossil_family_slot_settled(binder, page, slot, facts) -> bool:
+    line_id = getattr(facts, "line_id", None)
+    if not line_id or not is_fossil_line(line_id):
+        return True
+    line = evolution_lines_by_id().get(str(line_id))
+    if not isinstance(line, dict):
+        return True
+    selected = pockets_for_line(line)
+    member_key = str(getattr(facts, "member_key", None) or "")
+    if member_key in selected:
+        index = selected.index(member_key)
+    else:
+        base = member_key.split(":", 1)[0]
+        if base not in selected:
+            return False
+        index = selected.index(base)
+    layout = binder.get("layout") if isinstance(binder, dict) else None
+    if not isinstance(layout, dict):
+        return True
+    try:
+        rows = int(layout.get("rows", 3))
+        columns = int(layout.get("columns", 3))
+    except (TypeError, ValueError):
+        return True
+    for group in pocket_groups(len(selected), columns, rows):
+        if index < len(group) and int(group[index]) == int(slot):
+            return True
+    return False
+
+
 def _lowest_dex(line_id, records) -> int:
     numbers = []
     line = evolution_lines_by_id().get(str(line_id)) if line_id is not None else None
@@ -740,6 +780,58 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         if card is not None:
             facts_by_copy[copy_id] = card_facts(card, rules, special=True)
 
+    # 2b. Fossils: one copy joins a family with an owned ordinary Pokémon.
+    fossil_member_records = []
+    fossil_records = []
+    for copy_item in copies:
+        copy_id = copy_item["copy_id"]
+        facts = facts_by_copy.get(copy_id)
+        if facts is None:
+            continue
+        location = copy_item.get("location") if isinstance(copy_item.get("location"), dict) else {}
+        kind = location.get("kind")
+        binder_id = location.get("binder_id")
+        try:
+            binder_key = int(binder_id) if binder_id is not None else None
+        except (TypeError, ValueError):
+            binder_key = None
+        mark = None
+        if kind == "pocket" and binder_key is not None:
+            try:
+                mark = pages_by_binder.get(binder_key, {}).get(int(location.get("page")))
+            except (TypeError, ValueError):
+                mark = None
+        ordered = location.get("reason") == "ordered" or mark == ORDERED_MARK
+        lang = copy_item.get("lang") or ""
+        fossil_member_records.append({
+            "id": copy_id, "facts": facts, "lang": lang, "ordered": ordered,
+        })
+        if not is_fossil_facts(facts):
+            continue
+        binder = binders_by_id.get(binder_key) if binder_key is not None else None
+        kept_family = (
+            kind == "pocket"
+            and mark in _TYPE_SECTIONS
+            and binder is not None
+            and not binder.get("protected")
+        )
+        fossil_records.append({
+            "id": copy_id,
+            "facts": facts,
+            "lang": lang,
+            "rank": (
+                0 if kept_family else 1,
+                0 if binder_key is not None and binder_key in chosen_binders else 1,
+                0 if copy_item.get("movable") else 1,
+                _copy_order_key(copy_item),
+            ),
+        })
+    resolved_fossils = resolve_fossil_members(
+        fossil_records, family_pokemon_keys(fossil_member_records),
+    )
+    for copy_id, facts in resolved_fossils.items():
+        facts_by_copy[copy_id] = facts
+
     # 3. Colours: family section from all ordinary copies and reserved type pages.
     members = []
     anchors = []
@@ -747,6 +839,8 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         copy_id = copy_item["copy_id"]
         facts = facts_by_copy.get(copy_id)
         if facts is None or not facts.line_id or facts.section in {"special", "character", "regional"}:
+            continue
+        if is_fossil_facts(facts):
             continue
         lang = copy_item.get("lang") or ""
         members.append({
@@ -796,7 +890,7 @@ def plan_organise(db, user, setup: dict, request) -> dict:
             final_section = section_map.get(family, facts.section)
             final_facts[copy_id] = CardPlacementFacts(
                 final_section, facts.line_id, facts.member_key,
-                facts.reason, facts.special_kind,
+                facts.reason, facts.special_kind, facts.fossil,
             )
         else:
             final_facts[copy_id] = facts
@@ -847,7 +941,11 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         facts = final_facts.get(copy_id)
         section = getattr(facts, "section", None) if facts is not None else None
         if section is not None and pages_by_binder.get(binder_id, {}).get(page) == section:
-            settled_ids.add(copy_id)
+            if (
+                binder_id not in chosen_binders
+                or _fossil_family_slot_settled(binder, page, location.get("slot"), facts)
+            ):
+                settled_ids.add(copy_id)
 
     # 5. Movers and the cards left where they are.
     sections_with_pages = {
@@ -895,12 +993,19 @@ def plan_organise(db, user, setup: dict, request) -> dict:
 
     # 6. Same card: keep the best mover, or send extras to the starting binder.
     groups = defaultdict(list)
+    joined_fossil_ids = set()
     for copy_item in copies:
         facts = final_facts.get(copy_item["copy_id"])
         if facts is None:
             continue
+        if (
+            getattr(facts, "fossil", False)
+            and getattr(facts, "section", None) in _TYPE_SECTIONS
+        ):
+            joined_fossil_ids.add(copy_item["copy_id"])
+            continue
         groups[_comparison_identity(copy_item, facts)].append(copy_item)
-    kept_ids = set()
+    kept_ids = set(joined_fossil_ids & set(movers_by_id))
     extra_ids = set()
     for group in groups.values():
         group_movers = [
