@@ -110,10 +110,34 @@ function locationText(t, bindersById, location) {
   return t('sortCards.guide.copyNoBinder')
 }
 
+function boxReasonText(t, bindersById, record, fallbackBox) {
+  const boxBinder = record?.box_binder_id != null
+    ? bindersById.get(Number(record.box_binder_id))
+    : null
+  const box = boxBinder?.name || fallbackBox
+  switch (record?.box_reason) {
+    case 'blocked':
+      return fill(t('sortCards.guide.placeBlocked'), { box })
+    case 'lone':
+      return fill(t('sortCards.guide.placeBoxLone'), { box })
+    case 'declined':
+      return fill(t('sortCards.guide.placeBoxDeclined'), { box })
+    case 'swap_copy_missing':
+      return fill(t('sortCards.guide.placeBoxSwapMissing'), { box })
+    case 'full':
+      return fill(t('sortCards.guide.placeBoxFull'), { box })
+    default:
+      return fill(t('sortCards.guide.placeBox'), { box })
+  }
+}
+
 function placeText(t, bindersById, record, { places = {}, choices = {}, boxName = '', holdName = '' } = {}) {
   if (record?.question === 'colour') return t('sortCards.guide.colourFirst')
   const ordered = record?.ordered
   const place = record?.place
+  if (record?.box_reason && !place) {
+    return boxReasonText(t, bindersById, record, boxName || holdName)
+  }
   if (ordered && ordered.upgrade) {
     return fill(t('sortCards.guide.placeOrderedUpgrade'), {
       label: ordered.label || `${ordered.dex}`,
@@ -154,6 +178,11 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
     }
     if (location.kind === 'not_placed') {
       return fill(t('sortCards.guide.placeSwapNotPlaced'), {
+        binder: binderName(t, bindersById, location.binder_id),
+      })
+    }
+    if (location.kind === 'box') {
+      return fill(t('sortCards.guide.placeSwapBox'), {
         binder: binderName(t, bindersById, location.binder_id),
       })
     }
@@ -1478,7 +1507,7 @@ function SortGuideInner() {
                     {!question && decisionMap[record.verdict] ? (
                       <p className="flex items-center gap-1 text-[11px] text-text-muted">
                         <Check size={13} aria-hidden />
-                        {decisionMap[record.verdict]}
+                        {fill(t('sortCards.guide.suggested'), { choice: decisionMap[record.verdict] })}
                       </p>
                     ) : null}
                   </div>
@@ -1697,7 +1726,7 @@ function SortGuideInner() {
                     <p className="mt-1 text-xs text-text-secondary">
                       {placeText(t, bindersById, record, placeContext)}
                     </p>
-                    {unitResult?.blocked_by ? (
+                    {record.box_reason === 'blocked' || (unitResult?.blocked_by && !record.box_reason) ? (
                       <p className="mt-1 text-[11px] text-text-muted">
                         {t('sortCards.guide.blockedNote')}
                       </p>

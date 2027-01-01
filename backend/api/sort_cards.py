@@ -849,6 +849,70 @@ def _swap_place(copy_item: dict) -> dict:
     }
 
 
+def _apply_plan_destinations(verdicts: dict, plan: dict | None) -> None:
+    """Copy each record's destination from the dry-run planner's tasks.
+
+    The preview screen and the tick list must agree; the plan is the only
+    authority for where a card goes and why it is boxed.
+    """
+    tasks = plan.get("tasks") if isinstance(plan, dict) else []
+    by_item = {}
+    for task in tasks if isinstance(tasks, list) else []:
+        if not isinstance(task, dict) or task.get("item_id") is None:
+            continue
+        by_item.setdefault(str(task.get("item_id")), []).append(task)
+    for record in (verdicts or {}).values():
+        if not isinstance(record, dict):
+            continue
+        record["place"] = None
+        record["box_reason"] = None
+        record["box_binder_id"] = None
+        item_key = str(record.get("item_id"))
+        candidates = by_item.get(item_key) or []
+        task = None
+        for prefix in ("put", "box", "swap"):
+            task = next((entry for entry in candidates if str(entry.get("id")) == f"{prefix}:{item_key}"), None)
+            if task is not None:
+                break
+        if task is None:
+            continue
+        kind = task.get("kind")
+        to = task.get("to") if isinstance(task.get("to"), dict) else {}
+        if kind == "box":
+            record["box_reason"] = task.get("reason")
+            if to.get("binder_id") is not None:
+                try:
+                    record["box_binder_id"] = int(to["binder_id"])
+                except (TypeError, ValueError):
+                    record["box_binder_id"] = None
+            continue
+        if kind == "swap":
+            copy_snapshot = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+            location = to if to else (copy_snapshot.get("location") if isinstance(copy_snapshot.get("location"), dict) else {})
+            if not location:
+                location = task.get("from") if isinstance(task.get("from"), dict) else {}
+            record["place"] = _swap_place({
+                "copy_id": copy_snapshot.get("copy_id") or record.get("chosen_copy"),
+                "location": copy.deepcopy(location or {}),
+            })
+            if to.get("kind") == "box":
+                record["box_reason"] = task.get("reason")
+                record["box_binder_id"] = to.get("binder_id")
+            continue
+        if kind == "put" and to.get("kind") == "pocket" and to.get("slot") is not None:
+            try:
+                slot = int(to["slot"])
+                record["place"] = {
+                    "binder_id": int(to["binder_id"]),
+                    "page": int(to["page"]),
+                    "slot": slot,
+                    "slots": [slot],
+                    "moves": [],
+                }
+            except (KeyError, TypeError, ValueError):
+                record["place"] = None
+
+
 def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) -> dict:
     from api.scan_jobs import _item_payload
 
@@ -1412,7 +1476,6 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         if verdict == "swap":
             if swap_copy is not None:
                 record["chosen_copy"] = swap_copy.get("copy_id")
-                record["place"] = _swap_place(swap_copy)
         verdicts[str(item_id)] = record
 
         if entry_question == "colour":
@@ -1456,17 +1519,6 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             ordered_kind = ordered_status.get("status")
             if ordered_kind in {"place", "after", "upgrade", "hold", "ask", "skip"}:
                 if ordered_kind in {"place", "after"}:
-                    record["place"] = {
-                        "binder_id": ordered_status["binder_id"],
-                        "page": ordered_status["page"],
-                        "slot": ordered_status["slot"],
-                        "slots": [ordered_status["slot"]],
-                        "moves": [],
-                        "ordered": {
-                            "dex": ordered_status.get("dex"),
-                            "label": ordered_status.get("label"),
-                        },
-                    }
                     record["ordered"] = {
                         "dex": ordered_status.get("dex"),
                         "label": ordered_status.get("label"),
@@ -1509,7 +1561,6 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                     ), None)
                     if ordered_copy is not None:
                         record["chosen_copy"] = ordered_copy.get("copy_id")
-                        record["place"] = _swap_place(ordered_copy)
                     record["ordered"] = {
                         "dex": ordered_status.get("dex"),
                         "label": ordered_status.get("label"),
@@ -1525,7 +1576,6 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                         int(ordered_status["slot"]),
                     ))
                 elif ordered_kind == "hold":
-                    record["place"] = None
                     record["ordered"] = {
                         "dex": ordered_status.get("dex"),
                         "label": ordered_status.get("label"),
@@ -1536,7 +1586,6 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                     }
                     record["ordered_action"] = "hold"
                 elif ordered_kind == "ask":
-                    record["place"] = None
                     record["ordered"] = {
                         "dex": ordered_status.get("dex"),
                         "label": ordered_status.get("label"),
@@ -1702,58 +1751,8 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
     for key in lone_units:
         if isinstance(places.get(key), dict):
             places[key]["lone"] = True
-    # An accepted spare page is not marked yet at preview time; simulate the
-    # mark so the preview names the same pocket the frozen plan will use.
-    accepted_spare_places = {}
-    for unit_key_value, records in unit_records.items():
-        unit_result = places.get(unit_key_value)
-        if not isinstance(unit_result, dict):
-            continue
-        if (
-            unit_key_value in lone_units
-            or not unit_result.get("full")
-            or not unit_result.get("spare")
-            or unit_result.get("duplicate_spare")
-        ):
-            continue
-        answers = [
-            choices.get(str(record["item_id"]), {}).get("accept_spare")
-            for record in records
-        ]
-        if not any(answer is True for answer in answers):
-            continue
-        unit = units.get(unit_key_value)
-        if unit is None:
-            continue
-        spare = unit_result["spare"]
-        sim_world = copy.deepcopy(world)
-        mark = records[0].get("section")
-        for binder in sim_world.get("binders", []) or []:
-            if int(binder["id"]) != int(spare["binder_id"]):
-                continue
-            pages_map = dict(binder.get("pages") or {})
-            pages_map[str(spare["page"])] = effective_mark(mark, rules)
-            binder["pages"] = pages_map
-            break
-        simulated = find_places(sim_world, [unit]).get(unit_key_value) or {}
-        if simulated.get("place"):
-            accepted_spare_places[unit_key_value] = simulated["place"]
-    for record in verdicts.values():
-        if record.get("verdict") == "swap" and record.get("place") is not None:
-            continue
-        if record.get("ordered") is not None:
-            continue
-        if record.get("verdict") not in {"new", "keep_both"}:
-            record["place"] = None
-            continue
-        unit_result = places.get(record.get("unit_key")) or {}
-        record["place"] = (
-            None
-            if record.get("unit_key") in lone_units
-            else accepted_spare_places.get(record.get("unit_key"), unit_result.get("place"))
-        )
-
     # A full section with a spare page asks once per unit whether to use it.
+    accepted_spare_marks = []
     offered_spares = set()
     ordered_units = sorted(
         unit_records.items(),
@@ -1773,11 +1772,18 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             unit_result["duplicate_spare"] = True
             continue
         offered_spares.add(spare_key)
-        answered = any(
-            isinstance(choices.get(str(record["item_id"]), {}).get("accept_spare"), bool)
+        answers = [
+            choices.get(str(record["item_id"]), {}).get("accept_spare")
             for record in records
-        )
+        ]
+        answered = [answer for answer in answers if isinstance(answer, bool)]
         if answered:
+            if any(answered):
+                accepted_spare_marks.append({
+                    "binder_id": spare_key[0],
+                    "page": spare_key[1],
+                    "section": records[0].get("section"),
+                })
             continue
         first = records[0]
         questions.append({
@@ -1789,6 +1795,18 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             "section": first.get("section"),
             "spare": unit_result.get("spare"),
         })
+
+    preview_plan = build_plan(
+        db, user, setup,
+        {
+            "verdicts": verdicts,
+            "choices": choices,
+            "ticks": copy.deepcopy(state.get("ticks") or {}),
+            "plan": copy.deepcopy(state.get("plan")),
+        },
+        extra_page_marks=accepted_spare_marks,
+    )
+    _apply_plan_destinations(verdicts, preview_plan)
 
     plan_payload = (
         annotate_plan(

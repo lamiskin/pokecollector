@@ -455,7 +455,7 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
   await expect(page.getByText('0 of 4 moved')).toBeVisible()
   await expect(page.locator('.sort-pocket--incoming')).toHaveCount(3)
   await expect(page.locator('.sort-pocket--there')).toHaveCount(1)
-  await expect(page.getByRole('heading', { name: 'Take from Hold Binder' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^Take from / })).toHaveText(['Take from Hold Binder', 'Take from Blue Binder', 'Take from Hold Binder'])
   await expect(page.getByRole('heading', { name: 'Take from Blue Binder' })).toBeVisible()
   await expect(page.locator('[data-sort-task="move:102"]')).toContainText('Page 1, pocket 2')
   await expect(page.locator('[data-sort-task="swap:103"]')).toContainText('page 2, pocket 3')

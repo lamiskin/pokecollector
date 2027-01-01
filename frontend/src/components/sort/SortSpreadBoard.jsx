@@ -13,10 +13,10 @@ import {
 import { firstAfterBlocker, tickSet } from '../../utils/sortOrganise'
 import {
   binderOrderIndexFor,
-  compareSortText,
   sortCheckItems,
 } from '../../utils/sortOrder'
 import {
+  sourceRuns,
   BOX_STEP,
   buildSortSpreads,
   classifyNonSpreadTask,
@@ -601,29 +601,7 @@ export default function SortSpreadBoard({
   function spreadView(spread) {
     const spreadState = spreadProgress(spread, tickSetValue)
     const numbers = new Map(spread.tasks.map((task, index) => [String(task.id), index + 1]))
-    const groups = []
-    const groupsByBinder = new Map()
-    const taskOrder = new Map(spread.tasks.map((task, index) => [String(task.id), index]))
-    for (const task of spread.tasks) {
-      const binder = sourceBinderName(t, task, bindersById, holdName)
-      let group = groupsByBinder.get(binder)
-      if (!group) {
-        group = { binder, tasks: [] }
-        groupsByBinder.set(binder, group)
-        groups.push(group)
-      }
-      group.tasks.push(task)
-    }
-    groups.sort((left, right) => (
-      (taskOrder.get(String(left.tasks[0]?.id)) ?? 0)
-      - (taskOrder.get(String(right.tasks[0]?.id)) ?? 0)
-      || compareSortText(left.binder, right.binder)
-    ))
-    for (const group of groups) {
-      group.tasks.sort((left, right) => (
-        (taskOrder.get(String(left.id)) ?? 0) - (taskOrder.get(String(right.id)) ?? 0)
-      ))
-    }
+    const groups = sourceRuns(spread.tasks, task => sourceBinderName(t, task, bindersById, holdName))
     const layout = spread.layout
     return (
       <section className="space-y-4" aria-label={spreadHeading(spread)}>
@@ -662,7 +640,7 @@ export default function SortSpreadBoard({
         {groups.length > 0 ? (
           <div className="space-y-3">
             {groups.map(group => (
-              <section key={`${spread.key}:${group.binder}`} className="space-y-2">
+              <section key={`${spread.key}:${group.tasks[0].id}`} className="space-y-2">
                 <h3 className="text-sm font-black tracking-[0.03em] text-text-primary">
                   {fill(t('sortCards.spread.takeFrom'), { binder: group.binder })}
                 </h3>

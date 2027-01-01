@@ -668,6 +668,8 @@ class SortStep4Tests(unittest.TestCase):
                 self.assertIn(verdict, {"new", "keep_both"}, (record, task))
                 self.assertIsNone(place.get("binder_id"), (record, task))
                 self.assertEqual(to.get("binder_id"), self.box.id, (record, task))
+                self.assertEqual(record.get("box_reason"), task.get("reason"), (record, task))
+                self.assertEqual(record.get("box_binder_id"), to.get("binder_id"), (record, task))
             elif task["kind"] == "swap":
                 location = place.get("location") or place
                 self.assertEqual(location.get("binder_id"), to.get("binder_id"), (record, task))
@@ -779,6 +781,63 @@ class SortStep4Tests(unittest.TestCase):
         accepted_view = accepted.json()
         self.assert_view_plan_consistent(accepted_view)
         self.assertEqual(accepted_view["plan"]["tasks"][0]["kind"], "put")
+
+    def test_preview_destinations_match_plan_for_blocked_protected_and_unmarked_relatives(self):
+        green = Binder(
+            name="Green Binder", user_id=self.user.id, binder_type="collection",
+            layout_pages=4, layout_rows=3, layout_columns=4,
+            page_sections={"2": "grass"},
+        )
+        self.db.add(green)
+        self.db.commit()
+        bulbasaur = self.add_card("rel-blk-bulba_en", "Bulbasaur", types=["Grass"], dex_ids=[1])
+        ivysaur = self.add_card("rel-blk-ivy_en", "Ivysaur", types=["Grass"], dex_ids=[2])
+        # Relative on an unmarked page blocks the family into the Singles box.
+        self.place_owned(ivysaur, binder=green, page=1, slots=(1,))
+        job, items = self.make_job([{"card": bulbasaur}])
+        self.mark_filed(items)
+        self.begin(job)
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        view = planned.json()
+        self.assert_view_plan_consistent(view)
+        record = view["verdicts"][str(items[0].id)]
+        task = next(task for task in view["plan"]["tasks"] if task.get("item_id") == items[0].id)
+        self.assertEqual(task["kind"], "box")
+        self.assertEqual(task["reason"], "blocked")
+        self.assertIsNone(record["place"])
+        self.assertEqual(record["box_reason"], "blocked")
+        self.assertEqual(record["box_binder_id"], self.box.id)
+        self.close_sort(job)
+
+        # Relative in a protected binder blocks the same way.
+        protected_ivysaur = self.add_card(
+            "rel-blk-ivy-protected_en", "Ivysaur", types=["Grass"], dex_ids=[2],
+        )
+        self.place_owned(protected_ivysaur, binder=self.protected, page=1, slots=(2,))
+        # Move the unmarked copy out so only the protected relative remains.
+        self.db.query(BinderPlacement).filter(
+            BinderPlacement.binder_id == green.id,
+        ).delete()
+        self.db.query(BinderCard).filter(BinderCard.binder_id == green.id).delete()
+        self.db.query(CollectionItem).filter(
+            CollectionItem.card_id == ivysaur.id,
+        ).delete()
+        self.db.commit()
+        job2, items2 = self.make_job([{"card": bulbasaur}])
+        self.mark_filed(items2)
+        self.begin(job2)
+        planned2 = self.plan(job2)
+        self.assertEqual(planned2.status_code, 200, planned2.text)
+        view2 = planned2.json()
+        self.assert_view_plan_consistent(view2)
+        record2 = view2["verdicts"][str(items2[0].id)]
+        task2 = next(task for task in view2["plan"]["tasks"] if task.get("item_id") == items2[0].id)
+        self.assertEqual(task2["kind"], "box")
+        self.assertEqual(task2["reason"], "blocked")
+        self.assertIsNone(record2["place"])
+        self.assertEqual(record2["box_reason"], "blocked")
+        self.close_sort(job2)
 
     def test_preview_destinations_match_plan_for_ordered_151(self):
         binder = self.db.get(Binder, self.red.id)

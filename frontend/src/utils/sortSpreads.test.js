@@ -11,6 +11,7 @@ import {
   nextIncompleteStep,
   planSpreadTicks,
   runSpreadFill,
+  sourceRuns,
   spreadPagesForPage,
 } from './sortSpreads.js'
 
@@ -318,5 +319,14 @@ describe('task adapters', () => {
       from: { kind: 'pocket', binder_id: 7, page: 2, slot: 3 },
       to: { kind: 'hold', binder_id: 8 },
     })
+  })
+})
+
+describe('sourceRuns', () => {
+  it('keeps numbering order and repeats a source heading', () => {
+    const tasks = [{ id: 1, from: 'Hold' }, { id: 2, from: 'Blue' }, { id: 3, from: 'Hold' }]
+    const runs = sourceRuns(tasks, task => task.from)
+    expect(runs.map(run => run.binder)).toEqual(['Hold', 'Blue', 'Hold'])
+    expect(runs.flatMap(run => run.tasks.map(task => task.id))).toEqual([1, 2, 3])
   })
 })

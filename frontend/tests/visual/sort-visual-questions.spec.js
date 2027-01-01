@@ -238,6 +238,10 @@ test('place rows show each family card its own pocket', async ({ page }, testInf
       id: 502, position: 1, status: 'done', resolved: true,
       matches: [match('card-hydreigon_en', 'Hydreigon')], has_image: false,
     },
+    {
+      id: 503, position: 2, status: 'done', resolved: true,
+      matches: [match('card-sneasel_en', 'Sneasel')], has_image: false,
+    },
   ]
   const verdict = (item, name, memberKey) => ({
     item_id: item.id, position: item.position, card_id: `card-${name.toLowerCase()}_en`,
@@ -254,6 +258,12 @@ test('place rows show each family card its own pocket', async ({ page }, testInf
     verdicts: {
       501: verdict(items[0], 'Deino', '5'),
       502: verdict(items[1], 'Hydreigon', '6'),
+      503: {
+        ...verdict(items[2], 'Sneasel', '215'),
+        place: null,
+        box_reason: 'blocked',
+        box_binder_id: 5,
+      },
     },
     questions: [], places: {}, sections: ['darkness'], holos: [], plan: null, ticks: {},
   }
@@ -277,6 +287,9 @@ test('place rows show each family card its own pocket', async ({ page }, testInf
   await expect(deino).not.toContainText('pockets')
   await expect(hydreigon).toContainText('Black Binder, page 28, pocket 10')
   await expect(hydreigon).not.toContainText('pockets')
+  const sneasel = page.locator('article', { hasText: 'Sneasel' })
+  await expect(sneasel).toContainText('Waits in Singles Box until the protected page is changed')
+  await expect(sneasel).toContainText('A relative is in a protected binder or on an unmarked page.')
   await page.screenshot({ path: `${SHOTS}/${project}-guide-place-own-pocket.png`, fullPage: true })
 })
 

@@ -504,3 +504,16 @@ export function adaptGuideTasks(tasks = [], options = {}) {
     }
   })
 }
+
+// Lists follow the pocket numbering. A source heading repeats when the numbering
+// returns to that source, so nobody is sent 1, 3, then back to 2.
+export function sourceRuns(tasks, sourceName) {
+  const runs = []
+  for (const task of tasks) {
+    const binder = sourceName(task)
+    const last = runs[runs.length - 1]
+    if (last?.binder === binder) last.tasks.push(task)
+    else runs.push({ binder, tasks: [task] })
+  }
+  return runs
+}

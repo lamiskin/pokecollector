@@ -18,7 +18,7 @@ from services.sort_copies import (
     facts_for_copies, load_owned_copies, special_pages, without_job_scanned_copies,
 )
 from services.sort_moves import wish_matches_task_member
-from services.sort_rules import TYPE_SECTIONS, rules_of
+from services.sort_rules import TYPE_SECTIONS, effective_mark, rules_of
 
 
 def _plan_error(code, message, **extra):
@@ -234,7 +234,7 @@ def _card_snapshot(record):
     }
 
 
-def _plan_context(db, user, setup, view):
+def _plan_context(db, user, setup, view, extra_page_marks=None):
     rules = rules_of(setup)
     copies = without_job_scanned_copies(load_owned_copies(
         db, user.id,
@@ -248,6 +248,21 @@ def _plan_context(db, user, setup, view):
         hold_binder_id=setup.get("holdBinderId"),
         rules=rules,
     )
+    for mark in extra_page_marks or []:
+        if not isinstance(mark, dict):
+            continue
+        try:
+            binder_id = int(mark["binder_id"])
+            page = int(mark["page"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        for binder in world.get("binders", []):
+            if int(binder.get("id", -1)) != binder_id:
+                continue
+            pages_map = dict(binder.get("pages") or {})
+            pages_map[str(page)] = effective_mark(mark.get("section"), rules)
+            binder["pages"] = pages_map
+            break
     facts_by_copy = facts_for_copies(
         db, copies, rules, special_pages(world, rules),
     )
@@ -929,7 +944,13 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
 
 
 def _unit_tasks(records, unit_key_value, context, world_state):
-    """Ordered rules first (one card per pocket), then ordinary unit tasks."""
+    """Ordered rules first (one card per pocket), then ordinary unit tasks.
+
+    Organise moves cards between chosen type sections only; ordered sections
+    are never offered there and never receive Organise placements.
+    """
+    if context.get("organise"):
+        return _unit_tasks_plain(records, unit_key_value, context, world_state)
     ordered_tasks = []
     remaining = []
     for record in records:
@@ -1243,8 +1264,8 @@ def _reserve_other_tasks(world_state, tasks, ticked_ids=None):
             )
 
 
-def build_plan(db, user, setup, view, only_unit_key=None, existing_plan=None):
-    context = _plan_context(db, user, setup, view)
+def build_plan(db, user, setup, view, only_unit_key=None, existing_plan=None, extra_page_marks=None):
+    context = _plan_context(db, user, setup, view, extra_page_marks=extra_page_marks)
     world_state = context["world_state"]
     tasks = []
     if only_unit_key is not None and existing_plan is not None:

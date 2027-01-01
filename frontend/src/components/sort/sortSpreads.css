@@ -19,9 +19,9 @@
 
 .sort-page {
   min-width: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--color-border);
   border-radius: 1rem;
-  background: color-mix(in srgb, var(--bg-card) 82%, transparent);
+  background: color-mix(in srgb, var(--color-card) 82%, transparent);
   padding: 0.75rem;
   display: flex;
   flex-direction: column;
@@ -41,8 +41,8 @@
   min-height: 44px;
   padding: 0.125rem;
   border-radius: 0.65rem;
-  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  background: color-mix(in srgb, var(--bg-elevated) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+  background: color-mix(in srgb, var(--color-elevated) 35%, transparent);
   overflow: visible;
   color: inherit;
   text-align: left;
@@ -50,7 +50,7 @@
 
 .sort-pocket--empty {
   border-style: dashed;
-  border-color: color-mix(in srgb, var(--border) 45%, transparent);
+  border-color: color-mix(in srgb, var(--color-border) 45%, transparent);
   background: transparent;
 }
 
@@ -129,7 +129,7 @@
 }
 
 .sort-pocket--leaving {
-  border-color: color-mix(in srgb, var(--sort-pocket-gold) 55%, var(--border));
+  border-color: color-mix(in srgb, var(--sort-pocket-gold) 55%, var(--color-border));
 }
 
 /* Incoming pocket: slightly enlarged, pulsing gold glow, with a sheen. */
@@ -238,8 +238,8 @@
   transform: translateX(-50%);
   padding: 0.12rem 0.4rem;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--sort-pocket-gold) 65%, var(--border));
-  background: var(--bg-card);
+  border: 1px solid color-mix(in srgb, var(--sort-pocket-gold) 65%, var(--color-border));
+  background: var(--color-card);
   color: var(--sort-pocket-gold);
   font-size: 0.58rem;
   font-weight: 700;
