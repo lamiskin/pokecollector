@@ -1,4 +1,4 @@
-<!-- Fork release 1.67.1-18 -->
+<!-- Fork release 1.67.1-19 -->
 <!-- release-coverage: #203 -->
 
 This release makes filing sorted cards visual.
@@ -9,7 +9,7 @@ This release makes filing sorted cards visual.
   pockets to fill glowing and a button to confirm the whole spread, followed by
   a check of cards staying or leaving.
 
-  ![Organise spread with glowing pockets](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-18/docs/release-notes/assets/fork-v1.67.1-18/spread.png)
+  ![Organise spread with glowing pockets](https://raw.githubusercontent.com/lamiskin/pokecollector/fork-v1.67.1-19/docs/release-notes/assets/fork-v1.67.1-19/spread.png)
 
 - Answered sorting questions collapse, uncertain scans can be compared side by
   side, and card thumbnails open full screen.
