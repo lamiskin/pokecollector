@@ -7,6 +7,11 @@ import { useSettings } from '../../contexts/SettingsContext'
 import { CopyArtwork, NewCardArtwork, SortThumbnail } from '../SortArtwork'
 import { firstAfterBlocker, tickSet } from '../../utils/sortOrganise'
 import {
+  binderOrderIndexFor,
+  compareSortText,
+  sortCheckItems,
+} from '../../utils/sortOrder'
+import {
   BOX_STEP,
   buildSortSpreads,
   classifyNonSpreadTask,
@@ -184,6 +189,11 @@ export default function SortSpreadBoard({
     return map
   }, [binders])
 
+  const binderOrderIndex = useMemo(
+    () => binderOrderIndexFor(Array.from(bindersById.values())),
+    [bindersById],
+  )
+
   const destinationBinderIds = useMemo(() => {
     const ids = new Set()
     for (const task of tasks) {
@@ -233,6 +243,12 @@ export default function SortSpreadBoard({
     layoutsById,
     binderOrder: Array.from(bindersById.keys()),
   }), [bindersById, layoutsById, tasks])
+  const sortedStaying = useMemo(() => sortCheckItems(staying, {
+    getScanPosition: entry => entry.scanPosition ?? entry.scanItem?.position ?? null,
+    getOrigin: entry => entry.location || null,
+    getId: entry => entry.key,
+    binderOrderIndex,
+  }), [binderOrderIndex, staying])
   const { spreads, nonSpread } = board
   const leaving = useMemo(() => leavingSlots(tasks), [tasks])
 
@@ -484,11 +500,20 @@ export default function SortSpreadBoard({
     }
 
     const occupantAlreadyLeft = Boolean(rawLeaving && tickSetValue.has(String(rawLeaving.task.id)))
-    if (occupant && !occupantAlreadyLeft) {
+    if ((occupant || slotLeaving) && !occupantAlreadyLeft) {
       const state = slotLeaving ? 'leaving' : 'there'
-      const cardName = occupant.name || occupant.card_id || ''
+      const leavingArt = slotLeaving
+        ? {
+          card: slotLeaving.card,
+          name: slotLeaving.name,
+          scanItem: slotLeaving.scanItem,
+          jobId: slotLeaving.jobId,
+        }
+        : null
+      const occupantName = occupant?.name || occupant?.card_id || slotLeaving?.name || ''
+      const cardName = slotLeaving?.name || occupantName
       const label = slotLeaving
-        ? fill(t('sortCards.spread.pocketLeaving'), { page, slot, name: slotLeaving.name || cardName })
+        ? fill(t('sortCards.spread.pocketLeaving'), { page, slot, name: cardName })
         : fill(t('sortCards.spread.pocketThere'), { page, slot, name: cardName })
       return (
         <div
@@ -500,7 +525,16 @@ export default function SortSpreadBoard({
           data-slot={slot}
           className={`sort-pocket sort-pocket--${state}`}
         >
-          <CardArt record={occupant} artKind="occupant" />
+          {occupant ? (
+            <CardArt record={occupant} artKind="occupant" />
+          ) : leavingArt ? (
+            <CardArt
+              record={leavingArt.card}
+              artKind={leavingArt.scanItem ? 'scan' : 'copy'}
+              scanItem={leavingArt.scanItem}
+              jobId={leavingArt.jobId}
+            />
+          ) : null}
           {slotLeaving ? (
             <span
               className="sort-pocket-leaving-chip"
@@ -531,6 +565,7 @@ export default function SortSpreadBoard({
     const numbers = new Map(spread.tasks.map((task, index) => [String(task.id), index + 1]))
     const groups = []
     const groupsByBinder = new Map()
+    const taskOrder = new Map(spread.tasks.map((task, index) => [String(task.id), index]))
     for (const task of spread.tasks) {
       const binder = sourceBinderName(t, task, bindersById, holdName)
       let group = groupsByBinder.get(binder)
@@ -540,6 +575,16 @@ export default function SortSpreadBoard({
         groups.push(group)
       }
       group.tasks.push(task)
+    }
+    groups.sort((left, right) => (
+      (taskOrder.get(String(left.tasks[0]?.id)) ?? 0)
+      - (taskOrder.get(String(right.tasks[0]?.id)) ?? 0)
+      || compareSortText(left.binder, right.binder)
+    ))
+    for (const group of groups) {
+      group.tasks.sort((left, right) => (
+        (taskOrder.get(String(left.id)) ?? 0) - (taskOrder.get(String(right.id)) ?? 0)
+      ))
     }
     const layout = spread.layout
     return (
@@ -692,8 +737,35 @@ export default function SortSpreadBoard({
       else if (category === 'box') boxTasks.push(task)
       else otherTasks.push(task)
     }
-    const oldCopiesToHold = tasks
-      .filter(task => task.oldCopy && task.oldCopy.to?.kind === 'hold')
+    const taskScanPosition = task => task.scanItem?.position ?? task.scanPosition ?? null
+    const sortTasks = list => sortCheckItems(list, {
+      getScanPosition: taskScanPosition,
+      getOrigin: task => task.from,
+      getId: task => task.id,
+      binderOrderIndex,
+    })
+    const holdingEntries = [
+      ...sortTasks(holdingTasks).map(task => ({
+        key: `hold:${task.id}`,
+        task,
+        oldCopy: null,
+      })),
+      ...tasks
+        .filter(task => task.oldCopy && task.oldCopy.to?.kind === 'hold')
+        .map(task => ({
+          key: `old:${task.id}`,
+          task,
+          oldCopy: task.oldCopy,
+        })),
+    ]
+    const sortedHoldingEntries = sortCheckItems(holdingEntries, {
+      getScanPosition: entry => (entry.oldCopy ? null : taskScanPosition(entry.task)),
+      getOrigin: entry => (entry.oldCopy ? entry.oldCopy.from : entry.task.from),
+      getId: entry => entry.key,
+      binderOrderIndex,
+    })
+    const sortedBoxTasks = sortTasks(boxTasks)
+    const sortedOtherTasks = sortTasks(otherTasks)
     const resolvedHoldName = holdName
       || binderNameFor(
         tasks.find(task => task.to?.kind === 'hold')?.to?.binder_id,
@@ -721,51 +793,50 @@ export default function SortSpreadBoard({
           </p>
         ) : null}
 
-        {holdingTasks.length === 0 && oldCopiesToHold.length === 0 ? null : (
+        {sortedHoldingEntries.length === 0 ? null : (
           <section className="space-y-2">
             <h3 className="text-sm font-black tracking-[0.03em] text-text-primary">
               {fill(t('sortCards.spread.holdingTitle'), { binder: resolvedHoldName })}
             </h3>
             <ul className="space-y-2">
-              {holdingTasks.map(task => boxRow({ task, keyPrefix: 'box:' }))}
-              {oldCopiesToHold.map(task => boxRow({
-                task,
-                oldCopy: task.oldCopy,
-                keyPrefix: 'box:',
+              {sortedHoldingEntries.map(entry => boxRow({
+                task: entry.task,
+                oldCopy: entry.oldCopy,
+                keyPrefix: entry.oldCopy ? 'box:old:' : 'box:',
               }))}
             </ul>
           </section>
         )}
 
-        {boxTasks.length > 0 ? (
+        {sortedBoxTasks.length > 0 ? (
           <section className="space-y-2">
             <h3 className="text-sm font-black tracking-[0.03em] text-text-primary">
               {fill(t('sortCards.spread.boxSinglesTitle'), { binder: resolvedBoxName })}
             </h3>
             <ul className="space-y-2">
-              {boxTasks.map(task => boxRow({ task, keyPrefix: 'box:' }))}
+              {sortedBoxTasks.map(task => boxRow({ task, keyPrefix: 'box:' }))}
             </ul>
           </section>
         ) : null}
 
-        {otherTasks.length > 0 ? (
+        {sortedOtherTasks.length > 0 ? (
           <section className="space-y-2">
             <h3 className="text-sm font-black tracking-[0.03em] text-text-primary">
               {t('sortCards.spread.otherTitle')}
             </h3>
             <ul className="space-y-2">
-              {otherTasks.map(task => boxRow({ task, keyPrefix: 'box:' }))}
+              {sortedOtherTasks.map(task => boxRow({ task, keyPrefix: 'box:' }))}
             </ul>
           </section>
         ) : null}
 
-        {staying.length > 0 ? (
+        {sortedStaying.length > 0 ? (
           <section className="space-y-2">
             <h3 className="text-sm font-black tracking-[0.03em] text-text-primary">
               {t('sortCards.spread.stayingTitle')}
             </h3>
             <ul className="space-y-2">
-              {staying.map(entry => (
+              {sortedStaying.map(entry => (
                 <li
                   key={entry.key}
                   data-sort-staying="true"

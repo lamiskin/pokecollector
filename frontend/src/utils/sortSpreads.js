@@ -2,7 +2,8 @@
 // and Sort new cards). Pure and DOM-free so the grouping and sequential tick
 // rules can be unit-tested without a browser.
 import { visibleBinderPages } from './binderLayout.js'
-import { firstAfterBlocker, tickSet } from './sortOrganise.js'
+import { compareSortText } from './sortOrder.js'
+import { firstAfterBlocker, taskAfterIds, tickSet } from './sortOrganise.js'
 
 export const BOX_STEP = 'box'
 
@@ -160,17 +161,100 @@ export function buildSortSpreads(tasks = [], options = {}) {
       const rightTo = right.to || {}
       return (Number(leftTo.page) || 0) - (Number(rightTo.page) || 0)
         || (Number(leftTo.slot) || 0) - (Number(rightTo.slot) || 0)
-        || String(left.id).localeCompare(String(right.id))
+        || compareSortText(left.id, right.id)
     })
   }
-  spreads.sort((left, right) => {
+  const naturalCompare = (left, right) => {
     const leftOrder = order.has(left.binderId) ? order.get(left.binderId) : Number.MAX_SAFE_INTEGER
     const rightOrder = order.has(right.binderId) ? order.get(right.binderId) : Number.MAX_SAFE_INTEGER
     return leftOrder - rightOrder
       || left.binderId - right.binderId
       || left.pages[0] - right.pages[0]
-  })
-  return { spreads, nonSpread, spreadByTaskId }
+  }
+  spreads.sort(naturalCompare)
+
+  // A swap or `after` blocker can make an earlier spread depend on a later one.
+  // Keep every binder contiguous, and reorder only inside a binder when that
+  // avoids leaving and re-entering the same binder. A blocker in another
+  // binder cannot be pulled forward without interleaving binders, so it is
+  // reported as an unavoidable revisit.
+  const spreadByKey = new Map(spreads.map(spread => [spread.key, spread]))
+  const tasksById = new Map(list.map(task => [String(task.id), task]))
+  const dependencies = new Map(spreads.map(spread => [spread.key, new Set()]))
+  const crossBinderDependencies = []
+  const laterStepDependencies = []
+  for (const task of list) {
+    const targetKey = spreadByTaskId.get(String(task.id))
+    if (!targetKey) continue
+    const targetSpread = spreadByKey.get(targetKey)
+    for (const afterId of taskAfterIds(task)) {
+      const blockerKey = spreadByTaskId.get(String(afterId))
+      const blockerTask = tasksById.get(String(afterId))
+      if (!blockerKey && blockerTask) {
+        // The blocker is only handled in a later non-spread step (the Box
+        // check), so its dependent spread must be revisited after that step.
+        laterStepDependencies.push({
+          taskId: String(task.id),
+          afterId: String(afterId),
+          spreadKey: targetKey,
+        })
+        continue
+      }
+      if (!blockerKey || blockerKey === targetKey) continue
+      const blockerSpread = spreadByKey.get(blockerKey)
+      if (!blockerSpread || !targetSpread) continue
+      if (blockerSpread.binderId === targetSpread.binderId) {
+        dependencies.get(targetKey).add(blockerKey)
+      } else {
+        crossBinderDependencies.push({
+          taskId: String(task.id),
+          afterId: String(afterId),
+          spreadKey: targetKey,
+          blockerSpreadKey: blockerKey,
+        })
+      }
+    }
+  }
+  crossBinderDependencies.sort((left, right) => (
+    compareSortText(left.taskId, right.taskId)
+    || compareSortText(left.afterId, right.afterId)
+  ))
+  laterStepDependencies.sort((left, right) => (
+    compareSortText(left.taskId, right.taskId)
+    || compareSortText(left.afterId, right.afterId)
+  ))
+
+  const bindersInOrder = []
+  const byBinder = new Map()
+  for (const spread of spreads) {
+    if (!byBinder.has(spread.binderId)) {
+      byBinder.set(spread.binderId, [])
+      bindersInOrder.push(spread.binderId)
+    }
+    byBinder.get(spread.binderId).push(spread)
+  }
+  const orderedSpreads = []
+  for (const binderId of bindersInOrder) {
+    const group = byBinder.get(binderId)
+    const remaining = [...group]
+    const placed = new Set()
+    while (remaining.length > 0) {
+      let index = remaining.findIndex(
+        spread => [...dependencies.get(spread.key)].every(depKey => placed.has(depKey)),
+      )
+      if (index === -1) index = 0
+      const [next] = remaining.splice(index, 1)
+      placed.add(next.key)
+      orderedSpreads.push(next)
+    }
+  }
+  return {
+    spreads: orderedSpreads,
+    nonSpread,
+    spreadByTaskId,
+    crossBinderDependencies,
+    laterStepDependencies,
+  }
 }
 
 /** Pockets on any displayed spread whose current card is leaving somewhere. */

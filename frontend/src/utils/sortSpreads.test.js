@@ -91,6 +91,76 @@ describe('buildSortSpreads', () => {
     expect(board.spreads[1].tasks.map(item => item.id)).toEqual(['second', 'third'])
   })
 
+  it('orders spreads by destination binder then page, and pockets by page then slot', () => {
+    const tasks = [
+      task('c', { kind: 'pocket', binder_id: 8, page: 2, slot: 1 }),
+      task('b', { kind: 'pocket', binder_id: 7, page: 3, slot: 4 }),
+      task('a2', { kind: 'pocket', binder_id: 7, page: 1, slot: 3 }),
+      task('a1', { kind: 'pocket', binder_id: 7, page: 1, slot: 1 }),
+      task('a3', { kind: 'pocket', binder_id: 7, page: 2, slot: 1 }),
+    ]
+    const board = buildSortSpreads(tasks, {
+      bindersById: binders,
+      layoutsById: new Map([[7, { ...binders.get(7).layout }], [8, { ...binders.get(8).layout }]]),
+      binderOrder: [7, 8],
+    })
+    expect(board.spreads.map(spread => spread.key)).toEqual([
+      'spread:7:1',
+      'spread:7:3',
+      'spread:8:1',
+    ])
+    expect(board.spreads[0].tasks.map(item => item.id)).toEqual(['a1', 'a2', 'a3'])
+  })
+
+  it('reorders spreads within one binder when an after blocker would force a revisit', () => {
+    const tasks = [
+      task('dependent', { kind: 'pocket', binder_id: 7, page: 1, slot: 1 }, { after: ['blocker'] }),
+      task('blocker', { kind: 'pocket', binder_id: 7, page: 3, slot: 1 }),
+    ]
+    const board = buildSortSpreads(tasks, {
+      bindersById: binders,
+      layoutsById: new Map([[7, { ...binders.get(7).layout }]]),
+      binderOrder: [7],
+    })
+    expect(board.spreads.map(spread => spread.key)).toEqual(['spread:7:3', 'spread:7:1'])
+    expect(board.crossBinderDependencies).toEqual([])
+    expect(board.laterStepDependencies).toEqual([])
+  })
+
+  it('keeps binders contiguous and reports cross-binder and later-step blockers', () => {
+    const tasks = [
+      task('dependent', { kind: 'pocket', binder_id: 7, page: 1, slot: 1 }, { after: ['otherBinder', 'boxBlocker'] }),
+      task('lastBinder', { kind: 'pocket', binder_id: 7, page: 3, slot: 2 }),
+      task('otherBinder', { kind: 'pocket', binder_id: 8, page: 1, slot: 1 }),
+      task('boxBlocker', { kind: 'box', binder_id: 9 }),
+    ]
+    const board = buildSortSpreads(tasks, {
+      bindersById: binders,
+      layoutsById: new Map([
+        [7, { ...binders.get(7).layout }],
+        [8, { ...binders.get(8).layout }],
+      ]),
+      binderOrder: [7, 8],
+    })
+    expect(board.spreads.map(spread => spread.key)).toEqual([
+      'spread:7:1',
+      'spread:7:3',
+      'spread:8:1',
+    ])
+    expect(board.nonSpread.map(item => item.id)).toEqual(['boxBlocker'])
+    expect(board.crossBinderDependencies).toEqual([{
+      taskId: 'dependent',
+      afterId: 'otherBinder',
+      spreadKey: 'spread:7:1',
+      blockerSpreadKey: 'spread:8:1',
+    }])
+    expect(board.laterStepDependencies).toEqual([{
+      taskId: 'dependent',
+      afterId: 'boxBlocker',
+      spreadKey: 'spread:7:1',
+    }])
+  })
+
   it('classifies non-spread destinations without dropping them', () => {
     expect(classifyNonSpreadTask(task('a', { kind: 'box', binder_id: 9 }))).toBe('box')
     expect(classifyNonSpreadTask(task('b', { kind: 'hold', binder_id: 8 }))).toBe('holding')

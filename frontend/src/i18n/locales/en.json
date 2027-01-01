@@ -3422,7 +3422,16 @@
       "holoBody": "Tick the ones for Special cards. The rest are filed as usual.",
       "colourTitle": "Which colour is {name}?",
       "colourBody": "The card list has no colour for it. Its family will be kept together under this one.",
-      "colourFirst": "Choose a colour first"
+      "colourFirst": "Choose a colour first",
+      "changeAnswer": "Change answer",
+      "changeChosenCard": "Change chosen card: {name}",
+      "collapse": "Collapse",
+      "otherMatches": "Other matches ({count})",
+      "otherMatchesLabel": "Other matching cards",
+      "use": "Use",
+      "useCardNamed": "Use {name}",
+      "useThisCard": "Use this card",
+      "zoomMatch": "Zoom {name}"
     },
     "plan": {
       "title": "Put the cards away",

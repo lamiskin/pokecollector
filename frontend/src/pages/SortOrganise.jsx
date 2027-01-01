@@ -641,6 +641,8 @@ export default function SortOrganise() {
         entries.push({
           key: `${group.reason}:${card.copy_id || card.card_id || entries.length}`,
           name: card.name || card.card_id || '',
+          scanPosition: null,
+          location,
           card: {
             card_id: card.card_id,
             name: card.name || '',
