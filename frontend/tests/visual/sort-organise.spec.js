@@ -402,6 +402,7 @@ test('choose, preview, start, tick and untick send the expected request bodies',
     sections: ['fire', 'water', 'grass'],
     special_copy_ids: [],
     answers: {},
+    ordered_swaps: {},
     add_wishes: true,
   })
   await expect(page.getByRole('button', { name: 'Fire 2 cards' })).toHaveAttribute('aria-expanded', 'false')

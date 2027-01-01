@@ -8,6 +8,10 @@ import {
   groupProgress,
   holoCopyId,
   movesOthersList,
+  orderedOfferChoice,
+  orderedOfferKey,
+  orderedOffersList,
+  orderedSwapPayload,
   organiseProgress,
   previewTaskCount,
   taskAfterIds,
@@ -102,5 +106,39 @@ describe('sortOrganise helpers', () => {
     expect(movesOthersList([{ name: 'A' }])).toHaveLength(1)
     expect(movesOthersList({ cards: [{ name: 'B' }] })).toHaveLength(1)
     expect(movesOthersList(null)).toEqual([])
+  })
+
+  it('reads ordered swap offers and derives their answers', () => {
+    const offers = orderedOffersList({
+      ordered_offers: [
+        { copy_id: 'copy:a', choice: 'swap' },
+        null,
+        { id: 7, choice: null },
+      ],
+    })
+    expect(offers).toHaveLength(2)
+    expect(orderedOffersList(null)).toEqual([])
+    expect(orderedOffersList({ ordered_offers: 'bad' })).toEqual([])
+    expect(orderedOffersList({})).toEqual([])
+    expect(orderedOfferKey(offers[0])).toBe('copy:a')
+    expect(orderedOfferKey(offers[1])).toBe('7')
+    expect(orderedOfferKey(null)).toBe('')
+
+    // Local answers win over the server echo; unanswered remains null.
+    expect(orderedOfferChoice(offers[0], {})).toBe('swap')
+    expect(orderedOfferChoice(offers[0], { 'copy:a': 'keep' })).toBe('keep')
+    expect(orderedOfferChoice(offers[1], { '7': 'swap' })).toBe('swap')
+    expect(orderedOfferChoice(offers[1], {})).toBeNull()
+    // Control: invalid values are ignored.
+    expect(orderedOfferChoice({ copy_id: 'x', choice: 'maybe' }, { x: 'nope' })).toBeNull()
+    expect(orderedOfferChoice(null, null)).toBeNull()
+  })
+
+  it('sends only answered ordered swaps in the request payload', () => {
+    expect(orderedSwapPayload({ a: 'swap', b: 'keep', c: null, d: 'maybe' }))
+      .toEqual({ a: 'swap', b: 'keep' })
+    expect(orderedSwapPayload(null)).toEqual({})
+    expect(orderedSwapPayload(['swap'])).toEqual({})
+    expect(orderedSwapPayload({ a: null })).toEqual({})
   })
 })

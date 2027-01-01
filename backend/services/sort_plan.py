@@ -646,8 +646,32 @@ def _ordered_tasks_for_record(record, status, unit_key_value, context, world_sta
         return []
     if kind == "upgrade":
         if organise:
-            _record_organise_left(record, context, "ordered")
-            return []
+            choices = context.get("ordered_swaps") if isinstance(context.get("ordered_swaps"), dict) else {}
+            offer_ids = context.get("ordered_offer_ids") if isinstance(context.get("ordered_offer_ids"), set) else set()
+            if str(item_id) not in offer_ids or choices.get(str(item_id)) != "swap":
+                _record_organise_left(record, context, "ordered")
+                return []
+            occupant = status.get("occupant") or {}
+            copy_item = _copy_at_pocket(
+                context.get("all_copies") or context.get("copies") or [],
+                status.get("binder_id"), status.get("page"), status.get("slot"),
+            )
+            if copy_item is None:
+                _record_organise_left(record, context, "ordered")
+                return []
+            swap_record = {**record, "chosen_copy": copy_item.get("copy_id")}
+            tasks = _swap_task(
+                swap_record, context, world_state,
+                unit_key_override=unit_key_value,
+            )
+            for task in tasks:
+                if task.get("kind") == "swap":
+                    task["ordered"] = {
+                        "dex": status.get("dex"),
+                        "label": status.get("label"),
+                        "upgrade": True,
+                    }
+            return tasks
         occupant = status.get("occupant") or {}
         copy_item = _copy_at_pocket(
             context.get("copies") or [],
@@ -970,6 +994,8 @@ def _swap_task(record, context, world_state, unit_key_override=None):
     chosen_id = record.get("chosen_copy")
     if chosen_id:
         old_copy = context["copies_by_id"].get(chosen_id)
+        if old_copy is None and isinstance(context.get("all_copies_by_id"), dict):
+            old_copy = context["all_copies_by_id"].get(chosen_id)
     if old_copy is None:
         for candidate in record.get("copies") or []:
             if not candidate.get("movable"):
@@ -1517,6 +1543,19 @@ def annotate_plan(db, user, setup, plan, job_id=None, ticks=None):
                 if not pending_match:
                     changed = True
                     reason = reason or "card"
+        card_snapshot = task.get("card") if isinstance(task.get("card"), dict) else None
+        if (
+            task.get("kind") == "swap"
+            and task.get("item_id") is None
+            and card_snapshot is not None
+            and card_snapshot.get("copy_id")
+        ):
+            live_new = copies_by_id.get(str(card_snapshot.get("copy_id")))
+            if live_new is None or not _location_matches(
+                live_new.get("location"), card_snapshot.get("location") or {},
+            ):
+                changed = True
+                reason = reason or "card"
         to = task.get("to") or {}
         to_kind = to.get("kind")
         if to_kind == "pocket":

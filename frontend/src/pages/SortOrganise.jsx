@@ -14,7 +14,8 @@ import {
   tickOrganise,
 } from '../api/client'
 import SortSpreadBoard from '../components/sort/SortSpreadBoard'
-import { SortThumbnail, ZoomableImage } from '../components/SortArtwork'
+import AnsweredSummary from '../components/sort/AnsweredSummary'
+import { CopyArtwork, SortThumbnail, ZoomableImage } from '../components/SortArtwork'
 import { Toggle } from '../components/ui/SettingsControls'
 import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { useSettings } from '../contexts/SettingsContext'
@@ -24,6 +25,10 @@ import {
   colourAnswerKey,
   holoCopyId,
   movesOthersList,
+  orderedOfferChoice,
+  orderedOfferKey,
+  orderedOffersList,
+  orderedSwapPayload,
   organiseProgress,
   previewTaskCount,
   taskIdOf,
@@ -56,6 +61,15 @@ function fill(template, values) {
   return String(template).replace(/\{(\w+)\}/g, (match, key) => (
     values[key] === undefined ? match : values[key]
   ))
+}
+
+function finishLabel(t, value) {
+  return {
+    Normal: t('sortCards.start.finishNormal'),
+    'Reverse Holo': t('sortCards.start.finishReverse'),
+    Holo: t('sortCards.start.finishHolo'),
+    'First Edition': t('sortCards.start.finishFirstEdition'),
+  }[value] || t('sortCards.start.finishMixed')
 }
 
 function groupingReasons(left) {
@@ -209,6 +223,8 @@ export default function SortOrganise() {
   const [preview, setPreview] = useState(null)
   const [specialIds, setSpecialIds] = useState([])
   const [answers, setAnswers] = useState({})
+  const [swapChoices, setSwapChoices] = useState({})
+  const [expandedOffers, setExpandedOffers] = useState({})
   const [planDirty, setPlanDirty] = useState(false)
   const [previewBusy, setPreviewBusy] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -332,18 +348,23 @@ export default function SortOrganise() {
     && selectedBinders.length > 0
     && selectedSections.length > 0
 
-  function baseBody({ special = [], answerMap = {} } = {}) {
+  function baseBody({ special = [], answerMap = {}, swapMap = {} } = {}) {
     return {
       binder_ids: selectedBinders.map(Number),
       sections: selectedSections,
       special_copy_ids: special,
       answers: answerMap,
+      ordered_swaps: orderedSwapPayload(swapMap),
       add_wishes: addWishes,
     }
   }
 
   function currentBody() {
-    return baseBody({ special: specialIds, answerMap: answers })
+    return baseBody({
+      special: specialIds,
+      answerMap: answers,
+      swapMap: swapChoices,
+    })
   }
 
   async function showPlan() {
@@ -351,9 +372,11 @@ export default function SortOrganise() {
     setChooseError('')
     setChooseBusy(true)
     try {
-      const answer = await previewOrganise(baseBody())
+      const answer = await previewOrganise(baseBody({ swapMap: {} }))
       setSpecialIds([])
       setAnswers({})
+      setSwapChoices({})
+      setExpandedOffers({})
       setPlanDirty(false)
       setPreviewError('')
       setPreview(answer && typeof answer === 'object' ? answer : {})
@@ -437,6 +460,20 @@ export default function SortOrganise() {
     if (answers[key] === section) return
     setAnswers(previous => ({ ...previous, [key]: section }))
     setPlanDirty(true)
+  }
+
+  function chooseOrderedSwap(offer, choice) {
+    const key = orderedOfferKey(offer)
+    if (!key || (choice !== 'swap' && choice !== 'keep')) return
+    setSwapChoices(previous => ({ ...previous, [key]: choice }))
+    setExpandedOffers(previous => ({ ...previous, [key]: false }))
+    setPlanDirty(true)
+  }
+
+  function setOfferExpanded(offer, open) {
+    const key = orderedOfferKey(offer)
+    if (!key) return
+    setExpandedOffers(previous => ({ ...previous, [key]: open }))
   }
 
   async function toggleTick(task) {
@@ -831,6 +868,42 @@ export default function SortOrganise() {
     const others = movesOthersList(preview.moves_others)
     const holdName = binderName(setup.holdBinderId, t('sortCards.organise.preview.startingBinder'))
     const startCount = previewTaskCount(counts)
+    const offers = orderedOffersList(preview)
+    const copyLocationText = (location, fallbackBinder = '') => {
+      const value = location && typeof location === 'object' ? location : {}
+      const targetName = value.binder_name
+        || bindersById.get(Number(value.binder_id))?.name
+        || fallbackBinder
+        || t('sortCards.organise.preview.copyNoBinder')
+      if (value.kind === 'pocket') {
+        return fill(t('sortCards.organise.preview.copyPocket'), {
+          binder: targetName, page: value.page, slot: value.slot,
+        })
+      }
+      if (value.kind === 'not_placed') {
+        return fill(t('sortCards.organise.preview.copyNotPlaced'), { binder: targetName })
+      }
+      return targetName
+    }
+    const orderedPlaceText = offer => fill(t('sortCards.organise.preview.orderedPlace'), {
+      label: offer?.ordered?.label || t('sortCards.sections.ordered'),
+      binder: offer?.binder_name || binderName(offer?.to?.binder_id),
+      page: offer?.to?.page,
+      slot: offer?.to?.slot,
+    })
+    const offerFactsRow = value => (
+      <div className="flex flex-wrap justify-center gap-1 text-[10px] text-text-secondary">
+        <span className="rounded-full border border-border bg-bg-primary px-1.5 py-0.5">
+          {value?.rarity || '—'}
+        </span>
+        <span className="rounded-full border border-border bg-bg-primary px-1.5 py-0.5">
+          {finishLabel(t, value?.variant)}
+        </span>
+        <span className="rounded-full border border-border bg-bg-primary px-1.5 py-0.5">
+          {value?.condition || '—'}
+        </span>
+      </div>
+    )
     return (
       <div className="mx-auto max-w-xl space-y-4 pb-6">
         <header className="space-y-1">
@@ -855,6 +928,131 @@ export default function SortOrganise() {
             </div>
           ))}
         </dl>
+
+        {offers.length > 0 ? (
+          <section
+            className="space-y-3 rounded-2xl border border-border bg-bg-card p-4"
+            aria-labelledby="ordered-offers-title"
+          >
+            <div>
+              <h2 id="ordered-offers-title" className="text-sm font-semibold text-text-primary">
+                {t('sortCards.organise.preview.orderedTitle')}
+              </h2>
+              <p className="text-xs text-text-secondary">
+                {t('sortCards.organise.preview.orderedBody')}
+              </p>
+            </div>
+            {offers.map(offer => {
+              const key = orderedOfferKey(offer)
+              const choice = orderedOfferChoice(offer, swapChoices)
+              const answered = choice === 'swap' || choice === 'keep'
+              const open = expandedOffers[key] ?? !answered
+              const offerName = offer?.name || offer?.card?.name || t('sortCards.guide.newCard')
+              if (answered && !open) {
+                const chosen = choice === 'swap' ? offer.card : offer.copy
+                return (
+                  <AnsweredSummary
+                    key={key}
+                    dataAttribute={{
+                      'data-ordered-offer': key,
+                      'data-ordered-offer-state': choice,
+                    }}
+                    thumbnail={(
+                      <SortThumbnail jobId={null} item={null} record={chosen} />
+                    )}
+                    title={offerName}
+                    subtitle={choice === 'swap'
+                      ? t('sortCards.organise.preview.orderedSwapDone')
+                      : t('sortCards.organise.preview.orderedKeepDone')}
+                    detail={choice === 'swap'
+                      ? orderedPlaceText(offer)
+                      : copyLocationText(offer?.from)}
+                    onOpen={() => setOfferExpanded(offer, true)}
+                    openLabel={t('sortCards.guide.changeAnswer')}
+                  />
+                )
+              }
+              const sourceBinder = offer?.from?.binder_name
+                || bindersById.get(Number(offer?.from?.binder_id))?.name
+                || t('sortCards.organise.preview.copyNoBinder')
+              return (
+                <article
+                  key={key}
+                  data-ordered-offer={key}
+                  data-ordered-offer-state={choice || 'open'}
+                  className="space-y-3 rounded-xl border border-border bg-bg-primary/50 p-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="min-w-0 break-words text-sm font-semibold text-text-primary">
+                      {offerName}
+                    </h3>
+                    {answered ? (
+                      <button
+                        type="button"
+                        onClick={() => setOfferExpanded(offer, false)}
+                        className="btn-ghost min-h-9 flex-shrink-0 px-2 text-[11px]"
+                      >
+                        {t('sortCards.guide.collapse')}
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1.5 rounded-xl border border-border bg-bg-primary/60 p-2">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
+                        {fill(t('sortCards.organise.preview.orderedFrom'), { binder: sourceBinder })}
+                      </p>
+                      <CopyArtwork copy={offer.card} zoomLabel={t('card.zoomImage')} />
+                      {offerFactsRow(offer.card)}
+                      <p className="text-center text-[11px] text-text-secondary">
+                        {copyLocationText(offer?.from)}
+                      </p>
+                    </div>
+                    <div className="space-y-1.5 rounded-xl border border-border bg-bg-primary/60 p-2">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
+                        {t('sortCards.organise.preview.orderedYours')}
+                      </p>
+                      <CopyArtwork copy={offer.copy} zoomLabel={t('card.zoomImage')} />
+                      {offerFactsRow(offer.copy)}
+                      <p className="text-center text-[11px] text-text-secondary">
+                        {orderedPlaceText(offer)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      data-ordered-offer-choice="swap"
+                      disabled={previewBusy || starting}
+                      aria-pressed={choice === 'swap'}
+                      onClick={() => chooseOrderedSwap(offer, 'swap')}
+                      className={`min-h-11 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                        choice === 'swap'
+                          ? 'border-green bg-green/15 text-text-primary'
+                          : 'border-border bg-bg-elevated text-text-secondary hover:border-text-muted'
+                      }`}
+                    >
+                      {t('sortCards.organise.preview.orderedSwapIn')}
+                    </button>
+                    <button
+                      type="button"
+                      data-ordered-offer-choice="keep"
+                      disabled={previewBusy || starting}
+                      aria-pressed={choice === 'keep'}
+                      onClick={() => chooseOrderedSwap(offer, 'keep')}
+                      className={`min-h-11 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                        choice === 'keep'
+                          ? 'border-green bg-green/15 text-text-primary'
+                          : 'border-border bg-bg-elevated text-text-secondary hover:border-text-muted'
+                      }`}
+                    >
+                      {t('sortCards.organise.preview.orderedKeepMine')}
+                    </button>
+                  </div>
+                </article>
+              )
+            })}
+          </section>
+        ) : null}
 
         {holos.length > 0 ? (
           <section className="rounded-2xl border border-border bg-bg-card">

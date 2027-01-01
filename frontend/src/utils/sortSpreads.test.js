@@ -289,6 +289,35 @@ describe('task adapters', () => {
     expect(adapted.changedReason).toBeNull()
   })
 
+  it('adapts an organise ordered swap with its incoming source and old ordered copy', () => {
+    const [orderedSwap] = adaptOrganiseTasks([{
+      id: 'organise:placement:new',
+      kind: 'swap',
+      card_id: 'card-1',
+      card: {
+        copy_id: 'placement:new', item_id: 11, card_id: 'card-1', name: 'Demo Card',
+        location: { kind: 'pocket', binder_id: 3, page: 1, slot: 2 },
+      },
+      copy: {
+        copy_id: 'placement:old', item_id: 22, card_id: 'card-1', name: 'Demo Card',
+        location: { kind: 'pocket', binder_id: 7, page: 1, slot: 10, reason: 'ordered' },
+      },
+      from: { kind: 'pocket', binder_id: 7, page: 1, slot: 10 },
+      to: { kind: 'pocket', binder_id: 7, page: 1, slot: 10 },
+      old_to: { kind: 'hold', binder_id: 5 },
+      ordered: { dex: 10, label: 'Run', upgrade: true },
+    }])
+    expect(orderedSwap.kind).toBe('swap')
+    expect(orderedSwap.name).toBe('Demo Card')
+    expect(orderedSwap.from).toEqual({ kind: 'pocket', binder_id: 3, page: 1, slot: 2 })
+    expect(orderedSwap.to).toEqual({ kind: 'pocket', binder_id: 7, page: 1, slot: 10 })
+    expect(orderedSwap.oldCopy.name).toBe('Demo Card')
+    expect(orderedSwap.oldCopy.from).toEqual({ kind: 'pocket', binder_id: 7, page: 1, slot: 10 })
+    expect(orderedSwap.oldCopy.to).toEqual({ kind: 'hold', binder_id: 5 })
+    expect(orderedSwap.oldCopy.card.item_id).toBe(22)
+    expect(orderedSwap.card.item_id).toBe(11)
+  })
+
   it('uses the starting binder as a guide card origin and records swap old copies', () => {
     const items = new Map([[101, { id: 101, has_image: true }]])
     const adapted = adaptGuideTasks([

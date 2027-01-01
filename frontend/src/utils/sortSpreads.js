@@ -408,10 +408,39 @@ function copyTaskBase(task) {
   }
 }
 
-/** Organise tasks are always existing copies moving to a pocket, box or hold. */
+/**
+ * Organise tasks move existing copies to a pocket, box or hold. An ordered
+ * upgrade swap also moves the old ordered copy out to the holding binder; its
+ * incoming copy comes from the source binder, not the old copy's pocket.
+ */
 export function adaptOrganiseTasks(tasks = []) {
   return (Array.isArray(tasks) ? tasks : []).filter(Boolean).map(task => {
     const base = copyTaskBase(task)
+    if (base.kind === 'swap') {
+      const incoming = task.card && typeof task.card === 'object' ? task.card : null
+      const oldSnapshot = task.copy && typeof task.copy === 'object' ? task.copy : null
+      const incomingFrom = incoming?.location && typeof incoming.location === 'object'
+        ? incoming.location
+        : base.from
+      return {
+        ...base,
+        kind: 'swap',
+        card: incoming,
+        name: incoming?.name || oldSnapshot?.name || '',
+        artKind: 'copy',
+        from: incomingFrom,
+        to: base.to,
+        oldCopy: oldSnapshot ? {
+          card: oldSnapshot,
+          name: oldSnapshot.name || '',
+          from: task.from && typeof task.from === 'object' ? task.from : { kind: 'none' },
+          to: task.old_to && typeof task.old_to === 'object' ? task.old_to : { kind: 'hold' },
+          scanItem: null,
+          jobId: null,
+          artKind: 'copy',
+        } : null,
+      }
+    }
     return {
       ...base,
       card: task.card || task.copy || null,

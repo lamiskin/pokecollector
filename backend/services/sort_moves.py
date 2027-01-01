@@ -1004,6 +1004,9 @@ def _task_item_ids(db, user_id, job_id, task, plan):
     copy_info = task.get("copy") if isinstance(task.get("copy"), dict) else None
     if copy_info and copy_info.get("item_id") is not None:
         ids.add(int(copy_info["item_id"]))
+    card_info = task.get("card") if isinstance(task.get("card"), dict) else None
+    if card_info and card_info.get("copy_id") and card_info.get("item_id") is not None:
+        ids.add(int(card_info["item_id"]))
     item_id = task.get("item_id")
     if item_id is not None and job_id is not None:
         scan_item = (
@@ -1034,6 +1037,11 @@ def _task_binder_ids(task, setup, plan):
     copy_info = task.get("copy") if isinstance(task.get("copy"), dict) else None
     if copy_info and isinstance(copy_info.get("location"), dict):
         location = copy_info["location"]
+        if location.get("binder_id") is not None:
+            ids.add(int(location["binder_id"]))
+    card_info = task.get("card") if isinstance(task.get("card"), dict) else None
+    if card_info and card_info.get("copy_id") and isinstance(card_info.get("location"), dict):
+        location = card_info["location"]
         if location.get("binder_id") is not None:
             ids.add(int(location["binder_id"]))
     for key in ("holdBinderId", "boxBinderId"):
@@ -1144,7 +1152,17 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
         old_item_id = copy_info.get("item_id")
         if old_item_id is None:
             _conflict("sort_task_missing", "This swap has no old copy.")
-        new_item_id, new_source = new_item_location()
+        if job_id is None and task.get("item_id") is None:
+            card_info = task.get("card") if isinstance(task.get("card"), dict) else {}
+            if not card_info.get("copy_id") or card_info.get("item_id") is None:
+                _conflict("sort_task_missing", "This swap has no incoming copy.")
+            new_item_id = int(card_info["item_id"])
+            new_source = _live_copy_location(
+                db, new_item_id, card_info.get("location") or {},
+                binders_by_id, user_id=user_id,
+            )
+        else:
+            new_item_id, new_source = new_item_location()
         expected_from = task.get("from") or copy_info.get("location") or {}
         old_from = dict(expected_from)
         if str(old_from.get("kind") or "none") == "none":

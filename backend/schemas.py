@@ -525,6 +525,7 @@ class SortOrganiseRequest(BaseModel):
     sections: List[str] = Field(default_factory=list)
     special_copy_ids: List[str] = Field(default_factory=list)
     answers: Dict[str, str] = Field(default_factory=dict)
+    ordered_swaps: Dict[str, str] = Field(default_factory=dict)
     add_wishes: StrictBool = True
 
 

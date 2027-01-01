@@ -161,3 +161,40 @@ export function movesOthersList(movesOthers) {
   }
   return []
 }
+
+/** Ordered-section swap offers in the preview, in their stable order. */
+export function orderedOffersList(preview) {
+  const offers = preview?.ordered_offers
+  if (!Array.isArray(offers)) return []
+  return offers.filter(offer => offer && typeof offer === 'object')
+}
+
+/** The stable key for one ordered swap offer. */
+export function orderedOfferKey(offer) {
+  const value = offer?.copy_id ?? offer?.id
+  return value == null ? '' : String(value)
+}
+
+/**
+ * The answer for one ordered swap offer: a local answer wins, then the
+ * server's echoed choice; anything else is unanswered.
+ */
+export function orderedOfferChoice(offer, choices) {
+  const key = orderedOfferKey(offer)
+  const local = choices && typeof choices === 'object' && !Array.isArray(choices)
+    ? choices[key]
+    : null
+  if (local === 'swap' || local === 'keep') return local
+  if (offer?.choice === 'swap' || offer?.choice === 'keep') return offer.choice
+  return null
+}
+
+/** The `ordered_swaps` request field: only real answered offers are sent. */
+export function orderedSwapPayload(choices) {
+  const payload = {}
+  if (!choices || typeof choices !== 'object' || Array.isArray(choices)) return payload
+  for (const [key, value] of Object.entries(choices)) {
+    if (value === 'swap' || value === 'keep') payload[String(key)] = value
+  }
+  return payload
+}

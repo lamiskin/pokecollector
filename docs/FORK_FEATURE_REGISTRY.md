@@ -611,6 +611,12 @@ Rules:
   Items, and a missing fossil leaves a wished gap. Fossil wishes are
   card-based because fossils have no dex number; Japanese fossil Item names
   are not in the bundled data yet.
+- **Ordered swaps in Organise (unreleased):** a better copy of the same card
+  waiting in a source binder is offered as a Swap it in / Keep mine comparison
+  on the Organise preview; an accepted swap becomes one tick task (old copy to
+  the hold binder, new copy in the ordered pocket) with exact untick, while
+  unanswered or kept offers stay listed and equal, worse, duplicate or spare
+  better copies are never offered.
 - **Visual ticking (fork-v1.67.1-19):** both tick lists show one binder spread
   at a time with glowing destination pockets, a confirm-all button and a box
   check of cards staying or leaving; answered questions collapse; uncertain
