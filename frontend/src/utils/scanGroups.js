@@ -20,6 +20,7 @@
 //   failed        recognition failed, or found no candidates
 //   done          already reviewed
 import { ownedQuantityForItem } from './ownedCue.js'
+import { itemsBetween } from './rangeSelection.js'
 import {
   DEFAULT_DUPLICATE_LEVEL,
   duplicateCaptureReason,
@@ -253,15 +254,13 @@ export function selectScanItemsBySet(items = [], key) {
  */
 export function selectScanRange(selectedIds, ordered = [], anchorId, targetId, selected = true) {
   const next = new Set(selectedIds)
-  const from = ordered.findIndex(item => item.id === anchorId)
-  const to = ordered.findIndex(item => item.id === targetId)
-  if (from < 0 || to < 0) {
+  const between = itemsBetween(ordered, item => item?.id, anchorId, targetId)
+  if (!between) {
     if (selected) next.add(targetId)
     else next.delete(targetId)
     return next
   }
-  const [low, high] = from <= to ? [from, to] : [to, from]
-  for (const item of ordered.slice(low, high + 1)) {
+  for (const item of between) {
     if (item.resolved) continue
     if (selected) next.add(item.id)
     else next.delete(item.id)

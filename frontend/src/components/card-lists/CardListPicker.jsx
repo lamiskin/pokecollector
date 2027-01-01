@@ -26,7 +26,10 @@ import {
   pickerCandidates,
   pickerSelectionSummary,
   selectAllPickerItems,
+  pickerEntryId,
 } from '../../utils/cardListPicker'
+import { useRangeSelection } from '../../hooks/useRangeSelection'
+import { preventShiftTextSelection } from '../../utils/rangeSelection'
 import { CardDisplay, withCollectionItemState } from '../card-system'
 import CardSelectionQuantityModal from '../card-system/CardSelectionQuantityModal'
 import { CollectionCardDisplay } from '../CollectionCardImage'
@@ -208,6 +211,12 @@ export default function CardListPicker({
         : { ...entry.normalized, origin: 'owned' }
     ),
   ), [catalogEntries, ownedEntries, maxQuantityById, selectionMode, source])
+  const rangeSelection = useRangeSelection({
+    items: displayedEntries,
+    getId: pickerEntryId,
+    canSelect: entry => !entry.blocked,
+    resetKey: JSON.stringify([source, search, type, set, language, variant, condition, showUnavailable, open]),
+  })
   const totalCatalogCards = Number(catalogData?.total_count) || catalogCards.length
   const hasMore = source === 'catalog'
     ? catalogCards.length < totalCatalogCards
@@ -219,6 +228,7 @@ export default function CardListPicker({
   }, [source, search, type, set, language, variant, condition])
 
   const clearSelection = () => {
+    rangeSelection.clear()
     setSelectedItems({})
     setSelectionNotice('')
   }
@@ -236,20 +246,31 @@ export default function CardListPicker({
     setSource(nextSource)
     resetFilters()
   }
-  const toggleSelection = (item, origin = 'owned') => {
-    const normalized = pickerItem(item, selectionMode, maxQuantityById)
-    const id = String(normalized.id)
-    const alreadyAdded = !exactCopyMode && existingIds.has(String(normalized.card.id))
-    const unavailable = unavailableIds.has(id) || binderPickerQuantityMaximum(normalized) < 1
-    if (alreadyAdded || (unavailable && !selectedIds.has(id))) return
+  const toggleSelection = (entry, event) => {
+    const origin = source === 'catalog' ? 'catalog' : 'owned'
+    const normalize = target => pickerItem(origin === 'catalog' ? target.card : target.item, selectionMode, maxQuantityById)
+    const id = pickerEntryId(entry)
+    const isSelected = selectedIds.has(id)
+    // A picked copy that is no longer free can still be unpicked.
+    if (entry.blocked && !isSelected) return
+    const picked = entry.blocked
+      ? { targets: [entry], selected: false }
+      : rangeSelection.pick(entry, event, isSelected)
+    if (!picked.targets.length) return
+    const next = { ...selectedItems }
+    for (const target of picked.targets) {
+      const normalized = normalize(target)
+      const targetId = String(normalized.id)
+      if (picked.selected) next[targetId] = next[targetId] || { ...normalized, origin }
+      else delete next[targetId]
+    }
+    const size = Object.keys(next).length
+    if (picked.selected && size > PICKER_SELECTION_LIMIT && size > selectedIds.size) {
+      setSelectionNotice(t('bulkRemoval.limit'))
+      return
+    }
     setSelectionNotice('')
-
-    setSelectedItems(current => {
-      const next = { ...current }
-      if (next[id]) delete next[id]
-      else next[id] = { ...normalized, origin }
-      return next
-    })
+    setSelectedItems(next)
   }
   const handleSelectAll = () => {
     const result = selectAllPickerItems(selectedItems, selectableCandidates, PICKER_SELECTION_LIMIT)
@@ -313,7 +334,8 @@ export default function CardListPicker({
 
   if (!open) return null
 
-  const renderOwnedCard = ({ item, normalized, alreadyAdded, unavailable }, index) => {
+  const renderOwnedCard = (entry, index) => {
+    const { item, normalized, alreadyAdded, unavailable } = entry
     const id = String(normalized.id)
     const card = normalized.card
     const selected = selectedIds.has(id)
@@ -337,7 +359,7 @@ export default function CardListPicker({
         stateIndicatorProps={{ card: cardState, alwaysShowQuantity: true, showWishlist: false }}
         unavailableReason={unavailableMessage}
         actionLabel={label?.('cardListPicker.selectCardAction', { name: card.name })}
-        onClick={() => toggleSelection(item)}
+        onClick={event => toggleSelection(entry, event)}
         overlay={exactCopyMode ? (
           <div className="absolute bottom-1 left-1 right-1 z-20 line-clamp-2 rounded-lg bg-black/80 px-1.5 py-1 text-center text-[9px] leading-tight text-white sm:bottom-2 sm:left-2 sm:right-2">
             {[item.variant || 'Normal', item.condition, ...printingDetailNames(item.printing_details)].filter(Boolean).join(' · ')}
@@ -406,12 +428,12 @@ export default function CardListPicker({
             </div>
           )}
 
-          <div className="max-h-[38rem] overflow-y-auto pr-1 pb-36 sm:pb-0">
+          <div className="max-h-[38rem] overflow-y-auto pr-1 pb-36 sm:pb-0" onMouseDown={preventShiftTextSelection}>
             <WindowedCardGrid measureRows={exactCopyMode} className="grid grid-cols-3 items-start gap-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8" data-testid="card-list-picker-grid" items={source === 'owned' ? displayedOwnedEntries : displayedCatalogEntries} getKey={entry => entry.normalized ? String(entry.normalized.id) : String(entry.card?.id ?? entry.id)} renderItem={(entry, index) => {
                 if (source === 'owned') return renderOwnedCard(entry, index)
                 const { card, blocked } = entry
                 const selected = selectedIds.has(String(card.id))
-                return <CardDisplay key={card.id} card={card} image={resolveCardImageUrl(card)} selected={selected} unavailableReason={blocked ? t('binderTypes.alreadyUsed') : ''} actionLabel={label?.('cardListPicker.selectCardAction', { name: card.name })} onClick={() => toggleSelection(card, 'catalog')} />
+                return <CardDisplay key={card.id} card={card} image={resolveCardImageUrl(card)} selected={selected} unavailableReason={blocked ? t('binderTypes.alreadyUsed') : ''} actionLabel={label?.('cardListPicker.selectCardAction', { name: card.name })} onClick={event => toggleSelection(entry, event)} />
               }} />
               {catalogLoading && <p className="col-span-full py-8 text-center text-xs text-text-muted">{t('common.loading')}</p>}
               {!catalogLoading && source === 'catalog' && debouncedSearch.length < 2 && <p className="col-span-full py-8 text-center text-xs text-text-muted">{t('cardListPicker.searchAllHint')}</p>}

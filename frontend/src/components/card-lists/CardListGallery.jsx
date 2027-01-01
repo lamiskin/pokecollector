@@ -2,6 +2,7 @@ import WindowedCardGrid from '../WindowedCardGrid'
 import { CollectionCardDisplay } from '../CollectionCardImage'
 import { CardDisplay, CardRequirementProgress, withCollectionItemState } from '../card-system'
 import { getEffectiveCardPrice } from '../../utils/prices'
+import { preventShiftTextSelection } from '../../utils/rangeSelection'
 
 export default function CardListGallery({
   entries = [],
@@ -19,7 +20,7 @@ export default function CardListGallery({
   const publicView = mode === 'public'
 
   return (
-    <WindowedCardGrid className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 md:grid-cols-6 lg:grid-cols-8" data-testid="card-list-gallery" items={entries} renderItem={(entry, index) => {
+    <WindowedCardGrid className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 md:grid-cols-6 lg:grid-cols-8" data-testid="card-list-gallery" items={entries} onMouseDown={selection?.active ? event => preventShiftTextSelection(event) : undefined} renderItem={(entry, index) => {
         const card = entry.card || entry
         const requiredQuantity = Math.max(1, Number(entry.required_quantity ?? card.required_quantity ?? card.quantity) || 1)
         const ownedQuantity = Math.min(requiredQuantity, Math.max(0, Number(entry.available_quantity ?? entry.owned_quantity ?? card.owned_quantity) || 0))
@@ -76,7 +77,7 @@ export default function CardListGallery({
               <CardRequirementProgress ownedQuantity={ownedQuantity} requiredQuantity={requiredQuantity} progressLabel={progressLabel} />
             ) : undefined}
             onClick={selection?.active ? undefined : () => onOpen?.(entry, index)}
-            onSelect={selection?.active ? () => selection.toggle(entry) : undefined}
+            onSelect={selection?.active ? event => selection.toggle(entry, event) : undefined}
             selected={selection?.selectedIds.has(entry.binder_card_id ?? entry.id) || false}
             unavailableReason={selection?.active && selection.locked ? t('common.loading') : undefined}
             actionLabel={label?.('cardListPicker.openCard', { name: card.name || card.id })}

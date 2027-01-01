@@ -25,7 +25,11 @@ The hooks fall into a few families:
 - **Selection** — `useBulkRemoval` (selection, confirmation and cache invalidation
   shared by collection, binder and deck views; loose-collection mode signs loose
   counts and sends `loose_only`/expected counts, while collection binder removal
-  can offer the off-by-default collection-delete checkbox)
+  can offer the off-by-default collection-delete checkbox) and
+  `useRangeSelection` (anchor-based Shift-click ranges over the current filtered
+  and sorted items, keyed by `resetKey` and clearing on leaving select mode;
+  `pick(item, event, isSelected)` returns `{targets, selected}` and is called in
+  the event handler, never in a state updater, skipping blocked items)
 - **Navigation / scroll** — `useListScrollRestoration` (module of helpers + hooks,
   including `usePageScrollReset`)
 - **UI appearance** — `useTheme`
@@ -141,12 +145,15 @@ query-only changes or hashes.
 
 **Bulk removal (write path).**
 `useBulkRemoval({ items, kind, scopeKey, remove, t, blocked })` owns the
-selection set, select-all/clear, and the confirm-then-remove loop. It calls the
-caller's `remove` for the selected entries, then invalidates the shared card
-state, collection-photo state and TCGDex-language queries so tiles, binder
-pages and product links re-fetch. `BulkRemovalToolbar` renders its
-`BulkRemovalToggle`/`BulkRemovalActions` in Collection, BinderDetail and
-DeckEditor.
+selection set, select-all/clear, and the confirm-then-remove loop. Its
+`toggle(item, event)` uses `useRangeSelection` with a `resetKey` of
+`scopeKey:visibleKey`, so Shift-click ranges over the visible items (rejecting a
+range beyond 500 with the existing limit error) and the anchor survives a
+refetch but not a filter/sort change. It calls the caller's `remove` for the
+selected entries, then invalidates the shared card state, collection-photo state
+and TCGDex-language queries so tiles, binder pages and product links re-fetch.
+`BulkRemovalToolbar` renders its `BulkRemovalToggle`/`BulkRemovalActions` in
+Collection, BinderDetail and DeckEditor.
 
 **Scan photo (read path).**
 `fetchScanPhotoToKeep(jobId, item)` (same file) makes the same choice for the
@@ -187,6 +194,8 @@ until the reviewer asks for the original. `source` is `'collectorvision'` or
   `hasFilterUrlState`, etc.).
 - **`../utils/queryInvalidation`** — `useBulkRemoval` invalidates the shared
   card/photo/language query families after a removal.
+- **`../utils/rangeSelection`** — pure `itemsBetween`, `isRangeEvent` and
+  `preventShiftTextSelection` helpers backing `useRangeSelection`.
 - **`react-router-dom`** — `useDynamicFilterUrlState` uses `useSearchParams`;
   the scroll module uses `useLocation` / `useNavigate` / `useNavigationType` and
   relies on `BrowserRouter` (not a data router); `usePageScrollReset` also uses
@@ -207,6 +216,9 @@ until the reviewer asks for the original. `source` is `'collectorvision'` or
     `optimisticQuantities` over deck entries to render optimistic
     `required_quantity` and uses `pendingEntryIds` for per-entry busy state.
   - `useBulkRemoval` — `pages/Collection.jsx`, `BinderDetail.jsx`, `DeckEditor.jsx`.
+  - `useRangeSelection` — `useBulkRemoval`, `SetDetail.jsx`, `CardSearch.jsx`,
+    `Wishlist.jsx`, `Products.jsx` (and `CardListGallery.jsx` through
+    `useBulkRemoval`).
   - `useScanItemPhoto` — `components/ScanReview.jsx`, `ScanCustomCardModal.jsx`,
     `pages/ScanQueue.jsx`. Returns `{ url, source, status, originalUrl,
     originalStatus, loadOriginal }`; `status` (`loading`/`ready`/`missing`/

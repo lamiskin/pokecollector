@@ -1878,3 +1878,26 @@ test('planned Binder whole-request failure shows an error and keeps every select
   await expect(page.getByRole('button', { name: 'Add (2)', exact: true })).toBeVisible()
   await expect(page.getByText('2 selected')).toBeVisible()
 })
+
+test('Binder picker Shift-click selects a range across unmounted cards', async ({ page }) => {
+  const largeCollection = Array.from({ length: 80 }, (_, index) => ({
+    ...collection[index % collection.length],
+    id: 4000 + index,
+    card_id: `range-${index + 1}`,
+    quantity: 1,
+    card: card(index + 1, { id: `range-${index + 1}`, card_id: `range-${index + 1}`, name: `Range card ${index + 1}` }),
+  }))
+  await page.route('**/api/collection/', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(largeCollection) }))
+
+  await page.goto('/binders/10')
+  await page.getByRole('button', { name: 'Add cards', exact: true }).click()
+  const grid = page.getByTestId('card-list-picker-grid')
+  await page.getByRole('button', { name: 'Select Range card 1', exact: true }).click()
+  await grid.evaluate(element => { element.parentElement.scrollTop = element.parentElement.scrollHeight })
+  const last = page.getByRole('button', { name: 'Select Range card 80', exact: true })
+  await last.click({ modifiers: ['Shift'] })
+  await expect(page.getByRole('button', { name: 'Add (80)', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => String(window.getSelection()))).toBe('')
+  await last.click({ modifiers: ['Shift'] })
+  await expect(page.getByRole('button', { name: 'Add (79)', exact: true })).toBeVisible()
+})

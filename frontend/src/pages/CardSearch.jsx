@@ -34,6 +34,8 @@ import {
 import { useDynamicFilterUrlState } from '../hooks/useDynamicFilterUrlState'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import PrintingDetailSelector from '../components/PrintingDetailSelector'
+import { useRangeSelection } from '../hooks/useRangeSelection'
+import { preventShiftTextSelection } from '../utils/rangeSelection'
 
 export const CARD_CODE_NUMBER_RE = /^([A-Za-z0-9]+)\s+(\d+)$/
 
@@ -329,6 +331,11 @@ export default function CardSearch() {
     enabled: !!hasQuery,
     placeholderData: (prev) => prev,
   })
+  const rangeSelection = useRangeSelection({
+    items: data?.data || [],
+    getId: card => card.id,
+    resetKey: JSON.stringify(queryParams),
+  })
 
   const totalPages = data ? getLastCardSearchPage(data.total_count, pageSize) : 0
   const hasUrlSearchState = Array.from(searchParams.keys()).length > 0
@@ -486,16 +493,21 @@ export default function CardSearch() {
 
   const cardLang = (card) => card._lang || card.lang || (langFilter === 'all' ? 'en' : langFilter)
 
-  const toggleSelected = (card) => {
+  const toggleSelected = (card, event) => {
+    const { targets, selected } = rangeSelection.pick(card, event, selectedItems.has(card.id))
+    if (!targets.length) return
     setSelectedItems(prev => {
       const next = new Map(prev)
-      if (next.has(card.id)) next.delete(card.id)
-      else next.set(card.id, { card_id: card.id, lang: cardLang(card), variant: getDefaultVariantOrNull(card) })
+      for (const target of targets) {
+        if (selected) next.set(target.id, { card_id: target.id, lang: cardLang(target), variant: getDefaultVariantOrNull(target) })
+        else next.delete(target.id)
+      }
       return next
     })
   }
 
   const selectAllOnPage = () => {
+    rangeSelection.clear()
     setSelectedItems(prev => {
       const next = new Map(prev)
       for (const card of (data?.data || [])) {
@@ -505,9 +517,10 @@ export default function CardSearch() {
     })
   }
 
-  const clearSelection = () => setSelectedItems(new Map())
+  const clearSelection = () => { rangeSelection.clear(); setSelectedItems(new Map()) }
 
   const exitSelectMode = () => {
+    rangeSelection.clear()
     setSelectMode(false)
     setSelectedItems(new Map())
     setBulkPrintingDetails([])
@@ -522,6 +535,7 @@ export default function CardSearch() {
       return r.data?.data || []
     },
     onSuccess: (cards) => {
+      rangeSelection.clear()
       setSelectedItems(prev => {
         const next = new Map(prev)
         for (const card of cards) {
@@ -608,7 +622,7 @@ export default function CardSearch() {
             <PenLine size={14} />
             {t('cardSearch.createCustomCard')}
           </button>
-          {hasQuery && <SelectionToggle label={t('bulkRemoval.select')} disabled={isLoading || !data?.data?.length} onClick={() => setSelectMode(true)} />}
+          {hasQuery && <SelectionToggle label={t('bulkRemoval.select')} disabled={isLoading || !data?.data?.length} onClick={() => { rangeSelection.clear(); setSelectMode(true) }} />}
         </div>}>
           <button type="button" className="btn-ghost text-sm" disabled={!data?.data?.length || isLoading || bulkAddMutation.isPending} onClick={selectAllOnPage}>
             {t('cardSearch.selectPage')}
@@ -862,7 +876,7 @@ export default function CardSearch() {
               </button>
             </div>
           ) : (
-            <WindowedCardGrid className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4" items={data.data || []} renderItem={(card) => {
+            <WindowedCardGrid className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4" items={data.data || []} onMouseDown={selectMode ? event => preventShiftTextSelection(event) : undefined} renderItem={(card) => {
                 const imgSrc = card.images?.small || card.images_small || (card.image ? `${card.image}/low.webp` : null) || card.custom_image_proxy_url || null
                 const isSelected = selectedItems.has(card.id)
                 const cardPrice = getPrimaryCardPrice(card, getDefaultVariant(card), pricePrimary, pricePrimaryField)
@@ -875,9 +889,9 @@ export default function CardSearch() {
                     dimWhenUnowned
                     languageLabel={card._lang && langFilter === 'all' ? tcgdexLanguageLabel(card._lang) : null}
                     selected={selectMode && isSelected}
-                    onSelect={selectMode ? () => toggleSelected(card) : undefined}
-                    onClick={() => {
-                      if (selectMode) toggleSelected(card)
+                    onSelect={selectMode ? event => toggleSelected(card, event) : undefined}
+                    onClick={event => {
+                      if (selectMode) toggleSelected(card, event)
                       else {
                         setSelectedCardTab('add')
                         setSelectedCard(card)

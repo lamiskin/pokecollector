@@ -24,6 +24,8 @@ import BinderWishForm from '../components/binders/BinderWishForm'
 import Modal from '../components/ui/Modal'
 import { binderMessage, wishDetails, wishNamesCard, wishTitle } from '../utils/binderLayout'
 import '../components/binders/binder-layout.css'
+import { useRangeSelection } from '../hooks/useRangeSelection'
+import { preventShiftTextSelection } from '../utils/rangeSelection'
 
 const WISHLIST_FILTER_DEFINITIONS = {
   where: { param: 'where', default: '' },
@@ -392,13 +394,29 @@ export default function Wishlist() {
   }), { by: sortBy, order: sortOrder, priceField: pricePrimaryField, titleOf }),
   [entries, where, search, filterSet, filterRarity, filterMinPrice, filterMaxPrice, filterHasAlert, sortBy, sortOrder, pricePrimaryField, titleOf, convertDisplayToEur])
 
+  const rangeSelection = useRangeSelection({
+    items: shown,
+    getId: entry => entry.key,
+    resetKey: `${where}:${search}:${filterSet}:${filterRarity}:${filterMinPrice}:${filterMaxPrice}:${filterHasAlert}:${sortBy}:${sortOrder}`,
+  })
+  useEffect(() => { if (!picked) rangeSelection.clear() }, [picked, rangeSelection.clear])
+
   // Only what is on screen is removed, so a filter never hides a removal.
   const selected = picked ? shown.filter(entry => picked.has(entry.key)) : []
-  const togglePicked = key => setPicked(current => {
-    const next = new Set(current)
-    if (!next.delete(key)) next.add(key)
-    return next
-  })
+  const togglePicked = (key, event) => {
+    const entry = shown.find(candidate => candidate.key === key)
+    if (!entry) return
+    const { targets, selected: nextSelected } = rangeSelection.pick(entry, event, Boolean(picked?.has(key)))
+    if (!targets.length) return
+    setPicked(current => {
+      const next = new Set(current || [])
+      for (const target of targets) {
+        if (nextSelected) next.add(target.key)
+        else next.delete(target.key)
+      }
+      return next
+    })
+  }
   // A card that a slot also wants stays listed for that slot unless the slot is
   // cleared too, so the question says so and leaves the binders alone by default.
   const removeSelected = async () => {
@@ -436,11 +454,11 @@ export default function Wishlist() {
         </div>
         <SelectionActions active={Boolean(picked)} label={t('bulkRemoval.actions')} status={`${selected.length} ${t('cardSearch.selected')}`}
           defaultActions={<div className="flex flex-wrap gap-2">
-            {entries.length > 0 && <SelectionToggle label={t('bulkRemoval.select')} disabled={removeMutation.isPending} onClick={() => { setEditingId(null); setPicked(new Set()) }} />}
+            {entries.length > 0 && <SelectionToggle label={t('bulkRemoval.select')} disabled={removeMutation.isPending} onClick={() => { rangeSelection.clear(); setEditingId(null); setPicked(new Set()) }} />}
             <button type="button" className="btn-primary min-h-11" onClick={() => setWishForm(true)}><Plus size={16} aria-hidden /> {t('wishlist.addWish')}</button>
           </div>}>
-          <button type="button" className="btn-ghost text-sm" disabled={removeMutation.isPending || !shown.length} onClick={() => setPicked(new Set(shown.map(entry => entry.key)))}>{t('bulkRemoval.selectVisible')}</button>
-          <button type="button" className="btn-ghost text-sm" disabled={removeMutation.isPending} onClick={() => setPicked(null)}>{t('bulkRemoval.cancelSelection')}</button>
+          <button type="button" className="btn-ghost text-sm" disabled={removeMutation.isPending || !shown.length} onClick={() => { rangeSelection.clear(); setPicked(new Set(shown.map(entry => entry.key))) }}>{t('bulkRemoval.selectVisible')}</button>
+          <button type="button" className="btn-ghost text-sm" disabled={removeMutation.isPending} onClick={() => { rangeSelection.clear(); setPicked(null) }}>{t('bulkRemoval.cancelSelection')}</button>
           <button type="button" className="btn-danger text-sm" disabled={removeMutation.isPending || !selected.length} onClick={removeSelected}>{t('bulkRemoval.removeSelected')}</button>
         </SelectionActions>
       </div>
@@ -532,10 +550,10 @@ export default function Wishlist() {
               <p className="text-text-muted">{t('wishlist.noResults')}</p>
             </div>
           ) : (
-            <ul aria-label={t('wishlist.title')} className={view === 'pictures' ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6' : 'space-y-2'}>
+            <ul aria-label={t('wishlist.title')} onMouseDown={picked ? event => preventShiftTextSelection(event) : undefined} className={view === 'pictures' ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6' : 'space-y-2'}>
               {shown.map(entry => <WishlistEntry key={entry.key} entry={entry} view={view} title={titleOf(entry)} t={t} formatPrice={formatPrice} priceField={pricePrimaryField}
                 editing={entry.item && editingId === entry.item.id} quantityBusy={quantityMutation.isPending}
-                selecting={Boolean(picked)} selected={Boolean(picked?.has(entry.key))} onToggle={() => { if (!removeMutation.isPending) togglePicked(entry.key) }}
+                selecting={Boolean(picked)} selected={Boolean(picked?.has(entry.key))} onToggle={event => { if (!removeMutation.isPending) togglePicked(entry.key, event) }}
                 onOpen={() => entry.item ? setSelectedItem(entry.item) : setWishForm(entry.wish)}
                 onEdit={() => setEditingId(entry.item.id)} onEditDone={() => setEditingId(null)}
                 onQuantity={delta => changeQuantity(entry.item, delta)} onGot={() => gotEntry(entry)} onRemove={() => removeEntry(entry)} />)}

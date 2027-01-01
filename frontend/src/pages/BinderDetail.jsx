@@ -586,8 +586,8 @@ export default function BinderDetail() {
         <ArrowLeft size={14} /> {t('nav.binders')}
       </button>}
 
-      <header className={`flex items-start justify-between gap-3 sm:flex-wrap ${bulkRemoval.active ? 'lg:sticky lg:top-3 lg:z-30' : ''}`}>
-        <div className="min-w-0 flex-1 sm:flex-initial">
+      <header className={`flex items-start justify-between gap-3 sm:flex-wrap ${showSearch ? 'flex-wrap' : ''} ${bulkRemoval.active ? 'lg:sticky lg:top-3 lg:z-30' : ''}`}>
+        <div className={`min-w-0 flex-1 sm:flex-initial ${showSearch ? 'basis-full sm:basis-auto' : ''}`}>
           <div className="flex items-center gap-2 sm:flex-wrap">
             <button type="button" onClick={() => navigate('/binders')} className={`btn-ghost min-h-11 min-w-11 shrink-0 px-2 py-1.5 sm:min-h-0 sm:min-w-0 ${pagesView ? '' : 'sm:hidden'}`} aria-label={t('nav.binders')} title={t('nav.binders')}><ArrowLeft size={16} aria-hidden /></button>
             <div className="hidden h-3 w-3 flex-shrink-0 rounded-full sm:block" style={{ backgroundColor: binder?.color }} />
@@ -609,7 +609,7 @@ export default function BinderDetail() {
           <p className="text-xs text-text-muted mt-1">{formatBinderCountSummary(totalCount, uniqueCount, t)}{pagesView && ` · ${binderMessage(t, 'binderValueLine', { value: hasMissingPriceData ? t('binderTypes.noPriceData') : formatPrice(displayedValue) })}`}</p>
         </div>
         {showSearch ? (
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <span className="rounded-full bg-brand-red/15 px-2.5 py-1 text-xs font-medium text-brand-red">{t('binderTypes.addingCards')}</span>
             <button type="button" onClick={toggleAddMode} className="btn-secondary min-h-11 flex-shrink-0 px-3 sm:min-h-0 sm:px-4" aria-expanded="true">
               <X size={16} aria-hidden /> <span>{t('common.close')}</span>
