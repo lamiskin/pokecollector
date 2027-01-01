@@ -408,58 +408,155 @@ class SortRulesContractTests(SortInvariantCases):
         self.assertEqual(self._wishes(), [])
         self.assertEqual(self.physical_snapshot(), before)
 
-    def test_organise_never_places_a_card_into_an_ordered_page(self):
+    def test_organise_places_new_card_in_empty_ordered_slot_and_preview_shows_it(self):
         source = self.add_binder("Source", 2, {})
         target = self.add_binder(
             "Target", 4,
             {
                 "1": "ordered", "2": "ordered",
-                "3": "grass", "4": "grass",
+                "4": "grass",
                 "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
             },
         )
         bulbasaur = self.add_card("c-ord-org-bulba", "Bulbasaur", dex_ids=[1], types=["Grass"])
-        ivysaur = self.add_card("c-ord-org-ivy", "Ivysaur", dex_ids=[2], types=["Grass"])
         self.place_owned(bulbasaur, source, page=1, slots=(1,))
-        self.place_owned(ivysaur, source, page=2, slots=(1,))
+        body = {
+            "binder_ids": [source.id], "sections": ["grass"],
+            "special_copy_ids": [], "answers": {}, "add_wishes": True,
+        }
+        before = self.physical_snapshot()
+        preview = self.client.post("/api/sort/organise/preview", json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview_body = preview.json()
+        self.assertEqual(preview_body["counts"]["place"], 1)
+        ordered = next(
+            section for section in preview_body["sections"]
+            if section["section"] == "ordered"
+        )
+        self.assertEqual(
+            [(page["binder_id"], page["page"]) for page in ordered["pages"]],
+            [(target.id, 1)],
+        )
+        new_slots = [
+            slot for page in ordered["pages"] for slot in page["slots"]
+            if slot["state"] == "new"
+        ]
+        self.assertEqual(
+            [(slot["slot"], slot["card_id"]) for slot in new_slots],
+            [(1, bulbasaur.id)],
+        )
+        started = self.client.post("/api/sort/organise/start", json=body)
+        self.assertEqual(started.status_code, 200, started.text)
+        tasks = started.json()["tasks"]
+        self.assertEqual(len(tasks), 1, tasks)
+        task = tasks[0]
+        self.assertEqual(task["to"]["kind"], "pocket", task)
+        self.assertEqual((task["to"]["binder_id"], task["to"]["page"], task["to"]["slot"]), (target.id, 1, 1))
+        self.assertEqual(task["section"], "ordered")
+        self.assertEqual(task["ordered"]["label"], "Kanto 1–151")
+        rev = started.json()["rev"]
+        ticked = self.client.post(
+            "/api/sort/organise/ticks",
+            json={"task_id": task["id"], "on": True, "rev": rev},
+        )
+        self.assertEqual(ticked.status_code, 200, ticked.text)
+        rev = ticked.json()["rev"]
+        self.db.expire_all()
+        placement = self.db.query(BinderPlacement).filter(
+            BinderPlacement.binder_id == target.id,
+            BinderPlacement.page == 1,
+            BinderPlacement.slot == 1,
+        ).one()
+        self.assertEqual(self.db.get(BinderCard, placement.binder_card_id).card_id, bulbasaur.id)
+        unticked = self.client.post(
+            "/api/sort/organise/ticks",
+            json={"task_id": task["id"], "on": False, "rev": rev},
+        )
+        self.assertEqual(unticked.status_code, 200, unticked.text)
+        self.assertEqual(self.physical_snapshot(), before)
+
+    def test_organise_b2_better_copy_of_ordered_card_is_left_and_never_swaps(self):
+        source = self.add_binder("Source", 2, {})
+        target = self.add_binder(
+            "Target", 4,
+            {
+                "1": "ordered", "2": "ordered",
+                "4": "grass",
+                "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+            },
+        )
+        card = self.add_card("c-ord-org-b2", "Bulbasaur", dex_ids=[1], types=["Grass"])
+        _, ordered_entry = self.place_owned(
+            card, target, page=1, slots=(1,), condition="LP",
+        )
+        self.place_owned(card, source, page=1, slots=(1,), condition="NM")
+        ordered_placements = self._placements_by_slot(target.id, 1)
         body = {
             "binder_ids": [source.id], "sections": ["grass"],
             "special_copy_ids": [], "answers": {}, "add_wishes": True,
         }
         preview = self.client.post("/api/sort/organise/preview", json=body)
         self.assertEqual(preview.status_code, 200, preview.text)
-        pages = [
-            (page["binder_id"], page["page"])
-            for section in preview.json()["sections"]
-            for page in section["pages"]
-        ]
-        self.assertNotIn((target.id, 1), pages)
-        self.assertNotIn((target.id, 2), pages)
+        preview_body = preview.json()
+        ordered_left = next(
+            group for group in preview_body["left"] if group["reason"] == "ordered"
+        )
+        self.assertEqual(
+            [card["card_id"] for card in ordered_left["cards"]],
+            [card.id],
+        )
+        self.assertTrue(all(
+            card["location"].get("kind") == "none"
+            for card in ordered_left["cards"]
+        ))
+        self.assertEqual(preview_body["counts"]["place"], 0)
         started = self.client.post("/api/sort/organise/start", json=body)
         self.assertEqual(started.status_code, 200, started.text)
-        tasks = started.json()["tasks"]
-        self.assertEqual(len(tasks), 2, tasks)
-        for task in tasks:
-            self.assertEqual(task["to"]["kind"], "pocket", task)
-            self.assertNotIn(task["to"]["page"], {1, 2})
-            self.assertIn(task["to"]["page"], {3, 4})
-            self.assertEqual(task["section"], "grass")
-        rev = started.json()["rev"]
-        for task in tasks:
-            ticked = self.client.post(
-                "/api/sort/organise/ticks",
-                json={"task_id": task["id"], "on": True, "rev": rev},
-            )
-            self.assertEqual(ticked.status_code, 200, ticked.text)
-            rev = ticked.json()["rev"]
+        self.assertEqual(started.json()["tasks"], [])
+        self.assertEqual(self._placements_by_slot(target.id, 1), ordered_placements)
+        self.assertEqual(self._placements_by_slot(source.id, 1), {1: card.id})
         self.db.expire_all()
-        self.assertEqual(
-            self.db.query(BinderPlacement).filter(
-                BinderPlacement.binder_id == target.id,
-                BinderPlacement.page.in_([1, 2]),
-            ).count(),
-            0,
+        self.assertIsNotNone(self.db.get(BinderCard, ordered_entry.id))
+
+    def test_organise_b4_ordered_slot_different_card_is_left_and_never_reflows(self):
+        source = self.add_binder("Source", 2, {})
+        target = self.add_binder(
+            "Target", 4,
+            {
+                "1": "ordered", "2": "ordered",
+                "3": "fire",
+                "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+            },
         )
+        occupant = self.add_card("c-ord-org-b4-holder", "Holder Mon", dex_ids=[4], types=["Fire"])
+        newcomer = self.add_card("c-ord-org-b4-new", "Newcomer Mon", dex_ids=[4], types=["Fire"])
+        self.place_owned(occupant, target, page=1, slots=(4,))
+        self.place_owned(newcomer, source, page=1, slots=(1,))
+        ordered_placements = self._placements_by_slot(target.id, 1)
+        body = {
+            "binder_ids": [source.id], "sections": ["fire"],
+            "special_copy_ids": [], "answers": {}, "add_wishes": True,
+        }
+        preview = self.client.post("/api/sort/organise/preview", json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview_body = preview.json()
+        ordered_left = next(
+            group for group in preview_body["left"] if group["reason"] == "ordered"
+        )
+        self.assertEqual(
+            [card["card_id"] for card in ordered_left["cards"]],
+            [newcomer.id],
+        )
+        self.assertTrue(all(
+            card["location"].get("kind") == "none"
+            for card in ordered_left["cards"]
+        ))
+        self.assertEqual(preview_body["counts"]["place"], 0)
+        started = self.client.post("/api/sort/organise/start", json=body)
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertEqual(started.json()["tasks"], [])
+        self.assertEqual(self._placements_by_slot(target.id, 1), ordered_placements)
+        self.assertEqual(self._placements_by_slot(source.id, 1), {1: newcomer.id})
 
     # ── established rules ────────────────────────────────────────────────
 

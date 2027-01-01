@@ -538,6 +538,7 @@ def _preview_sections(
     chosen_set = set(chosen_sections)
     ordered_sections = [section for section in SECTIONS if section in chosen_set]
     ordered_sections.extend(section for section in chosen_sections if section not in SECTIONS)
+    ordered_target_pages = {}
     targets = {}
     sources = set()
     planned_wanted = {}
@@ -550,6 +551,9 @@ def _preview_sections(
                 key = None
             if key is not None:
                 targets[key] = task
+                page_mark = pages_by_binder.get(key[0], {}).get(key[1])
+                if task.get("section") == ORDERED_MARK or page_mark == ORDERED_MARK:
+                    ordered_target_pages.setdefault(key[0], set()).add(key[1])
             if task.get("make_wishes") is True:
                 unit = task.get("unit") if isinstance(task.get("unit"), dict) else None
                 if unit and unit.get("is_family"):
@@ -597,6 +601,22 @@ def _preview_sections(
                 page_entries.append((section, binder_id, page, rows, columns))
                 page_keys.add((binder_id, page))
                 page_binder_ids.add(binder_id)
+    for binder_id in sorted(ordered_target_pages):
+        binder = binders_by_id.get(binder_id)
+        layout = binder.get("layout") if isinstance(binder, dict) and isinstance(binder.get("layout"), dict) else None
+        if not layout:
+            continue
+        try:
+            rows = int(layout.get("rows", 3))
+            columns = int(layout.get("columns", 3))
+        except (TypeError, ValueError):
+            continue
+        for page in sorted(ordered_target_pages[binder_id]):
+            if (binder_id, page) in page_keys:
+                continue
+            page_entries.append((ORDERED_MARK, binder_id, page, rows, columns))
+            page_keys.add((binder_id, page))
+            page_binder_ids.add(binder_id)
     wishes_map = {}
     if page_binder_ids:
         for row in (
@@ -700,8 +720,11 @@ def _preview_sections(
             "columns": columns,
             "slots": slots,
         })
+    section_order = list(ordered_sections)
+    if ordered_target_pages and ORDERED_MARK not in section_order:
+        section_order.append(ORDERED_MARK)
     payload = []
-    for section in ordered_sections:
+    for section in section_order:
         pages = by_section_pages.get(section, [])
         cards_count = sum(
             1
@@ -1161,7 +1184,7 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         if copy_item is None:
             continue
         if kind == "put":
-            tasks.append(_organise_task(
+            task = _organise_task(
                 copy_item,
                 unit_key_value=str(raw.get("unit_key")),
                 section=raw.get("section"),
@@ -1172,7 +1195,10 @@ def plan_organise(db, user, setup: dict, request) -> dict:
                 unit=raw.get("unit"),
                 task_id=f"organise:{copy_id}",
                 add_wishes=payload["add_wishes"],
-            ))
+            )
+            if isinstance(raw.get("ordered"), dict):
+                task["ordered"] = copy.deepcopy(raw.get("ordered"))
+            tasks.append(task)
             continue
         if kind == "box":
             box_reason = raw.get("reason")

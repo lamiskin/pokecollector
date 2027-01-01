@@ -944,13 +944,7 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
 
 
 def _unit_tasks(records, unit_key_value, context, world_state):
-    """Ordered rules first (one card per pocket), then ordinary unit tasks.
-
-    Organise moves cards between chosen type sections only; ordered sections
-    are never offered there and never receive Organise placements.
-    """
-    if context.get("organise"):
-        return _unit_tasks_plain(records, unit_key_value, context, world_state)
+    """Ordered rules first (one card per pocket), then ordinary unit tasks."""
     ordered_tasks = []
     remaining = []
     for record in records:

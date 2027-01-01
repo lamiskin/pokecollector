@@ -1222,6 +1222,125 @@ class SortInvariantCases(unittest.TestCase):
 
     # ── generated organise job ───────────────────────────────────────────
 
+    def _ordered_placement_rows(self):
+        self.db.expire_all()
+        ordered_pages = {}
+        for binder in self.db.query(Binder).all():
+            marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
+            pages = set()
+            for raw_page, mark in marks.items():
+                if mark != "ordered":
+                    continue
+                try:
+                    pages.add(int(raw_page))
+                except (TypeError, ValueError):
+                    continue
+            if pages:
+                ordered_pages[int(binder.id)] = pages
+        rows = []
+        for placement in self.db.query(BinderPlacement).order_by(BinderPlacement.id).all():
+            pages = ordered_pages.get(int(placement.binder_id))
+            if pages and int(placement.page) in pages:
+                rows.append((
+                    placement.id, placement.binder_id, placement.binder_card_id,
+                    placement.page, placement.slot,
+                ))
+        return sorted(rows)
+
+    def _assert_ordered_placements_unchanged(self, seed, stage, before, after):
+        after_set = set(after)
+        missing = [row for row in before if row not in after_set]
+        self.assertEqual(
+            missing, [],
+            f"seed {seed} {stage}: an existing ordered-section placement changed",
+        )
+
+    def _assert_organise_preview_matches_tasks(self, seed, preview, tasks):
+        self.assertEqual(
+            preview["counts"]["place"],
+            sum(1 for task in tasks if task_destination(task)[0] == "pocket"),
+            f"seed {seed}: preview place count differs from tasks",
+        )
+        self.assertEqual(
+            preview["counts"]["box"],
+            sum(1 for task in tasks if task_destination(task)[0] == "box"),
+            f"seed {seed}: preview box count differs from tasks",
+        )
+        self.assertEqual(
+            preview["counts"]["hold"],
+            sum(1 for task in tasks if task_destination(task)[0] == "hold"),
+            f"seed {seed}: preview hold count differs from tasks",
+        )
+        preview_slots = {}
+        for section in preview.get("sections") or []:
+            for page in section.get("pages") or []:
+                for slot in page.get("slots") or []:
+                    if slot.get("state") == "new":
+                        key = (page["binder_id"], page["page"], slot["slot"])
+                        preview_slots[key] = (slot.get("card_id"), section.get("section"))
+        task_slots = {}
+        for task in tasks:
+            destination = task_destination(task)
+            if destination[0] == "pocket":
+                key = destination[1:]
+                task_slots[key] = (task.get("card_id"), task.get("section"))
+        self.assertEqual(
+            preview_slots, task_slots,
+            f"seed {seed}: preview section pockets differ from organise tasks; "
+            f"preview={preview} tasks={tasks}",
+        )
+        copy_ids = [
+            str((task.get("copy") or {}).get("copy_id"))
+            for task in tasks if isinstance(task.get("copy"), dict)
+        ]
+        self.assertEqual(len(copy_ids), len(set(copy_ids)), f"seed {seed}: duplicate copy task")
+        pocket_keys = [
+            task_destination(task)[1:] for task in tasks
+            if task_destination(task)[0] == "pocket"
+        ]
+        self.assertEqual(len(pocket_keys), len(set(pocket_keys)), f"seed {seed}: duplicate pocket task")
+        self.assertEqual(
+            len(tasks),
+            sum(int(preview["counts"].get(key, 0)) for key in ("place", "box", "hold")),
+            f"seed {seed}: preview counts do not match the organise task count",
+        )
+        def location_key(location):
+            location = location if isinstance(location, dict) else {}
+            return (
+                str(location.get("kind") or ""), location.get("binder_id"),
+                location.get("page"), location.get("slot"),
+            )
+        left_keys = {
+            (card.get("card_id"), location_key(card.get("location")))
+            for group in preview.get("left") or []
+            for card in group.get("cards") or []
+        }
+        for task in tasks:
+            copy_item = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+            key = (
+                task.get("card_id") or copy_item.get("card_id"),
+                location_key(copy_item.get("location") or task.get("from")),
+            )
+            self.assertNotIn(
+                key, left_keys,
+                f"seed {seed}: a card is both staying and moving: {task}",
+            )
+        def source_key(task):
+            location = task.get("from") if isinstance(task.get("from"), dict) else {}
+            not_placed = 1 if location.get("kind") in {"not_placed", "none"} else 0
+            def number(key):
+                value = location.get(key)
+                try:
+                    return int(value) if value is not None else 10**9
+                except (TypeError, ValueError):
+                    return 10**9
+            return (not_placed, number("binder_id"), number("page"), number("slot"), str(task.get("id")))
+        self.assertEqual(
+            [str(task.get("id")) for task in tasks],
+            [str(task.get("id")) for task in sorted(tasks, key=source_key)],
+            f"seed {seed}: organise tasks are not in source binder/page/pocket order",
+        )
+
     def run_organise_seed(self, seed):
         rnd = random.Random(seed * 1000 + 7)
         binders, families, _pile_specs = self._generate_world(rnd, seed)
@@ -1277,106 +1396,17 @@ class SortInvariantCases(unittest.TestCase):
         started = start_response.json()
         tasks = started["tasks"]
         setup = self.setup_value
-        # Preview counts match the frozen list; pocket grids name the exact tasks.
-        self.assertEqual(
-            preview["counts"]["place"],
-            sum(1 for task in tasks if task_destination(task)[0] == "pocket"),
-            f"seed {seed}: preview place count differs from tasks",
-        )
-        self.assertEqual(
-            preview["counts"]["box"],
-            sum(1 for task in tasks if task_destination(task)[0] == "box"),
-            f"seed {seed}: preview box count differs from tasks",
-        )
-        self.assertEqual(
-            preview["counts"]["hold"],
-            sum(1 for task in tasks if task_destination(task)[0] == "hold"),
-            f"seed {seed}: preview hold count differs from tasks",
-        )
-        preview_slots = {}
-        for section in preview.get("sections") or []:
-            for page in section.get("pages") or []:
-                for slot in page.get("slots") or []:
-                    if slot.get("state") == "new":
-                        key = (page["binder_id"], page["page"], slot["slot"])
-                        preview_slots[key] = slot.get("card_id")
-        task_slots = {}
-        for task in tasks:
-            destination = task_destination(task)
-            if destination[0] == "pocket":
-                key = destination[1:]
-                task_slots[key] = task.get("card_id")
-        self.assertEqual(
-            preview_slots, task_slots,
-            f"seed {seed}: preview section pockets differ from organise tasks; "
-            f"preview={preview} tasks={tasks}",
-        )
-        left_copy_ids = set()
-        for group in preview.get("left") or []:
-            for card in group.get("cards") or []:
-                left_copy_ids.add((card.get("card_id"), str(card.get("location"))))
-        task_copy_ids = {
-            str((task.get("copy") or {}).get("copy_id"))
-            for task in tasks if isinstance(task.get("copy"), dict)
-        }
-        # Every task has one unique copy and no pocket is targeted twice.
-        copy_ids = [
-            str((task.get("copy") or {}).get("copy_id"))
-            for task in tasks if isinstance(task.get("copy"), dict)
-        ]
-        self.assertEqual(len(copy_ids), len(set(copy_ids)), f"seed {seed}: duplicate copy task")
-        pocket_keys = [
-            task_destination(task)[1:] for task in tasks
-            if task_destination(task)[0] == "pocket"
-        ]
-        self.assertEqual(len(pocket_keys), len(set(pocket_keys)), f"seed {seed}: duplicate pocket task")
-        self.assertEqual(
-            len(tasks),
-            sum(int(preview["counts"].get(key, 0)) for key in ("place", "box", "hold")),
-            f"seed {seed}: preview counts do not match the organise task count",
-        )
-        def location_key(location):
-            location = location if isinstance(location, dict) else {}
-            return (
-                str(location.get("kind") or ""), location.get("binder_id"),
-                location.get("page"), location.get("slot"),
-            )
-        left_keys = {
-            (card.get("card_id"), location_key(card.get("location")))
-            for group in preview.get("left") or []
-            for card in group.get("cards") or []
-        }
-        for task in tasks:
-            copy_item = task.get("copy") if isinstance(task.get("copy"), dict) else {}
-            key = (
-                task.get("card_id") or copy_item.get("card_id"),
-                location_key(copy_item.get("location") or task.get("from")),
-            )
-            self.assertNotIn(
-                key, left_keys,
-                f"seed {seed}: a card is both staying and moving: {task}",
-            )
-        def source_key(task):
-            location = task.get("from") if isinstance(task.get("from"), dict) else {}
-            not_placed = 1 if location.get("kind") in {"not_placed", "none"} else 0
-            def number(key):
-                value = location.get(key)
-                try:
-                    return int(value) if value is not None else 10**9
-                except (TypeError, ValueError):
-                    return 10**9
-            return (not_placed, number("binder_id"), number("page"), number("slot"), str(task.get("id")))
-        self.assertEqual(
-            [str(task.get("id")) for task in tasks],
-            [str(task.get("id")) for task in sorted(tasks, key=source_key)],
-            f"seed {seed}: organise tasks are not in source binder/page/pocket order",
-        )
+        self._assert_organise_preview_matches_tasks(seed, preview, tasks)
         # Task order within the frozen list follows production source order.
         self.setup_value = setup
         self._assert_no_duplicate_pockets(seed, "organise start")
         rev = started["rev"]
         before_ticks = self.physical_snapshot()
+        ordered_before = self._ordered_placement_rows()
         self.assertEqual(before_ticks, before_start, f"seed {seed}: start moved cards")
+        self._assert_ordered_placements_unchanged(
+            seed, "organise start", ordered_before, self._ordered_placement_rows(),
+        )
         for task in tasks:
             before = self.physical_snapshot()
             before_unplaced = {}
@@ -1428,6 +1458,10 @@ class SortInvariantCases(unittest.TestCase):
             after = self.physical_snapshot()
             self._assert_physical_conserved(seed, f"organise tick {task['id']}", before, after)
             self._assert_actual_task_destination(seed, task, before_unplaced)
+            self._assert_ordered_placements_unchanged(
+                seed, f"organise tick {task['id']}", ordered_before,
+                self._ordered_placement_rows(),
+            )
             overview = self.client.get("/api/sort/organise").json()
             self.assertIn(task["id"], overview["open"]["ticks"], f"seed {seed}: tick lost after reload")
             self.assertEqual(
@@ -1454,6 +1488,9 @@ class SortInvariantCases(unittest.TestCase):
         restored = self.physical_snapshot()
         self._assert_snapshots_equal(
             seed, "organise untick", before_ticks, restored,
+        )
+        self._assert_ordered_placements_unchanged(
+            seed, "organise untick", ordered_before, self._ordered_placement_rows(),
         )
         finish = self.client.post("/api/sort/organise/finish", json={"rev": rev})
         self.assertEqual(finish.status_code, 200, f"seed {seed}: {finish.text}")
@@ -1645,6 +1682,36 @@ class SortInvariantsSqliteTests(SortInvariantCases):
         broken_restore["wishes"] = broken_restore["wishes"][:-1]
         with self.assertRaises(AssertionError):
             self._assert_snapshots_equal(0, "control restore", before_restore, broken_restore)
+
+        # An Organise preview that omits an ordered destination named by a task
+        # is rejected by the preview/task consistency invariant.
+        ordered_task = {
+            "id": "organise:control-ordered",
+            "kind": "move",
+            "card_id": "control-ordered_en",
+            "card": {"copy_id": "placement:control-ordered"},
+            "copy": {
+                "copy_id": "placement:control-ordered",
+                "location": {"kind": "pocket", "binder_id": 1, "page": 1, "slot": 1},
+            },
+            "from": {"kind": "pocket", "binder_id": 1, "page": 1, "slot": 1},
+            "to": {"kind": "pocket", "binder_id": 2, "page": 1, "slot": 1},
+            "section": "ordered",
+        }
+        missing_ordered_preview = {
+            "counts": {"place": 1, "box": 0, "hold": 0, "left": 0},
+            "left": [], "sections": [],
+        }
+        with self.assertRaises(AssertionError):
+            self._assert_organise_preview_matches_tasks(
+                0, missing_ordered_preview, [ordered_task],
+            )
+
+        # A changed existing ordered placement is rejected.
+        with self.assertRaises(AssertionError):
+            self._assert_ordered_placements_unchanged(
+                0, "control ordered", [("placement:ordered", 1, 2, 1, 1)], [],
+            )
 
         # A box destination with a reason that disagrees with the preview text
         # is rejected by the consistency invariant.
