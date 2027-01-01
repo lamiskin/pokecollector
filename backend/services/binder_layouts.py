@@ -438,8 +438,6 @@ def remove_copy(db, user_id, binder_id, request):
         binder = owned_binder(db, user_id, binder_id, write=True)
         entries, placements = _entries(db, binder), _placements(db, binder)
         before = _snapshot(db, binder, entries, placements)
-    if binder.layout_pages is None:
-        raise HTTPException(409, "Enable a physical layout before removing copies")
     entry = next((e for e in entries if e.id == request.binder_card_id), None)
     if not entry:
         raise HTTPException(404, "Binder entry not found")

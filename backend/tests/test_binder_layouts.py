@@ -1052,6 +1052,30 @@ class BinderLayoutTests(unittest.TestCase):
         self.assertEqual(detail["locations"], [{"binder_name": "Example Binder", "page": 2, "slot": 4}])
         self.assertEqual(client.delete(entry_url, params={"release_placed": detail["release_token"]}).status_code, 200)
 
+    def test_a_copy_can_leave_a_binder_without_pages(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from api.auth import get_current_user
+        from api.binders import router as binders_router
+        from database import get_db
+        app = FastAPI()
+        app.include_router(binders_router, prefix="/api/binders")
+        app.dependency_overrides[get_db] = lambda: self.db
+        app.dependency_overrides[get_current_user] = lambda: self.user
+        client = TestClient(app)
+        url = f"/api/binders/{self.binder.id}"
+        state = client.get(f"{url}/layout").json()
+        self.assertIsNone(state["layout"])
+        removed = client.post(f"{url}/copies/remove", json={
+            "binder_card_id": self.entry.id, "placement_id": None, "remove_owned_copy": False,
+        })
+        self.assertEqual(removed.status_code, 200)
+        self.assertEqual(removed.json()["entries"][0]["quantity"], 2)
+        undone = client.post(f"{url}/layout/undo", json={"expected_revision": removed.json()["revision"]})
+        self.assertEqual(undone.status_code, 200)
+        self.assertEqual(undone.json()["entries"][0]["quantity"], 3)
+        self.assertIsNone(undone.json()["layout"])
+
     def test_explicit_account_erasure_cleans_only_that_owners_locations(self):
         from api.auth import delete_user
         self.configure()
