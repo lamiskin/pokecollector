@@ -2983,6 +2983,93 @@ def tick_sort_job(
         raise
 
 
+@router.post("/jobs/{job_id}/ticks/bulk")
+def bulk_tick_sort_job(
+    job_id: int,
+    body: SortTicksUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Tick or untick several tasks in one transaction; all succeed or none do."""
+    with db.no_autoflush:
+        lock_user_card_allocations(db, current_user.id)
+    job = _own_job(db, job_id, current_user, for_update=True)
+    state = _sort_job_state(job)
+    if state["status"] != "open":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "sort_job_closed", "message": "This sort has been finished."},
+        )
+    if body.rev != state["rev"]:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "stale_rev", "rev": state["rev"], "message": "The sort changed. Refresh and try again."},
+        )
+    setup = _job_setup(require_valid_sort_setup(db, current_user.id), state)
+    plan = state.get("plan")
+    if not isinstance(plan, dict) or not isinstance(plan.get("tasks"), list):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "sort_plan_missing", "message": "Make the plan before moving cards."},
+        )
+    task_ids = [str(task_id) for task_id in body.task_ids]
+    if len(set(task_ids)) != len(task_ids):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "sort_task_duplicate", "message": "A task is listed more than once."},
+        )
+    tasks_by_id = {
+        str(task.get("id")): task
+        for task in plan["tasks"] if isinstance(task, dict)
+    }
+    missing = [task_id for task_id in task_ids if task_id not in tasks_by_id]
+    if missing:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "sort_task_missing",
+                "message": "That task is not in this sort.",
+                "task_ids": missing,
+            },
+        )
+    try:
+        updated = copy.deepcopy(state)
+        changed_any = False
+        for task_id in task_ids:
+            try:
+                updated, changed = apply_tick(
+                    db, current_user.id, job.id, updated, setup,
+                    tasks_by_id[task_id], body.on,
+                )
+            except SortMoveError as error:
+                db.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": error.code,
+                        "message": error.message,
+                        "task_id": task_id,
+                    },
+                ) from error
+            changed_any = changed_any or changed
+        if changed_any:
+            updated["rev"] = int(state.get("rev", 0)) + 1
+            job.sort_state = updated
+            job.updated_at = datetime.datetime.utcnow()
+            db.commit()
+            db.refresh(job)
+        else:
+            db.rollback()
+        return _sort_view(
+            db, current_user, job, updated if changed_any else state, setup,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
 @router.post("/jobs/{job_id}/plan")
 def plan_sort_job(
     job_id: int,
