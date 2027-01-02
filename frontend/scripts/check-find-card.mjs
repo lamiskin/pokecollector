@@ -46,7 +46,9 @@ check('... labelled so reprints are told apart', setOptions(sets, 'en')[0].label
   const review = read('../src/components/ScanReview.jsx')
   const queue = read('../src/pages/ScanQueue.jsx')
   const dialog = read('../src/components/FindCardDialog.jsx')
-  check('every open scan offers "Not one of these?"', review.includes("t('scanner.findCardNotListed')") && review.includes("{onFindCard && noMatches && ("))
+  check('every open scan, including a failed one, offers "Not one of these?"',
+    review.includes("t('scanner.findCardNotListed')")
+      && review.includes("onFindCard && (noMatches || item.status === 'failed')"))
   check('candidates the scanner did not offer show where they came from as an icon on the card',
     review.includes("Icon: Camera,\n    key: 'scanner.candidateFromCamera',") && review.includes("Icon: Pointer,\n    key: 'scanner.candidateFromYou',")
       && review.includes('title={t(key)}') && review.includes('aria-label={t(key)}'))

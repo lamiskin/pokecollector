@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Loader2, Search } from 'lucide-react'
 
-import { addScanCandidate, getSets, lookupScanCards } from '../api/client'
+import { addScanCandidate, getApiErrorMessage, getSets, lookupScanCards } from '../api/client'
 import CardImage from './CardImage'
 import Modal from './ui/Modal'
 import { findCardPrefill, setOptions } from '../utils/findCardPrefill'
@@ -23,6 +23,7 @@ export default function FindCardDialog({ jobId, item, onClose, onPicked, t }) {
   const [filter, setFilter] = useState('')
   const [primed, setPrimed] = useState(false)
   const [result, setResult] = useState({ status: 'idle', cards: [] })
+  const [errorMessage, setErrorMessage] = useState('')
   const [picking, setPicking] = useState(null)
 
   // The scanner's reading fills the form once the sets have loaded, but never
@@ -48,30 +49,39 @@ export default function FindCardDialog({ jobId, item, onClose, onPicked, t }) {
   useEffect(() => {
     if (!setId || !number.trim()) {
       setResult({ status: 'idle', cards: [] })
+      setErrorMessage('')
       return undefined
     }
     let cancelled = false
+    setErrorMessage('')
     setResult(current => ({ ...current, status: 'loading' }))
     const timer = window.setTimeout(() => {
       lookupScanCards(jobId, item.id, { setId, number: number.trim(), lang })
         .then(data => { if (!cancelled) setResult({ status: 'done', cards: data?.cards || [] }) })
-        .catch(() => { if (!cancelled) setResult({ status: 'error', cards: [] }) })
+        .catch(error => {
+          if (!cancelled) {
+            setResult({ status: 'error', cards: [] })
+            setErrorMessage(getApiErrorMessage(error, t('scanner.actionFailed')))
+          }
+        })
     }, 250)
     return () => {
       cancelled = true
       window.clearTimeout(timer)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, item.id, setId, number, lang])
 
   const pick = async card => {
     setPicking(card.id)
+    setErrorMessage('')
     try {
       const updated = await addScanCandidate(jobId, item.id, card.id)
       const match = (updated?.matches || []).find(entry => entry.id === card.id) || card
       onPicked(updated || item, match)
-    } catch {
+    } catch (error) {
       setPicking(null)
-      setResult(current => ({ ...current, status: 'error' }))
+      setErrorMessage(getApiErrorMessage(error, t('scanner.actionFailed')))
     }
   }
 
@@ -104,10 +114,10 @@ export default function FindCardDialog({ jobId, item, onClose, onPicked, t }) {
           />
         </label>
 
+        {errorMessage ? <p role="alert" className="text-xs text-brand-red">{errorMessage}</p> : null}
         {result.status === 'loading' ? (
           <p className="flex items-center gap-2 text-xs text-text-muted"><Loader2 size={13} className="animate-spin" aria-hidden />{t('common.loading')}</p>
         ) : null}
-        {result.status === 'error' ? <p className="text-xs text-brand-red">{t('scanner.actionFailed')}</p> : null}
         {result.status === 'done' && !result.cards.length ? (
           <p className="text-xs text-text-muted">{t('scanner.findCardNone')}</p>
         ) : null}

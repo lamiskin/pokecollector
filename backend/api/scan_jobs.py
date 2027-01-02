@@ -1461,8 +1461,8 @@ def resolve_and_add_scan_job_item(
     def validate_review(row: ScanJobItem) -> None:
         if row.resolved:
             raise HTTPException(status_code=409, detail="This scan has already been handled.")
-        if row.status != "done":
-            raise HTTPException(status_code=409, detail="This scan is not ready to add.")
+        if row.status not in {"done", "failed"}:
+            raise HTTPException(status_code=409, detail="This scan is still being processed.")
         allowed_ids = {
             str(match.get("tcg_card_id") or "")
             for match in (row.matches or [])
@@ -2110,7 +2110,7 @@ def add_scan_candidate(
     item = _get_own_item(db, job_id, item_id, current_user)
     if item.resolved:
         raise HTTPException(status_code=409, detail="This scan has already been handled.")
-    if item.status != "done":
+    if item.status not in {"done", "failed"}:
         raise HTTPException(status_code=409, detail="This scan is still being processed.")
     card = db.get(Card, data.card_id)
     if card is None or card.is_custom:
