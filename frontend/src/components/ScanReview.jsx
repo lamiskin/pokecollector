@@ -1788,7 +1788,7 @@ export function ScanItemPanel({
                         <Plus size={14} aria-hidden /> {t('scanner.addCardManually')}
                       </button>
                     )}
-                    {onFindCard && noMatches && (
+                    {onFindCard && (noMatches || item.status === 'failed') && (
                       <button type="button" onClick={() => onFindCard(item)} className="btn-secondary justify-center">
                         <Search size={14} aria-hidden /> {t('scanner.findCard')}
                       </button>

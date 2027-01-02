@@ -60,12 +60,39 @@ def normalize_sort_state(raw) -> dict | None:
     return normalized
 
 
+def merge_choice_value(current, value):
+    """Merge one item's answers; a changed card discards answers for the old card.
+
+    Choosing another card (or correcting the card of an answer that did not
+    store a card_id) makes every earlier finish, decision, copy and section
+    answer refer to a card the collector is no longer looking at, so only the
+    fields in the new answer survive.
+    """
+    if not isinstance(value, dict):
+        return copy.deepcopy(value)
+    if not isinstance(current, dict):
+        return copy.deepcopy(value)
+    incoming_card = value.get("card_id")
+    if isinstance(incoming_card, str) and incoming_card:
+        current_card = current.get("card_id")
+        if not isinstance(current_card, str) or current_card != incoming_card:
+            return copy.deepcopy(value)
+    merged = copy.deepcopy(current)
+    for field, fieldValue in value.items():
+        fieldKey = str(field)
+        if fieldValue is None:
+            merged.pop(fieldKey, None)
+        else:
+            merged[fieldKey] = copy.deepcopy(fieldValue)
+    return merged
+
+
 def merge_choices(state: dict, changes: dict) -> dict:
     """Merge answers into a copy of state; a null value removes that key.
 
     Per-item answer objects merge field by field, so a later answer (a
     decision, a copy or a section) keeps the finish and condition already
-    answered for the same card.
+    answered for the same card. A card change clears the earlier answers.
     """
     updated = copy.deepcopy(state)
     choices = updated.setdefault("choices", {})
@@ -76,17 +103,6 @@ def merge_choices(state: dict, changes: dict) -> dict:
         if value is None:
             choices.pop(key, None)
             continue
-        current = choices.get(key)
-        if isinstance(value, dict) and isinstance(current, dict):
-            merged = copy.deepcopy(current)
-            for field, fieldValue in value.items():
-                fieldKey = str(field)
-                if fieldValue is None:
-                    merged.pop(fieldKey, None)
-                else:
-                    merged[fieldKey] = copy.deepcopy(fieldValue)
-            choices[key] = merged
-        else:
-            choices[key] = copy.deepcopy(value)
+        choices[key] = merge_choice_value(choices.get(key), value)
     updated["rev"] = int(updated.get("rev", 0)) + 1
     return updated

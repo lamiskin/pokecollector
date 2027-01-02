@@ -14,6 +14,7 @@ import {
   planSpreadTicks,
   runSpreadFill,
   sourceRuns,
+  spreadUntickTaskIds,
   spreadPagesForPage,
 } from './sortSpreads.js'
 
@@ -256,6 +257,19 @@ describe('spread tick ordering and sequential fill', () => {
     const plan = planSpreadTicks(onlyB, new Set(), new Map([...byId, ['x', external]]))
     expect(plan.ordered).toEqual([])
     expect(plan.blocked[0].task.id).toBe('b')
+  })
+
+  it('orders bulk untick latest-tick first and reversed plan order on ties', () => {
+    expect(spreadUntickTaskIds(spread, { a: { at: '2026-12-30T08:00:00' } })).toEqual(['a'])
+    expect(spreadUntickTaskIds(spread, {
+      a: { at: '2026-12-30T08:00:01' },
+      b: { at: '2026-12-30T08:00:03' },
+      c: { at: '2026-12-30T08:00:02' },
+    })).toEqual(['b', 'c', 'a'])
+    expect(spreadUntickTaskIds(spread, {
+      a: { at: '2026-12-30T08:00:00' },
+      b: { at: '2026-12-30T08:00:00' },
+    })).toEqual(['b', 'a'])
   })
 
   it('ticks sequentially using each returned rev and stops on first failure', async () => {

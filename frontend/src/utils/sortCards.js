@@ -214,6 +214,46 @@ export function sortVerdicts(view) {
   return Object.values(view?.verdicts && typeof view.verdicts === 'object' ? view.verdicts : {})
 }
 
+export function sortCheckCardCount(view) {
+  const verdicts = view?.verdicts && typeof view.verdicts === 'object' ? view.verdicts : {}
+  return Object.keys(verdicts).length
+}
+
+/** An ordered-section card answered Hold stays in the starting binder. */
+export function orderedHoldSortRecord(record) {
+  return record?.ordered?.action === 'hold' || record?.ordered_action === 'hold'
+}
+
+const STAYING_VERDICTS = new Set(['keep', 'same', 'stay'])
+
+export function isStayingSortRecord(record) {
+  return Boolean(record)
+    && (STAYING_VERDICTS.has(record.verdict) || orderedHoldSortRecord(record))
+}
+
+/** What still blocks the Check step, earliest stage first. */
+export function checkBlockers(view) {
+  if (!view) return []
+  const items = Array.isArray(view.items) ? view.items : []
+  const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
+  const blockers = []
+  const activeCount = items.filter(item => item && SORT_ACTIVE_STATUSES.has(item.status)).length
+  if (activeCount > 0) {
+    blockers.push({ stage: 'which_card', reason: 'processing', count: activeCount })
+  }
+  const whichCardCount = unsureSortItems(items, choices).length + missingSortQuestions(view).length
+  if (whichCardCount > 0) {
+    blockers.push({ stage: 'which_card', reason: 'which_card', count: whichCardCount })
+  }
+  const finishCount = finishSortQuestions(view).length + holoSortQuestions(view).length
+  if (finishCount > 0) blockers.push({ stage: 'finish', reason: 'finish', count: finishCount })
+  const chooseCount = chooseSortQuestions(view).length
+  if (chooseCount > 0) blockers.push({ stage: 'choose', reason: 'choose', count: chooseCount })
+  const placeCount = placeSortQuestions(view).length
+  if (placeCount > 0) blockers.push({ stage: 'place', reason: 'place', count: placeCount })
+  return blockers
+}
+
 /**
  * Where a refreshed page or another phone resumes: the first stage with
  * something unanswered, else a requested stage, the saved stage, or the first
@@ -262,14 +302,7 @@ export function stageBlocked(view, stage) {
   if (stage === 'scan_check' || stage === 'piles') return false
   if (stage === 'choose') return chooseSortQuestions(view).length > 0
   if (stage === 'place') return placeSortQuestions(view).length > 0
-  if (stage === 'check') {
-    return finishSortQuestions(view).length > 0
-      || holoSortQuestions(view).length > 0
-      || chooseSortQuestions(view).length > 0
-      || placeSortQuestions(view).length > 0
-      || missingSortQuestions(view).length > 0
-      || unsureSortItems(view.items, choices).length > 0
-  }
+  if (stage === 'check') return checkBlockers(view).length > 0
   if (stage === 'list') {
     return !(view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks))
   }

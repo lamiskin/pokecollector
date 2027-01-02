@@ -247,7 +247,7 @@ test('organise visual spread board, box check and screenshots', async ({ page },
   await expect(page.locator('.sort-pocket--incoming')).toHaveCount(4)
   await expect(page.locator('.sort-pocket--there')).toHaveCount(1)
   await expect(page.locator('.sort-pocket--leaving')).toHaveCount(1)
-  await expect(page.locator('.sort-pocket--empty').first()).toBeVisible()
+  await expect(page.locator('.sort-pocket--empty:not(.sort-pocket--peek)').first()).toBeVisible()
   await expect(page.locator('.sort-pocket--wanted')).toHaveCount(2)
   await expect(page.locator('[data-pocket-state="wanted"][data-wish-planned="false"]'))
     .toContainText('Jangmo-o')
@@ -264,21 +264,17 @@ test('organise visual spread board, box check and screenshots', async ({ page },
   await expect(page.locator('[data-pocket-state="incoming"] .sort-pocket-number').first()).toHaveText('1')
 
   await expect(page.locator('.sort-pocket--incoming .sort-pocket-art').first()).toHaveCSS('transform', /matrix/)
-  await page.locator('[data-task-id="organise:a"] .sort-pocket-zoom').click()
+  const rowZoom = page.locator('[data-sort-task="organise:a"] button[aria-label^="Zoom"]').first()
+  await rowZoom.click()
   const pocketZoom = page.getByRole('dialog')
   await expect(pocketZoom).toBeVisible()
   await expect(pocketZoom).toBeFocused()
   await expect(pocketZoom.locator('img').first()).toHaveCSS('object-fit', 'contain')
   await page.keyboard.press('Escape')
   await expect(pocketZoom).toHaveCount(0)
-  await expect(page.locator('[data-task-id="organise:a"] .sort-pocket-zoom')).toBeFocused()
-  await page.locator('.sort-pocket--wanted .sort-pocket-zoom').first().click()
-  const wantedZoom = page.getByRole('dialog')
-  await expect(wantedZoom).toBeVisible()
-  await expect(wantedZoom).toBeFocused()
+  await expect(rowZoom).toBeFocused()
+  await expect(page.locator('.sort-pocket-zoom')).toHaveCount(0)
   expect(tickWrites).toHaveLength(0)
-  await page.keyboard.press('Escape')
-  await expect(wantedZoom).toHaveCount(0)
   await expect(page.locator('[data-sort-task="organise:a"] button[aria-pressed]')).toHaveAttribute('aria-pressed', 'false')
   const reduced = await page.evaluate(() => {
     const style = document.styleSheets
@@ -481,12 +477,26 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
       rev += 1
       return json(buildView())
     }
+    if (path === '/api/sort/jobs/42/ticks/bulk' && method === 'POST') {
+      const body = request.postDataJSON()
+      if (body.rev !== rev) return json({ detail: { code: 'stale_rev', rev, message: 'The sort changed.' } }, 409)
+      for (const taskId of body.task_ids || []) {
+        if (body.on) ticks = { ...ticks, [taskId]: { task_id: taskId, on: true } }
+        else {
+          const next = { ...ticks }
+          delete next[taskId]
+          ticks = next
+        }
+      }
+      rev += 1
+      return json(buildView())
+    }
     return json([])
   })
 
   await page.goto('/sort/42')
   await expect(page.getByRole('heading', { name: 'Red Binder, pages 1–2' })).toBeVisible()
-  await page.locator('.sort-pocket-zoom').first().click()
+  await page.locator('[data-sort-task="put:101"] button[aria-label^="Zoom"]').first().click()
   const spreadZoom = page.getByRole('dialog')
   await expect(spreadZoom).toBeVisible()
   await expect(spreadZoom).toBeFocused()

@@ -159,6 +159,34 @@ class ScanCandidateTests(unittest.TestCase):
         self.db.refresh(self.item)
         self.assertEqual(self.item.confirmed_card_id, "sv03-177_en")
 
+    def test_a_failed_photo_can_be_found_and_added_by_hand(self):
+        self.item.status = "failed"
+        self.item.matches = []
+        self.item.recognized = None
+        self.db.commit()
+
+        found = self.client.get(self.url("lookup"), params={"set_id": "sv03", "number": "177"})
+        self.assertEqual(found.status_code, 200, found.text)
+        self.assertEqual([c["id"] for c in found.json()["cards"]], ["sv03-177_en"])
+        picked = self.client.post(self.url("candidates"), json={"card_id": "sv03-177_en"})
+        self.assertEqual(picked.status_code, 200, picked.text)
+        self.assertEqual(picked.json()["matches"][0]["id"], "sv03-177_en")
+        self.assertEqual(picked.json()["matches"][0]["_source"], "manual")
+        added = self.client.post(self.url("resolve-and-add"), json={
+            "confirmed_card_id": "sv03-177", "card_id": "sv03-177", "lang": "en",
+        })
+        self.assertEqual(added.status_code, 200, added.text)
+        self.db.refresh(self.item)
+        self.assertTrue(self.item.resolved)
+        self.assertEqual(self.item.confirmed_card_id, "sv03-177_en")
+
+    def test_a_pick_on_a_scan_still_processing_is_refused(self):
+        self.item.status = "processing"
+        self.db.commit()
+        picked = self.client.post(self.url("candidates"), json={"card_id": "sv03-177_en"})
+        self.assertEqual(picked.status_code, 409)
+        self.assertEqual(picked.json()["detail"], "This scan is still being processed.")
+
     def test_a_pick_must_be_a_catalogue_card_on_an_open_scan_of_the_caller(self):
         self.assertEqual(self.client.post(self.url("candidates"), json={"card_id": "nope_en"}).status_code, 404)
         self.app.dependency_overrides[get_current_user] = lambda: self.other

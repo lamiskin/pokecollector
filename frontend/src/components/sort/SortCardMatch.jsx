@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Check, Loader2, Search } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Check, Loader2, RefreshCw, Search } from 'lucide-react'
 
 import CardImage from '../CardImage'
+import { getApiErrorMessage, retryScanJobItem } from '../../api/client'
 import { CardZoomModal, PhotoThumb } from '../ScanReview'
 import { SortThumbnail, ZoomableImage } from '../SortArtwork'
 import { useScanItemPhoto } from '../../hooks/useScanItemPhoto'
@@ -47,8 +49,10 @@ export default function SortCardMatch({
   t,
 }) {
   const photo = useScanItemPhoto(jobId, item)
+  const queryClient = useQueryClient()
   const context = sortRecognizedSummary(item)
   const list = Array.isArray(matches) ? matches : []
+  const canRetry = item.status === 'failed' || (item.status === 'done' && list.length === 0)
   const initialIndex = Math.max(
     0,
     list.findIndex(match => String(match.id) === String(choiceCardId)),
@@ -56,6 +60,8 @@ export default function SortCardMatch({
   const [activeIndex, setActiveIndex] = useState(initialIndex)
   const [reopened, setReopened] = useState(false)
   const [zoomOpen, setZoomOpen] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const [retryError, setRetryError] = useState('')
 
   useEffect(() => {
     if (!choiceCardId) return
@@ -84,6 +90,20 @@ export default function SortCardMatch({
     if (updated) {
       setReopened(false)
       setZoomOpen(false)
+    }
+  }
+
+  async function retryPhoto() {
+    if (!canRetry || retrying || saving) return
+    setRetrying(true)
+    setRetryError('')
+    try {
+      await retryScanJobItem(jobId, item.id)
+      await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
+    } catch (error) {
+      setRetryError(getApiErrorMessage(error, t('scanner.actionFailed')))
+    } finally {
+      setRetrying(false)
     }
   }
 
@@ -292,6 +312,19 @@ export default function SortCardMatch({
       )}
 
       <div className="flex flex-wrap gap-2">
+        {canRetry ? (
+          <button
+            type="button"
+            disabled={saving || retrying || !item.has_image}
+            onClick={() => void retryPhoto()}
+            className="btn-secondary min-h-11 flex-1 justify-center text-xs disabled:opacity-50"
+          >
+            {retrying
+              ? <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+              : <RefreshCw size={13} aria-hidden="true" />}
+            {item.batch_mode ? t('scanner.retryIndividually') : t('common.retry')}
+          </button>
+        ) : null}
         {onFindCard ? (
           <button
             type="button"
@@ -318,6 +351,10 @@ export default function SortCardMatch({
           {saving ? t('sortCards.guide.skipping') : t('sortCards.guide.skipPhoto')}
         </button>
       </div>
+
+      {retryError ? (
+        <p role="alert" className="text-xs text-brand-red">{retryError}</p>
+      ) : null}
 
       {zoomOpen ? (
         <CardZoomModal

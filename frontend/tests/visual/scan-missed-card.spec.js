@@ -41,7 +41,7 @@ function match(id, name) {
   }
 }
 
-async function installScan(page) {
+async function installScan(page, { appendFrozen = false } = {}) {
   let items = [
     baseItem(801, 0, { recognized: { text: 'table edge' } }),
     baseItem(802, 1, { recognized: { text: 'empty' } }),
@@ -107,6 +107,14 @@ async function installScan(page) {
       return route.fulfill({ status: 200, contentType: 'image/png', body: PNG })
     }
     if (path === '/api/cards/recognize/jobs/388/items' && method === 'POST') {
+      if (appendFrozen) {
+        return json({
+          detail: {
+            code: 'sort_plan_frozen',
+            message: 'server raw frozen message',
+          },
+        }, 409)
+      }
       appendWrites.push(request.postData() || '')
       items = [
         ...items,
@@ -170,6 +178,24 @@ test('ordinary review keeps the photo for no-candidate items and offers skip all
   await page.screenshot({ path: `${SHOTS}/${project}-scan-review-no-match.png`, fullPage: true })
   await skipAll.click()
   await expect.poll(() => fixture.resolveWrites.map(entry => entry.id).sort()).toEqual([801, 802])
+})
+
+test('a frozen sort explains why a missed card photo cannot be added', async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 390, height: 844 })
+  const fixture = await installScan(page, { appendFrozen: true })
+  await page.goto('/scans/388')
+  await expect(page.getByText('Known Card').first()).toBeVisible()
+  await page.locator('[data-scan-missed-card="true"]').click()
+  const dialog = page.locator('[data-scan-missed-dialog="true"]')
+  await expect(dialog).toBeVisible()
+  await page.locator('[data-scan-missed-gallery="true"]').setInputFiles({
+    name: 'missed.png', mimeType: 'image/png', buffer: PNG,
+  })
+  await dialog.getByRole('button', { name: 'Add to this scan' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText(
+    "This scan's sort list is already made. Finish or stop the sort before adding photos.",
+  )
+  expect(fixture.appendWrites).toHaveLength(0)
 })
 
 test('ordinary review scans a missed card into the same job', async ({ page, isMobile }, testInfo) => {

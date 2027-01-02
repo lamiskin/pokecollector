@@ -390,6 +390,26 @@ async function installSortApi(page, {
       rev += 1
       return json(buildView())
     }
+    if (path === '/api/sort/jobs/42/ticks/bulk' && method === 'POST') {
+      const body = request.postDataJSON() || {}
+      for (const taskId of body.task_ids || []) {
+        if (!allowAllTicks && body.on && taskId === 'put:104') {
+          return json({ detail: { code: 'pocket_taken', message: 'That pocket is no longer empty. Nothing was changed.', task_id: taskId } }, 409)
+        }
+        if (!allowAllTicks && !body.on && taskId === 'swap:103') {
+          return json({ detail: { code: 'old_location_taken', message: 'The old place for a card is no longer free. Nothing was changed.', task_id: taskId } }, 409)
+        }
+        if (body.on) {
+          ticks = { ...ticks, [taskId]: { task_id: taskId, on: true, at: '2026-12-30T08:00:00' } }
+        } else if (ticks[taskId]) {
+          const next = { ...ticks }
+          delete next[taskId]
+          ticks = next
+        }
+      }
+      rev += 1
+      return json(buildView())
+    }
     if (path === '/api/sort/jobs/42/close' && method === 'POST') {
       let body = {}
       try { body = request.postDataJSON() || {} } catch { body = {} }
@@ -566,13 +586,9 @@ test('list offers changing answers and returns to the list', async ({ page }, te
   await openSortList(page)
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   await page.locator('[data-change-answers="true"]').click()
-  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Your answers' })).toBeVisible()
   await page.screenshot({ path: `/tmp/opencode/organise-swap-shots/${testInfo.project.name}-change-answers.png`, fullPage: true })
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
-  await page.getByRole('button', { name: 'Open the tick list' }).click()
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
-  await page.getByRole('button', { name: 'Put the cards away' }).click()
+  await page.locator('[data-answers-back="true"]').click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
 })
 

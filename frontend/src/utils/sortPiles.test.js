@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildSortPiles, checkedPileIds, pileEntryCounts } from './sortPiles.js'
+import {
+  buildSortPiles,
+  checkedPileIds,
+  checkedPileKeys,
+  pileEntryCheckKey,
+  pileEntryCounts,
+} from './sortPiles.js'
 
 const binders = new Map([
   [5, { id: 5, name: 'Hold Binder' }],
@@ -92,5 +98,73 @@ describe('sort pile checklists', () => {
     const placed = groups.find(group => group.name === 'Black Binder').entries[0]
     expect(placed.itemId).toBe(205)
     expect(placed.duplicate).toBe(false)
+  })
+
+  it('lists an ordered-section hold in the starting binder pile and staying entries', () => {
+    const holdItems = new Map([[301, { id: 301, position: 0, has_image: true }]])
+    const groups = buildSortPiles({
+      tasks: [],
+      verdicts: [{
+        item_id: 301, name: 'Held Card', verdict: 'new', ordered_action: 'hold',
+        ordered: { dex: 4, label: 'Kanto', binder_id: 7, page: 1, slot: 4, action: 'hold' },
+      }],
+      itemsById: holdItems,
+      bindersById: binders,
+      holdId: 5, holdName: 'Hold Binder', boxId: 3, boxName: 'Singles Box',
+    })
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).toMatchObject({ name: 'Hold Binder', kind: 'hold' })
+    expect(groups[0].entries.map(entry => entry.itemId)).toEqual([301])
+    expect(groups[0].entries[0].staying).toBe(true)
+  })
+
+  it('names the other binder for a swap whose old copy is not placed there', () => {
+    const groups = buildSortPiles({
+      tasks: [{
+        id: 'swap:1', item_id: 1, kind: 'swap',
+        card: { card_id: 'card-1', name: 'Loose Mon' },
+        from: { kind: 'not_placed', binder_id: 7, binder_name: 'Black Binder' },
+        old_to: { kind: 'hold', binder_id: 5 },
+        to: { kind: 'not_placed', binder_id: 7, binder_name: 'Black Binder' },
+      }],
+      verdicts: [],
+      bindersById: binders,
+      holdId: 5, holdName: 'Hold Binder', boxId: 3, boxName: 'Singles Box',
+    })
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).toMatchObject({ name: 'Black Binder', kind: 'binder', binderId: 7 })
+    expect(groups[0].entries[0].itemId).toBe(1)
+  })
+
+  it('uses a destination-specific pile check key so moving a card clears its tick', () => {
+    const task = to => ({
+      id: 'put:102', item_id: 102, kind: 'put',
+      card: { card_id: 'c102', name: 'Second' },
+      to,
+    })
+    const before = buildSortPiles({
+      tasks: [task({ kind: 'pocket', binder_id: 7, page: 1, slot: 1 })],
+      verdicts: [], bindersById: binders,
+      holdId: 5, holdName: 'Hold Binder', boxId: 3, boxName: 'Singles Box',
+    })
+    const after = buildSortPiles({
+      tasks: [task({ kind: 'pocket', binder_id: 7, page: 1, slot: 2 })],
+      verdicts: [], bindersById: binders,
+      holdId: 5, holdName: 'Hold Binder', boxId: 3, boxName: 'Singles Box',
+    })
+    const beforeKey = pileEntryCheckKey(before[0], before[0].entries[0])
+    const afterKey = pileEntryCheckKey(after[0], after[0].entries[0])
+    expect(beforeKey).toBe(afterKey)
+    expect(checkedPileKeys([beforeKey], after).has(afterKey)).toBe(true)
+
+    const moved = buildSortPiles({
+      tasks: [task({ kind: 'pocket', binder_id: 3, page: 1, slot: 1 })],
+      verdicts: [], bindersById: binders,
+      holdId: 5, holdName: 'Hold Binder', boxId: 3, boxName: 'Singles Box',
+    })
+    const movedKey = pileEntryCheckKey(moved[0], moved[0].entries[0])
+    expect(beforeKey).not.toBe(movedKey)
+    expect(checkedPileKeys([beforeKey], moved).has(movedKey)).toBe(false)
+    expect([...checkedPileKeys([beforeKey, 'unknown'], moved)]).toEqual([])
   })
 })

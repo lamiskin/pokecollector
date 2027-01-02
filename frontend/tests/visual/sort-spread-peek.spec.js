@@ -141,6 +141,16 @@ async function installPeek(page) {
       rev += 1
       return json(jobView())
     }
+    if (path === '/api/sort/jobs/190/ticks/bulk' && method === 'POST') {
+      const body = request.postDataJSON() || {}
+      if (body.rev !== rev) return json({ detail: { code: 'stale_rev', message: 'Sort changed.' } }, 409)
+      for (const taskId of body.task_ids || []) {
+        if (body.on) ticks[taskId] = { task_id: taskId }
+        else delete ticks[taskId]
+      }
+      rev += 1
+      return json(jobView())
+    }
     if (path === '/api/sort/jobs/190/choices' && method === 'PUT') {
       const body = request.postDataJSON() || {}
       rev += 1

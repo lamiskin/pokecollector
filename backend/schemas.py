@@ -515,6 +515,12 @@ class SortTickUpdate(BaseModel):
     rev: int = Field(ge=0)
 
 
+class SortTicksUpdate(BaseModel):
+    task_ids: List[str] = Field(min_length=1)
+    on: bool = True
+    rev: int = Field(ge=0)
+
+
 class SortCloseRequest(BaseModel):
     stopped: bool = False
 
