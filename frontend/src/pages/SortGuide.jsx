@@ -1545,7 +1545,7 @@ function SortGuideInner() {
                     <div className="min-w-0 flex-1 space-y-2">
                       <h2 className="text-sm font-semibold text-text-primary">
                         {fill(t('sortCards.guide.finishQuestion'), {
-                          name: record?.name || t('sortCards.guide.photoNumber', { number: '' }),
+                          name: record?.name || fill(t('sortCards.guide.photoNumber'), { number: Number(record?.position ?? 0) + 1 }),
                         })}
                       </h2>
                       <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">

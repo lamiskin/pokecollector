@@ -677,6 +677,7 @@ test('Your answers reaches answered finish and section before the list and retur
 
   const sectionItem = page.locator('[data-answer-item="412"]')
   await sectionItem.locator('[data-answer-toggle="true"]').click()
+  await expect(page.locator('[data-answer-item]').filter({ hasText: /\{\w+\}/ })).toHaveCount(0)
   await sectionItem.getByRole('button', { name: 'Water', exact: true }).click()
   await expect.poll(() => writes.at(-1)).toEqual({
     rev: 2, choices: { 412: { section: 'water' } },

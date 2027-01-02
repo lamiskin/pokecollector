@@ -595,7 +595,7 @@ export default function SortAnswersScreen({
                 className="btn-secondary min-h-11 w-full justify-center text-xs disabled:opacity-50"
               >
                 <Search size={14} aria-hidden="true" />
-                {t('sortCards.guide.changeChosenCard', { name })}
+                {fill(t('sortCards.guide.changeChosenCard'), { name })}
               </button>
             </AnswerControl>
           </div>
