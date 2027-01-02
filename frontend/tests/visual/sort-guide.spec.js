@@ -570,7 +570,7 @@ test('list offers changing answers and returns to the list', async ({ page }, te
   await page.screenshot({ path: `/tmp/opencode/organise-swap-shots/${testInfo.project.name}-change-answers.png`, fullPage: true })
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
-  await page.getByRole('button', { name: 'Open the tick list' }).click()
+  await page.getByRole('button', { name: 'Open the piles' }).click()
   await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
   await page.getByRole('button', { name: 'Put the cards away' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
