@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { Check, Loader2, Maximize2 } from 'lucide-react'
 
 import { getBinderLayout } from '../../api/client'
 import { useSettings } from '../../contexts/SettingsContext'
-import ImageZoomOverlay from '../ImageZoomOverlay'
 import {
   SortThumbnail,
   useCopyArtSource,
@@ -81,61 +80,41 @@ function sourceBinderName(t, task, bindersById, holdName) {
   return t('sortCards.spread.looseSource')
 }
 
-function PocketArtDisplay({ src, alt, loading, zoomable = true }) {
-  const [zoom, setZoom] = useState(null)
+function PocketArtDisplay({ src, alt, loading }) {
   return (
-    <>
-      <span className="sort-pocket-art">
-        {src ? (
-          <img src={src} alt={zoomable ? '' : alt} className="h-full w-full object-contain" draggable={false} />
-        ) : loading ? (
-          <span className="unified-card-skeleton absolute inset-0 block" aria-hidden="true" />
-        ) : null}
-      </span>
-      {src && zoomable ? (
-        <button
-          type="button"
-          onClick={event => {
-            event.stopPropagation()
-            setZoom({ src, alt })
-          }}
-          aria-label={`Zoom ${alt}`}
-          title={`Zoom ${alt}`}
-          className="sort-pocket-zoom"
-        >
-          <span aria-hidden="true"><Maximize2 size={12} /></span>
-        </button>
+    <span className="sort-pocket-art">
+      {src ? (
+        <img src={src} alt={alt} className="h-full w-full object-contain" draggable={false} />
+      ) : loading ? (
+        <span className="unified-card-skeleton absolute inset-0 block" aria-hidden="true" />
       ) : null}
-      {zoom ? (
-        <ImageZoomOverlay src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />
-      ) : null}
-    </>
+    </span>
   )
 }
 
-function ScanCardArt({ record, scanItem, jobId, zoomable = true }) {
+function ScanCardArt({ record, scanItem, jobId }) {
   const art = useNewCardArtSource(jobId, scanItem, record, 'large')
-  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} zoomable={zoomable} />
+  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} />
 }
 
-function CopyCardArt({ copy, zoomable = true }) {
+function CopyCardArt({ copy }) {
   const art = useCopyArtSource(copy, 'large')
-  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} zoomable={zoomable} />
+  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} />
 }
 
-function WantedCardArt({ wish, name, zoomable = true }) {
+function WantedCardArt({ wish, name }) {
   const catalogue = useCatalogueArt({
     card_id: wish?.card_id || null,
     name: name || wish?.name || '',
     images_small: wish?.images_small || null,
     images_large: wish?.images_large || null,
   }, 'large')
-  return <PocketArtDisplay src={catalogue.src} alt={name} loading={catalogue.loading} zoomable={zoomable} />
+  return <PocketArtDisplay src={catalogue.src} alt={name} loading={catalogue.loading} />
 }
 
-function CardArt({ record, artKind, scanItem, jobId, zoomable = true }) {
+function CardArt({ record, artKind, scanItem, jobId }) {
   if (artKind === 'scan') {
-    return <ScanCardArt record={record} scanItem={scanItem} jobId={jobId} zoomable={zoomable} />
+    return <ScanCardArt record={record} scanItem={scanItem} jobId={jobId} />
   }
   if (artKind === 'occupant') {
     const entry = record || {}
@@ -149,11 +128,10 @@ function CardArt({ record, artKind, scanItem, jobId, zoomable = true }) {
           images_small: entry.images_small,
           images_large: entry.images_large,
         }}
-        zoomable={zoomable}
       />
     )
   }
-  return <CopyCardArt copy={record} zoomable={zoomable} />
+  return <CopyCardArt copy={record} />
 }
 
 function RowTick({ ticked, busy }) {
@@ -298,6 +276,8 @@ export default function SortSpreadBoard({
 
   const [step, setStep] = useState(() => firstIncompleteStep(spreads, tickSetValue))
   const [peek, setPeek] = useState(null)
+  const headingRef = useRef(null)
+  const pendingStepScroll = useRef(false)
 
   useEffect(() => {
     const keys = new Set([...spreads.map(spread => spread.key), BOX_STEP])
@@ -305,6 +285,12 @@ export default function SortSpreadBoard({
       setStep(firstIncompleteStep(spreads, tickSetValue))
     }
   }, [spreads, step, tickSetValue])
+
+  useEffect(() => {
+    if (!pendingStepScroll.current) return
+    pendingStepScroll.current = false
+    headingRef.current?.scrollIntoView({ block: 'start' })
+  }, [step])
 
   useEffect(() => {
     if (!peek) return undefined
@@ -338,17 +324,22 @@ export default function SortSpreadBoard({
     onToggleTask?.(task)
   }
 
+  function changeStep(nextStep) {
+    if (nextStep !== step) pendingStepScroll.current = true
+    setStep(nextStep)
+  }
+
   async function handleFillSpread() {
     if (!selectedSpread || interactionsDisabled) return
     const spreadState = spreadProgress(selectedSpread, tickSetValue)
     if (spreadState.complete) {
-      setStep(nextIncompleteStep(spreads, tickSetValue, selectedSpread.key))
+      changeStep(nextIncompleteStep(spreads, tickSetValue, selectedSpread.key))
       return
     }
     const result = await onFillSpread?.(selectedSpread)
     if (result?.ok) {
       const nextTicks = tickSet(result.ticks ?? tickSetValue)
-      setStep(nextIncompleteStep(spreads, nextTicks, selectedSpread.key))
+      changeStep(nextIncompleteStep(spreads, nextTicks, selectedSpread.key))
     }
   }
 
@@ -720,7 +711,7 @@ export default function SortSpreadBoard({
           data-peek-slot={slot}
           className="sort-pocket sort-pocket--there sort-pocket--peek"
         >
-          <CardArt record={occupant} artKind="occupant" zoomable={false} />
+          <CardArt record={occupant} artKind="occupant" />
         </div>
       )
     }
@@ -737,7 +728,7 @@ export default function SortSpreadBoard({
           data-peek-slot={slot}
           className="sort-pocket sort-pocket--wanted sort-pocket--peek"
         >
-          <WantedCardArt wish={wish} name={name} zoomable={false} />
+          <WantedCardArt wish={wish} name={name} />
         </div>
       )
     }
@@ -810,10 +801,13 @@ export default function SortSpreadBoard({
           onClick={() => openPeek(pages)}
           className="sort-peek-preview min-w-0 flex-1 rounded-xl border border-border bg-bg-card p-2 text-left transition-colors hover:border-text-muted"
         >
-          <span className="mb-1 block truncate text-[10px] font-black uppercase tracking-[0.08em] text-text-muted">
-            {direction === 'prev' ? '‹ ' : ''}{pageLabel}
+          <span className="sort-peek-preview-heading mb-1 flex items-center justify-between gap-1 text-[10px] font-black uppercase tracking-[0.08em] text-text-muted">
+            <span className="truncate">{direction === 'prev' ? '‹ ' : ''}{pageLabel}</span>
+            <span aria-hidden="true" className="sort-peek-preview-expand">
+              <Maximize2 size={12} />
+            </span>
           </span>
-          <span aria-hidden="true" className="pointer-events-none block">
+          <span aria-hidden="true" className="sort-peek-preview-pages pointer-events-none block">
             {peekSpreadPages(info, pages)}
           </span>
         </button>
@@ -924,7 +918,7 @@ export default function SortSpreadBoard({
     return (
       <section className="space-y-4 pb-24" aria-label={spreadHeading(spread)}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-black tracking-[0.02em] text-text-primary">
+          <h2 ref={headingRef} data-spread-heading="true" className="text-base font-black tracking-[0.02em] text-text-primary">
             {spreadHeading(spread)}
           </h2>
           <span className="text-xs font-semibold text-text-muted">
@@ -1138,7 +1132,7 @@ export default function SortSpreadBoard({
     return (
       <section className="space-y-4" aria-label={t('sortCards.spread.boxCheckTitle')}>
         <div className="space-y-1">
-          <h2 className="text-base font-black tracking-[0.02em] text-text-primary">
+          <h2 ref={headingRef} data-spread-heading="true" className="text-base font-black tracking-[0.02em] text-text-primary">
             {t('sortCards.spread.boxCheckTitle')}
           </h2>
           <p className="text-xs text-text-secondary">{t('sortCards.spread.boxCheckBody')}</p>
@@ -1314,7 +1308,7 @@ export default function SortSpreadBoard({
               key={spread.key}
               type="button"
               aria-pressed={selected}
-              onClick={() => setStep(spread.key)}
+              onClick={() => changeStep(spread.key)}
               data-step-key={spread.key}
               data-step-complete={state.complete ? 'true' : 'false'}
               className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
@@ -1342,7 +1336,7 @@ export default function SortSpreadBoard({
         <button
           type="button"
           aria-pressed={showingBox}
-          onClick={() => setStep(BOX_STEP)}
+          onClick={() => changeStep(BOX_STEP)}
           data-step-key={BOX_STEP}
           data-step-complete={allTicked ? 'true' : 'false'}
           className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${

@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildSortLiveSession,
+  checkBlockers,
   chooseSortQuestions,
   groupPlanTasks,
   holoSortQuestions,
   initialSortStage,
+  isStayingSortRecord,
+  orderedHoldSortRecord,
   noSuggestionSortItems,
   normalizeSortSetup,
   nextSortStage,
   previousSortStage,
+  sortCheckCardCount,
   sortRecognizedSummary,
   sortScanCheckRows,
   placeSortQuestions,
@@ -327,6 +331,54 @@ describe('sort new cards helpers', () => {
       recognized: { _agreement: { agrees: true, cardId: 'card-c_en' } },
     }
     expect(sortFilingPayload({ card_id: 'card-c_en', tcg_card_id: 'card-c' }, auto, setup).review_group).toBe('autoApproved')
+  })
+
+  it('treats an ordered-section hold as staying and counts only cards with verdicts', () => {
+    const held = { item_id: 1, verdict: 'new', ordered: { action: 'hold' }, place: null }
+    expect(orderedHoldSortRecord(held)).toBe(true)
+    expect(isStayingSortRecord(held)).toBe(true)
+    expect(isStayingSortRecord({ verdict: 'new', ordered: { action: 'after' } })).toBe(false)
+    expect(isStayingSortRecord({ verdict: 'keep' })).toBe(true)
+    expect(isStayingSortRecord(null)).toBe(false)
+    expect(sortCheckCardCount({
+      items: [
+        { id: 1, resolved: true, reviewOutcome: { result: 'dismissed' } },
+        { id: 2, resolved: false },
+      ],
+      verdicts: { 2: { item_id: 2, verdict: 'new' } },
+    })).toBe(1)
+    expect(sortCheckCardCount({ items: [{ id: 1 }], verdicts: { 1: { item_id: 1 }, 2: { item_id: 2 } } })).toBe(2)
+  })
+
+  it('explains every check blocker with the stage that answers it', () => {
+    const base = { items: [], choices: {}, verdicts: {}, questions: [] }
+    expect(checkBlockers(base)).toEqual([])
+    expect(checkBlockers({ ...base, questions: [{ type: 'finish', item_id: 1 }] })).toEqual([
+      { stage: 'finish', reason: 'finish', count: 1 },
+    ])
+    expect(checkBlockers({ ...base, questions: [{ type: 'holo', item_id: 1 }] })).toEqual([
+      { stage: 'finish', reason: 'finish', count: 1 },
+    ])
+    const chooseView = {
+      ...base,
+      questions: [{ type: 'duplicate', item_id: 1, blocking: true }],
+    }
+    expect(checkBlockers(chooseView)).toEqual([
+      { stage: 'choose', reason: 'choose', count: 1 },
+    ])
+    expect(stageBlocked(chooseView, 'check')).toBe(true)
+    expect(checkBlockers({ ...base, questions: [{ type: 'colour', item_id: 2 }] })).toEqual([
+      { stage: 'place', reason: 'place', count: 1 },
+    ])
+    expect(checkBlockers({
+      ...base,
+      items: [{ id: 3, status: 'done', resolved: false, matches: [{ id: 'card' }] }],
+    })).toEqual([{ stage: 'which_card', reason: 'which_card', count: 1 }])
+    expect(checkBlockers({
+      ...base,
+      items: [{ id: 4, status: 'processing', resolved: false }],
+    })).toEqual([{ stage: 'which_card', reason: 'processing', count: 1 }])
+    expect(stageBlocked({ ...base, questions: [] }, 'check')).toBe(false)
   })
 
   it('groups frozen plan tasks by target binder and page', () => {

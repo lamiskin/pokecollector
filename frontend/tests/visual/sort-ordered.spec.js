@@ -280,13 +280,13 @@ test('ordered slot question shows three buttons and the tick list shows label an
   await page.goto('/sort/77')
   await expect(page.getByRole('heading', { name: 'Ordered section slot taken' })).toBeVisible()
   const row = page.locator('article').filter({ hasText: 'Demo Sprout' })
-  await expect(row.getByRole('button', { name: 'Hold', exact: true })).toBeVisible()
-  await expect(row.getByRole('button', { name: 'After section', exact: true })).toBeVisible()
-  await expect(row.getByRole('button', { name: 'Skip', exact: true })).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Stay in starting binder', exact: true })).toBeVisible()
+  await expect(row.getByRole('button', { name: 'After the ordered pages', exact: true })).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Use its normal place', exact: true })).toBeVisible()
   if (isMobile) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
-  await row.getByRole('button', { name: 'After section', exact: true }).click()
+  await row.getByRole('button', { name: 'After the ordered pages', exact: true }).click()
   await expect(page.getByText('Kanto 1–151 · Red Binder · Page 1, pocket 4')).toBeVisible()
   await expect(page.locator('[data-sort-task="put:201"]')).toContainText('Demo Sprout')
 })

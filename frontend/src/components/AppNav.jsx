@@ -74,6 +74,7 @@ export default function AppNav() {
   const handleLogout = () => { logout() }
 
   if (location.pathname === '/') return null
+  const sortGuide = /^\/sort(?:\/|$)/.test(location.pathname)
 
   const titleKey = Object.entries(PAGE_TITLE_KEYS).find(
     ([path]) => location.pathname.startsWith(path)
@@ -118,8 +119,9 @@ export default function AppNav() {
         onPointerLeave={handleHomePointerLeave}
         onPointerCancel={handleHomePointerLeave}
         aria-label={t('home.navigation')}
-        className="pokeball-home-button fixed z-40 w-12 h-12 rounded-full flex items-center justify-center
-          transition-transform duration-200 active:scale-90"
+        className={`pokeball-home-button fixed z-40 w-12 h-12 rounded-full ${
+          sortGuide ? 'hidden md:flex' : 'flex'
+        } items-center justify-center transition-transform duration-200 active:scale-90`}
         style={{
           bottom: 'max(1.5rem, env(safe-area-inset-bottom))',
           left: 'max(1rem, env(safe-area-inset-left))',

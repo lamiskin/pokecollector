@@ -1,8 +1,8 @@
 // One checklist per physical destination for splitting the scanned stack.
 // Pure so the grouping and stack order can be tested without a browser.
 import { binderOrderRank, compareReverseScan, scanPositionOf } from './sortOrder.js'
+import { isStayingSortRecord } from './sortCards.js'
 
-const STAYING_VERDICTS = new Set(['keep', 'same', 'stay'])
 const DUPLICATE_REASONS = new Set(['duplicate', 'duplicate_owned', 'duplicate_other'])
 
 function entryCardMeta(record, task) {
@@ -57,6 +57,21 @@ function destinationForTask(task, { bindersById, holdId, holdName, boxId, boxNam
       binderId,
       kind: 'hold',
       name: binder?.name || to.binder_name || holdName || 'Starting binder',
+    }
+  }
+  if (to.kind === 'not_placed') {
+    const binderId = to.binder_id != null ? Number(to.binder_id) : null
+    if (binderId != null && Number.isFinite(binderId)) {
+      const binder = bindersById?.get?.(binderId)
+        || bindersById?.[binderId]
+        || null
+      const sameAsHold = holdId != null && binderId === Number(holdId)
+      return {
+        key: sameAsHold ? `hold:${binderId}` : `binder:${binderId}`,
+        binderId,
+        kind: sameAsHold ? 'hold' : 'binder',
+        name: binder?.name || to.binder_name || holdName || `#${binderId}`,
+      }
     }
   }
   if (to.kind === 'not_placed' || to.kind === 'none') {
@@ -134,7 +149,7 @@ export function buildSortPiles({
     if (!record || record.item_id == null) continue
     const itemId = Number(record.item_id)
     if (!Number.isFinite(itemId) || taskItemIds.has(itemId)) continue
-    if (!STAYING_VERDICTS.has(record.verdict)
+    if (!isStayingSortRecord(record)
       && !['duplicate_owned', 'duplicate_other'].includes(record.reason)) {
       continue
     }
@@ -203,6 +218,22 @@ export function checkedPileIds(storageValue, groups = []) {
   }
   const parsed = Array.isArray(storageValue) ? storageValue : []
   return new Set(parsed.map(String).filter(id => allowed.has(id)))
+}
+
+/** Ticks belong to one card in one destination pile, so a moved card is unticked. */
+export function pileEntryCheckKey(group, entry) {
+  return `${group?.key ?? 'pile'}:${entry?.itemId ?? entry?.key ?? ''}`
+}
+
+export function checkedPileKeys(storageValue, groups = []) {
+  const allowed = new Set()
+  for (const group of Array.isArray(groups) ? groups : []) {
+    for (const entry of group.entries || []) {
+      allowed.add(pileEntryCheckKey(group, entry))
+    }
+  }
+  const parsed = Array.isArray(storageValue) ? storageValue : []
+  return new Set(parsed.map(String).filter(key => allowed.has(key)))
 }
 
 export { scanPositionOf }
