@@ -67,7 +67,10 @@ Routers are registered centrally in `backend/main.py` via
 - **Sort new cards.** `sort_cards.py` mounts `/api/sort`: binder page marks and
   protection (`page_sections`, `sort_protected`), per-user setup, job begin/get/
   choices/plan/ticks (single and all-or-nothing bulk)/close and the Room to grow overview (`room`, `spares`,
-  `roomTarget`). It delegates classification, comparison, finder, planning and
+  `roomTarget`). Per-item choices also persist explicit skips (`skipped`,
+  `skipped_question`): a skipped card stays in the starting binder, a skipped
+  empty or missing scan is left out, and skipped questions no longer block
+  planning. It delegates classification, comparison, finder, planning and
   atomic moves to `services/sort_*` and is hidden by the off-by-default
   `sort_cards_enabled` UI setting.
 - **Physical binder overlay.** `binders.router` includes `binder_layouts.router`
