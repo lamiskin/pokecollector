@@ -8,12 +8,15 @@ from sqlalchemy.orm import Session
 
 from api.auth import get_current_user
 from database import get_db
-from models import Binder, BinderPlacement, BinderWish, Card, ScanJob, ScanJobItem, User
+from models import (
+    Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionItem,
+    ScanJob, ScanJobItem, User,
+)
 from schemas import (
     SortBinderPatch, SortChoicesUpdate, SortCloseRequest, SortOptionsPatch,
-    SortPlanRequest, SortTickUpdate,
+    SortPlanRequest, SortTicksUpdate, SortTickUpdate,
 )
-from services.binder_allocations import lock_user_card_allocations
+from services.binder_allocations import lock_user_card_allocations, stored_binder_quantity
 from services.binder_places import (
     ORDERED_MARK, _ordered_payload, find_places, load_binder_world,
     normalize_ordered, ordered_card_target, room_overview, unit_key,
@@ -24,7 +27,9 @@ from services.card_sections import (
     SECTIONS, SECTION_SET, CardPlacementFacts, card_facts, evolution_lines_by_id,
     family_pokemon_keys, is_fossil_facts, resolve_fossil_members,
 )
-from services.collection_variants import CANONICAL_VARIANT_SET
+from services.collection_variants import (
+    CANONICAL_VARIANT_SET, normalize_collection_variant,
+)
 from services.family_sections import family_sections
 from services.sort_compare import (
     available_finishes,
@@ -62,7 +67,9 @@ from services.sort_setup import (
     save_sort_setup,
     setup_problem,
 )
-from services.sort_state import merge_choices, new_sort_state, normalize_sort_state
+from services.sort_state import (
+    merge_choice_value, merge_choices, new_sort_state, normalize_sort_state,
+)
 
 router = APIRouter()
 _TYPE_SECTIONS = frozenset(TYPE_SECTIONS)
@@ -738,17 +745,177 @@ def _preview_choices(state: dict, changes: dict) -> dict:
         key = str(key)
         if value is None:
             choices.pop(key, None)
-        elif isinstance(value, dict) and isinstance(choices.get(key), dict):
-            merged = copy.deepcopy(choices[key])
-            for field, field_value in value.items():
-                if field_value is None:
-                    merged.pop(str(field), None)
-                else:
-                    merged[str(field)] = copy.deepcopy(field_value)
-            choices[key] = merged
         else:
-            choices[key] = copy.deepcopy(value)
+            choices[key] = merge_choice_value(choices.get(key), value)
     return choices
+
+
+def _record_is_staying(record) -> bool:
+    if not isinstance(record, dict):
+        return False
+    verdict = record.get("verdict")
+    if verdict in {"keep", "same", "stay", "missing"}:
+        return True
+    if record.get("reason") in {"duplicate", "duplicate_owned", "duplicate_other"}:
+        return verdict == "stay"
+    if verdict == "keep_both" and record.get("question") == "keep_both":
+        return False
+    ordered = record.get("ordered") if isinstance(record.get("ordered"), dict) else {}
+    return ordered.get("action") == "hold"
+
+
+def _question_item_ids(question: dict) -> set[int]:
+    """Every scan item a question mentions, from any of its shapes."""
+    ids = set()
+
+    def add(value):
+        try:
+            if value is not None and not isinstance(value, bool):
+                ids.add(int(value))
+        except (TypeError, ValueError):
+            pass
+
+    if not isinstance(question, dict):
+        return ids
+    add(question.get("item_id"))
+    for value in question.get("item_ids") or []:
+        add(value)
+    for option in question.get("options") or []:
+        if isinstance(option, dict):
+            add(option.get("item_id"))
+            for value in option.get("item_ids") or []:
+                add(value)
+    for row in question.get("rows") or []:
+        if isinstance(row, dict):
+            add(row.get("item_id"))
+    return ids
+
+
+def _sort_answers(items, verdicts, choices, questions, plan, ticks) -> list[dict]:
+    """Every answered scan item, with its effective answer and tick lock."""
+    tasks = []
+    if isinstance(plan, dict) and isinstance(plan.get("tasks"), list):
+        tasks = [task for task in plan["tasks"] if isinstance(task, dict)]
+    tick_map = ticks if isinstance(ticks, dict) else {}
+    ticked_ids = {str(key) for key in tick_map}
+    ticked_tasks = [
+        task for task in tasks if str(task.get("id")) in ticked_ids
+    ]
+    protected_units = {
+        str(task.get("unit_key")) for task in ticked_tasks if task.get("unit_key")
+    }
+    protected_items = set()
+    for task in ticked_tasks:
+        if task.get("item_id") is not None:
+            try:
+                protected_items.add(int(task["item_id"]))
+            except (TypeError, ValueError):
+                pass
+    for record in (verdicts or {}).values() if isinstance(verdicts, dict) else []:
+        if not isinstance(record, dict) or record.get("item_id") is None:
+            continue
+        if record.get("unit_key") and str(record.get("unit_key")) in protected_units:
+            try:
+                protected_items.add(int(record["item_id"]))
+            except (TypeError, ValueError):
+                pass
+    duplicate_groups = [
+        _question_item_ids(question)
+        for question in (questions or [])
+        if isinstance(question, dict) and question.get("type") == "duplicate"
+    ]
+    tasks_by_item = {}
+    for task in tasks:
+        if task.get("item_id") is None:
+            continue
+        try:
+            item_id = int(task["item_id"])
+        except (TypeError, ValueError):
+            continue
+        tasks_by_item.setdefault(item_id, []).append(task)
+    answers = []
+    for item in items:
+        outcome = item.review_outcome if isinstance(item.review_outcome, dict) else {}
+        if outcome.get("result") == "dismissed":
+            continue
+        item_id = int(item.id)
+        record = (verdicts or {}).get(str(item_id)) if isinstance(verdicts, dict) else None
+        if not isinstance(record, dict):
+            record = None
+        raw_choice = (choices or {}).get(str(item_id)) if isinstance(choices, dict) else None
+        choice = raw_choice if isinstance(raw_choice, dict) else {}
+        item_tasks = tasks_by_item.get(item_id, [])
+        record_unit = record.get("unit_key") if record else None
+        unit_ticked = bool(record_unit and str(record_unit) in protected_units)
+        own_ticked = any(str(task.get("id")) in ticked_ids for task in item_tasks)
+        ticked = bool(own_ticked or unit_ticked)
+        duplicate_locked = any(
+            item_id in group and any(protected in group for protected in protected_items)
+            for group in duplicate_groups
+        )
+        locked = bool(ticked or duplicate_locked or item_id in protected_items)
+        ordered = record.get("ordered") if record and isinstance(record.get("ordered"), dict) else None
+        ordered_action = choice.get("ordered_action")
+        if ordered_action not in {"hold", "after", "skip"}:
+            ordered_action = ordered.get("action") if ordered else None
+        matches = item.matches if isinstance(item.matches, list) else []
+        top_match = matches[0] if matches and isinstance(matches[0], dict) else {}
+        name = (
+            (record.get("name") if record else None)
+            or outcome.get("name")
+            or top_match.get("name")
+            or None
+        )
+        card_id = (
+            (record.get("card_id") if record else None)
+            or outcome.get("cardId")
+            or top_match.get("id")
+        )
+        answers.append({
+            "item_id": item_id,
+            "position": item.position,
+            "status": item.status,
+            "name": name,
+            "card_id": card_id,
+            "tcg_card_id": (
+                record.get("tcg_card_id") if record else None
+            ) or top_match.get("tcg_card_id"),
+            "verdict": record.get("verdict") if record else None,
+            "reason": record.get("reason") if record else None,
+            "question": record.get("question") if record else None,
+            "question_id": record.get("question_id") if record else None,
+            "section": (record.get("section") if record else None) or choice.get("section"),
+            "variant": (record.get("variant") if record else None) or choice.get("variant"),
+            "condition": (record.get("condition") if record else None) or choice.get("condition"),
+            "unit_key": record.get("unit_key") if record else None,
+            "ordered": copy.deepcopy(ordered) if ordered else None,
+            "ordered_action": ordered_action,
+            "place": copy.deepcopy(record.get("place") if record else None),
+            "box_reason": record.get("box_reason") if record else None,
+            "box_binder_id": record.get("box_binder_id") if record else None,
+            "staying": _record_is_staying(record),
+            "task_id": str(item_tasks[0].get("id")) if item_tasks else None,
+            "task_ids": [str(task.get("id")) for task in item_tasks],
+            "ticked": ticked,
+            "locked": locked,
+            "editable": not locked,
+            "choice": copy.deepcopy(choice),
+            "variant_choice": choice.get("variant"),
+            "condition_choice": choice.get("condition"),
+            "section_choice": choice.get("section"),
+            "decision": choice.get("decision"),
+            "copy_id": choice.get("copy_id"),
+            "duplicate_winner": choice.get("duplicate_winner"),
+            "accept_spare": (
+                choice.get("accept_spare")
+                if isinstance(choice.get("accept_spare"), bool) else None
+            ),
+            "special": (
+                choice.get("special")
+                if isinstance(choice.get("special"), bool) else None
+            ),
+        })
+    return answers
 
 
 def _validate_sort_choices(db: Session, user: User, job: ScanJob, setup: dict, state: dict, changes: dict) -> None:
@@ -957,11 +1124,56 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
     items = (
         db.query(ScanJobItem)
         .filter(ScanJobItem.job_id == job.id)
-        .order_by(ScanJobItem.position.asc())
+        .order_by(ScanJobItem.position.asc(), ScanJobItem.id.asc())
         .all()
     )
-    choices = state.get("choices") if isinstance(state.get("choices"), dict) else {}
     rules = rules_of(setup)
+    frozen = state.get("frozen_view") if isinstance(state.get("frozen_view"), dict) else None
+    if isinstance(state.get("plan"), dict) and frozen is not None:
+        # The plan is frozen: its view is already saved, so a tick only needs
+        # the items, the saved answers and the annotated plan. Recomputing
+        # every verdict and preview plan here made each tick very slow.
+        choices_snapshot = copy.deepcopy(state.get("choices") or {})
+        ticks = state.get("ticks") if isinstance(state.get("ticks"), dict) else {}
+        plan_payload = annotate_plan(
+            db, user, setup, state.get("plan"), job_id=job.id,
+            ticks=state.get("ticks"),
+        )
+        ticked_ids = {str(key) for key in ticks}
+        if isinstance(plan_payload, dict) and isinstance(plan_payload.get("tasks"), list):
+            for task in plan_payload["tasks"]:
+                if str(task.get("id")) in ticked_ids:
+                    task["changed"] = False
+                    task["changed_reason"] = None
+        verdicts = copy.deepcopy(
+            frozen.get("verdicts") if isinstance(frozen.get("verdicts"), dict) else {}
+        )
+        questions = copy.deepcopy(
+            frozen.get("questions") if isinstance(frozen.get("questions"), list) else []
+        )
+        places = copy.deepcopy(
+            frozen.get("places") if isinstance(frozen.get("places"), dict) else {}
+        )
+        return {
+            "job_id": job.id,
+            "status": state["status"],
+            "rev": state["rev"],
+            "choices": choices_snapshot,
+            "items": [_item_payload(item) for item in items],
+            "verdicts": verdicts,
+            "questions": questions,
+            "places": places,
+            "plan": plan_payload,
+            "ticks": copy.deepcopy(ticks),
+            "sections": available_sections(rules),
+            "holos": [],
+            "answers": _sort_answers(
+                items, verdicts, choices_snapshot, questions,
+                plan_payload or state.get("plan"), ticks,
+            ),
+        }
+    choices = state.get("choices") if isinstance(state.get("choices"), dict) else {}
+    effective_choices = copy.deepcopy(choices)
     copies_all = without_job_scanned_copies(load_owned_copies(
         db, user.id,
         start_binder_id=setup.get("holdBinderId"),
@@ -985,7 +1197,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             continue
         if item.status not in {"done", "failed"}:
             continue
-        choice = choices.get(str(item.id)) if isinstance(choices.get(str(item.id)), dict) else {}
+        choice = effective_choices.get(str(item.id)) if isinstance(effective_choices.get(str(item.id)), dict) else {}
         card = _item_card(db, item, choice)
         if card is None:
             if item.resolved or _is_auto_approved(item):
@@ -1053,10 +1265,45 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             if isinstance(winner, int) and not isinstance(winner, bool) and winner in group_ids:
                 winner_ids.append(winner)
         unique_winner_ids = set(winner_ids)
-        if len(unique_winner_ids) == 1:
-            answered_entry = next(
-                entry for entry in group if entry["item"].id == next(iter(unique_winner_ids))
+        # A stale winner (the card changed group) is cleared. If two devices
+        # saved different winners, keep one deterministic winner instead of
+        # leaving a blocking question that ignores every answer.
+        for entry in group:
+            item_key = str(entry["item"].id)
+            stored = effective_choices.get(item_key)
+            if not isinstance(stored, dict):
+                continue
+            winner = stored.get("duplicate_winner")
+            if winner is None:
+                continue
+            if not (isinstance(winner, int) and not isinstance(winner, bool) and winner in group_ids):
+                stored.pop("duplicate_winner", None)
+                if not stored:
+                    effective_choices.pop(item_key, None)
+        normalized_winner_id = None
+        if unique_winner_ids:
+            normalized_winner_id = (
+                next(iter(unique_winner_ids))
+                if len(unique_winner_ids) == 1 else sorted(unique_winner_ids)[0]
             )
+            answered_entry = next(
+                entry for entry in group if entry["item"].id == normalized_winner_id
+            )
+            for entry in group:
+                item_key = str(entry["item"].id)
+                stored = effective_choices.get(item_key)
+                if isinstance(stored, dict) and stored.get("duplicate_winner") is not None:
+                    stored.pop("duplicate_winner", None)
+                    if not stored:
+                        effective_choices.pop(item_key, None)
+            first_entry = group[0]
+            first_key = str(first_entry["item"].id)
+            first_choice = effective_choices.get(first_key)
+            if not isinstance(first_choice, dict):
+                first_choice = {}
+                effective_choices[first_key] = first_choice
+            first_choice["duplicate_winner"] = normalized_winner_id
+            first_entry["choice"] = first_choice
         if len(options) == 1:
             # Exact duplicates only: never ask, one continues and the rest are
             # duplicates waiting in the starting binder.
@@ -1777,6 +2024,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
     for question in colour_questions.values():
         questions.append(question)
 
+    choices = effective_choices
     copies_by_id = {copy_item.get("copy_id"): copy_item for copy_item in copies_all}
     folded_swaps = folded_swap_records(verdicts, copies_by_id)
     folded_by_unit = {}
@@ -1976,25 +2224,285 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             if str(task.get("id")) in ticked_ids:
                 task["changed"] = False
                 task["changed_reason"] = None
-    frozen = state.get("frozen_view") if isinstance(state.get("frozen_view"), dict) else None
     if isinstance(state.get("plan"), dict) and frozen:
         verdicts = copy.deepcopy(frozen.get("verdicts") if isinstance(frozen.get("verdicts"), dict) else verdicts)
         questions = copy.deepcopy(frozen.get("questions") if isinstance(frozen.get("questions"), list) else questions)
         places = copy.deepcopy(frozen.get("places") if isinstance(frozen.get("places"), dict) else places)
+    ticks_snapshot = copy.deepcopy(state.get("ticks") or {})
     return {
         "job_id": job.id,
         "status": state["status"],
         "rev": state["rev"],
-        "choices": copy.deepcopy(state.get("choices") or {}),
+        "choices": copy.deepcopy(choices),
         "items": [_item_payload(item) for item in items],
         "verdicts": verdicts,
         "questions": questions,
         "places": places,
         "plan": plan_payload,
-        "ticks": copy.deepcopy(state.get("ticks") or {}),
+        "ticks": ticks_snapshot,
         "sections": available_sections(rules),
         "holos": holos,
+        "answers": _sort_answers(
+            items, verdicts, choices, questions,
+            plan_payload or state.get("plan"), ticks_snapshot,
+        ),
     }
+
+
+def _clear_conflicting_duplicate_winners(choices: dict, changes: dict, changed_ids, view: dict) -> bool:
+    """The newly chosen duplicate winner replaces other items' saved winners."""
+    focus = set()
+    for item_id in changed_ids:
+        value = changes.get(str(item_id))
+        if not isinstance(value, dict):
+            continue
+        winner = value.get("duplicate_winner")
+        if isinstance(winner, int) and not isinstance(winner, bool):
+            focus.add(int(item_id))
+    if not focus:
+        return False
+    cleared = False
+    for question in view.get("questions") or []:
+        if not isinstance(question, dict) or question.get("type") != "duplicate":
+            continue
+        member_ids = _question_item_ids(question)
+        if not (focus & member_ids):
+            continue
+        for item_id in focus & member_ids:
+            for other in member_ids - {item_id}:
+                if other in focus:
+                    continue
+                stored = choices.get(str(other))
+                if isinstance(stored, dict) and stored.get("duplicate_winner") is not None:
+                    stored.pop("duplicate_winner", None)
+                    if not stored:
+                        choices.pop(str(other), None)
+                    cleared = True
+    return cleared
+
+
+def _update_filed_copy_for_answer_change(db, user, item, old_record, new_record):
+    """Keep the filed collection copy matching its sort answer.
+
+    Finish or condition changes update the single copy this scan added. When
+    the copy merged into an existing owned row, the scanned quantity is split
+    into its own row and its Card List allocation is moved with it, so
+    pre-existing copies never silently change finish. Answers that cannot be
+    carried over are refused clearly instead of leaving the collection stale.
+    """
+    from api.collection import _active_product_link_quantity, printing_detail_keys
+
+    outcome = item.review_outcome if isinstance(item.review_outcome, dict) else {}
+    if not item.resolved or outcome.get("result") != "added":
+        return
+    if not isinstance(new_record, dict):
+        return
+    old_record = old_record if isinstance(old_record, dict) else {}
+    old_card_id = old_record.get("card_id") or item.confirmed_card_id
+    new_card_id = new_record.get("card_id")
+    if new_card_id and old_card_id and str(new_card_id) != str(old_card_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "sort_answer_filed",
+                "message": "This card is already added to your collection. Reopen the scan to change which card it is.",
+            },
+        )
+    old_variant = old_record.get("variant") or outcome.get("variant")
+    old_condition = old_record.get("condition") or outcome.get("condition")
+    new_variant = new_record.get("variant") or old_variant
+    new_condition = new_record.get("condition") or old_condition
+    if str(new_variant) == str(old_variant) and str(new_condition) == str(old_condition):
+        return
+    try:
+        new_variant = normalize_collection_variant(new_variant)
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "sort_answer_filed", "message": "Unknown finish for the filed copy."},
+        )
+    if new_condition not in CONDITION_ORDER:
+        new_condition = old_condition
+
+    outcome = copy.deepcopy(outcome)
+    undo = outcome.get("undo") if isinstance(outcome.get("undo"), dict) else None
+    recorded = undo.get("collection") if isinstance(undo, dict) and isinstance(undo.get("collection"), dict) else None
+    recorded_item_id = recorded.get("item_id") if recorded else None
+    added_quantity = int(recorded.get("quantity") or 0) if recorded else 0
+    if not recorded or not recorded_item_id or added_quantity <= 0:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "sort_answer_filed",
+                "message": "This scan's collection copy cannot be updated automatically. Reopen the scan to change its finish.",
+            },
+        )
+    collection = (
+        db.query(CollectionItem)
+        .filter(
+            CollectionItem.id == int(recorded_item_id),
+            CollectionItem.user_id == user.id,
+        )
+        .with_for_update(of=CollectionItem)
+        .populate_existing()
+        .first()
+    )
+    if collection is None or str(collection.card_id) != str(recorded.get("card_id")):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "sort_answer_filed",
+                "message": "This scan's collection copy is no longer there. Reopen the scan to change its finish.",
+            },
+        )
+    current_quantity = int(collection.quantity or 0)
+    if current_quantity < added_quantity:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "sort_answer_filed",
+                "message": "This scan added fewer copies than are still in that collection row. Reopen the scan to change its finish.",
+            },
+        )
+    active_links = _active_product_link_quantity(db, user, collection.id)
+    old_added_at = collection.added_at
+    if current_quantity == added_quantity:
+        if active_links > 0:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "sort_answer_filed",
+                    "message": "A product is linked to this copy. Unlink or sell it before changing the finish.",
+                },
+            )
+        collection.variant = new_variant
+        collection.condition = new_condition
+        recorded["variant"] = new_variant
+        recorded["condition"] = new_condition
+    else:
+        remaining = current_quantity - added_quantity
+        if active_links > remaining:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "sort_answer_filed",
+                    "message": "A product is linked to these copies. Unlink or sell enough before changing the finish.",
+                },
+            )
+        new_row = CollectionItem(
+            user_id=user.id,
+            card_id=collection.card_id,
+            quantity=added_quantity,
+            condition=new_condition,
+            variant=new_variant,
+            purchase_price=collection.purchase_price,
+            lang=collection.lang,
+            added_at=old_added_at or datetime.datetime.utcnow(),
+        )
+        new_row.printing_detail_tags = list(collection.printing_detail_tags)
+        collection.quantity = remaining
+        db.add(new_row)
+        db.flush()
+        binder_undo = undo.get("binder") if isinstance(undo.get("binder"), dict) else None
+        allocated = int((binder_undo or {}).get("allocated") or 0)
+        if binder_undo and allocated > 0 and binder_undo.get("binder_id") is not None:
+            binder_id = int(binder_undo["binder_id"])
+            old_binder_card = (
+                db.query(BinderCard)
+                .filter(
+                    BinderCard.id == binder_undo.get("binder_card_id"),
+                    BinderCard.binder_id == binder_id,
+                    BinderCard.collection_item_id == collection.id,
+                )
+                .with_for_update(of=BinderCard)
+                .populate_existing()
+                .first()
+            )
+            if old_binder_card is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "sort_answer_filed",
+                        "message": "The copy from this scan has already moved in your Card List. Reopen the scan to change its finish.",
+                    },
+                )
+            current_list_quantity = stored_binder_quantity(old_binder_card.required_quantity)
+            if current_list_quantity < allocated:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "sort_answer_filed",
+                        "message": "The copy from this scan has already moved in your Card List. Reopen the scan to change its finish.",
+                    },
+                )
+            placed = int(
+                db.query(func.count(BinderPlacement.id))
+                .filter(BinderPlacement.binder_card_id == old_binder_card.id)
+                .scalar()
+                or 0
+            )
+            new_list_quantity = current_list_quantity - allocated
+            if new_list_quantity < placed:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "sort_answer_filed",
+                        "message": "Some of this scan's copies are in binder pockets. Return them to Not placed before changing the finish.",
+                    },
+                )
+            binder = (
+                db.query(Binder)
+                .filter(Binder.id == binder_id, Binder.user_id == user.id)
+                .with_for_update(of=Binder)
+                .populate_existing()
+                .first()
+            )
+            scan_added_at = old_binder_card.added_at
+            if new_list_quantity <= 0:
+                db.delete(old_binder_card)
+            else:
+                old_binder_card.required_quantity = new_list_quantity
+            new_binder_card = BinderCard(
+                binder_id=binder_id,
+                card_id=collection.card_id,
+                collection_item_id=new_row.id,
+                required_quantity=allocated,
+                added_at=scan_added_at or datetime.datetime.utcnow(),
+            )
+            db.add(new_binder_card)
+            db.flush()
+            if binder is not None and (binder.layout_pages is not None or binder.layout_undo is not None):
+                binder.layout_undo = None
+                binder.layout_revision = int(binder.layout_revision or 0) + 1
+                binder.updated_at = datetime.datetime.utcnow()
+            undo["binder"] = {
+                "binder_id": binder_id,
+                "binder_card_id": new_binder_card.id,
+                "allocated": allocated,
+                "created": True,
+                "required_before": 0,
+                "required_after": allocated,
+                "added_at_before": None,
+                "added_at_after": (
+                    new_binder_card.added_at.isoformat()
+                    if new_binder_card.added_at else None
+                ),
+                "added_at_changed": False,
+                "plan": None,
+            }
+        recorded["item_id"] = new_row.id
+        recorded["card_id"] = new_row.card_id
+        recorded["variant"] = new_variant
+        recorded["condition"] = new_condition
+        recorded["lang"] = new_row.lang
+        recorded["purchase_price"] = new_row.purchase_price
+        recorded["printing_details"] = sorted(printing_detail_keys(new_row.printing_detail_tags))
+        recorded["created"] = True
+    outcome["variant"] = new_variant
+    outcome["condition"] = new_condition
+    outcome["undo"] = undo
+    item.review_outcome = outcome
+    item.updated_at = datetime.datetime.utcnow()
 
 
 @router.post("/jobs/{job_id}/begin")
@@ -2070,9 +2578,9 @@ def list_sort_jobs(
         if not items:
             continue
         state = normalize_sort_state(job.sort_state)
-        if state is not None and state["status"] == "closed":
-            continue
         unresolved = sum(1 for item in items if not item.resolved)
+        if state is not None and state["status"] == "closed" and unresolved == 0:
+            continue
         if unresolved == 0 and not (state is not None and state["status"] in {"open", "stopped"}):
             continue
         rows.append({
@@ -2129,6 +2637,8 @@ def put_sort_choices(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    with db.no_autoflush:
+        lock_user_card_allocations(db, current_user.id)
     job = _own_job(db, job_id, current_user, for_update=True)
     state = _sort_job_state(job)
     if state["status"] != "open":
@@ -2213,79 +2723,204 @@ def put_sort_choices(
                     },
                 )
 
-        live_state = copy.deepcopy(updated)
-        live_state.pop("frozen_view", None)
-        live_view = _sort_view(db, current_user, job, live_state, setup)
-        for item_id in changed_ids:
-            new_record = (live_view.get("verdicts") or {}).get(str(item_id))
-            if isinstance(new_record, dict) and new_record.get("unit_key") \
-                    and str(new_record["unit_key"]) in protected_units:
+        try:
+            live_state = copy.deepcopy(updated)
+            live_state.pop("frozen_view", None)
+            live_view = _sort_view(db, current_user, job, live_state, setup)
+            if _clear_conflicting_duplicate_winners(
+                updated["choices"], non_stage, changed_ids, live_view,
+            ):
+                live_state = copy.deepcopy(updated)
+                live_state.pop("frozen_view", None)
+                live_view = _sort_view(db, current_user, job, live_state, setup)
+            if updated.get("choices") != live_view.get("choices"):
+                updated["choices"] = copy.deepcopy(live_view.get("choices") or {})
+            for item_id in changed_ids:
+                new_record = (live_view.get("verdicts") or {}).get(str(item_id))
+                if isinstance(new_record, dict) and new_record.get("unit_key") \
+                        and str(new_record["unit_key"]) in protected_units:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "sort_answer_ticked",
+                            "message": "Another card in this family is already ticked. Untick it before changing this answer.",
+                        },
+                    )
+                for view in (old_view, live_view):
+                    for question in view.get("questions") or []:
+                        if not isinstance(question, dict) or question.get("type") != "duplicate":
+                            continue
+                        ids = set()
+                        if question.get("item_id") is not None:
+                            ids.add(int(question["item_id"]))
+                        for value in question.get("item_ids") or []:
+                            try:
+                                ids.add(int(value))
+                            except (TypeError, ValueError):
+                                pass
+                        for option in question.get("options") or []:
+                            if isinstance(option, dict) and option.get("item_id") is not None:
+                                try:
+                                    ids.add(int(option["item_id"]))
+                                except (TypeError, ValueError):
+                                    pass
+                        if item_id in ids and any(protected in ids for protected in protected_any):
+                            raise HTTPException(
+                                status_code=409,
+                                detail={
+                                    "code": "sort_answer_blocked",
+                                    "message": "A ticked card shares this duplicate choice. Untick it before changing this answer.",
+                                },
+                            )
+
+            marks = spare_markings(live_view, setup, require_answers=False)
+            if marks:
+                mark_spare_pages(db, current_user, marks, setup)
+                db.flush()
+            new_plan = rebuild_plan_after_answers(
+                db, current_user, setup, live_view, plan, ticks, changed_ids,
+                extra_page_marks=marks,
+            )
+            updated["plan"] = new_plan
+            fresh_state = copy.deepcopy(updated)
+            fresh_state.pop("frozen_view", None)
+            fresh = _sort_view(db, current_user, job, fresh_state, setup)
+            fresh_verdicts = copy.deepcopy(fresh.get("verdicts") or {})
+            _apply_plan_destinations(fresh_verdicts, new_plan)
+            fresh_questions = fresh.get("questions") or []
+
+            changed_items = {}
+            if changed_ids:
+                rows = (
+                    db.query(ScanJobItem)
+                    .filter(
+                        ScanJobItem.job_id == job.id,
+                        ScanJobItem.id.in_(changed_ids),
+                    )
+                    .with_for_update(of=ScanJobItem)
+                    .populate_existing()
+                    .all()
+                )
+                changed_items = {int(row.id): row for row in rows}
+            tasks_by_item = {}
+            for task in new_plan.get("tasks") or []:
+                if not isinstance(task, dict) or task.get("item_id") is None:
+                    continue
+                try:
+                    tasks_by_item.setdefault(int(task["item_id"]), []).append(task)
+                except (TypeError, ValueError):
+                    continue
+            for item_id in changed_ids:
+                item_row = changed_items.get(item_id)
+                if item_row is not None:
+                    outcome = item_row.review_outcome if isinstance(item_row.review_outcome, dict) else {}
+                    if outcome.get("result") == "dismissed":
+                        continue
+                record = fresh_verdicts.get(str(item_id))
+                if record is not None and (_record_is_staying(record) or tasks_by_item.get(item_id)):
+                    continue
+                question_ids = []
+                question_types = []
+                for question in fresh_questions:
+                    if isinstance(question, dict) and item_id in _question_item_ids(question):
+                        if question.get("id") is not None:
+                            question_ids.append(str(question["id"]))
+                        if question.get("type"):
+                            question_types.append(str(question["type"]))
+                if isinstance(record, dict) and record.get("question_id"):
+                    if str(record["question_id"]) not in question_ids:
+                        question_ids.append(str(record["question_id"]))
+                db.rollback()
                 raise HTTPException(
                     status_code=409,
                     detail={
-                        "code": "sort_answer_ticked",
-                        "message": "Another card in this family is already ticked. Untick it before changing this answer.",
+                        "code": "sort_answer_needs_question",
+                        "message": "That change needs another answer first, so nothing was changed. Change this answer before making the list, or answer the new question in Your answers.",
+                        "item_id": item_id,
+                        "question_ids": question_ids,
+                        "question_types": sorted(set(question_types)),
                     },
                 )
-            for view in (old_view, live_view):
-                for question in view.get("questions") or []:
-                    if not isinstance(question, dict) or question.get("type") != "duplicate":
-                        continue
-                    ids = set()
-                    if question.get("item_id") is not None:
-                        ids.add(int(question["item_id"]))
-                    for value in question.get("item_ids") or []:
-                        try:
-                            ids.add(int(value))
-                        except (TypeError, ValueError):
-                            pass
-                    for option in question.get("options") or []:
-                        if isinstance(option, dict) and option.get("item_id") is not None:
-                            try:
-                                ids.add(int(option["item_id"]))
-                            except (TypeError, ValueError):
-                                pass
-                    if item_id in ids and any(protected in ids for protected in protected_any):
-                        raise HTTPException(
-                            status_code=409,
-                            detail={
-                                "code": "sort_answer_blocked",
-                                "message": "A ticked card shares this duplicate choice. Untick it before changing this answer.",
-                            },
-                        )
 
-        new_plan = rebuild_plan_after_answers(
-            db, current_user, setup, live_view, plan, ticks, changed_ids,
-        )
-        updated["plan"] = new_plan
-        fresh_state = copy.deepcopy(updated)
-        fresh_state.pop("frozen_view", None)
-        fresh = _sort_view(db, current_user, job, fresh_state, setup)
-        fresh_verdicts = copy.deepcopy(fresh.get("verdicts") or {})
-        _apply_plan_destinations(fresh_verdicts, new_plan)
-        updated["frozen_view"] = {
-            "verdicts": fresh_verdicts,
-            "questions": copy.deepcopy([
-                question for question in (fresh.get("questions") or [])
-                if isinstance(question, dict) and question.get("type") != "spare"
-            ]),
-            "places": copy.deepcopy(fresh.get("places") or {}),
-        }
-        updated["rev"] = int(state.get("rev", 0)) + 1
-        job.sort_state = updated
-        job.updated_at = datetime.datetime.utcnow()
-        db.commit()
-        db.refresh(job)
-        return _sort_view(db, current_user, job, updated, setup)
+            for item_id in changed_ids:
+                item_row = changed_items.get(item_id)
+                if item_row is None:
+                    continue
+                old_record = (old_view.get("verdicts") or {}).get(str(item_id))
+                new_record = fresh_verdicts.get(str(item_id))
+                _update_filed_copy_for_answer_change(
+                    db, current_user, item_row, old_record, new_record,
+                )
+
+            updated["frozen_view"] = {
+                "verdicts": fresh_verdicts,
+                "questions": copy.deepcopy([
+                    question for question in fresh_questions
+                    if isinstance(question, dict) and question.get("type") != "spare"
+                ]),
+                "places": copy.deepcopy(fresh.get("places") or {}),
+            }
+            updated["rev"] = int(state.get("rev", 0)) + 1
+            job.sort_state = updated
+            job.updated_at = datetime.datetime.utcnow()
+            db.commit()
+            db.refresh(job)
+            return _sort_view(db, current_user, job, updated, setup)
+        except HTTPException:
+            db.rollback()
+            raise
+        except Exception:
+            db.rollback()
+            raise
     setup = _job_setup(require_valid_sort_setup(db, current_user.id), state)
     _validate_sort_choices(db, current_user, job, setup, state, body.choices)
     updated = merge_choices(state, body.choices)
+    changed_ids = [
+        int(key) for key in (body.choices or {})
+        if str(key).isdigit()
+    ]
+    filed_rows = {}
+    if changed_ids:
+        rows = (
+            db.query(ScanJobItem)
+            .filter(
+                ScanJobItem.job_id == job.id,
+                ScanJobItem.id.in_(changed_ids),
+            )
+            .with_for_update(of=ScanJobItem)
+            .populate_existing()
+            .all()
+        )
+        for row in rows:
+            outcome = row.review_outcome if isinstance(row.review_outcome, dict) else {}
+            if row.resolved and outcome.get("result") == "added":
+                filed_rows[int(row.id)] = row
+    old_view = (
+        _sort_view(db, current_user, job, state, setup) if filed_rows else None
+    )
+    try:
+        live_view = _sort_view(db, current_user, job, updated, setup)
+        if _clear_conflicting_duplicate_winners(
+            updated["choices"], body.choices or {}, changed_ids, live_view,
+        ):
+            live_view = _sort_view(db, current_user, job, updated, setup)
+        if updated.get("choices") != live_view.get("choices"):
+            updated["choices"] = copy.deepcopy(live_view.get("choices") or {})
+        if filed_rows:
+            for item_id, row in filed_rows.items():
+                old_record = (old_view.get("verdicts") or {}).get(str(item_id))
+                new_record = (live_view.get("verdicts") or {}).get(str(item_id))
+                _update_filed_copy_for_answer_change(
+                    db, current_user, row, old_record, new_record,
+                )
+    except Exception:
+        db.rollback()
+        raise
     job.sort_state = updated
     job.updated_at = datetime.datetime.utcnow()
     db.commit()
     db.refresh(job)
     return _sort_view(db, current_user, job, updated, setup)
-
 
 @router.post("/jobs/{job_id}/ticks")
 def tick_sort_job(
@@ -2401,6 +3036,8 @@ def plan_sort_job(
         view = _sort_view(db, current_user, job, state, setup)
         new_plan = replan_unit(db, current_user, setup, view, state["plan"], unit_key)
         updated = copy.deepcopy(state)
+        if view.get("choices") != updated.get("choices"):
+            updated["choices"] = copy.deepcopy(view.get("choices") or {})
         updated["plan"] = new_plan
         live_state = copy.deepcopy(updated)
         live_state.pop("frozen_view", None)
@@ -2441,6 +3078,8 @@ def plan_sort_job(
         db.flush()
     plan = build_plan(db, current_user, setup, view)
     updated = copy.deepcopy(state)
+    if view.get("choices") != updated.get("choices"):
+        updated["choices"] = copy.deepcopy(view.get("choices") or {})
     updated["plan"] = plan
     updated["frozen_view"] = {
         "verdicts": copy.deepcopy(view.get("verdicts") or {}),

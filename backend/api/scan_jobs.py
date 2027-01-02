@@ -1213,6 +1213,18 @@ async def append_scan_job_items(
     requested_defaults = _requested_capture_defaults(capture_defaults, len(files))
     requested_ids = _requested_capture_ids(capture_ids, len(files))
     job = _get_own_job(db, job_id, current_user)
+    sort_state = job.sort_state if isinstance(job.sort_state, dict) else None
+    if sort_state is not None and (
+        isinstance(sort_state.get("plan"), dict)
+        or sort_state.get("status") == "closed"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "sort_plan_frozen",
+                "message": "This scan's sort list is already made. Finish or stop the sort before adding photos.",
+            },
+        )
     new_ids = None
     if requested_ids is not None:
         # Before the expiry and size checks: a capture that already arrived is

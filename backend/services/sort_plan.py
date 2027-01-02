@@ -89,8 +89,12 @@ def validate_filed_items(db, user, job, setup, only_item_ids=None):
         )
 
 
-def spare_markings(view, setup=None):
-    """Pages accepted for a full section; rejects an unanswered spare question."""
+def spare_markings(view, setup=None, *, require_answers=True):
+    """Pages accepted for a full section; rejects an unanswered spare question.
+
+    During an answer change ``require_answers=False`` leaves a still-unanswered
+    spare question alone while applying the pages the collector did accept.
+    """
     setup = setup or {}
     hold_id = setup.get("holdBinderId")
     box_id = setup.get("boxBinderId")
@@ -117,7 +121,8 @@ def spare_markings(view, setup=None):
             # An acceptance from before the layout/answer changed is outdated.
             continue
         if not answers:
-            unanswered.append(unit_key_value)
+            if require_answers:
+                unanswered.append(unit_key_value)
             continue
         if not any(answers):
             continue
@@ -1299,6 +1304,43 @@ def _pocket_key(location):
         return None
 
 
+def _assign_after_tasks(tasks):
+    """Tasks that wait for another task to empty their target pocket.
+
+    Mirrors Organise: a task targeting a pocket currently occupied by a copy
+    another task moves out carries that mover's id in ``after`` so the spread
+    board orders and blocks ticks in physical order.
+    """
+    source_tasks = defaultdict(list)
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        key = _pocket_key(task.get("from"))
+        if key is not None:
+            source_tasks[key].append(str(task.get("id")))
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        key = _pocket_key(task.get("to"))
+        blockers = []
+        if key is not None:
+            task_id = str(task.get("id"))
+            blockers = sorted({
+                source_id for source_id in source_tasks.get(key, [])
+                if source_id != task_id
+            })
+        if blockers:
+            task["after"] = blockers
+        else:
+            task.pop("after", None)
+
+
+def _finalize_plan_tasks(tasks):
+    _repoint_swaps_at_moved_pockets(tasks)
+    _assign_after_tasks(tasks)
+    return order_plan_tasks(tasks)
+
+
 def _task_copy_id(task):
     copy_snapshot = task.get("copy") if isinstance(task.get("copy"), dict) else {}
     return copy_snapshot.get("copy_id")
@@ -1526,7 +1568,7 @@ def build_plan(db, user, setup, view, only_unit_key=None, existing_plan=None, ex
         key = only_unit_key if (only_unit_key and only_unit_key.startswith("swap:")) else None
         tasks.extend(_swap_task(record, context, world_state, unit_key_override=key))
 
-    planned_tasks = order_plan_tasks(tasks)
+    planned_tasks = _finalize_plan_tasks(tasks)
     planned_wishes_for_tasks(db, user.id, planned_tasks, rules_of(setup))
     return {
         "v": 1,
@@ -1656,12 +1698,13 @@ def replan_unit(db, user, setup, view, plan, unit_key):
         else:
             final_other.append(task)
     updated_plan = copy.deepcopy(plan)
-    updated_plan["tasks"] = order_plan_tasks(final_other + new_tasks)
+    updated_plan["tasks"] = _finalize_plan_tasks(final_other + new_tasks)
     updated_plan["updated_at"] = datetime.datetime.utcnow().isoformat()
     return updated_plan
 
 
-def rebuild_plan_after_answers(db, user, setup, view, plan, ticks, changed_item_ids=None):
+def rebuild_plan_after_answers(db, user, setup, view, plan, ticks, changed_item_ids=None,
+                               extra_page_marks=None):
     """Rebuild the plan after changing answers, keeping ticked units exact.
 
     Ticked tasks and every task in a unit that has a ticked task are kept as
@@ -1717,7 +1760,7 @@ def rebuild_plan_after_answers(db, user, setup, view, plan, ticks, changed_item_
             ):
                 verdicts.pop(key, None)
 
-    context = _plan_context(db, user, setup, plan_view)
+    context = _plan_context(db, user, setup, plan_view, extra_page_marks=extra_page_marks)
     world_state = context["world_state"]
     # Reserve every kept task, including a family unit's unoccupied slots
     # around a card already ticked, so the rest of the plan stays put.
@@ -1795,34 +1838,22 @@ def rebuild_plan_after_answers(db, user, setup, view, plan, ticks, changed_item_
                 )
 
     updated_plan = copy.deepcopy(plan)
-    updated_plan["tasks"] = order_plan_tasks(kept_tasks + new_tasks)
+    updated_plan["tasks"] = _finalize_plan_tasks(kept_tasks + new_tasks)
     updated_plan["updated_at"] = datetime.datetime.utcnow().isoformat()
     return updated_plan
 
 
 def _location_key(location):
-    if not isinstance(location, dict):
+    """A single pocket place; the box and starting binder hold many cards."""
+    if not isinstance(location, dict) or location.get("kind") != "pocket":
         return None
-    kind = str(location.get("kind") or "")
-    if kind == "pocket":
-        try:
-            return (
-                "pocket", int(location.get("binder_id")),
-                int(location.get("page")), int(location.get("slot")),
-            )
-        except (TypeError, ValueError):
-            return None
-    if kind == "box":
-        try:
-            return ("box", int(location.get("binder_id")))
-        except (TypeError, ValueError):
-            return None
-    if kind == "hold":
-        try:
-            return ("hold", int(location.get("binder_id")))
-        except (TypeError, ValueError):
-            return None
-    return None
+    try:
+        return (
+            "pocket", int(location.get("binder_id")),
+            int(location.get("page")), int(location.get("slot")),
+        )
+    except (TypeError, ValueError):
+        return None
 
 
 def _location_matches(live, expected):
@@ -1885,9 +1916,6 @@ def annotate_plan(db, user, setup, plan, job_id=None, ticks=None):
         box_binder_id=setup.get("boxBinderId"),
     ), {"ticks": ticks or {}, "plan": plan}, setup)
     copies_by_id = {copy_item["copy_id"]: copy_item for copy_item in copies}
-    facts_by_copy = facts_for_copies(
-        db, copies, rules, special_pages(world, rules),
-    )
     items_by_id = {}
     if job_id is not None:
         items = db.query(ScanJobItem).filter(ScanJobItem.job_id == job_id).all()
