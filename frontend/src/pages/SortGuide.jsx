@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowUpDown, Camera, Check, Loader2, RefreshCw, Search } from 'lucide-react'
+import { ArrowLeft, ArrowUpDown, Camera, Check, Loader2, RefreshCw, Search, Trash2, Undo2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import { uploadScanFallbackPhoto } from '../components/CardScanner'
@@ -1602,7 +1602,8 @@ function SortGuideInner() {
     const scanRows = sortScanCheckRows(items, verdictsById)
     const orderedScanRows = scanCheckReverse ? [...scanRows].reverse() : scanRows
     const detectedCount = scanRows.filter(row => row.detected).length
-    const withoutCount = scanRows.length - detectedCount
+    const removedCount = scanRows.filter(row => row.dismissed).length
+    const withoutCount = scanRows.length - detectedCount - removedCount
     return (
       <div className="mx-auto max-w-xl space-y-4 pb-6">
         {backToSort}
@@ -1621,6 +1622,9 @@ function SortGuideInner() {
               cards: detectedCount,
               without: withoutCount,
             })}
+            {removedCount > 0
+              ? ` · ${fill(t('sortCards.guide.scanCheckRemovedCount'), { removed: removedCount })}`
+              : ''}
           </p>
           <button
             type="button"
@@ -1663,9 +1667,11 @@ function SortGuideInner() {
                   data-scan-check={item.id}
                   data-scan-check-detected={row.detected ? 'true' : 'false'}
                   className={`flex items-start gap-2 rounded-2xl border p-2 ${
-                    row.detected
-                      ? 'border-border bg-bg-card'
-                      : 'border-yellow/50 bg-yellow/10'
+                    row.dismissed
+                      ? 'border-border bg-bg-card opacity-60'
+                      : row.detected
+                        ? 'border-border bg-bg-card'
+                        : 'border-yellow/50 bg-yellow/10'
                   }`}
                 >
                   <PhotoThumb
@@ -1689,12 +1695,14 @@ function SortGuideInner() {
                       {fill(t('sortCards.guide.photoNumber'), { number: row.photoNumber })}
                     </p>
                     <p className={`break-words text-sm font-semibold ${
-                      row.detected ? 'text-text-primary' : 'text-yellow'
+                      row.detected ? 'text-text-primary' : row.dismissed ? 'text-text-muted' : 'text-yellow'
                     }`}
                     >
-                      {row.detected
-                        ? row.name
-                        : t('sortCards.guide.scanCheckNoCard')}
+                      {row.dismissed
+                        ? t('sortCards.guide.scanCheckRemoved')
+                        : row.detected
+                          ? row.name
+                          : t('sortCards.guide.scanCheckNoCard')}
                     </p>
                     {details ? (
                       <p className="break-words text-xs text-text-secondary">{details}</p>
@@ -1703,15 +1711,41 @@ function SortGuideInner() {
                       <p className="break-words text-[11px] text-text-muted">{contextText}</p>
                     ) : null}
                     {!view.plan ? (
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => void openFixCard(item)}
-                        className="btn-secondary mt-1 min-h-11 px-3 text-xs disabled:opacity-50"
-                      >
-                        <Search size={12} aria-hidden="true" />
-                        {t('sortCards.guide.fixCard')}
-                      </button>
+                      <div className="mt-1 flex flex-wrap gap-2">
+                        {row.dismissed ? (
+                          <button
+                            type="button"
+                            data-scan-put-back={item.id}
+                            disabled={saving}
+                            onClick={() => void reopenSkippedItem(item)}
+                            className="btn-secondary min-h-11 px-3 text-xs disabled:opacity-50"
+                          >
+                            <Undo2 size={12} aria-hidden="true" />
+                            {t('sortCards.guide.scanCheckPutBack')}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void openFixCard(item)}
+                          className="btn-secondary min-h-11 px-3 text-xs disabled:opacity-50"
+                        >
+                          <Search size={12} aria-hidden="true" />
+                          {t('sortCards.guide.fixCard')}
+                        </button>
+                        {!row.dismissed && !item.resolved && (item.status === 'done' || item.status === 'failed') ? (
+                          <button
+                            type="button"
+                            data-scan-remove={item.id}
+                            disabled={saving}
+                            onClick={() => void skipItem(item)}
+                            className="btn-secondary min-h-11 px-3 text-xs disabled:opacity-50"
+                          >
+                            <Trash2 size={12} aria-hidden="true" />
+                            {t('sortCards.guide.scanCheckRemove')}
+                          </button>
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
                 </article>

@@ -155,6 +155,14 @@ function installScanCheck(page) {
         }
         return json({ ...item, matches: [...item.matches] })
       }
+      const skipMatch = path.match(/^\/api\/cards\/recognize\/jobs\/160\/items\/(\d+)\/(resolve|reopen)$/)
+      if (skipMatch && method === 'POST') {
+        const item = items.find(entry => String(entry.id) === skipMatch[1])
+        const removed = skipMatch[2] === 'resolve'
+        item.resolved = removed
+        item.reviewOutcome = removed ? { result: 'dismissed', group: 'needsReview' } : null
+        return json({ ...item })
+      }
       if (path === '/api/sort/binders') {
         return json({
           binders: [
@@ -210,7 +218,7 @@ test('scan check lists photos in scan order, toggles pile order and fixes a card
   await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
   await expect(page.getByText('Step 3 of 8')).toBeVisible()
   await expect(page.locator('[data-scan-check-summary]'))
-    .toHaveText('3 photos · 2 cards detected · 1 without a card')
+    .toHaveText('3 photos · 2 cards detected · 0 without a card · 1 removed')
 
   const rows = page.locator('[data-scan-check]')
   await expect(rows).toHaveCount(3)
@@ -227,7 +235,7 @@ test('scan check lists photos in scan order, toggles pile order and fixes a card
   const gap = page.locator('[data-scan-check="702"]')
   await expect(gap).toHaveAttribute('data-scan-check-detected', 'false')
   await expect(gap).toContainText('Photo 2')
-  await expect(gap).toContainText('No card detected')
+  await expect(gap).toContainText('Removed from this sort')
   await expect(gap).toContainText('Empty table')
   await expect(gap.locator('img')).toHaveCount(1)
 
@@ -356,4 +364,20 @@ test('saved sorts still open at their stage and a finish-complete sort lands on 
   await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
   await expect(page.getByText('Step 3 of 8')).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/${project}-scan-check-flow.png`, fullPage: true })
+})
+
+test('scan check removes an extra scan and puts it back', async ({ page }, testInfo) => {
+  const fixture = installScanCheck(page)
+  await fixture.mount(page)
+  await page.goto('/sort/160')
+  const summary = page.locator('[data-scan-check-summary]')
+  const third = page.locator('[data-scan-check="703"]')
+  await third.getByRole('button', { name: 'Remove' }).click()
+  await expect(third).toContainText('Removed from this sort')
+  await expect(summary).toHaveText('3 photos · 1 cards detected · 0 without a card · 2 removed')
+  await expect(third.getByRole('button', { name: 'Remove' })).toHaveCount(0)
+  await page.screenshot({ path: `${SHOTS}/${testInfo.project.name}-scan-check-removed.png`, fullPage: true })
+  await third.getByRole('button', { name: 'Put back' }).click()
+  await expect(third).toContainText('Third Found')
+  await expect(summary).toHaveText('3 photos · 2 cards detected · 0 without a card · 1 removed')
 })
