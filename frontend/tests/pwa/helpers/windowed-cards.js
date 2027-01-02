@@ -8,14 +8,14 @@ export function expectNoCardPageErrors(page) {
   expect(fixtureErrors.get(page) ?? []).toEqual([])
 }
 
-export async function collectionFixture(page, { holo = false, holoProfile = 'swholo', readySelector = '.unified-card-caption', routePath = '/collection', extraResponses = () => ({}), artworkRoute = null } = {}) {
+export async function collectionFixture(page, { cardCount = 2000, holo = false, holoProfile = 'swholo', readySelector = '.unified-card-caption', routePath = '/collection', extraResponses = () => ({}), artworkRoute = null } = {}) {
   const user = { id: 1, username: 'Fixture owner', role: 'admin', must_change_password: false }
   await page.addInitScript(user => {
     localStorage.setItem('token', 'window-fixture')
     localStorage.setItem('user', JSON.stringify(user))
     localStorage.setItem('app_language', 'en')
   }, user)
-  const items = Array.from({ length: 2000 }, (_, n) => ({
+  const items = Array.from({ length: cardCount }, (_, n) => ({
     id: n + 1, card_id: `window-${n}_en`, quantity: 1, condition: 'NM', variant: 'Holo', lang: 'en', printing_details: [], added_at: `2026-01-01T00:00:00`,
     card: { id: `window-${n}_en`, tcg_card_id: `window-${n}`, lang: 'en', name: `Window card ${String(n).padStart(4, '0')}`, number: `${n}`, category: 'Pokemon', rarity: 'Rare Holo', images_small: 'https://example.invalid/small.webp', images_large: 'https://example.invalid/large.webp', set_id: 'window_en', set_ref: { id: 'window_en', name: 'Window set' } },
   }))

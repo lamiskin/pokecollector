@@ -6,7 +6,7 @@ for (const width of [1100, 390]) {
     await page.setViewportSize({ width, height: 900 })
     const deck = { id: 1, name: 'Partial additions', binder_type: 'deck', target_size: 60, format: 'Casual', entries: [], composition_counts: {}, missing_copy_count: 0 }
     let cards
-    await collectionFixture(page, { routePath: '/decks/1', readySelector: 'h1', extraResponses: items => {
+    await collectionFixture(page, { cardCount: 2, routePath: '/decks/1', readySelector: 'h1', extraResponses: items => {
       cards = items.slice(0, 2).map(item => item.card)
       return { '/api/decks/1': deck }
     } })
@@ -40,7 +40,7 @@ for (const width of [1100, 390]) {
   test(`deck picker overlays without moving the editor at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const deck = { id: 1, name: 'Popup planning', binder_type: 'deck', target_size: 60, format: 'Casual', entries: [], composition_counts: {}, missing_copy_count: 0, current_card_count: 0 }
-    await collectionFixture(page, { routePath: '/decks/1', readySelector: 'h1', extraResponses: () => ({ '/api/decks/1': deck }) })
+    await collectionFixture(page, { cardCount: 2, routePath: '/decks/1', readySelector: 'h1', extraResponses: () => ({ '/api/decks/1': deck }) })
     const anchor = page.getByText('No cards in this deck yet.', { exact: true })
     const editor = page.getByRole('tab', { name: 'Editor', exact: true })
     const position = () => editor.evaluate(el => el.getBoundingClientRect().top + window.scrollY)

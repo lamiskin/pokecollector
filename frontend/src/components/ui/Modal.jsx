@@ -68,7 +68,10 @@ export default function Modal({
     if (!isOpen) return undefined
     return () => {
       const returnFocus = returnFocusRef.current
-      requestAnimationFrame(() => {
+      // Restore after React's commit removes the closing dialog and exposes its
+      // parent, but before another keyboard event. A frame leaves focus on body
+      // until paint, so an immediate Escape never reaches the parent dialog.
+      queueMicrotask(() => {
         if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus()
       })
     }
