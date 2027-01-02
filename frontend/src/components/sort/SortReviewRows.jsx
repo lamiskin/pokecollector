@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, ChevronUp, Search, Trash2, Undo2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, RefreshCw, Search, Trash2, Undo2 } from 'lucide-react'
 
 import { useSettings } from '../../contexts/SettingsContext'
 import ScanMissedCardAction from '../ScanMissedCardAction'
@@ -52,6 +52,8 @@ export default function SortReviewRows({
   onPutBack,
   onFinishVariant,
   onMissedUploaded,
+  onRetryItem,
+  retryErrors = {},
 }) {
   const { t } = useSettings()
   const [expanded, setExpanded] = useState(() => new Set())
@@ -109,6 +111,10 @@ export default function SortReviewRows({
           : ''
         const canAct = !saving
         const canRefile = !planFrozen && !saving
+        const canRetry = (row.item?.status === 'failed'
+          || (row.item?.status === 'done' && (row.matches || []).length === 0))
+          && row.item?.has_image !== false
+        const retryError = retryErrors[id] || ''
         return (
           <article
             key={id}
@@ -286,6 +292,20 @@ export default function SortReviewRows({
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {canRetry ? (
+                    <button
+                      type="button"
+                      data-review-retry={id}
+                      disabled={!canRefile}
+                      onClick={() => onRetryItem?.(row.item)}
+                      className="btn-secondary min-h-11 px-3 text-xs disabled:opacity-50"
+                    >
+                      <RefreshCw size={12} aria-hidden="true" />
+                      {row.item?.status === 'failed'
+                        ? t('common.retry')
+                        : t('sortCards.review.rescan')}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     data-review-fix={id}
@@ -325,6 +345,11 @@ export default function SortReviewRows({
                     label={t('sortCards.review.missedCardHere')}
                   />
                 </div>
+                {retryError ? (
+                  <p role="alert" data-review-retry-error="true" className="text-xs text-brand-red">
+                    {retryError}
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </article>

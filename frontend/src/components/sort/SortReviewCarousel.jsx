@@ -67,6 +67,12 @@ function sectionLabel(t, key) {
   }
 }
 
+function retryLabel(t, item) {
+  return item?.status === 'failed'
+    ? t('common.retry')
+    : t('sortCards.review.rescan')
+}
+
 function optionName(t, option) {
   const meta = reviewQuestionOptionMeta(option)
   const name = option?.name || option?.tcg_card_id || t('sortCards.guide.newCard')
@@ -213,6 +219,7 @@ export default function SortReviewCarousel({
   onFindCard,
   onRetryItem,
   onRemoveItem,
+  retryErrors = {},
 }) {
   const { t } = useSettings()
   const swipe = useRef(null)
@@ -233,6 +240,7 @@ export default function SortReviewCarousel({
     && entry.type !== 'missing_card'
   const answered = entry.answered === true
   const skipped = entry.skipped === true
+  const retryError = retryErrors[String(entry.itemId)] || ''
   const unansweredCount = entries.filter(questionUnanswered).length
   const answerLabel = reviewAnswerLabel(t, entry, contexts)
   const positionText = stackIndex === 0
@@ -395,6 +403,11 @@ export default function SortReviewCarousel({
           name={record?.name || entry.record?.name || entry.choiceCardName || entry.name || ''}
           found={found}
         />
+        {retryError ? (
+          <p role="alert" data-review-retry-error="true" className="text-center text-xs text-brand-red">
+            {retryError}
+          </p>
+        ) : null}
         <div className="text-center">
           <h2 className="text-base font-bold text-text-primary">{title}</h2>
           {description ? <p className="mt-0.5 text-xs text-text-muted">{description}</p> : null}
@@ -473,7 +486,7 @@ export default function SortReviewCarousel({
                 className="btn-secondary min-h-11 flex-1 justify-center text-xs disabled:opacity-50"
               >
                 <Search size={13} aria-hidden="true" />
-                {t('sortCards.review.searchByName')}
+                {t('scanner.findCardNotListed')}
               </button>
               {entry.canRetry ? (
                 <button
@@ -484,7 +497,7 @@ export default function SortReviewCarousel({
                   className="btn-secondary min-h-11 flex-1 justify-center text-xs disabled:opacity-50"
                 >
                   <RefreshCw size={13} aria-hidden="true" />
-                  {t('sortCards.review.rescan')}
+                  {retryLabel(t, entry.item)}
                 </button>
               ) : null}
             </div>
@@ -501,7 +514,7 @@ export default function SortReviewCarousel({
               className="btn-secondary min-h-11 justify-center text-xs disabled:opacity-50"
             >
               <RefreshCw size={13} aria-hidden="true" />
-              {t('sortCards.review.rescan')}
+              {retryLabel(t, entry.item)}
             </button>
             <button
               type="button"
@@ -511,7 +524,7 @@ export default function SortReviewCarousel({
               className="btn-secondary min-h-11 justify-center text-xs disabled:opacity-50"
             >
               <Search size={13} aria-hidden="true" />
-              {t('sortCards.review.searchByName')}
+              {t('scanner.findCardNotListed')}
             </button>
             <button
               type="button"

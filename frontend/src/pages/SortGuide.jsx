@@ -408,6 +408,7 @@ function SortGuideInner() {
   const [replanning, setReplanning] = useState(null)
   const [checkedPiles, setCheckedPiles] = useState(() => new Set())
   const [findCardItem, setFindCardItem] = useState(null)
+  const [retryErrors, setRetryErrors] = useState({})
   const [warningOpen, setWarningOpen] = useState(false)
   const [whereOpen, setWhereOpen] = useState(false)
   const [selectedQuestionKey, setSelectedQuestionKey] = useState(null)
@@ -426,6 +427,7 @@ function SortGuideInner() {
     setSelectedQuestionKey(null)
     setRevisit(false)
     setWarningOpen(false)
+    setRetryErrors({})
     setStep(null)
     beginSortJob(jobId)
       .then(view => {
@@ -627,13 +629,27 @@ function SortGuideInner() {
     }
   }
 
+  function clearRetryError(itemId) {
+    const key = String(itemId)
+    setRetryErrors(previous => {
+      if (!Object.prototype.hasOwnProperty.call(previous, key)) return previous
+      const next = { ...previous }
+      delete next[key]
+      return next
+    })
+  }
+
   async function retryItem(item) {
     if (saving || !item?.id) return
+    clearRetryError(item.id)
     setSaving(true)
     try {
       await retryScanJobItem(jobId, item.id)
     } catch (error) {
-      toast.error(getApiErrorMessage(error, tRef.current('scanner.actionFailed')))
+      setRetryErrors(previous => ({
+        ...previous,
+        [String(item.id)]: getApiErrorMessage(error, tRef.current('scanner.actionFailed')),
+      }))
     } finally {
       await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
       try {
@@ -1492,6 +1508,7 @@ function SortGuideInner() {
           showAllRows={showAllRows}
           placeTextFor={reviewDestinationText}
           findCardItem={findCardItem}
+          retryErrors={retryErrors}
           onSelectQuestion={goToReviewQuestion}
           onAnswer={answerQuestion}
           onSkip={skipQuestion}

@@ -38,6 +38,7 @@ export default function SortReviewScreen({
   showAllRows = true,
   placeTextFor = null,
   findCardItem = null,
+  retryErrors = {},
   onSelectQuestion,
   onSelectKey,
   onAnswer,
@@ -118,6 +119,7 @@ export default function SortReviewScreen({
           onFindCard={onFindCard}
           onRetryItem={onRetryItem}
           onRemoveItem={onRemove}
+          retryErrors={retryErrors}
         />
       ) : (
         <div className="space-y-1 rounded-2xl border border-border bg-bg-card p-3">
@@ -258,6 +260,8 @@ export default function SortReviewScreen({
           onPutBack={onPutBack}
           onFinishVariant={onFinishVariant}
           onMissedUploaded={onMissedUploaded}
+          onRetryItem={onRetryItem}
+          retryErrors={retryErrors}
         />
       ) : null}
 
