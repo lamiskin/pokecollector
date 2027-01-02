@@ -1795,6 +1795,146 @@ class CropCacheTests(unittest.TestCase):
             self.assertFalse(path.exists(), path.name)
         self.assertEqual(self.scan_storage.crop_cache_paths(image_path), [])
 
+    # -- transient failures must not become durable results ---------------
+
+    def test_a_transient_collectorvision_fallback_is_not_persisted_and_recovers(self):
+        image_path = self._big_proposal()
+        env = {"SCAN_CROP_SOURCE": "collectorvision"}
+        # CollectorVision unavailable/failed (returns None) while the phone
+        # fallback still answers the request with a generated thumbnail.
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops.cv_crop,
+            "propose_with_collectorvision",
+            return_value=None,
+        ):
+            first = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.headers["x-crop-source"], "phone")
+        with Image.open(io.BytesIO(first.content)) as thumb:
+            self.assertEqual(max(thumb.size), live_scan_crops.THUMBNAIL_LONG_EDGE)
+        self.assertEqual(
+            self.scan_storage.crop_cache_paths(image_path), [],
+            "a transient phone fallback was persisted to disk",
+        )
+
+        # Drop the in-process cache (a restart, or the same invalidation as
+        # before) once CollectorVision recovers: the next request is the real
+        # CollectorVision crop and only now is it persisted.
+        live_scan_crops._clear_cache()
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops.cv_crop,
+            "propose_with_collectorvision",
+            return_value=self._cv_proposal(),
+        ) as propose, patch.object(
+            live_scan_crops.cv_crop, "cv_identity", return_value={}
+        ):
+            recovered = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(recovered.headers["x-crop-source"], "collectorvision")
+        self.assertNotEqual(recovered.content, first.content)
+        self.assertEqual(propose.call_count, 1)
+        self.assertEqual(len(self.scan_storage.crop_cache_paths(image_path)), 3)
+
+    def test_an_explicit_phone_crop_is_still_persisted(self):
+        # Negative control: an explicit phone request is deterministic, not a
+        # fallback, so it remains cacheable.
+        image_path = self._big_proposal()
+        env = {"SCAN_CROP_SOURCE": "collectorvision"}
+        with self._enabled_env(**env):
+            response = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop",
+                params={"size": "thumb", "source": "phone"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["x-crop-source"], "phone")
+        self.assertEqual(len(self.scan_storage.crop_cache_paths(image_path)), 3)
+
+    def test_a_missing_catalogue_reference_is_not_persisted_and_recovers(self):
+        image_path = self._big_proposal()
+        self.db.add(
+            ScanJobItem(
+                job_id=self.JOB_ID, user_id=11, position=0, image_stem=STEM_A,
+                byte_size=1, status="done", matches=[{"id": "sv1-1_en"}],
+            )
+        )
+        self.db.commit()
+        reference = Image.new("RGB", (60, 84), (200, 50, 50))
+        env = {"SCAN_CROP_SOURCE": "collectorvision"}
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops.cv_crop,
+            "propose_with_collectorvision",
+            return_value=self._cv_proposal(refine="edges"),
+        ), patch.object(
+            live_scan_crops.cv_crop, "cv_identity", return_value={}
+        ), patch.object(
+            live_scan_crops, "_reference_image", return_value=None
+        ):
+            first = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.headers["x-crop-source"], "collectorvision")
+        self.assertEqual(first.headers["x-crop-refine"], "edges")
+        self.assertEqual(
+            self.scan_storage.crop_cache_paths(image_path), [],
+            "an unreferenced crop was persisted while the catalogue image failed",
+        )
+
+        live_scan_crops._clear_cache()
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops.cv_crop,
+            "propose_with_collectorvision",
+            return_value=self._cv_proposal(refine="reference"),
+        ) as propose, patch.object(
+            live_scan_crops.cv_crop, "cv_identity", return_value={}
+        ), patch.object(
+            live_scan_crops, "_reference_image", return_value=reference
+        ):
+            recovered = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(recovered.headers["x-crop-refine"], "reference")
+        self.assertEqual(propose.call_count, 1)
+        self.assertEqual(len(self.scan_storage.crop_cache_paths(image_path)), 3)
+
+    def test_the_in_process_cache_is_not_stickier_now_that_bytes_are_hashed(self):
+        # Same bytes, touched mtime, no _clear_cache: the in-process key keeps
+        # the old mtime component, so a cached transient fallback still clears
+        # on a file touch exactly as it did before this change.
+        image_path = self._big_proposal()
+        env = {"SCAN_CROP_SOURCE": "collectorvision"}
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops.cv_crop,
+            "propose_with_collectorvision",
+            return_value=None,
+        ):
+            first = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+        self.assertEqual(first.headers["x-crop-source"], "phone")
+        before = image_path.stat()
+        os.utime(
+            image_path,
+            ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000),
+        )
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops.cv_crop,
+            "propose_with_collectorvision",
+            return_value=self._cv_proposal(),
+        ) as propose, patch.object(
+            live_scan_crops.cv_crop, "cv_identity", return_value={}
+        ):
+            recovered = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+        self.assertEqual(recovered.headers["x-crop-source"], "collectorvision")
+        self.assertEqual(propose.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

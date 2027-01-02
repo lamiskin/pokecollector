@@ -29,6 +29,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from services.scan_storage import CROP_CACHE_PREFIX
 from services.scan_straighten import (
     Abstained,
     Straightened,
@@ -117,7 +118,11 @@ def _fit(image: Image.Image, max_width: int, max_height: int) -> Image.Image:
 
 
 def collect_pairs(job_dir: Path) -> tuple[list[tuple[str, Path, Path]], list[Path]]:
-    """Return (stem, image, geometry) pairs, plus images that have no sidecar."""
+    """Return (stem, image, geometry) pairs, plus images that have no sidecar.
+
+    Derived files beside a capture (straighten artifacts and the review crop
+    cache) are not captures and are never reported as skipped.
+    """
     pairs = []
     covered: set[str] = set()
     for geometry_path in sorted(job_dir.glob(f"*{GEOMETRY_SUFFIX}")):
@@ -129,7 +134,9 @@ def collect_pairs(job_dir: Path) -> tuple[list[tuple[str, Path, Path]], list[Pat
     skipped = [
         path
         for path in sorted(job_dir.glob("*.jpg"))
-        if ARTIFACT_MARKER not in path.name and path.name not in covered
+        if ARTIFACT_MARKER not in path.name
+        and CROP_CACHE_PREFIX not in path.name
+        and path.name not in covered
     ]
     return pairs, skipped
 

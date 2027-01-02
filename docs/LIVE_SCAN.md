@@ -124,8 +124,11 @@ photo kept on a card. Both encodings are cached on disk beside the scan under
 a content-addressed name covering the source JPEG bytes, the geometry sidecar,
 the crop source and the algorithm/config/rule versions, so a warm request does
 not rerun CollectorVision and a changed rule or rewritten source writes a new
-entry. The files are removed with the scan by the existing withdrawal, job
-deletion and retention paths. Review shows the CollectorVision crop unless the
+entry. Fallback results that may come from a transient failure (a phone crop
+under a CollectorVision selection, or a CollectorVision crop computed without
+an expected catalogue reference) are served but not persisted, so recovery is
+not masked by the cache. The files are removed with the scan by the existing
+withdrawal, job deletion and retention paths. Review shows the CollectorVision crop unless the
 card is cut off (`X-Crop-Cut-Off: 1`) or the edge was unmeasured (`unknown`); a
 complete card merely `flush` with the photo edge still shows the crop, with the
 original one toggle away. The tray's own thumbnails use

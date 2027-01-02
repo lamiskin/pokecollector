@@ -213,6 +213,14 @@ class _Proposal:
     # ``unknown``. Measured from the carried quad, falling back to the crop's
     # pixels only on the phone path, where a sidecar quad can be degenerate.
     edge_state: str = EDGE_UNKNOWN
+    # Whether this result may be written to the on-disk cache. False when it
+    # is a fallback for a CollectorVision selection that might be transient
+    # (CollectorVision unavailable/failed, or a catalogue reference expected
+    # but not fetched), so a transient outage cannot be frozen on disk and
+    # outlive a restart. Still generated and served for the current response,
+    # and still cached in-process until the process restarts or the source
+    # changes, exactly as before.
+    persistable: bool = True
 
 
 # Keyed by (stem, sidecar/image mtime, algorithm version, config digest), so a
@@ -811,13 +819,17 @@ def _build_proposal(
     geometry: dict | None,
     source: str = "auto",
     reference: Image.Image | None = None,
+    reference_expected: bool = False,
 ) -> _Proposal:
     """Recompute the crop from the stored JPEG with the current rules.
 
     The selected crop source decides the first attempt. CollectorVision does
     not need the phone's quad, so it runs before the geometry is parsed; when
     it produces nothing the unchanged phone path runs, and only that path's
-    technical failures become a 409. A placeholder is never substituted.
+    technical failures become a 409. A placeholder is never substituted. A
+    result that can only be a fallback (phone under a CollectorVision
+    selection, or an unreferenced crop when a reference was expected) is marked
+    not persistable so the on-disk cache never freezes a transient failure.
 
     ``geometry`` is ``None`` for a capture with no ``.geometry.json`` (a gallery
     upload). That is not an error by itself: CollectorVision can still crop, and
@@ -843,7 +855,8 @@ def _build_proposal(
         else None
     )
 
-    if source == "auto" and cv_crop.crop_source() == "collectorvision":
+    cv_attempted = source == "auto" and cv_crop.crop_source() == "collectorvision"
+    if cv_attempted:
         proposal = cv_crop.propose_with_collectorvision(rgb, reference=reference)
         if proposal is not None:
             identity = cv_crop.cv_identity()
@@ -876,6 +889,10 @@ def _build_proposal(
                 detection_quad=proposal.quad,
                 edge_state=_rescued_edge_state(proposal),
                 refine=getattr(proposal, "refine", None),
+                # A crop refined without the catalogue image the scan's card
+                # named is an unregistered fallback: the reference fetch may
+                # be transient, so keep it out of the durable cache.
+                persistable=not (reference_expected and reference is None),
             )
 
     if points is None:
@@ -925,6 +942,11 @@ def _build_proposal(
         source_rotation_cw=rotation,
         detection_quad=normalised_quad,
         edge_state=_edge_state(normalised_quad, crop_bytes, "stored quad unusable"),
+        # CollectorVision cannot tell a real abstention from a transient
+        # unavailability/failure (both return None), so a phone fallback for a
+        # CollectorVision selection is never persisted. Explicit phone requests
+        # and phone-configured instances remain cacheable.
+        persistable=not cv_attempted,
     )
 
 
@@ -959,9 +981,11 @@ def _proposal_for(
     # band or threshold reports the new state without waiting for a restart.
     # The route passes the disk-cache identity (hashed from source bytes and
     # every rule version), so an in-process hit can never outlive a rewritten
-    # capture whose timestamp happened to be preserved.
+    # capture whose timestamp happened to be preserved. The mtimes stay in the
+    # in-process key too, so touching a capture invalidates it exactly as it
+    # did before and a cached transient fallback cannot outlive a file touch.
     if cache_identity is not None:
-        key = ("crop-cache", cache_identity)
+        key = ("crop-cache", cache_identity, image_mtime_ns, geometry_mtime_ns)
     else:
         key = (
             stem,
@@ -986,7 +1010,13 @@ def _proposal_for(
         return cached
 
     reference = load_reference() if (load_reference and reference_card_id) else None
-    proposal = _build_proposal(image_path, geometry, source=source, reference=reference)
+    proposal = _build_proposal(
+        image_path,
+        geometry,
+        source=source,
+        reference=reference,
+        reference_expected=bool(reference_card_id),
+    )
     _cache_put(key, proposal)
     return proposal
 
@@ -1186,7 +1216,14 @@ def _serve_crop(
     tone: str,
     size: str,
 ) -> _CropResult:
-    """Serve the crop from disk when warm, otherwise compute and cache it."""
+    """Serve the crop from disk when warm, otherwise compute and cache it.
+
+    Only ``proposal.persistable`` results are written to disk: a phone
+    fallback for a CollectorVision selection, or a CollectorVision crop
+    computed without a catalogue reference that was expected, may be the
+    product of a transient failure and must not outlive it on disk. The
+    thumbnail is still generated for the response either way.
+    """
     digest = _cache_identity(
         stem, lookup.image_path, lookup.geometry_path, source, lookup.card_id
     )
@@ -1208,7 +1245,10 @@ def _serve_crop(
         photo_thumb = None
         try:
             photo_thumb = _thumbnail_bytes(photo_full)
-            _write_crop_cache(lookup.image_path, digest, headers, photo_full, photo_thumb)
+            if getattr(proposal, "persistable", True):
+                _write_crop_cache(
+                    lookup.image_path, digest, headers, photo_full, photo_thumb
+                )
         except Exception:  # noqa: BLE001 - the cache is optional
             logger.warning(
                 "live-scan crop thumbnail failed path=%s", lookup.image_path, exc_info=True
