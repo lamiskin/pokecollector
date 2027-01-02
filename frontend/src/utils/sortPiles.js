@@ -124,6 +124,10 @@ export function buildSortPiles({
       ? itemsById.get(Number(id)) || itemsById.get(id)
       : itemsById?.[id] || itemsById?.[Number(id)]
   )
+  const verdictByItem = new Map()
+  for (const record of Array.isArray(verdicts) ? verdicts : []) {
+    if (record && record.item_id != null) verdictByItem.set(Number(record.item_id), record)
+  }
 
   for (const task of Array.isArray(tasks) ? tasks : []) {
     if (!task || task.item_id == null) continue
@@ -132,6 +136,7 @@ export function buildSortPiles({
     taskItemIds.add(itemId)
     const item = lookupItem(itemId) || task.scanItem || null
     const record = task.card || null
+    const verdictRecord = verdictByItem.get(itemId) || null
     addEntry(destinationForTask(task, context), {
       key: `task:${task.id}`,
       itemId,
@@ -140,8 +145,11 @@ export function buildSortPiles({
       record: record || { card_id: task.card_id, name: task.name },
       itemPosition: item?.position ?? record?.position ?? null,
       taskId: String(task.id),
-      duplicate: isDuplicateRecord(record, task),
+      duplicate: isDuplicateRecord(record, task) || isDuplicateRecord(verdictRecord),
       cardMeta: entryCardMeta(record || task.card, task),
+      wanted: record?.wanted === true || task?.wanted === true || verdictRecord?.wanted === true,
+      wishlisted: record?.wishlisted === true || task?.wishlisted === true
+        || verdictRecord?.wishlisted === true,
     })
   }
 
@@ -169,6 +177,8 @@ export function buildSortPiles({
       staying: true,
       duplicate: isDuplicateRecord(record),
       cardMeta: entryCardMeta(record, null),
+      wanted: record?.wanted === true,
+      wishlisted: record?.wishlisted === true,
     })
   }
 

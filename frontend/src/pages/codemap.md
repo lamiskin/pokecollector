@@ -80,9 +80,13 @@ of that routing table.
 - **Sort new cards.** `SortStart` saves the sort setup (binders, finish,
   condition, room target 4/8/12), `SortSections` marks/protects binder pages and
   shows Room to grow with spare-page offers and the Add a binder link, and
-  `SortGuide` runs the guided scan → questions → filing → tick-list screens and
-  hosts the `SortAnswersScreen` "Your answers" editor from any answered step.
-  `Binders` opens its existing create form for `/binders?new=1`.
+  `SortGuide` runs the four steps: scan, review, piles and put away. Review
+  shows every backend question one at a time in a stack-ordered carousel
+  (`SortReviewCarousel`) beside the scan photo and found card, with all cards
+  as compact rows (`SortReviewRows`) below; explicitly skipped answers and the
+  unanswered warning are saved with the job choices. Older saved stages open on
+  review, or on piles/put away when a plan already exists. `Binders` opens its
+  existing create form for `/binders?new=1`.
 - **URL state is part of the page contract.** List pages sync filters, sorting,
   and selection to the address bar via `useDynamicFilterUrlState` (Collection,
   Wishlist, BinderDetail, Products) or explicit `useSearchParams` handling (Sets,
@@ -184,7 +188,7 @@ of that routing table.
 | `/decks` → `/binders` (redirect) | `Binders` | (legacy deck routes remap to binders) |
 | `/decks/compare` | `DeckCompare` | `compareDecks`, `getDecks` |
 | `/decks/:deckId`, `/decks/:deckId/build` | `DeckEditor` (+ `LegacyDeckBuildRedirect`) | `getDeck`, `updateDeck`, `addDeckEntry`, `deleteDeckEntry`, convert planned↔real, duplicate, `getCollection` |
-| `/sort`, `/sort/sections`, `/sort/:jobId` | `SortStart`, `SortSections`, `SortGuide` | `getSortSetup`/`saveSortSetup`, `getSortBinders`/`patchSortBinder`, `getSortJobs`, `beginSortJob`, `getSortJob`, `putSortChoices`, `createSortPlan`, `postSortTick`, `postSortTicks`, `closeSortJob`; `/sort/*` is gated by `sort_cards_enabled` |
+| `/sort`, `/sort/sections`, `/sort/:jobId` | `SortStart`, `SortSections`, `SortGuide` (four-step scan/review/piles/put away) | `getSortSetup`/`saveSortSetup`, `getSortBinders`/`patchSortBinder`, `getSortJobs`, `beginSortJob`, `getSortJob`, `putSortChoices`, `createSortPlan`, `postSortTick`, `postSortTicks`, `closeSortJob`; `/sort/*` is gated by `sort_cards_enabled` |
 | `/analytics` | `Analytics` | `getDuplicates`, `getTopMovers`, `getRarityStats`, `getInvestmentTracker`, `getTradeStats`, `getAnalyticsNewSets`, `getProducts`, `createProduct` |
 | `/products` | `Products` | `getProducts`, `getProductsSummary`, create/update/delete, `bulkUpdateProductLifecycle`, `linkProductCards`/`unlinkProductCard`, `sellProductCard`, `addProductLedgerEntry`, `getCollection` |
 | `/trades` | `Trades` | `getTrades`, `getTrade`, `createTrade`, `updateTrade`, `searchCards`, `getCollection`, `getCustomCards`, `cloneCustomCard` |

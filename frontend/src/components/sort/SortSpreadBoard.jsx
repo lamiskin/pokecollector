@@ -449,9 +449,22 @@ export default function SortSpreadBoard({
               </span>
             ) : null}
             <span className="min-w-0 flex-1 space-y-0.5">
-              <span className="block break-words text-sm font-semibold text-text-primary">
-                {task.name || t('sortCards.guide.newCard')}
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span className="block break-words text-sm font-semibold text-text-primary">
+                  {task.name || t('sortCards.guide.newCard')}
+                </span>
+                {task.wanted === true || task.raw?.wanted === true || task.card?.wanted === true ? (
+                  <span data-wanted="true" className="rounded-full border border-yellow/50 bg-yellow/15 px-1.5 py-0.5 text-[10px] font-bold text-yellow">
+                    {t('sortCards.review.wanted')}
+                  </span>
+                ) : null}
               </span>
+              {(task.wishlisted === true || task.raw?.wishlisted === true || task.card?.wishlisted === true)
+                && !(task.wanted === true || task.raw?.wanted === true || task.card?.wanted === true) ? (
+                <span data-wishlisted="true" className="block text-[11px] text-text-muted">
+                  {t('sortCards.review.wishlistNote')}
+                </span>
+              ) : null}
               {rowDetail ? (
                 <span className="block break-words text-xs text-text-secondary">{rowDetail}</span>
               ) : null}
@@ -554,6 +567,15 @@ export default function SortSpreadBoard({
             scanItem={targetTask.scanItem}
             jobId={targetTask.jobId}
           />
+          {targetTask.wanted === true || targetTask.raw?.wanted === true || targetTask.card?.wanted === true ? (
+            <span
+              data-pocket-wanted="true"
+              className="sort-pocket-wanted-chip"
+              aria-hidden="true"
+            >
+              {t('sortCards.review.wanted')}
+            </span>
+          ) : null}
           <span className="sort-pocket-number" aria-hidden="true">{number}</span>
           {ticked ? (
             <span className="sort-pocket-check" aria-hidden="true">
@@ -1229,12 +1251,24 @@ export default function SortSpreadBoard({
                     record={entry.card}
                   />
                   <span className="min-w-0 flex-1 space-y-0.5">
-                    <span className="block break-words text-sm font-semibold text-text-primary">
-                      {entry.name || t('sortCards.guide.newCard')}
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="block break-words text-sm font-semibold text-text-primary">
+                        {entry.name || t('sortCards.guide.newCard')}
+                      </span>
+                      {entry.card?.wanted ? (
+                        <span data-wanted="true" className="rounded-full border border-yellow/50 bg-yellow/15 px-1.5 py-0.5 text-[10px] font-bold text-yellow">
+                          {t('sortCards.review.wanted')}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="block break-words text-xs text-text-secondary">
                       {entry.reason}
                     </span>
+                    {entry.card?.wishlisted && !entry.card?.wanted ? (
+                      <span data-wishlisted="true" className="block text-[11px] text-text-muted">
+                        {t('sortCards.review.wishlistNote')}
+                      </span>
+                    ) : null}
                     {(() => {
                       const stayingLocation = entry.locationText
                         || formatSortLocation(t, entry.location, { bindersById })

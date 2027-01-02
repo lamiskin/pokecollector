@@ -14,6 +14,7 @@ import { isSupportedScannerImage, SCANNER_IMAGE_ACCEPT } from '../utils/scannerI
  */
 export default function ScanMissedCardAction({
   jobId, onUploaded, disabled = false, busy = false, className = '', compact = false,
+  label = null,
 }) {
   const { t } = useSettings()
   const cameraRef = useRef(null)
@@ -83,7 +84,7 @@ export default function ScanMissedCardAction({
           : 'btn-secondary justify-center px-3 py-1.5 text-sm disabled:opacity-50')}
       >
         <Plus size={14} aria-hidden="true" />
-        {t('scanner.scanMissedCard')}
+        {label || t('scanner.scanMissedCard')}
       </button>
       <Modal
         isOpen={open}
