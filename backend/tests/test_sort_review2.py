@@ -330,8 +330,8 @@ class SortReview2Tests(unittest.TestCase):
         self.assertEqual(len(targets), len(set(targets)), plan_view["plan"]["tasks"])
         self.tick_all(job, plan_view)
 
-    # B: graduation + better copy; swap points at moved pocket and follows it.
-    def test_graduation_with_better_copy_orders_move_before_swap_and_ticks(self):
+    # B: graduation + better copy; the new copy takes the family pocket directly.
+    def test_graduation_with_better_copy_swaps_new_copy_in_and_ticks(self):
         self.disable_default_red()
         red = self.add_binder("Fire", 2, {"1": "fire", "2": "fire"})
         old = self.add_card("b-charmander-old_en", "Charmander", dex_ids=[4],
@@ -349,14 +349,16 @@ class SortReview2Tests(unittest.TestCase):
         tasks = plan_view["plan"]["tasks"]
         moves = [task for task in tasks if task["kind"] == "move"]
         swaps = [task for task in tasks if task["kind"] == "swap"]
-        self.assertTrue(moves, tasks)
-        self.assertTrue(swaps, tasks)
+        puts = [task for task in tasks if task["kind"] == "put"]
+        self.assertEqual(moves, [], tasks)
+        self.assertEqual(len(swaps), 1, tasks)
+        self.assertEqual(len(puts), 1, tasks)
         self.assertFalse(any(task.get("changed") for task in tasks), tasks)
-        for swap in swaps:
-            move = next((m for m in moves if m["copy"]["copy_id"] == swap["copy"]["copy_id"]), None)
-            self.assertIsNotNone(move, (moves, swaps))
-            self.assertLess(tasks.index(move), tasks.index(swap))
-            self.assertEqual(swap["from"], move["to"])
+        swap = swaps[0]
+        self.assertEqual(swap["from"]["kind"], "box")
+        self.assertEqual(swap["to"]["kind"], "pocket")
+        self.assertEqual(swap["to"]["binder_id"], red.id)
+        self.assertNotEqual(swap["to"], puts[0]["to"])
         final = self.tick_all(job, plan_view)
         self.assertEqual(final["plan"]["tasks"], plan_view["plan"]["tasks"])
         self.db.rollback()
@@ -467,8 +469,8 @@ class SortReview2Tests(unittest.TestCase):
                 if str(task["id"]) not in still["ticks"]:
                     self.assertFalse(task.get("changed"), task)
 
-    # E: replanning a family updates its linked swap.
-    def test_replanning_family_updates_linked_swap(self):
+    # E: replanning a family moves both its swap and its puts together.
+    def test_replanning_family_relocates_its_swap_and_put(self):
         self.disable_default_red()
         red = self.add_binder("Fire E", 3, {"1": "fire", "2": "fire", "3": "fire"})
         old = self.add_card("e-charizard_en", "Charizard", dex_ids=[6], rarity="Common")
@@ -479,7 +481,12 @@ class SortReview2Tests(unittest.TestCase):
         view = self.begin(job)
         self.file(job, view)
         plan_view = self.plan(job).json()
-        family_task = next(t for t in plan_view["plan"]["tasks"] if t["kind"] == "move")
+        family_task = next(
+            t for t in plan_view["plan"]["tasks"]
+            if t["kind"] == "put" and t.get("unit_key") == "line:4:en"
+        )
+        swap_before = next(t for t in plan_view["plan"]["tasks"] if t["kind"] == "swap")
+        self.assertEqual(swap_before["unit_key"], family_task["unit_key"])
         target = family_task["to"]
         # Squat the planned family destination and replan that family.
         squatter = self.add_card("e-squat_en", "Squatter", types=["Fire"])
@@ -489,10 +496,17 @@ class SortReview2Tests(unittest.TestCase):
         updated = replanned.json()
         tasks = updated["plan"]["tasks"]
         self.assertFalse(any(task.get("changed") for task in tasks), tasks)
-        move = next(t for t in tasks if t["kind"] == "move")
+        self.assertFalse(any(t["kind"] == "move" for t in tasks), tasks)
+        put = next(t for t in tasks if t["kind"] == "put")
         swap = next(t for t in tasks if t["kind"] == "swap")
-        self.assertEqual(swap["from"], move["to"])
-        self.assertLess(tasks.index(move), tasks.index(swap))
+        self.assertEqual(swap["from"]["kind"], "pocket")
+        self.assertEqual(swap["from"]["slot"], 2)
+        self.assertEqual(swap["unit_key"], put["unit_key"])
+        self.assertNotEqual(
+            (put["to"]["binder_id"], put["to"]["page"], put["to"]["slot"]),
+            (red.id, target["page"], target["slot"]),
+        )
+        self.assertNotEqual(swap["to"], put["to"])
         self.tick_all(job, updated)
 
     # F: outdated spare acceptance is ignored instead of blocking the plan.

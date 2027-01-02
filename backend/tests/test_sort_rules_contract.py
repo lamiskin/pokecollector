@@ -976,6 +976,68 @@ class SortRulesContractTests(SortInvariantCases):
         self.assertEqual(hold_entry.required_quantity, 1)
         self._untick_all(job, current)
 
+    def test_family_swap_places_new_copy_in_the_family_pocket_in_one_step(self):
+        dark = self.add_binder("Darkness", 2, {"1": "darkness"})
+        old = self.add_card(
+            "c-stunky-old", "Stunky", dex_ids=[434], types=["Darkness"],
+            rarity="Common",
+        )
+        old_item, _ = self.place_owned(old, self.box, condition="LP")
+        new = self.add_card(
+            "c-stunky-new", "Stunky", dex_ids=[434], types=["Darkness"],
+            rarity="Common",
+        )
+        skuntank = self.add_card(
+            "c-skuntank", "Skuntank", dex_ids=[435], types=["Darkness"],
+        )
+        job, view = self._start_job([new, skuntank])
+        stunky_record = view["verdicts"][str(view["items"][0]["id"])]
+        self.assertEqual(stunky_record["verdict"], "swap")
+        plan_view = self._plan_ok(job)
+        tasks = plan_view["plan"]["tasks"]
+        swaps = [task for task in tasks if task["kind"] == "swap"]
+        puts = [task for task in tasks if task["kind"] == "put"]
+        moves = [task for task in tasks if task["kind"] == "move"]
+        self.assertEqual(len(swaps), 1, tasks)
+        self.assertEqual(len(puts), 1, tasks)
+        self.assertEqual(moves, [], tasks)
+        swap = swaps[0]
+        put = puts[0]
+        self.assertEqual(swap["from"]["kind"], "box")
+        self.assertEqual(swap["to"]["kind"], "pocket")
+        self.assertEqual(swap["to"]["binder_id"], dark.id)
+        self.assertEqual(put["to"]["binder_id"], dark.id)
+        self.assertNotEqual(
+            (swap["to"]["page"], swap["to"]["slot"]),
+            (put["to"]["page"], put["to"]["slot"]),
+        )
+        self.assertEqual(swap["unit_key"], stunky_record["unit_key"])
+        self.assertEqual(put["unit_key"], stunky_record["unit_key"])
+        self.assert_plan_view_invariants(0, "family swap", plan_view, self.setup_value)
+        before = self.physical_snapshot()
+        current = self._tick_all(job, plan_view)
+        self.db.expire_all()
+        placed = self._placements_by_slot(dark.id, swap["to"]["page"])
+        new_item_id = self._collection_item_id_for_scan_item(view["items"][0]["id"])
+        placed_row = self.db.query(BinderPlacement).filter(
+            BinderPlacement.binder_id == dark.id,
+            BinderPlacement.page == swap["to"]["page"],
+            BinderPlacement.slot == swap["to"]["slot"],
+        ).one()
+        self.assertEqual(
+            self.db.get(BinderCard, placed_row.binder_card_id).collection_item_id,
+            new_item_id,
+        )
+        self.assertIn(new.id, placed.values())
+        hold_entry = self.db.query(BinderCard).filter(
+            BinderCard.binder_id == self.hold.id,
+            BinderCard.collection_item_id == old_item.id,
+        ).one()
+        self.assertEqual(hold_entry.required_quantity, 1)
+        self._untick_all(job, current)
+        self.db.expire_all()
+        self.assertEqual(self.physical_snapshot(), before)
+
     def test_keep_both_places_new_copy_and_leaves_protected_copy_untouched(self):
         fire = self.add_binder("Fire", 2, {"1": "fire"})
         protected = self.add_binder("Protected", 2, {"1": "fire"}, protected=True)

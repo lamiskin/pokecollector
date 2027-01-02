@@ -1439,14 +1439,35 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
                 "to": {"kind": "hold", "binder_id": int(hold_binder_id)},
             }
         target_plan = task.get("to") or {}
-        if old_source.get("kind") == "pocket":
+        old_kind = old_source.get("kind")
+        old_pocket = None
+        if old_kind == "pocket":
+            try:
+                old_pocket = (
+                    int(old_source["binder_id"]),
+                    int(old_source["page"]),
+                    int(old_source["slot"]),
+                )
+            except (KeyError, TypeError, ValueError):
+                old_pocket = None
+        planned_pocket = None
+        if target_plan.get("kind") == "pocket":
+            try:
+                planned_pocket = (
+                    int(target_plan["binder_id"]),
+                    int(target_plan["page"]),
+                    int(target_plan["slot"]),
+                )
+            except (KeyError, TypeError, ValueError):
+                planned_pocket = None
+        if old_kind == "pocket" and old_pocket is not None and planned_pocket == old_pocket:
+            # The slot is occupied by the old copy until the first move frees it.
             target = {
                 "kind": "pocket",
-                "binder_id": int(old_source["binder_id"]),
-                "page": int(old_source["page"]),
-                "slot": int(old_source["slot"]),
+                "binder_id": old_pocket[0],
+                "page": old_pocket[1],
+                "slot": old_pocket[2],
             }
-            # The slot is occupied by the old copy until the first move frees it.
             binder = binders_by_id.get(int(target["binder_id"]))
             if binder is None:
                 _conflict("sort_target_missing", "The destination binder no longer exists.")
@@ -1456,9 +1477,14 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
                 1 <= target["slot"] <= int(binder.layout_rows) * int(binder.layout_columns)
             ):
                 _conflict("sort_target_missing", "The destination pocket no longer exists.")
-        elif old_source.get("kind") in {"box", "not_placed"}:
+        elif target_plan.get("kind") == "pocket":
+            target = _target_location(
+                db, target_plan, binders_by_id, required_section=task.get("section"),
+                rules=rules,
+            )
+        elif old_kind in {"box", "not_placed"} and target_plan.get("kind") == old_kind:
             target = {
-                "kind": old_source["kind"],
+                "kind": old_kind,
                 "binder_id": int(old_source["binder_id"]),
             }
             _binder_or_conflict(

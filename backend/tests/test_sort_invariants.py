@@ -84,6 +84,19 @@ def task_destination(task):
     return (kind, to.get("binder_id"))
 
 
+def _pocket_key_dict(location):
+    if not isinstance(location, dict) or location.get("kind") != "pocket":
+        return None
+    try:
+        return (
+            int(location["binder_id"]),
+            int(location["page"]),
+            int(location["slot"]),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def displayed_destination(record, setup):
     """Where the preview/check screens say the card will go.
 
@@ -1015,20 +1028,56 @@ class SortInvariantCases(unittest.TestCase):
                         f"seed {seed} {stage}: swap touches an ordered pocket without an upgrade task",
                     )
         for destination, group in pocket_targets.items():
-            if len(group) == 1:
+            self.assertEqual(
+                len(group), 1,
+                f"seed {seed} {stage}: two tasks place into one pocket {destination}: {group}",
+            )
+
+        def _card_identity(task, *, old_side=False):
+            kind = task.get("kind")
+            if kind == "swap" and old_side:
+                snapshot = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+                return ("copy", str(snapshot.get("copy_id") or snapshot.get("item_id") or ""))
+            if kind == "move":
+                snapshot = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+                return ("copy", str(snapshot.get("copy_id") or snapshot.get("item_id") or ""))
+            if kind == "swap":
+                snapshot = task.get("card") if isinstance(task.get("card"), dict) else {}
+                return ("new", str(task.get("item_id") or snapshot.get("item_id") or snapshot.get("card_id") or ""))
+            if kind in {"put", "box"}:
+                snapshot = task.get("card") if isinstance(task.get("card"), dict) else {}
+                return ("new", str(task.get("item_id") or snapshot.get("item_id") or snapshot.get("card_id") or ""))
+            return None
+
+        into_pocket = defaultdict(list)
+        out_of_pocket = defaultdict(list)
+        for task in tasks:
+            kind = task.get("kind")
+            to = task.get("to") if isinstance(task.get("to"), dict) else {}
+            source = task.get("from") if isinstance(task.get("from"), dict) else {}
+            to_key = _pocket_key_dict(to)
+            from_key = _pocket_key_dict(source)
+            if kind in {"move", "put", "swap"} and to_key is not None:
+                identity = _card_identity(task)
+                if identity is not None:
+                    into_pocket[(identity, to_key)].append(str(task.get("id")))
+            if kind in {"move", "swap"} and from_key is not None:
+                identity = _card_identity(task, old_side=True)
+                if identity is not None:
+                    out_of_pocket[(identity, from_key)].append(str(task.get("id")))
+        for (identity, pocket), entering in into_pocket.items():
+            leaving = out_of_pocket.get((identity, pocket))
+            if not leaving:
                 continue
-            # A move can put a copy into a pocket and the swap that replaces it
-            # then targets the same pocket, provided the move comes first.
-            kinds = sorted(str(task.get("kind")) for task in group)
-            allowed = (
-                len(group) == 2
-                and kinds == ["move", "swap"]
-                and tasks.index(group[0]) < tasks.index(group[1])
-            )
-            self.assertTrue(
-                allowed,
-                f"seed {seed} {stage}: two tasks target one pocket {destination}: {group}",
-            )
+            if any(
+                in_id != out_id
+                for in_id in entering
+                for out_id in leaving
+            ):
+                self.fail(
+                    f"seed {seed} {stage}: card {identity} is moved into pocket {pocket} "
+                    f"only to be moved out again ({entering} -> {leaving})"
+                )
         moved_items = set()
         for item_key, record in (view.get("verdicts") or {}).items():
             if record.get("question"):
@@ -2234,6 +2283,54 @@ class SortInvariantsSqliteTests(SortInvariantCases):
         })
         with self.assertRaises(AssertionError):
             self.assert_plan_view_invariants(0, "control", duplicate_view, setup)
+
+        # A card moved into a pocket and then moved out again by another task.
+        move_through_view = {
+            "verdicts": {},
+            "plan": {"tasks": [
+                {
+                    "id": "move:a", "kind": "move", "unit_key": "line:1:en",
+                    "copy": {"copy_id": "copy-a"},
+                    "from": {"kind": "box", "binder_id": self.box.id},
+                    "to": {"kind": "pocket", "binder_id": 10, "page": 1, "slot": 2},
+                },
+                {
+                    "id": "move:b", "kind": "move", "unit_key": "line:2:en",
+                    "copy": {"copy_id": "copy-a"},
+                    "from": {"kind": "pocket", "binder_id": 10, "page": 1, "slot": 2},
+                    "to": {"kind": "pocket", "binder_id": 10, "page": 1, "slot": 3},
+                },
+            ]},
+        }
+        with self.assertRaises(AssertionError):
+            self.assert_plan_view_invariants(0, "control", move_through_view, setup)
+
+        # A family move followed by a swap into the same pocket is refused.
+        move_then_swap_view = copy.deepcopy(good_view)
+        move_then_swap_view["verdicts"]["1"] = {
+            "item_id": 1, "verdict": "swap", "question": None, "section": "fire",
+            "place": {
+                "source": "swap",
+                "location": {"kind": "pocket", "binder_id": 10, "page": 1, "slot": 2},
+            },
+        }
+        move_then_swap_view["plan"]["tasks"] = [
+            {
+                "id": "move:a", "kind": "move", "unit_key": "line:1:en",
+                "copy": {"copy_id": "copy-a"},
+                "from": {"kind": "box", "binder_id": self.box.id},
+                "to": {"kind": "pocket", "binder_id": 10, "page": 1, "slot": 2},
+            },
+            {
+                "id": "swap:1", "kind": "swap", "unit_key": "line:1:en", "item_id": 1,
+                "card": {"card_id": "card-1"},
+                "copy": {"copy_id": "copy-a"},
+                "from": {"kind": "pocket", "binder_id": 10, "page": 1, "slot": 2},
+                "to": {"kind": "pocket", "binder_id": 10, "page": 1, "slot": 2},
+            },
+        ]
+        with self.assertRaises(AssertionError):
+            self.assert_plan_view_invariants(0, "control", move_then_swap_view, setup)
 
         # Task order: out of binder/page/pocket order.
         bad_order = [
