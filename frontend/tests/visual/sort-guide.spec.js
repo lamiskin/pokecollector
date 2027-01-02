@@ -38,12 +38,18 @@ function placeholderArt(label, color = '#b45309', tag = 'ART') {
     + `</svg>`
 }
 
-function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false } = {}) {
+async function installSortApi(page, {
+  duplicateQuestion = false, allowAllTicks = false, closeFailure = false,
+  initiallyClosed = false,
+} = {}) {
   const choices = {}
-  const api = { resolvedAdds: [], planCalls: [] }
+  const api = {
+    resolvedAdds: [], planCalls: [],
+    setClosed() { jobStatus = 'closed' },
+  }
   let plan = null
   let ticks = {}
-  let jobStatus = 'open'
+  let jobStatus = initiallyClosed ? 'closed' : 'open'
   let rev = 1
   let holdBinderId = SETUP.holdBinderId
   let boxBinderId = SETUP.boxBinderId
@@ -273,7 +279,7 @@ function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false
 
   page.on('pageerror', error => console.error('PAGEERROR', error))
 
-  return page.route('**/api/**', route => {
+  await page.route('**/api/**', route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
     const method = request.method()
@@ -319,6 +325,7 @@ function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false
       })
     }
     if (path === '/api/sort/binders') return json({ binders: BINDERS })
+    if (path === '/api/binders/' || path === '/api/binders') return json([])
     if (path === '/api/binders/4/layout' && method === 'GET') {
       return json({
         binder_id: 4,
@@ -386,6 +393,9 @@ function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false
     if (path === '/api/sort/jobs/42/close' && method === 'POST') {
       let body = {}
       try { body = request.postDataJSON() || {} } catch { body = {} }
+      if (closeFailure) {
+        return json({ detail: { code: 'finish_failed', message: 'The sort could not be finished.' } }, 500)
+      }
       jobStatus = body.stopped ? 'stopped' : 'closed'
       rev += 1
       return json(buildView())
@@ -443,6 +453,7 @@ function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false
     }
     return json({})
   })
+  return api
 }
 
 function installLiveApi(page, { sortEnabled, liveSetup = null, writes }) {
@@ -518,12 +529,13 @@ test('scan list shows one photo and restart sort for a stopped sort', async ({ p
 })
 
 async function openSortList(page, options = {}) {
+  const { stopAtPiles = false, ...apiOptions } = options
   await page.addInitScript(user => {
     localStorage.setItem('token', 'sort-demo-token')
     localStorage.setItem('user', JSON.stringify(user))
     localStorage.setItem('app_language', 'en')
   }, USER)
-  await installSortApi(page, options)
+  const fixture = await installSortApi(page, apiOptions)
   await page.goto('/sort/42')
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
   await page.getByRole('button', { name: 'Use Ember Pup', exact: true }).click()
@@ -532,7 +544,9 @@ async function openSortList(page, options = {}) {
   await expect(page.getByRole('heading', { name: 'Which finish are these?' })).toBeVisible()
   await page.getByRole('button', { name: /^Reverse/ }).first().click()
   await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
   const compareCard = page.locator('article', { hasText: 'Compare Card' })
   await compareCard.getByRole('button', { name: 'Put the new one in' }).click()
   await page.getByRole('button', { name: 'Continue' }).click()
@@ -541,8 +555,49 @@ async function openSortList(page, options = {}) {
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
   await page.getByRole('button', { name: 'Put them away' }).click()
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  if (stopAtPiles) return fixture
+  await page.getByRole('button', { name: 'Put the cards away' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+  return fixture
 }
+
+test('list offers changing answers and returns to the list', async ({ page }, testInfo) => {
+  await openSortList(page)
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+  await page.locator('[data-change-answers="true"]').click()
+  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
+  await page.screenshot({ path: `/tmp/opencode/organise-swap-shots/${testInfo.project.name}-change-answers.png`, fullPage: true })
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
+  await page.getByRole('button', { name: 'Open the tick list' }).click()
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await page.getByRole('button', { name: 'Put the cards away' }).click()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+})
+
+test('pile checklist groups by destination in stack order, checks off and survives reload', async ({ page }, testInfo) => {
+  await openSortList(page, { stopAtPiles: true })
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.getByText('Step 7 of 8')).toBeVisible()
+  const summary = page.locator('[data-piles-summary="true"]')
+  await expect(summary).toContainText(/cards in \d+ piles/)
+  const destinations = page.locator('[data-pile-destination]')
+  await expect(destinations.first()).toBeVisible()
+  const firstDestination = destinations.first()
+  const firstItem = firstDestination.locator('[data-pile-item]').first()
+  await expect(firstItem).toBeVisible()
+  await firstItem.locator('button[aria-pressed]').first().click()
+  await expect(firstItem).toHaveAttribute('data-pile-checked', 'true')
+  await expect(summary).toContainText('1 checked')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: `/tmp/opencode/organise-swap-shots/${testInfo.project.name}-pile-checklist.png`, fullPage: true })
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.locator('[data-pile-item]').first()).toHaveAttribute('data-pile-checked', 'true')
+  await page.getByRole('button', { name: 'Skip this step' }).click()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+})
 
 async function taskButton(page, taskId) {
   return page.locator(`[data-sort-task="${taskId}"] button[aria-pressed]`).first()
@@ -562,7 +617,8 @@ test('Finish confirms when any card is unticked', async ({ page }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Sort finished. Your cards are filed.').first()).toBeVisible()
 })
 
 test('Finish does not confirm when every card is ticked', async ({ page }) => {
@@ -574,7 +630,29 @@ test('Finish does not confirm when every card is ticked', async ({ page }) => {
   await expect(page.getByText('4 of 4 moved')).toBeVisible()
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Sort finished. Your cards are filed.').first()).toBeVisible()
+})
+
+test('Finish stays put with an error when the close request fails', async ({ page }) => {
+  await openSortList(page, { closeFailure: true })
+  await page.getByRole('button', { name: /Box check/ }).click()
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page).toHaveURL(/\/sort\/42$/)
+  await expect(page.getByText('The sort could not be finished.').first()).toBeVisible()
+})
+
+test('an already-closed sort leaves the flow when Finished is pressed', async ({ page }) => {
+  const fixture = await openSortList(page)
+  fixture.setClosed()
+  await page.reload()
+  await page.getByRole('button', { name: /Box check/ }).click()
+  const finished = page.getByRole('button', { name: 'Finished', exact: true })
+  await expect(finished).toBeEnabled()
+  await finished.click()
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Sort finished. Your cards are filed.').first()).toBeVisible()
 })
 
 test('duplicate question shows the real card name and both pictures', async ({ page }) => {
@@ -585,7 +663,9 @@ test('duplicate question shows the real card name and both pictures', async ({ p
   }, USER)
   await installSortApi(page, { duplicateQuestion: true })
   await page.goto('/sort/42')
-  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
   const article = page.locator('article', { hasText: 'Another Ember Pup is in this pile' })
   await expect(article).toBeVisible()
   await expect(article.getByRole('img')).toHaveCount(2)
@@ -607,6 +687,22 @@ test('Stop this sort confirms and returns to the sort setup from an early stage'
   await dialog.getByRole('button', { name: 'Stop this sort' }).click()
   await expect(page).toHaveURL(/\/sort$/)
   await expect(page.getByRole('heading', { name: 'Sort new cards' })).toBeVisible()
+  await expect(page.getByText('Sort stopped.').first()).toBeVisible()
+})
+
+test('Stop this sort shows an error and stays when the close request fails', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page, { closeFailure: true })
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Stop this sort' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop this sort' }).click()
+  await expect(page).toHaveURL(/\/sort\/42$/)
+  await expect(page.getByText('The sort could not be finished.').first()).toBeVisible()
 })
 
 test('sort setup and guided screens at 390px with demo data', async ({ page, isMobile }, testInfo) => {
@@ -634,7 +730,7 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
 
   await page.goto('/sort/42')
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
-  await expect(page.getByText('Step 2 of 6')).toBeVisible()
+  await expect(page.getByText('Step 2 of 8')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
   const emberMatch = page.locator('[data-sort-match="101"]')
@@ -656,7 +752,9 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByText('Every finish is clear.')).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
 
-  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
   const compareCard = page.locator('article', { hasText: 'Compare Card' })
   await expect(compareCard.locator('img')).toHaveCount(2)
   await expect(compareCard.locator('img').first()).toBeVisible()
@@ -679,7 +777,7 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('button', { name: 'Supporters' }).click()
-  await expect(page.getByText(/Red Binder, page 3/)).toBeVisible()
+  await expect(page.getByText(/Red Binder · Page 3/)).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
 
   await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
@@ -689,6 +787,8 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByText('All cards go into the starting binder first, then the list is frozen.')).toBeVisible()
 
   await putAway.click()
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await page.getByRole('button', { name: 'Put the cards away' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   await expect(page.getByText('Tap a card after putting it away. Tap again to undo.')).toBeVisible()
   await expect(page.getByText('0 of 4 moved')).toBeVisible()
@@ -735,10 +835,8 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
-  await expect(page.getByText('This sort is finished. Cards you did not tick stayed in the starting binder, and ticks can no longer be undone from this list.').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
-  await page.getByRole('button', { name: /Red Binder, pages 1–2/ }).click()
-  await expect(await taskButton(page, 'put:101')).toBeDisabled()
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Sort finished. Your cards are filed.').first()).toBeVisible()
 })
 
 test('sort setup room selector at phone and desktop', async ({ page, isMobile }) => {
@@ -982,6 +1080,8 @@ test('holo list sends every holo answer in one request', async ({ page }) => {
     1: { special: true },
     2: { special: false },
   })
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
 })
 
@@ -1048,6 +1148,10 @@ test('colour question offers its ten colours and answers its item_id', async ({ 
     },
   })
   await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Which colour is Mystery Mon?' })).toBeVisible()
   await expect(page.getByText('The card list has no colour for it. Its family will be kept together under this one.')).toBeVisible()
   await expect(page.getByText('Choose a colour first')).toBeVisible()
@@ -1056,8 +1160,7 @@ test('colour question offers its ten colours and answers its item_id', async ({ 
   await expect(group.getByRole('button', { name: 'Fire' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await group.getByRole('button', { name: 'Fire' }).click()
-  await expect.poll(() => fixture.choicesWrites.length).toBe(1)
-  expect(fixture.choicesWrites[0]).toEqual({ 7: { section: 'fire' } })
+  await expect.poll(() => fixture.choicesWrites.at(-1)).toEqual({ 7: { section: 'fire' } })
 })
 
 test('unknown section question offers the job sections', async ({ page }) => {
@@ -1075,6 +1178,10 @@ test('unknown section question offers the job sections', async ({ page }) => {
     }),
   })
   await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Which section is Mystery Item?' })).toBeVisible()
   const group = page.getByRole('group', { name: 'Which section is Mystery Item?' })
   await expect(group.getByRole('button')).toHaveCount(2)

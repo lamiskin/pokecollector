@@ -249,12 +249,16 @@ class SortReviewPostgresTests(unittest.TestCase):
         card = self._card("Torkoal", 324)
         job, items, view = self._begin_file_plan([card])
         self.assertEqual(view["questions"], [])
-        refusal = self.client.put(
+        accepted = self.client.put(
             f"/api/sort/jobs/{job.id}/choices",
             json={"rev": view["rev"], "choices": {str(items[0].id): {"decision": "keep"}}},
         )
-        self.assertEqual(refusal.status_code, 409, refusal.text)
-        self.assertEqual(refusal.json()["detail"]["code"], "sort_plan_frozen")
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        body = accepted.json()
+        self.assertEqual(body["verdicts"][str(items[0].id)]["verdict"], "keep")
+        self.assertFalse(any(
+            task.get("item_id") == items[0].id for task in body["plan"]["tasks"]
+        ))
 
         # Marking hold/box pages and protecting the box mid-sort is refused,
         # while view and close still work after a broken setup.

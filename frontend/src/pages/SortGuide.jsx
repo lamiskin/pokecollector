@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Camera, Check, Loader2, RefreshCw } from 'lucide-react'
+import { ArrowLeft, ArrowUpDown, Camera, Check, Loader2, RefreshCw, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import { uploadScanFallbackPhoto } from '../components/CardScanner'
 import FindCardDialog from '../components/FindCardDialog'
+import ImageZoomOverlay from '../components/ImageZoomOverlay'
+import ScanMissedCardAction from '../components/ScanMissedCardAction'
 import AnsweredSummary from '../components/sort/AnsweredSummary'
 import SortCardMatch from '../components/sort/SortCardMatch'
 import SortSpreadBoard from '../components/sort/SortSpreadBoard'
-import { CopyArtwork, NewCardArtwork, SortThumbnail } from '../components/SortArtwork'
+import { CatalogueArtwork, CopyArtwork, NewCardArtwork, SortThumbnail } from '../components/SortArtwork'
 import {
   beginSortJob,
   closeSortJob,
@@ -20,6 +22,7 @@ import {
   getSortSetup,
   postSortTick,
   putSortChoices,
+  reopenScanJobItem,
   resolveAndAddScanJobItem,
   resolveScanJobItem,
 } from '../api/client'
@@ -37,15 +40,19 @@ import {
   hasActiveSortItems,
   initialSortStage,
   nextSortStage,
+  noSuggestionSortItems,
   placeSortQuestions,
   previousSortStage,
   sortFilingPayload,
   sortItemsToFile,
   sortQuestions,
+  sortRecognizedSummary,
+  sortScanCheckRows,
   sortVerdicts,
   stageBlocked,
   unsureSortItems,
   SORT_STAGE_STEP,
+  SORT_STAGE_TOTAL,
 } from '../utils/sortCards'
 import { tickSet } from '../utils/sortOrganise'
 import { adaptGuideTasks, runSpreadFill } from '../utils/sortSpreads'
@@ -56,6 +63,12 @@ import {
   sortVerdictsReverseScan,
 } from '../utils/sortOrder'
 import { formatPlaceText } from '../utils/sortPlace'
+import { buildSortPiles, checkedPileIds, pileEntryCounts } from '../utils/sortPiles'
+import {
+  formatSortLocation,
+  formatSortPage,
+  formatSortPocket,
+} from '../utils/sortLocation'
 import { isAutoApproved } from '../utils/scanGroups'
 import { SORT_SECTIONS, SORT_SECTION_COLORS, sortSectionLabel } from '../utils/sortSections'
 
@@ -79,35 +92,7 @@ function binderName(t, bindersById, binderId) {
 }
 
 function locationText(t, bindersById, location) {
-  if (!location || !location.kind) return t('sortCards.guide.copyNoBinder')
-  if (location.reason === 'ordered') {
-    return fill(t('sortCards.guide.copyOrdered'), {
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  if (location.kind === 'pocket') {
-    return fill(t('sortCards.guide.copyPage'), {
-      page: location.page,
-      slot: location.slot,
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  if (location.kind === 'not_placed') {
-    return fill(t('sortCards.guide.copyNotPlaced'), {
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  if (location.kind === 'protected') {
-    return fill(t('sortCards.guide.copyProtected'), {
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  if (location.kind === 'real_deck') {
-    return fill(t('sortCards.guide.copyRealDeck'), {
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  return t('sortCards.guide.copyNoBinder')
+  return formatSortLocation(t, location, { bindersById })
 }
 
 function boxReasonText(t, bindersById, record, fallbackBox) {
@@ -138,12 +123,19 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
   if (record?.box_reason && !place) {
     return boxReasonText(t, bindersById, record, boxName || holdName)
   }
+  const orderedLocation = ordered && ordered.page != null && ordered.slot != null
+    ? formatSortPocket(
+      t,
+      binderName(t, bindersById, ordered.binder_id),
+      ordered.page,
+      ordered.slot,
+    )
+    : formatSortLocation(t, ordered, { bindersById })
   if (ordered && ordered.upgrade) {
     return fill(t('sortCards.guide.placeOrderedUpgrade'), {
       label: ordered.label || `${ordered.dex}`,
-      binder: binderName(t, bindersById, ordered.binder_id),
-      page: ordered.page,
-      slot: ordered.slot,
+      location: orderedLocation,
+      hold: holdName || boxName,
     })
   }
   if (ordered && ordered.action === 'hold') {
@@ -154,14 +146,18 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
   if (ordered && !place && ordered.action !== 'hold') {
     return fill(t('sortCards.guide.placeOrderedAsk'), {
       label: ordered.label || `${ordered.dex}`,
+      location: orderedLocation,
     })
   }
   if (ordered && place) {
     return fill(t('sortCards.guide.placeOrdered'), {
       label: ordered.label || `${ordered.dex}`,
-      binder: binderName(t, bindersById, place.binder_id),
-      page: place.page,
-      slot: place.slot ?? (place.slots || [])[0],
+      location: formatSortPocket(
+        t,
+        binderName(t, bindersById, place.binder_id),
+        place.page,
+        place.slot ?? (place.slots || [])[0],
+      ),
     })
   }
   if (record?.verdict === 'swap') {
@@ -171,19 +167,22 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
     }
     if (location.kind === 'pocket') {
       return fill(t('sortCards.guide.placeSwapPocket'), {
-        binder: binderName(t, bindersById, location.binder_id),
-        page: location.page,
-        slot: location.slot,
+        location: formatSortPocket(
+          t,
+          binderName(t, bindersById, location.binder_id),
+          location.page,
+          location.slot,
+        ),
       })
     }
     if (location.kind === 'not_placed') {
       return fill(t('sortCards.guide.placeSwapNotPlaced'), {
-        binder: binderName(t, bindersById, location.binder_id),
+        location: formatSortLocation(t, location, { bindersById }),
       })
     }
     if (location.kind === 'box') {
       return fill(t('sortCards.guide.placeSwapBox'), {
-        binder: binderName(t, bindersById, location.binder_id),
+        location: formatSortLocation(t, location, { bindersById }),
       })
     }
     return locationText(t, bindersById, location)
@@ -194,8 +193,11 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
     if (unitResult.full && unitResult.spare) {
       if (choice.accept_spare === true) {
         return fill(t('sortCards.guide.placeSpareAccepted'), {
-          binder: binderName(t, bindersById, unitResult.spare.binder_id),
-          page: unitResult.spare.page,
+          location: formatSortPage(
+            t,
+            binderName(t, bindersById, unitResult.spare.binder_id),
+            unitResult.spare.page,
+          ),
         })
       }
       return fill(t('sortCards.guide.placeBox'), { box: boxName || holdName })
@@ -210,72 +212,10 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
   return formatPlaceText(t, binderName(t, bindersById, place.binder_id), record, place)
 }
 
-function taskTargetText(t, bindersById, task) {
-  const to = task?.to && typeof task.to === 'object' ? task.to : {}
-  if (to.kind === 'pocket') {
-    return fill(t('sortCards.guide.placeFor'), {
-      binder: binderName(t, bindersById, to.binder_id),
-      page: to.page,
-      slot: to.slot,
-    })
+function verdictLabel(t, verdict, record = null) {
+  if (verdict === 'keep_both' && record?.ordered?.upgrade) {
+    return t('sortCards.guide.verdictSwap')
   }
-  if (to.kind === 'box') {
-    return binderName(t, bindersById, to.binder_id)
-  }
-  if (to.kind === 'not_placed') {
-    return fill(t('sortCards.guide.copyNotPlaced'), {
-      binder: binderName(t, bindersById, to.binder_id),
-    })
-  }
-  return t('sortCards.guide.copyNoBinder')
-}
-
-function planTaskText(t, bindersById, task, { holdName = '', boxName = '' } = {}) {
-  if (task?.ordered && task.kind === 'swap' && task.ordered.upgrade) {
-    const to = task.to || {}
-    return fill(t('sortCards.plan.taskOrderedUpgrade'), {
-      label: task.ordered.label || `${task.ordered.dex}`,
-      binder: binderName(t, bindersById, to.binder_id),
-      page: to.page,
-      slot: to.slot,
-      hold: holdName,
-    })
-  }
-  if (task?.ordered && task.kind === 'put') {
-    const to = task.to || {}
-    return fill(t('sortCards.plan.taskOrdered'), {
-      label: task.ordered.label || `${task.ordered.dex}`,
-      binder: binderName(t, bindersById, to.binder_id),
-      page: to.page,
-      slot: to.slot,
-    })
-  }
-  if (task?.kind === 'swap') {
-    return fill(t('sortCards.plan.taskSwap'), {
-      to: taskTargetText(t, bindersById, task),
-      hold: holdName,
-    })
-  }
-  if (task?.kind === 'move') {
-    return fill(t('sortCards.plan.taskMove'), {
-      from: locationText(t, bindersById, task.from),
-      slot: task.to?.slot ?? '',
-    })
-  }
-  if (task?.kind === 'box') {
-    const reasonKey = {
-      lone: 'sortCards.plan.boxLone',
-      blocked: 'sortCards.plan.boxBlocked',
-      declined: 'sortCards.plan.boxFull',
-      full: 'sortCards.plan.boxFull',
-      swap_copy_missing: 'sortCards.plan.boxChanged',
-    }[task.reason] || 'sortCards.plan.boxFull'
-    return fill(t(reasonKey), { box: boxName })
-  }
-  return fill(t('sortCards.plan.taskPut'), { slot: task?.to?.slot ?? '' })
-}
-
-function verdictLabel(t, verdict) {
   return {
     new: t('sortCards.guide.verdictNew'),
     swap: t('sortCards.guide.verdictSwap'),
@@ -287,13 +227,24 @@ function verdictLabel(t, verdict) {
   }[verdict] || t('sortCards.guide.verdictAsk')
 }
 
+function decisionLabel(t, record, decision) {
+  if (decision === 'keep_both' && record?.ordered?.upgrade) {
+    return t('sortCards.guide.decisionOrderedSwap')
+  }
+  return {
+    swap: t('sortCards.guide.decisionSwap'),
+    keep: t('sortCards.guide.decisionKeep'),
+    keep_both: t('sortCards.guide.decisionKeepBoth'),
+  }[decision] || verdictLabel(t, decision, record)
+}
+
 function StepHeader({ step, title, subtitle }) {
   const { t } = useSettings()
   return (
     <header className="space-y-2">
       <div className="flex items-center gap-2">
         <div className="flex flex-1 gap-1" aria-hidden="true">
-          {[1, 2, 3, 4, 5, 6].map(number => (
+          {Array.from({ length: SORT_STAGE_TOTAL }, (_, index) => index + 1).map(number => (
             <span
               key={number}
               className={`h-1.5 flex-1 rounded-full ${number <= step ? 'bg-brand-red' : 'bg-border'}`}
@@ -301,7 +252,7 @@ function StepHeader({ step, title, subtitle }) {
           ))}
         </div>
         <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-text-muted">
-          {fill(t('sortCards.guide.stepOf'), { step })}
+          {fill(t('sortCards.guide.stepOf'), { step, total: SORT_STAGE_TOTAL })}
         </span>
       </div>
       <div className="space-y-1">
@@ -312,22 +263,45 @@ function StepHeader({ step, title, subtitle }) {
   )
 }
 
-function PhotoThumb({ jobId, item, label }) {
+function PhotoThumb({ jobId, item, label, className = 'h-24 w-[74px]' }) {
   const photo = useScanItemPhoto(jobId, item)
+  const [zoom, setZoom] = useState(false)
+  const ready = photo.url && photo.status === 'ready'
+  const frame = ready ? (
+    <img src={photo.url} alt="" className="h-full w-full object-contain" />
+  ) : photo.status === 'loading' ? (
+    <span className="unified-card-skeleton block h-full w-full" />
+  ) : (
+    <Camera size={18} className="text-text-muted" aria-hidden />
+  )
   return (
-    <div
-      role="img"
-      aria-label={label}
-      className="grid h-24 w-[74px] flex-shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-bg-primary/60"
-    >
-      {photo.url && photo.status === 'ready' ? (
-        <img src={photo.url} alt="" className="h-full w-full object-contain" />
-      ) : photo.status === 'loading' ? (
-        <span className="unified-card-skeleton block h-full w-full" />
+    <>
+      {ready ? (
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          onClick={event => {
+            event.stopPropagation()
+            setZoom(true)
+          }}
+          className={`grid ${className} flex-shrink-0 cursor-zoom-in place-items-center overflow-hidden rounded-xl border border-border bg-bg-primary/60`}
+        >
+          {frame}
+        </button>
       ) : (
-        <Camera size={18} className="text-text-muted" aria-hidden />
+        <div
+          role="img"
+          aria-label={label}
+          className={`grid ${className} flex-shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-bg-primary/60`}
+        >
+          {frame}
+        </div>
       )}
-    </div>
+      {zoom && ready ? (
+        <ImageZoomOverlay src={photo.url} alt={label} onClose={() => setZoom(false)} />
+      ) : null}
+    </>
   )
 }
 
@@ -391,6 +365,9 @@ function SortGuideInner() {
   const [replanning, setReplanning] = useState(null)
   const [holoTicks, setHoloTicks] = useState({})
   const [expandedChoices, setExpandedChoices] = useState({})
+  const [scanCheckReverse, setScanCheckReverse] = useState(false)
+  const [planEditMode, setPlanEditMode] = useState(false)
+  const [checkedPiles, setCheckedPiles] = useState(() => new Set())
   const [findCardItem, setFindCardItem] = useState(null)
 
   useEffect(() => {
@@ -456,6 +433,22 @@ function SortGuideInner() {
   ), [bindersQuery.data])
   const setup = setupQuery.data || {}
   const holdName = binderName(t, bindersById, setup.holdBinderId)
+  const pileStorageKey = view?.plan
+    ? `sort-pile-checks:${jobId}:${view.plan.frozen_at || 'plan'}`
+    : ''
+
+  useEffect(() => {
+    if (!pileStorageKey) {
+      setCheckedPiles(new Set())
+      return
+    }
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(pileStorageKey) || '[]')
+      setCheckedPiles(new Set(Array.isArray(parsed) ? parsed.map(String) : []))
+    } catch {
+      setCheckedPiles(new Set())
+    }
+  }, [pileStorageKey])
 
   useEffect(() => {
     const entries = Array.isArray(view?.holos) ? view.holos : []
@@ -489,30 +482,91 @@ function SortGuideInner() {
     }
   }
 
-  async function skipItem(item) {
-    if (saving) return
+  async function skipPhotos(targetItems) {
+    const list = (Array.isArray(targetItems) ? targetItems : []).filter(Boolean)
+    if (saving || list.length === 0) return
     setSaving(true)
     try {
-      await resolveScanJobItem(jobId, item.id, null, {
-        reviewGroup: item.matches?.length ? 'needsReview' : 'failed',
-      })
-      await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
-      await viewQuery.refetch()
+      for (const item of list) {
+        await resolveScanJobItem(jobId, item.id, null, {
+          reviewGroup: item.matches?.length ? 'needsReview' : 'failed',
+        })
+      }
     } catch (error) {
       toast.error(getApiErrorMessage(error, t('sortCards.guide.answerFailed')))
     } finally {
+      await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
+      try {
+        await viewQuery.refetch()
+      } catch {
+        // The view still refreshes on the next poll or reload.
+      }
       setSaving(false)
     }
   }
 
+  async function skipItem(item) {
+    await skipPhotos([item])
+  }
+
+  async function reopenSkippedItem(item) {
+    if (saving || !item?.id) return null
+    setSaving(true)
+    let updated = null
+    try {
+      updated = await reopenScanJobItem(jobId, item.id)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, t('sortCards.guide.answerFailed')))
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
+      try {
+        await viewQuery.refetch()
+      } catch {
+        // The view still refreshes on the next poll or reload.
+      }
+      setSaving(false)
+    }
+    return updated
+  }
+
+  async function openFixCard(item) {
+    if (saving || !item) return
+    if (item.reviewOutcome?.result !== 'dismissed') {
+      setFindCardItem(item)
+      return
+    }
+    const reopened = await reopenSkippedItem(item)
+    setFindCardItem(reopened || {
+      ...item, resolved: false, reviewOutcome: null,
+    })
+  }
+
   function goStage(next) {
+    setPlanEditMode(previous => (next === 'place' ? previous : false))
     void submitChoices({ _stage: next }, next)
+  }
+
+  function togglePileChecked(entry) {
+    const key = String(entry.itemId)
+    setCheckedPiles(previous => {
+      const next = new Set(previous)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      if (pileStorageKey) {
+        try {
+          window.localStorage.setItem(pileStorageKey, JSON.stringify(Array.from(next)))
+        } catch {
+          // Checklist ticks are a local convenience only.
+        }
+      }
+      return next
+    })
   }
 
   async function putCardsAway() {
     if (filing || saving || !view) return
     if (view.plan && Array.isArray(view.plan.tasks)) {
-      setStage('list')
+      void goStage('piles')
       return
     }
     setFilingError('')
@@ -573,7 +627,13 @@ function SortGuideInner() {
       try {
         const planned = await createSortPlan(jobId)
         queryClient.setQueryData(['sort-job', jobId], planned)
-        setStage('list')
+        try {
+          const staged = await putSortChoices(jobId, planned.rev, { _stage: 'piles' })
+          queryClient.setQueryData(['sort-job', jobId], staged)
+        } catch {
+          // The piles step is still reachable if saving the stage failed.
+        }
+        setStage('piles')
       } catch (error) {
         const detail = error?.response?.data?.detail
         if (error?.response?.status === 409 && detail?.code === 'sort_not_in_hold') {
@@ -742,8 +802,14 @@ function SortGuideInner() {
     return { ok: false, ticks: result.ticks }
   }
 
-  async function finishSort({ navigateAfter = false } = {}) {
-    if (closing || !view || view.status === 'closed') return
+  async function finishSort() {
+    if (closing || !view) return
+    if (view.status === 'closed') {
+      invalidateBinderState(queryClient)
+      toast.success(tRef.current('sortCards.guide.finishedToast'))
+      navigate('/binders', { replace: true })
+      return
+    }
     const planTasks = Array.isArray(view.plan?.tasks) ? view.plan.tasks : []
     const ticks = view.ticks && typeof view.ticks === 'object' ? view.ticks : {}
     const unticked = planTasks.filter(task => !Object.prototype.hasOwnProperty.call(ticks, String(task.id)))
@@ -762,7 +828,8 @@ function SortGuideInner() {
       const updated = await closeSortJob(jobId)
       queryClient.setQueryData(['sort-job', jobId], updated)
       invalidateBinderState(queryClient)
-      if (navigateAfter) navigate('/sort')
+      toast.success(tRef.current('sortCards.guide.finishedToast'))
+      navigate('/binders', { replace: true })
     } catch (error) {
       const message = getApiErrorMessage(error, tRef.current('sortCards.plan.finishFailed'))
       setTickError(message)
@@ -787,6 +854,7 @@ function SortGuideInner() {
     })
     if (!confirmed) return
     if (view && view.status === 'closed') {
+      toast.success(tRef.current('sortCards.guide.stopDone'))
       navigate('/sort')
       return
     }
@@ -794,6 +862,7 @@ function SortGuideInner() {
     try {
       await closeSortJob(jobId, true)
       invalidateBinderState(queryClient)
+      toast.success(tRef.current('sortCards.guide.stopDone'))
       navigate('/sort')
     } catch (error) {
       const message = getApiErrorMessage(error, tRef.current('sortCards.plan.finishFailed'))
@@ -916,7 +985,9 @@ function SortGuideInner() {
   const processingDone = items.filter(item => ['done', 'failed'].includes(item?.status)).length
   const rawStage = stage || initialSortStage(view, requestedStage)
   const hasPlan = Boolean(view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks))
-  const currentStage = hasPlan && rawStage !== 'list' && rawStage !== 'check' ? 'list' : rawStage
+  const currentStage = hasPlan && !['list', 'check', 'piles'].includes(rawStage) && !planEditMode
+    ? 'list'
+    : rawStage
   const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
   const itemsById = new Map(items.map(entry => [entry.id, entry]))
   const placeResults = view.places && typeof view.places === 'object' ? view.places : {}
@@ -930,8 +1001,19 @@ function SortGuideInner() {
   const duplicateQuestions = sortQuestions(view, ['duplicate'])
   const missingQuestions = sortQuestions(view, ['missing_card'])
   const verdictsById = new Map(verdicts.map(record => [String(record.item_id), record]))
+  const pileGroups = buildSortPiles({
+    tasks: Array.isArray(view.plan?.tasks) ? view.plan.tasks : [],
+    verdicts,
+    itemsById,
+    bindersById,
+    holdId: view.plan?.holdBinderId ?? setup.holdBinderId,
+    holdName,
+    boxId: view.plan?.boxBinderId ?? setup.boxBinderId,
+    boxName,
+  })
   const chooseCards = verdicts.filter(record => (
     record.reason !== 'duplicate'
+    && record.reason !== 'duplicate_other'
     && record.reason !== 'duplicate_owned'
     && !['finish', 'duplicate'].includes(record.question)
     && (Array.isArray(record.copies) && record.copies.length > 0
@@ -998,6 +1080,10 @@ function SortGuideInner() {
       const answered = Boolean(choice && typeof choice.card_id === 'string' && choice.card_id)
       return answered || unsure.includes(item)
     }))
+    const noSuggestionTargets = noSuggestionSortItems(items, choices)
+    const skippedPhotos = sortItemsReverseScan(items.filter(item => (
+      item?.resolved && item?.reviewOutcome?.result === 'dismissed'
+    )))
     return (
       <div className="mx-auto max-w-xl space-y-4 pb-6">
         {backToSort}
@@ -1010,6 +1096,17 @@ function SortGuideInner() {
           <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
             {t('sortCards.guide.whichCardEmpty')}
           </p>
+        ) : null}
+        {noSuggestionTargets.length >= 2 ? (
+          <button
+            type="button"
+            data-skip-no-suggestions="true"
+            disabled={saving}
+            onClick={() => void skipPhotos(noSuggestionTargets)}
+            className="btn-secondary min-h-11 w-full justify-center text-xs disabled:opacity-50"
+          >
+            {saving ? t('sortCards.guide.skipping') : t('sortCards.guide.skipAllNoSuggestions')}
+          </button>
         ) : null}
         {whichCardItems.length > 0 ? (
           <div className="space-y-3">
@@ -1035,6 +1132,46 @@ function SortGuideInner() {
               />
             ))}
           </div>
+        ) : null}
+        {skippedPhotos.length > 0 ? (
+          <section className="space-y-2" aria-label={t('sortCards.guide.skippedPhotos')}>
+            <h2 className="text-xs font-black uppercase tracking-[0.12em] text-text-muted">
+              {t('sortCards.guide.skippedPhotos')}
+            </h2>
+            <div className="space-y-2">
+              {skippedPhotos.map(item => {
+                const context = sortRecognizedSummary(item)
+                return (
+                  <div
+                    key={item.id}
+                    data-sort-skipped={item.id}
+                    className="flex items-center gap-2 rounded-2xl border border-border bg-bg-card p-2"
+                  >
+                    <SortThumbnail jobId={jobId} item={item} record={null} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold uppercase tracking-[0.1em] text-text-muted">
+                        {fill(t('sortCards.guide.photoNumber'), { number: Number(item.position ?? 0) + 1 })}
+                      </p>
+                      <p className="truncate text-sm font-semibold text-text-primary">
+                        {context.name || t('sortCards.guide.noSuggestions')}
+                      </p>
+                      {context.meta ? (
+                        <p className="truncate text-[11px] text-text-muted">{context.meta}</p>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void reopenSkippedItem(item)}
+                      className="btn-secondary min-h-11 flex-shrink-0 px-3 text-xs disabled:opacity-50"
+                    >
+                      {t('sortCards.guide.showAgain')}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
         ) : null}
         {orderedMissingQuestions.length > 0 ? (
           <div className="space-y-3">
@@ -1236,33 +1373,198 @@ function SortGuideInner() {
     )
   }
 
+  if (currentStage === 'scan_check') {
+    const scanRows = sortScanCheckRows(items, verdictsById)
+    const orderedScanRows = scanCheckReverse ? [...scanRows].reverse() : scanRows
+    const detectedCount = scanRows.filter(row => row.detected).length
+    const withoutCount = scanRows.length - detectedCount
+    return (
+      <div className="mx-auto max-w-xl space-y-4 pb-6">
+        {backToSort}
+        <StepHeader
+          step={SORT_STAGE_STEP.scan_check}
+          title={t('sortCards.guide.scanCheckTitle')}
+          subtitle={t('sortCards.guide.scanCheckSubtitle')}
+        />
+        <div className="space-y-2 rounded-2xl border border-border bg-bg-card p-3">
+          <p
+            data-scan-check-summary="true"
+            className="text-sm font-semibold text-text-primary"
+          >
+            {fill(t('sortCards.guide.scanCheckSummary'), {
+              photos: scanRows.length,
+              cards: detectedCount,
+              without: withoutCount,
+            })}
+          </p>
+          <button
+            type="button"
+            data-scan-order-toggle="true"
+            aria-pressed={scanCheckReverse}
+            onClick={() => setScanCheckReverse(previous => !previous)}
+            className="btn-secondary min-h-11 w-full justify-center text-xs"
+          >
+            <ArrowUpDown size={14} aria-hidden="true" />
+            {scanCheckReverse
+              ? t('sortCards.guide.scanCheckPileOrder')
+              : t('sortCards.guide.scanCheckScanOrder')}
+          </button>
+          {!view.plan ? (
+            <ScanMissedCardAction
+              jobId={jobId}
+              disabled={saving}
+              className="btn-secondary min-h-11 w-full justify-center text-xs disabled:opacity-50"
+              onUploaded={async () => {
+                await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
+                await viewQuery.refetch()
+              }}
+            />
+          ) : null}
+        </div>
+        {scanRows.length === 0 ? (
+          <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
+            {t('sortCards.guide.scanCheckEmpty')}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {orderedScanRows.map(row => {
+              const item = row.item
+              const finishText = row.variant ? finishLabel(t, row.variant) : ''
+              const details = [row.meta, finishText, row.condition].filter(Boolean).join(' · ')
+              const contextText = [row.contextName, row.contextMeta].filter(Boolean).join(' · ')
+              return (
+                <article
+                  key={item.id}
+                  data-scan-check={item.id}
+                  data-scan-check-detected={row.detected ? 'true' : 'false'}
+                  className={`flex items-start gap-2 rounded-2xl border p-2 ${
+                    row.detected
+                      ? 'border-border bg-bg-card'
+                      : 'border-yellow/50 bg-yellow/10'
+                  }`}
+                >
+                  <PhotoThumb
+                    jobId={jobId}
+                    item={item}
+                    label={fill(t('sortCards.guide.photoNumber'), { number: row.photoNumber })}
+                    className="h-20 w-[58px]"
+                  />
+                  {row.detected ? (
+                    <div className="w-10 flex-shrink-0">
+                      <CatalogueArtwork
+                        record={row.record}
+                        size="small"
+                        zoomable
+                        zoomLabel={t('card.zoomImage')}
+                      />
+                    </div>
+                  ) : null}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-text-muted">
+                      {fill(t('sortCards.guide.photoNumber'), { number: row.photoNumber })}
+                    </p>
+                    <p className={`break-words text-sm font-semibold ${
+                      row.detected ? 'text-text-primary' : 'text-yellow'
+                    }`}
+                    >
+                      {row.detected
+                        ? row.name
+                        : t('sortCards.guide.scanCheckNoCard')}
+                    </p>
+                    {details ? (
+                      <p className="break-words text-xs text-text-secondary">{details}</p>
+                    ) : null}
+                    {!row.detected && contextText ? (
+                      <p className="break-words text-[11px] text-text-muted">{contextText}</p>
+                    ) : null}
+                    {!view.plan ? (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void openFixCard(item)}
+                        className="btn-secondary mt-1 min-h-11 px-3 text-xs disabled:opacity-50"
+                      >
+                        <Search size={12} aria-hidden="true" />
+                        {t('sortCards.guide.fixCard')}
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        )}
+        {findCardItem ? (
+          <FindCardDialog
+            jobId={jobId}
+            item={findCardItem}
+            t={t}
+            onClose={() => setFindCardItem(null)}
+            onPicked={(_updatedItem, match) => {
+              const itemId = findCardItem.id
+              setFindCardItem(null)
+              void submitChoices({ [String(itemId)]: { card_id: match.id } })
+            }}
+          />
+        ) : null}
+        <GuideFooter
+          back={{
+            onClick: () => goStage(previousSortStage('scan_check')),
+            disabled: saving,
+          }}
+          next={() => goStage(nextSortStage('scan_check'))}
+          nextDisabled={saving}
+        />
+      </div>
+    )
+  }
+
   if (currentStage === 'choose') {
-    const decisionMap = {
-      swap: t('sortCards.guide.decisionSwap'),
-      keep: t('sortCards.guide.decisionKeep'),
-      keep_both: t('sortCards.guide.decisionKeepBoth'),
-    }
     const collapseChoice = key => setExpandedChoices(previous => ({ ...previous, [key]: false }))
     const reopenChoice = key => setExpandedChoices(previous => ({ ...previous, [key]: true }))
-    const decisionButtons = (record, options) => (
-      <div className="grid gap-2 sm:grid-cols-2">
-        {options.map(option => (
-          <button
-            key={option.decision}
-            type="button"
-            disabled={saving}
-            aria-pressed={options.length === 1}
-            onClick={() => {
-              collapseChoice(`choose:${record.item_id}`)
-              void submitChoices({
-                [String(record.item_id)]: { decision: option.decision },
-              })
-            }}
-            className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
-          >
-            {option.label}
-          </button>
-        ))}
+    const decisionButtons = (record, options, { recommended = null, chosen = null } = {}) => (
+      <div
+        data-decision-row="true"
+        className="grid gap-2"
+        style={{ gridTemplateColumns: `repeat(${Math.max(options.length, 1)}, minmax(0, 1fr))` }}
+      >
+        {options.map(option => {
+          const isRecommended = recommended === option.decision
+          const isChosen = chosen === option.decision
+          return (
+            <button
+              key={option.decision}
+              type="button"
+              disabled={saving}
+              aria-pressed={options.length === 1}
+              aria-label={isRecommended
+                ? `${option.label} — ${t('sortCards.guide.recommended')}`
+                : undefined}
+              data-recommended={isRecommended ? 'true' : undefined}
+              data-chosen={isChosen ? 'true' : undefined}
+              onClick={() => {
+                collapseChoice(`choose:${record.item_id}`)
+                void submitChoices({
+                  [String(record.item_id)]: { decision: option.decision },
+                })
+              }}
+              className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 break-words rounded-xl px-2 py-1.5 text-center text-xs font-semibold leading-tight disabled:opacity-50 ${
+                isChosen
+                  ? 'border-2 border-green bg-green/15 text-text-primary'
+                  : isRecommended
+                    ? 'border-2 border-brand-red bg-brand-red/10 text-text-primary'
+                    : 'border border-border bg-bg-elevated text-text-secondary hover:border-text-muted'
+              }`}
+            >
+              <span className="break-words">{option.label}</span>
+              {isRecommended ? (
+                <span className="text-[9px] font-black uppercase tracking-[0.08em] text-brand-red-light">
+                  {t('sortCards.guide.recommended')}
+                </span>
+              ) : null}
+            </button>
+          )
+        })}
       </div>
     )
     return (
@@ -1270,10 +1572,10 @@ function SortGuideInner() {
         {backToSort}
         <StepHeader
           step={SORT_STAGE_STEP.choose}
-          title={orderedDuplicateQuestions.length && orderedChooseCards.length === 0
+          title={orderedChooseCards.length
             ? t('sortCards.guide.chooseTitle')
-            : orderedChooseCards.length
-              ? t('sortCards.guide.chooseTitle')
+            : orderedDuplicateQuestions.length
+              ? t('sortCards.guide.chooseTitleNewOnly')
               : t('sortCards.guide.chooseEmpty')}
           subtitle={orderedChooseCards.length
             ? (orderedChooseCards[0]?.copies?.length
@@ -1288,6 +1590,14 @@ function SortGuideInner() {
           const winnerId = choices[String(question.item_id)]?.duplicate_winner ?? null
           const answered = winnerId != null
           const open = expandedChoices[duplicateKey] ?? !answered
+          const optionPrinting = option => {
+            const bits = [option?.set_id, option?.number].filter(Boolean)
+            if (bits.length) return bits.join(' · ')
+            const item = itemsById.get(option?.item_id)
+            return fill(t('sortCards.guide.duplicateOption'), {
+              position: Number(item?.position ?? 0) + 1,
+            })
+          }
           if (answered && !open) {
             const winnerOption = (question.options || [])
               .find(option => option.item_id === winnerId)
@@ -1301,11 +1611,7 @@ function SortGuideInner() {
                   <SortThumbnail jobId={jobId} item={winnerItem} record={winnerRecord} />
                 )}
                 title={winnerRecord?.name || record?.name || t('sortCards.guide.newCard')}
-                subtitle={winnerOption
-                  ? fill(t('sortCards.guide.duplicateOption'), {
-                    position: Number(winnerItem?.position ?? 0) + 1,
-                  })
-                  : ''}
+                subtitle={winnerOption ? optionPrinting(winnerOption) : ''}
                 detail={winnerOption
                   ? [winnerOption.variant ? finishLabel(t, winnerOption.variant) : null, winnerOption.condition]
                     .filter(Boolean).join(' · ')
@@ -1332,8 +1638,19 @@ function SortGuideInner() {
                   .map(option => {
                   const item = itemsById.get(option.item_id)
                   const optionRecord = verdictsById.get(String(option.item_id))
+                  const recommended = question.recommended_item_id != null
+                    && String(question.recommended_item_id) === String(option.item_id)
                   return (
-                    <div key={option.item_id} className="space-y-2 rounded-xl border border-border bg-bg-elevated p-2">
+                    <div
+                      key={option.item_id}
+                      data-duplicate-option={option.item_id}
+                      data-recommended={recommended ? 'true' : undefined}
+                      className={`space-y-2 rounded-xl border p-2 ${
+                        recommended
+                          ? 'border-2 border-brand-red bg-brand-red/10'
+                          : 'border-border bg-bg-elevated'
+                      }`}
+                    >
                       <NewCardArtwork
                         jobId={jobId}
                         item={item}
@@ -1341,7 +1658,7 @@ function SortGuideInner() {
                         zoomLabel={t('card.zoomImage')}
                       />
                       <p className="text-center text-xs font-semibold text-text-primary">
-                        {fill(t('sortCards.guide.duplicateOption'), { position: Number(item?.position ?? 0) + 1 })}
+                        {optionPrinting(option)}
                       </p>
                       <p className="text-center text-[11px] text-text-muted">
                         {[option.variant ? finishLabel(t, option.variant) : null, option.condition]
@@ -1350,15 +1667,27 @@ function SortGuideInner() {
                       <button
                         type="button"
                         disabled={saving}
+                        aria-label={recommended
+                          ? `${t('sortCards.guide.duplicateUseThisOne')} — ${t('sortCards.guide.duplicateRecommended')}`
+                          : undefined}
                         onClick={() => {
                           collapseChoice(duplicateKey)
                           void submitChoices({
                             [String(question.item_id)]: { duplicate_winner: option.item_id },
                           })
                         }}
-                        className="min-h-11 w-full rounded-xl border border-border bg-bg-card px-2 py-2 text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
+                        className={`flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-2 text-xs font-semibold disabled:opacity-50 ${
+                          recommended
+                            ? 'border-brand-red bg-bg-card text-text-primary hover:border-text-muted'
+                            : 'border-border bg-bg-card text-text-secondary hover:border-text-muted'
+                        }`}
                       >
-                        {t('sortCards.guide.decisionKeepThisOne')}
+                        <span>{t('sortCards.guide.duplicateUseThisOne')}</span>
+                        {recommended ? (
+                          <span className="text-[9px] font-black uppercase tracking-[0.08em] text-brand-red-light">
+                            {t('sortCards.guide.duplicateRecommended')}
+                          </span>
+                        ) : null}
                       </button>
                     </div>
                   )
@@ -1374,9 +1703,18 @@ function SortGuideInner() {
           const answer = choices[String(record.item_id)] || {}
           const answered = !question && typeof answer.decision === 'string'
           const open = expandedChoices[chooseKey] ?? !answered
+          const orderedUpgrade = (question?.type === 'keep_both' && question.ordered_upgrade === true)
+            || record.ordered?.upgrade === true
+          const orderedUpgradeNote = orderedUpgrade
+            ? fill(t('sortCards.guide.orderedSwapMoves'), { binder: holdName || boxName })
+            : ''
           if (answered && !open) {
             const chosenCopy = (record.copies || [])
               .find(copyItem => copyItem.copy_id === answer.copy_id)
+            const summaryDetail = [
+              chosenCopy ? locationText(t, bindersById, chosenCopy.location) : '',
+              orderedUpgrade && answer.decision === 'keep_both' ? orderedUpgradeNote : '',
+            ].filter(Boolean).join(' · ')
             return (
               <AnsweredSummary
                 key={record.item_id}
@@ -1389,22 +1727,70 @@ function SortGuideInner() {
                   />
                 )}
                 title={record.name}
-                subtitle={decisionMap[answer.decision] || verdictLabel(t, answer.decision)}
-                detail={chosenCopy ? locationText(t, bindersById, chosenCopy.location) : ''}
+                subtitle={decisionLabel(t, record, answer.decision)}
+                detail={summaryDetail}
                 onOpen={() => reopenChoice(chooseKey)}
                 openLabel={t('sortCards.guide.changeAnswer')}
               />
             )
           }
+          const movableCopies = (record.copies || []).filter(copyItem => copyItem?.movable === true)
+          const canSwap = movableCopies.length === 1
+            || (movableCopies.length > 1 && Boolean(answer.copy_id))
+            || (record.copies || []).some(copyItem => copyItem?.location?.reason === 'ordered')
+          const decisionOptions = (() => {
+            if (orderedUpgrade) {
+              return [
+                { decision: 'keep_both', label: t('sortCards.guide.decisionOrderedSwap') },
+                { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+              ]
+            }
+            if (question?.type === 'choose_copy') {
+              return [
+                { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
+                { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+              ]
+            }
+            if (question?.type === 'compare') {
+              return [
+                ...(canSwap ? [{ decision: 'swap', label: t('sortCards.guide.decisionSwap') }] : []),
+                { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
+                { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+              ]
+            }
+            if (question?.type === 'keep_both') {
+              return [
+                { decision: 'keep_both', label: t('sortCards.guide.decisionKeepThisToo') },
+                { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+              ]
+            }
+            return [
+              ...(canSwap ? [{ decision: 'swap', label: t('sortCards.guide.decisionSwap') }] : []),
+              { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
+              { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+            ]
+          })()
+          const recommendedDecision = (() => {
+            if (orderedUpgrade) return 'keep_both'
+            if (!question && ['swap', 'keep', 'keep_both'].includes(record.verdict)
+              && decisionOptions.some(option => option.decision === record.verdict)) {
+              return record.verdict
+            }
+            return null
+          })()
+          const chosenDecision = answered ? answer.decision : null
+          const recommendedLabel = recommendedDecision
+            ? decisionOptions.find(option => option.decision === recommendedDecision)?.label || ''
+            : ''
           return (
             <article key={record.item_id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
-              <div className="flex items-start justify-between gap-2">
-                <h2 className="min-w-0 break-words text-sm font-semibold text-text-primary">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h2 className="min-w-[8rem] flex-1 break-words text-sm font-semibold text-text-primary">
                   {record.name}
                 </h2>
                 <div className="flex flex-shrink-0 items-center gap-1">
                   <span className="rounded-full border border-border bg-bg-elevated px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-text-secondary">
-                    {verdictLabel(t, record.verdict)}
+                    {verdictLabel(t, record.verdict, record)}
                   </span>
                   {answered ? (
                     <button
@@ -1482,32 +1868,24 @@ function SortGuideInner() {
                         </div>
                       ))}
                     </div>
-                    {question?.type === 'choose_copy' ? (
-                      decisionButtons(record, [
-                        { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
-                        { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
-                      ])
-                    ) : question?.type === 'compare' || question?.type === 'keep_both' ? (
-                      decisionButtons(record, [
-                        ...(question.type === 'compare'
-                          ? [{ decision: 'swap', label: t('sortCards.guide.decisionSwap') }]
-                          : []),
-                        { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
-                        { decision: 'keep_both', label: question.type === 'keep_both'
-                          ? t('sortCards.guide.decisionKeepThisToo')
-                          : t('sortCards.guide.decisionKeepBoth') },
-                      ])
-                    ) : (
-                      decisionButtons(record, [
-                        { decision: 'swap', label: t('sortCards.guide.decisionSwap') },
-                        { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
-                        { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
-                      ])
-                    )}
-                    {!question && decisionMap[record.verdict] ? (
+                    {orderedUpgradeNote ? (
+                      <p
+                        data-ordered-upgrade-note="true"
+                        className="rounded-xl border border-border bg-bg-primary/50 px-3 py-2 text-xs text-text-secondary"
+                      >
+                        {orderedUpgradeNote}
+                      </p>
+                    ) : null}
+                    {decisionButtons(record, decisionOptions, {
+                      recommended: recommendedDecision,
+                      chosen: chosenDecision,
+                    })}
+                    {recommendedDecision ? (
                       <p className="flex items-center gap-1 text-[11px] text-text-muted">
                         <Check size={13} aria-hidden />
-                        {fill(t('sortCards.guide.suggested'), { choice: decisionMap[record.verdict] })}
+                        {fill(t('sortCards.guide.recommendedHint'), {
+                          choice: recommendedLabel,
+                        })}
                       </p>
                     ) : null}
                   </div>
@@ -1720,7 +2098,7 @@ function SortGuideInner() {
                         {record.name}
                       </h2>
                       <span className="flex-shrink-0 rounded-full border border-border bg-bg-elevated px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-text-secondary">
-                        {verdictLabel(t, record.verdict)}
+                        {verdictLabel(t, record.verdict, record)}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-text-secondary">
@@ -1767,6 +2145,7 @@ function SortGuideInner() {
     const stayingReason = record => {
       if (record.reason === 'duplicate_owned') return t('sortCards.guide.stayReasonDuplicateOwned')
       if (record.reason === 'duplicate') return t('sortCards.guide.stayReasonDuplicate')
+      if (record.reason === 'duplicate_other') return t('sortCards.guide.stayReasonDuplicateOther')
       if (record.verdict === 'same') return t('sortCards.guide.stayReasonSame')
       return t('sortCards.guide.stayReasonKeep')
     }
@@ -1829,6 +2208,13 @@ function SortGuideInner() {
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-text-primary">{record.name}</p>
                     <p className="text-xs text-text-secondary">{stayingReason(record)}</p>
+                    <p className="text-[11px] text-text-muted">
+                      {formatSortLocation(
+                        t,
+                        { kind: 'not_placed', binder_id: setup.holdBinderId },
+                        { bindersById, fallbackBinder: holdName },
+                      )}
+                    </p>
                   </div>
                 </div>
               ))}
@@ -1842,7 +2228,7 @@ function SortGuideInner() {
         ) : null}
         <GuideFooter
           back={{
-            onClick: () => (view.plan ? setStage('list') : goStage(previousSortStage('check'))),
+            onClick: () => void goStage(previousSortStage('check')),
             disabled: saving || filing,
           }}
           next={() => void putCardsAway()}
@@ -1853,6 +2239,137 @@ function SortGuideInner() {
               ? t('sortCards.guide.openTickList')
               : t('sortCards.guide.putAway'))}
           note={filingError || (view.plan ? null : t('sortCards.guide.putAwayNote'))}
+        />
+      </div>
+    )
+  }
+
+  if (currentStage === 'piles') {
+    const counts = pileEntryCounts(pileGroups)
+    const totalPileCards = counts.cards
+    const checkedCount = pileGroups.reduce((sum, group) => (
+      sum + group.entries.filter(entry => checkedPiles.has(String(entry.itemId))).length
+    ), 0)
+    return (
+      <div className="mx-auto max-w-xl space-y-4 pb-6">
+        {backToSort}
+        <StepHeader
+          step={SORT_STAGE_STEP.piles}
+          title={t('sortCards.guide.pilesTitle')}
+          subtitle={t('sortCards.guide.pilesSubtitle')}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-bg-card px-3 py-2">
+          <p data-piles-summary="true" className="text-sm font-semibold text-text-primary">
+            {fill(t('sortCards.guide.pilesSummary'), {
+              cards: totalPileCards,
+              groups: counts.groups,
+              checked: checkedCount,
+            })}
+          </p>
+          <button
+            type="button"
+            data-piles-skip="true"
+            disabled={saving}
+            onClick={() => void goStage('list')}
+            className="btn-ghost min-h-11 px-3 text-xs disabled:opacity-50"
+          >
+            {t('sortCards.guide.pilesSkip')}
+          </button>
+        </div>
+        {pileGroups.length === 0 ? (
+          <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
+            {t('sortCards.guide.pilesEmpty')}
+          </p>
+        ) : (
+          pileGroups.map(group => (
+            <section
+              key={group.key}
+              data-pile-destination={group.key}
+              className="space-y-2"
+              aria-label={fill(t('sortCards.guide.pilesDestination'), { name: group.name })}
+            >
+              <h2 className="flex items-baseline gap-2 text-sm font-black uppercase tracking-[0.12em] text-text-primary">
+                {group.name}
+                <span className="text-xs font-semibold text-text-muted">{group.entries.length}</span>
+                {group.kind === 'box' ? (
+                  <span className="rounded-full border border-border bg-bg-elevated px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-text-secondary">
+                    {t('sortCards.spread.boxCheckTitle')}
+                  </span>
+                ) : null}
+              </h2>
+              <ul className="space-y-2">
+                {group.entries.map(entry => {
+                  const key = String(entry.itemId)
+                  const checked = checkedPiles.has(key)
+                  const item = entry.item || itemsById.get(entry.itemId) || null
+                  const photoNumber = item?.position != null ? Number(item.position) + 1 : entry.itemId
+                  const name = entry.name || entry.record?.name || t('sortCards.guide.newCard')
+                  return (
+                    <li
+                      key={`${group.key}:${key}`}
+                      data-pile-item={entry.itemId}
+                      data-pile-checked={checked ? 'true' : 'false'}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={checked}
+                        aria-label={`${checked ? '✓ ' : ''}${name}`}
+                        onClick={() => togglePileChecked(entry)}
+                        className={`flex min-h-16 w-full items-center gap-2 rounded-2xl border p-2 text-left transition-colors ${
+                          checked
+                            ? 'border-green bg-green/10'
+                            : 'border-border bg-bg-card hover:border-text-muted'
+                        }`}
+                      >
+                        <span
+                          className={`grid h-6 w-6 flex-shrink-0 place-items-center rounded-md border-2 transition-colors ${
+                            checked ? 'border-green bg-green text-white' : 'border-border'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {checked ? <Check size={14} /> : null}
+                        </span>
+                        {item ? (
+                          <PhotoThumb
+                            jobId={jobId}
+                            item={item}
+                            label={fill(t('sortCards.guide.photoNumber'), { number: photoNumber })}
+                            className="h-16 w-11"
+                          />
+                        ) : null}
+                        <span className="w-10 flex-shrink-0">
+                          <CatalogueArtwork
+                            record={entry.record}
+                            size="small"
+                            zoomable
+                            zoomLabel={t('card.zoomImage')}
+                          />
+                        </span>
+                        <span className="min-w-0 flex-1 space-y-0.5">
+                          <span className="block break-words text-sm font-semibold text-text-primary">
+                            {name}
+                          </span>
+                          <span className="block text-[11px] text-text-muted">
+                            {fill(t('sortCards.guide.photoNumber'), { number: photoNumber })}
+                            {entry.staying ? ` · ${t('sortCards.guide.pilesStaying')}` : ''}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ))
+        )}
+        <GuideFooter
+          back={{
+            onClick: () => void goStage('check'),
+            disabled: saving,
+          }}
+          next={() => void goStage('list')}
+          nextDisabled={saving}
+          nextLabel={t('sortCards.guide.pilesNext')}
         />
       </div>
     )
@@ -1881,6 +2398,7 @@ function SortGuideInner() {
     const stayingReason = record => {
       if (record.reason === 'duplicate_owned') return t('sortCards.guide.stayReasonDuplicateOwned')
       if (record.reason === 'duplicate') return t('sortCards.guide.stayReasonDuplicate')
+      if (record.reason === 'duplicate_other') return t('sortCards.guide.stayReasonDuplicateOther')
       if (record.verdict === 'same') return t('sortCards.guide.stayReasonSame')
       return t('sortCards.guide.stayReasonKeep')
     }
@@ -1896,7 +2414,11 @@ function SortGuideInner() {
       jobId,
       reason: stayingReason(record),
       location: { kind: 'not_placed', binder_id: holdId, binder_name: planHoldName || holdName },
-      locationText: planHoldName || holdName,
+      locationText: formatSortLocation(
+        t,
+        { kind: 'not_placed', binder_id: holdId, binder_name: planHoldName || holdName },
+        { bindersById, fallbackBinder: planHoldName || holdName },
+      ),
     }))
     return (
       <div className="mx-auto max-w-5xl space-y-4 pb-6">
@@ -1907,7 +2429,21 @@ function SortGuideInner() {
           subtitle={fill(t(taskCount === 1 ? 'sortCards.plan.subtitleOne' : 'sortCards.plan.subtitle'), { count: taskCount })}
         />
         {!closed ? (
-          <p className="text-xs text-text-muted">{t('sortCards.plan.tickHint')}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-text-muted">{t('sortCards.plan.tickHint')}</p>
+            <button
+              type="button"
+              data-change-answers="true"
+              disabled={busy || Boolean(replanning)}
+              onClick={() => {
+                setPlanEditMode(true)
+                void goStage('place')
+              }}
+              className="btn-secondary min-h-11 px-3 text-xs disabled:opacity-50"
+            >
+              {t('sortCards.plan.changeAnswers')}
+            </button>
+          </div>
         ) : null}
         <SortSpreadBoard
           tasks={normalisedTasks}
@@ -1933,7 +2469,7 @@ function SortGuideInner() {
           emptyText={t('sortCards.plan.empty')}
           finishLabel={closed ? t('sortCards.plan.finished') : t('sortCards.plan.finish')}
           onFinish={() => void finishSort()}
-          finishDisabled={closed || busy || Boolean(replanning)}
+          finishDisabled={busy || Boolean(replanning)}
           finishNote={closed ? t('sortCards.plan.finishedNote') : t('sortCards.plan.finishNote')}
           finishing={closing}
           backLabel={t('sortCards.guide.back')}

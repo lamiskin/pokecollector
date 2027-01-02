@@ -82,6 +82,52 @@ export function spreadPagesForPage(page, layout) {
   )
 }
 
+/** Every physical spread of a paged binder, including spreads with no moves. */
+export function binderSpreadPageGroups(layout) {
+  const normal = normaliseLayout(layout)
+  if (!normal) return []
+  const groups = []
+  let page = 1
+  while (page <= normal.page_count) {
+    const pages = spreadPagesForPage(page, normal)
+    if (!pages.length) break
+    groups.push(pages)
+    const last = Number(pages[pages.length - 1]) || page
+    page = last + 1
+  }
+  return groups
+}
+
+/** Previous and next physical spreads of the same binder around `pages`. */
+export function neighbourSpreadPages(pages, layout) {
+  const groups = binderSpreadPageGroups(layout)
+  if (!groups.length) return { previous: null, next: null, index: -1, total: 0 }
+  const wanted = (Array.isArray(pages) ? pages : [pages])
+    .map(Number)
+    .filter(Number.isFinite)
+  const index = groups.findIndex(group => (
+    group.length === wanted.length
+    && group.every((page, position) => page === wanted[position])
+  ))
+  if (index < 0) {
+    const first = wanted[0] ?? 1
+    const fallback = groups.findIndex(group => group.includes(first))
+    if (fallback < 0) return { previous: null, next: null, index: -1, total: groups.length }
+    return {
+      previous: fallback > 0 ? groups[fallback - 1] : null,
+      next: fallback < groups.length - 1 ? groups[fallback + 1] : null,
+      index: fallback,
+      total: groups.length,
+    }
+  }
+  return {
+    previous: index > 0 ? groups[index - 1] : null,
+    next: index < groups.length - 1 ? groups[index + 1] : null,
+    index,
+    total: groups.length,
+  }
+}
+
 export function validPocketDestination(location, layout) {
   if (!isPocketLocation(location)) return false
   const normal = normaliseLayout(layout)
@@ -404,14 +450,46 @@ function copyTaskBase(task) {
     changedReason: task?.changed_reason
       || (typeof task?.changed === 'string' ? task.changed : null),
     ordered: task?.ordered && typeof task.ordered === 'object' ? task.ordered : null,
+    plannedWishes: Array.isArray(task?.planned_wishes)
+      ? task.planned_wishes.filter(wish => wish && typeof wish === 'object')
+      : [],
     raw: task,
   }
 }
 
-/** Organise tasks are always existing copies moving to a pocket, box or hold. */
+/**
+ * Organise tasks move existing copies to a pocket, box or hold. An ordered
+ * upgrade swap also moves the old ordered copy out to the holding binder; its
+ * incoming copy comes from the source binder, not the old copy's pocket.
+ */
 export function adaptOrganiseTasks(tasks = []) {
   return (Array.isArray(tasks) ? tasks : []).filter(Boolean).map(task => {
     const base = copyTaskBase(task)
+    if (base.kind === 'swap') {
+      const incoming = task.card && typeof task.card === 'object' ? task.card : null
+      const oldSnapshot = task.copy && typeof task.copy === 'object' ? task.copy : null
+      const incomingFrom = incoming?.location && typeof incoming.location === 'object'
+        ? incoming.location
+        : base.from
+      return {
+        ...base,
+        kind: 'swap',
+        card: incoming,
+        name: incoming?.name || oldSnapshot?.name || '',
+        artKind: 'copy',
+        from: incomingFrom,
+        to: base.to,
+        oldCopy: oldSnapshot ? {
+          card: oldSnapshot,
+          name: oldSnapshot.name || '',
+          from: task.from && typeof task.from === 'object' ? task.from : { kind: 'none' },
+          to: task.old_to && typeof task.old_to === 'object' ? task.old_to : { kind: 'hold' },
+          scanItem: null,
+          jobId: null,
+          artKind: 'copy',
+        } : null,
+      }
+    }
     return {
       ...base,
       card: task.card || task.copy || null,

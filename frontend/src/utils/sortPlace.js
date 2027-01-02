@@ -1,6 +1,11 @@
 // Destination text for the sort preview and check screens. A family unit
 // shares one page and place object; a record only ever shows its own pocket
 // from member_slots, never the other family members' pockets.
+import {
+  formatSortPocket,
+  formatSortPockets,
+  formatSortPocketUnknown,
+} from './sortLocation.js'
 
 export function placeSlotFor(record, place) {
   if (!place || typeof place !== 'object') return null
@@ -32,14 +37,9 @@ export function formatPlaceText(t, binder, record, place) {
   const slots = Array.isArray(place.slots) ? place.slots : []
   if (slot == null) {
     if (!place.member_slots && slots.length > 1) {
-      return t('sortCards.guide.placeForSlots').replace('{binder}', binder)
-        .replace('{page}', place.page).replace('{slots}', slots.join(', '))
+      return formatSortPockets(t, binder, place.page, slots.join(', '))
     }
-    return t('sortCards.guide.placeSlotUnknown')
-      .replace('{binder}', binder).replace('{page}', place.page)
+    return formatSortPocketUnknown(t, binder, place.page)
   }
-  return t('sortCards.guide.placeFor')
-    .replace('{binder}', binder)
-    .replace('{page}', place.page)
-    .replace('{slot}', slot)
+  return formatSortPocket(t, binder, place.page, slot)
 }

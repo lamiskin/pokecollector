@@ -4,10 +4,12 @@ import {
   BOX_STEP,
   adaptGuideTasks,
   adaptOrganiseTasks,
+  binderSpreadPageGroups,
   buildSortSpreads,
   classifyNonSpreadTask,
   firstIncompleteStep,
   leavingSlots,
+  neighbourSpreadPages,
   nextIncompleteStep,
   planSpreadTicks,
   runSpreadFill,
@@ -34,6 +36,27 @@ function task(id, to, extra = {}) {
 }
 
 describe('spread pairing', () => {
+  it('lists every physical spread and finds same-binder neighbours', () => {
+    const layout = { page_count: 6, rows: 3, columns: 4 }
+    expect(binderSpreadPageGroups(layout)).toEqual([[1, 2], [3, 4], [5, 6]])
+    expect(neighbourSpreadPages([3, 4], layout)).toEqual({
+      previous: [1, 2], next: [5, 6], index: 1, total: 3,
+    })
+    expect(neighbourSpreadPages([1, 2], layout)).toMatchObject({
+      previous: null, next: [3, 4],
+    })
+    expect(neighbourSpreadPages([5, 6], layout)).toMatchObject({
+      previous: [3, 4], next: null,
+    })
+    const singleFirst = { page_count: 5, rows: 3, columns: 4, first_page_single: true }
+    expect(binderSpreadPageGroups(singleFirst)).toEqual([[1], [2, 3], [4, 5]])
+    expect(neighbourSpreadPages([1], singleFirst).next).toEqual([2, 3])
+    expect(neighbourSpreadPages([4, 5], singleFirst).previous).toEqual([2, 3])
+    expect(neighbourSpreadPages([1, 2], null)).toEqual({
+      previous: null, next: null, index: -1, total: 0,
+    })
+  })
+
   it('honours first_page_single and stacked/side-by-side page pairs', () => {
     expect(spreadPagesForPage(1, { page_count: 6, rows: 3, columns: 4 })).toEqual([1, 2])
     expect(spreadPagesForPage(3, { page_count: 6, rows: 3, columns: 4 })).toEqual([3, 4])
@@ -287,6 +310,35 @@ describe('task adapters', () => {
     expect(adapted.from).toMatchObject({ kind: 'pocket', binder_id: 8, page: 2, slot: 3 })
     expect(adapted.after).toEqual(['organise:copy-0'])
     expect(adapted.changedReason).toBeNull()
+  })
+
+  it('adapts an organise ordered swap with its incoming source and old ordered copy', () => {
+    const [orderedSwap] = adaptOrganiseTasks([{
+      id: 'organise:placement:new',
+      kind: 'swap',
+      card_id: 'card-1',
+      card: {
+        copy_id: 'placement:new', item_id: 11, card_id: 'card-1', name: 'Demo Card',
+        location: { kind: 'pocket', binder_id: 3, page: 1, slot: 2 },
+      },
+      copy: {
+        copy_id: 'placement:old', item_id: 22, card_id: 'card-1', name: 'Demo Card',
+        location: { kind: 'pocket', binder_id: 7, page: 1, slot: 10, reason: 'ordered' },
+      },
+      from: { kind: 'pocket', binder_id: 7, page: 1, slot: 10 },
+      to: { kind: 'pocket', binder_id: 7, page: 1, slot: 10 },
+      old_to: { kind: 'hold', binder_id: 5 },
+      ordered: { dex: 10, label: 'Run', upgrade: true },
+    }])
+    expect(orderedSwap.kind).toBe('swap')
+    expect(orderedSwap.name).toBe('Demo Card')
+    expect(orderedSwap.from).toEqual({ kind: 'pocket', binder_id: 3, page: 1, slot: 2 })
+    expect(orderedSwap.to).toEqual({ kind: 'pocket', binder_id: 7, page: 1, slot: 10 })
+    expect(orderedSwap.oldCopy.name).toBe('Demo Card')
+    expect(orderedSwap.oldCopy.from).toEqual({ kind: 'pocket', binder_id: 7, page: 1, slot: 10 })
+    expect(orderedSwap.oldCopy.to).toEqual({ kind: 'hold', binder_id: 5 })
+    expect(orderedSwap.oldCopy.card.item_id).toBe(22)
+    expect(orderedSwap.card.item_id).toBe(11)
   })
 
   it('uses the starting binder as a guide card origin and records swap old copies', () => {

@@ -19,6 +19,7 @@ from services.binder_allocations import stored_binder_quantity
 from services.binder_places import (
     ORDERED_MARK,
     load_binder_world,
+    ordered_card_target,
     pocket_groups,
     pockets_for_line,
     unit_key,
@@ -38,6 +39,7 @@ from services.card_sections import (
 from services.family_sections import family_sections
 from services.sort_compare import better_new_copy, compare_new_to_owned
 from services.sort_copies import facts_for_copies, load_owned_copies, special_pages
+from services.sort_moves import planned_wishes_for_tasks, task_wish_payloads
 from services.sort_plan import _copy_snapshot, _plan_context, _unit_tasks, annotate_plan
 from services.sort_rules import (
     TYPE_SECTIONS,
@@ -79,12 +81,21 @@ def _payload(request) -> dict:
             "sections": getattr(request, "sections", []),
             "special_copy_ids": getattr(request, "special_copy_ids", []),
             "answers": getattr(request, "answers", {}),
+            "ordered_swaps": getattr(request, "ordered_swaps", {}),
             "add_wishes": getattr(request, "add_wishes", True),
         }
     raw_binder_ids = data.get("binder_ids") or []
     raw_sections = data.get("sections") or []
     raw_copy_ids = data.get("special_copy_ids") or []
     raw_answers = data.get("answers") or {}
+    raw_ordered_swaps = data.get("ordered_swaps") or {}
+    ordered_swaps = {}
+    if isinstance(raw_ordered_swaps, dict):
+        for key, value in raw_ordered_swaps.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                continue
+            if value in {"swap", "keep"}:
+                ordered_swaps[key] = value
     add_wishes = data.get("add_wishes", True)
     if not isinstance(add_wishes, bool):
         add_wishes = True
@@ -93,6 +104,7 @@ def _payload(request) -> dict:
         "sections": _dedupe(str(value) for value in raw_sections),
         "special_copy_ids": _dedupe(str(value) for value in raw_copy_ids),
         "answers": {str(key): str(value) for key, value in raw_answers.items()},
+        "ordered_swaps": ordered_swaps,
         "add_wishes": add_wishes,
     }
 
@@ -370,6 +382,117 @@ def _world_pages_by_binder(world: dict) -> dict[int, dict[int, str]]:
     return result
 
 
+def _copy_at_ordered_pocket(copies, binder_id, page, slot):
+    for copy_item in copies or ():
+        location = copy_item.get("location") if isinstance(copy_item.get("location"), dict) else {}
+        if location.get("kind") != "pocket":
+            continue
+        try:
+            if (
+                int(location.get("binder_id", -1)) == int(binder_id)
+                and int(location.get("page", -1)) == int(page)
+                and int(location.get("slot", -1)) == int(slot)
+            ):
+                return copy_item
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _ordered_offer_card(copy_item: dict, facts, cards_by_id: dict) -> dict:
+    card = cards_by_id.get(str(copy_item.get("card_id")))
+    card_section = getattr(facts, "section", None) if facts is not None else None
+    return {
+        "id": copy_item.get("card_id"),
+        "card_id": copy_item.get("card_id"),
+        "name": copy_item.get("name"),
+        "lang": copy_item.get("lang") or "en",
+        "member_key": getattr(facts, "member_key", None) if facts is not None else None,
+        "dex": None,
+        "dex_ids": getattr(card, "dex_ids", None),
+        "section": card_section,
+        "rarity": copy_item.get("rarity"),
+        "variant": copy_item.get("variant"),
+        "condition": copy_item.get("condition"),
+    }
+
+
+def _ordered_option_key(candidate: dict):
+    copy_item = candidate["copy"]
+    return (
+        str(copy_item.get("card_id")),
+        str(copy_item.get("variant") or "Normal"),
+        str(copy_item.get("condition") or "NM"),
+    )
+
+
+def _ordered_candidate_options(candidates: list[dict]) -> list[dict]:
+    """Distinguishable better copies for one ordered pocket; exact copies collapse."""
+    ordered = sorted(candidates, key=lambda entry: _copy_order_key(entry["copy"]))
+    options = []
+    by_key = {}
+    for candidate in ordered:
+        key = _ordered_option_key(candidate)
+        option = by_key.get(key)
+        if option is None:
+            option = {
+                "key": key,
+                "candidates": [],
+                "representative": candidate,
+            }
+            by_key[key] = option
+            options.append(option)
+        option["candidates"].append(candidate)
+    return options
+
+
+def _ordered_recommended_option(options: list[dict]):
+    """The single strictly better option across distinguishable choices."""
+    if len(options) < 2:
+        return None
+    for option in options:
+        fields = _compare_fields(option["representative"]["copy"])
+        if all(
+            other is option
+            or compare_new_to_owned(fields, _compare_fields(other["representative"]["copy"])) == "swap"
+            for other in options
+        ):
+            return option
+    return None
+
+
+def _resolve_ordered_offer_choice(offer_group: dict, ordered_swaps: dict):
+    """Choice for one slot group from saved per-copy swap/keep values."""
+    options = offer_group["options"]
+    swap_options = []
+    for option in options:
+        if any(
+            ordered_swaps.get(str(candidate["copy"]["copy_id"])) == "swap"
+            for candidate in option["candidates"]
+        ):
+            swap_options.append(option)
+    if swap_options:
+        recommended = offer_group.get("recommended")
+        chosen = recommended if recommended in swap_options else swap_options[0]
+        return "swap", chosen
+    keep = any(
+        ordered_swaps.get(str(candidate["copy"]["copy_id"])) == "keep"
+        for option in options
+        for candidate in option["candidates"]
+    )
+    if keep:
+        return "keep", None
+    return None, None
+
+
+def _pick_ordered_swap_offer(candidates: list[dict]) -> dict:
+    options = _ordered_candidate_options(candidates)
+    recommended = _ordered_recommended_option(options)
+    if recommended is not None:
+        return recommended["representative"]
+    return options[0]["representative"]
+
+
 def _copy_order_key(copy_item: dict):
     location = copy_item.get("location") if isinstance(copy_item.get("location"), dict) else {}
     kind = location.get("kind")
@@ -533,6 +656,7 @@ def _from_sort_key(task: dict):
 
 def _preview_sections(
     db, world, binders_by_id, binders_meta, tasks, chosen_sections, pages_by_binder,
+    *, user_id=None, rules=None,
 ) -> list[dict]:
     """The section grids: arriving, already there and wanted pockets."""
     chosen_set = set(chosen_sections)
@@ -554,29 +678,15 @@ def _preview_sections(
                 page_mark = pages_by_binder.get(key[0], {}).get(key[1])
                 if task.get("section") == ORDERED_MARK or page_mark == ORDERED_MARK:
                     ordered_target_pages.setdefault(key[0], set()).add(key[1])
-            if task.get("make_wishes") is True:
-                unit = task.get("unit") if isinstance(task.get("unit"), dict) else None
-                if unit and unit.get("is_family"):
+            if user_id is not None:
+                for wish in task_wish_payloads(db, int(user_id), task, rules):
                     try:
-                        unit_binder = int(unit.get("binder_id"))
-                        unit_page = int(unit.get("page"))
+                        wish_key = (
+                            int(wish["binder_id"]), int(wish["page"]), int(wish["slot"]),
+                        )
                     except (KeyError, TypeError, ValueError):
-                        unit_binder = unit_page = None
-                    if unit_binder is not None and unit_page is not None:
-                        present = {str(key) for key in (unit.get("present_members") or [])}
-                        lang = unit.get("lang") or "en"
-                        for member_key, raw_slot in (unit.get("member_slots") or {}).items():
-                            member_text = str(member_key)
-                            if member_text in present:
-                                continue
-                            try:
-                                slot = int(raw_slot)
-                            except (TypeError, ValueError):
-                                continue
-                            planned_wanted.setdefault(
-                                (unit_binder, unit_page, slot),
-                                {"name": plain_species_name(member_text, lang) or member_text},
-                            )
+                        continue
+                    planned_wanted.setdefault(wish_key, wish)
         source = task.get("from") if isinstance(task.get("from"), dict) else {}
         if source.get("kind") == "pocket":
             key = _pocket_key(source)
@@ -699,17 +809,21 @@ def _preview_sections(
                     "card_id": wish[3],
                     "name": name,
                     "images_small": getattr(card, "images_small", None),
+                    "images_large": getattr(card, "images_large", None),
                     "state": "wanted",
+                    "planned": False,
                 })
                 continue
             wanted = planned_wanted.get(key)
             if wanted is not None:
                 slots.append({
                     "slot": slot,
-                    "card_id": None,
-                    "name": wanted["name"],
-                    "images_small": None,
+                    "card_id": wanted.get("card_id"),
+                    "name": wanted.get("name"),
+                    "images_small": wanted.get("images_small"),
+                    "images_large": wanted.get("images_large"),
                     "state": "wanted",
+                    "planned": True,
                 })
         meta = binders_meta.get(binder_id, {})
         by_section_pages[section].append({
@@ -1017,7 +1131,75 @@ def plan_organise(db, user, setup: dict, request) -> dict:
             left_entries.append(_left_entry(copy_item, "not_chosen"))
             continue
         movers.append(copy_item)
+    # 5b. Better copies of the same card already in an ordered pocket are
+    # offered per card. Only the best copy for each ordered pocket is offered;
+    # the others stay where they are.
+    ordered_candidates = []
+    for copy_item in movers:
+        facts = final_facts.get(copy_item["copy_id"])
+        ordered_card = _ordered_offer_card(copy_item, facts, cards_by_id)
+        status = ordered_card_target(world, ordered_card)
+        if status.get("status") != "upgrade":
+            continue
+        occupant = _copy_at_ordered_pocket(
+            copies, status.get("binder_id"), status.get("page"), status.get("slot"),
+        )
+        if occupant is None:
+            continue
+        ordered_candidates.append({
+            "copy": copy_item,
+            "occupant": occupant,
+            "status": status,
+            "slot_key": (
+                int(status.get("binder_id")),
+                int(status.get("page")),
+                int(status.get("slot")),
+            ),
+        })
+    candidates_by_slot = defaultdict(list)
+    for candidate in ordered_candidates:
+        candidates_by_slot[candidate["slot_key"]].append(candidate)
+    offers_by_slot = {}
+    for slot_key in sorted(candidates_by_slot):
+        options = _ordered_candidate_options(candidates_by_slot[slot_key])
+        recommended = _ordered_recommended_option(options)
+        offers_by_slot[slot_key] = {
+            "slot_key": slot_key,
+            "options": options,
+            "recommended": recommended,
+        }
+    offered_ids = {
+        option["representative"]["copy"]["copy_id"]
+        for group in offers_by_slot.values()
+        for option in group["options"]
+    }
+    non_offered_ordered_ids = {
+        str(candidate["copy"]["copy_id"])
+        for candidates in candidates_by_slot.values()
+        for candidate in candidates
+        if candidate["copy"]["copy_id"] not in offered_ids
+    }
     movers_by_id = {copy_item["copy_id"]: copy_item for copy_item in movers}
+    if non_offered_ordered_ids:
+        for copy_id in sorted(non_offered_ordered_ids):
+            copy_item = movers_by_id.get(copy_id)
+            if copy_item is not None:
+                left_entries.append(_left_entry(copy_item, "ordered"))
+        movers = [
+            copy_item for copy_item in movers
+            if copy_item["copy_id"] not in non_offered_ordered_ids
+        ]
+        movers_by_id = {copy_item["copy_id"]: copy_item for copy_item in movers}
+    ordered_offer_choices = {}
+    for slot_key, group in offers_by_slot.items():
+        choice, chosen_option = _resolve_ordered_offer_choice(group, payload["ordered_swaps"])
+        group["choice"] = choice
+        group["chosen_option"] = chosen_option
+        group["chosen_copy_id"] = (
+            chosen_option["representative"]["copy"]["copy_id"]
+            if chosen_option is not None else None
+        )
+        ordered_offer_choices[slot_key] = group
 
     # 6. Same card: keep the best mover, or send extras to the starting binder.
     groups = defaultdict(list)
@@ -1048,6 +1230,9 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         ]
         if group_settled:
             for mover in sorted(group_movers, key=_copy_order_key):
+                if mover["copy_id"] in offered_ids:
+                    kept_ids.add(mover["copy_id"])
+                    continue
                 results = [
                     compare_new_to_owned(_compare_fields(mover), _compare_fields(settled))
                     for settled in group_settled
@@ -1058,6 +1243,16 @@ def plan_organise(db, user, setup: dict, request) -> dict:
                     extra_ids.add(mover["copy_id"])
             continue
         ordered = sorted(group_movers, key=_copy_order_key)
+        group_offered = [
+            mover for mover in ordered if mover["copy_id"] in offered_ids
+        ]
+        if group_offered:
+            for mover in group_offered:
+                kept_ids.add(mover["copy_id"])
+            for mover in ordered:
+                if mover["copy_id"] not in offered_ids:
+                    extra_ids.add(mover["copy_id"])
+            continue
         best = ordered[0]
         for candidate in ordered[1:]:
             decision = better_new_copy(_compare_fields(candidate), _compare_fields(best))
@@ -1157,6 +1352,15 @@ def plan_organise(db, user, setup: dict, request) -> dict:
     context["hold_id"] = hold_id
     context["organise"] = True
     context["organise_left"] = []
+    context["ordered_swaps"] = payload["ordered_swaps"]
+    context["ordered_offer_ids"] = offered_ids
+    context["ordered_chosen_ids"] = {
+        group["chosen_copy_id"]
+        for group in offers_by_slot.values()
+        if group.get("choice") == "swap" and group.get("chosen_copy_id")
+    }
+    context["all_copies"] = copies
+    context["all_copies_by_id"] = copies_by_id
     world_state = context["world_state"]
     raw_tasks = []
     records_by_copy = {}
@@ -1182,6 +1386,41 @@ def plan_organise(db, user, setup: dict, request) -> dict:
             continue
         record = records_by_copy.get(copy_id) or {}
         if copy_item is None:
+            continue
+        if kind == "swap":
+            raw_to = raw.get("to") if isinstance(raw.get("to"), dict) else {}
+            if raw_to.get("kind") == "pocket":
+                target = {
+                    "kind": "pocket",
+                    "binder_id": raw_to.get("binder_id"),
+                    "page": raw_to.get("page"),
+                    "slot": raw_to.get("slot"),
+                }
+            else:
+                target = copy.deepcopy(raw_to)
+            tasks.append({
+                "id": f"organise:{copy_id}",
+                "unit_key": str(raw.get("unit_key") or ""),
+                "kind": "swap",
+                "item_id": None,
+                "card_id": raw.get("card_id") or copy_item.get("card_id"),
+                "card": _copy_snapshot(copy_item),
+                "copy": copy.deepcopy(raw.get("copy") or {}),
+                "from": copy.deepcopy(raw.get("from") or {}),
+                "to": target,
+                "old_to": copy.deepcopy(raw.get("old_to") or {
+                    "kind": "hold", "binder_id": hold_id,
+                }),
+                "section": ORDERED_MARK,
+                "shape": 1,
+                "reason": None,
+                "member_key": (
+                    raw.get("member_key")
+                    or record.get("member_key")
+                    or copy_item.get("card_id")
+                ),
+                "ordered": copy.deepcopy(raw.get("ordered") or {}),
+            })
             continue
         if kind == "put":
             task = _organise_task(
@@ -1244,6 +1483,27 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         ))
 
     left_entries.extend(context.get("organise_left") or [])
+    accepted_offer_ids = {
+        str(group["chosen_copy_id"])
+        for group in offers_by_slot.values()
+        if group.get("choice") == "swap" and group.get("chosen_copy_id")
+    }
+    accepted_old_ids = set()
+    for group in offers_by_slot.values():
+        chosen_option = group.get("chosen_option")
+        if chosen_option is None:
+            continue
+        chosen_candidate = chosen_option["representative"]
+        if str(chosen_candidate["copy"]["copy_id"]) not in accepted_offer_ids:
+            continue
+        occupant_copy_id = chosen_candidate.get("occupant", {}).get("copy_id")
+        if occupant_copy_id is not None:
+            accepted_old_ids.add(str(occupant_copy_id))
+    if accepted_old_ids:
+        left_entries = [
+            entry for entry in left_entries
+            if str(entry.get("copy_id")) not in accepted_old_ids
+        ]
 
     # 10. after: another task's card currently sits in this task's target pocket.
     source_slots = defaultdict(list)
@@ -1266,7 +1526,10 @@ def plan_organise(db, user, setup: dict, request) -> dict:
     left_copy_ids = [entry.get("copy_id") for entry in left_entries]
     task_copy_counts = defaultdict(int)
     for task in tasks:
-        snapshot = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+        if task.get("kind") == "swap":
+            snapshot = task.get("card") if isinstance(task.get("card"), dict) else {}
+        else:
+            snapshot = task.get("copy") if isinstance(task.get("copy"), dict) else {}
         copy_id = snapshot.get("copy_id")
         if copy_id in movers_by_id:
             task_copy_counts[str(copy_id)] += 1
@@ -1339,14 +1602,86 @@ def plan_organise(db, user, setup: dict, request) -> dict:
             "location": copy.deepcopy(source),
         })
 
+    ordered_offers = []
+    for slot_key in sorted(offers_by_slot):
+        group = offers_by_slot[slot_key]
+        recommended = group.get("recommended")
+        chosen_option = group.get("chosen_option")
+        primary_option = chosen_option or recommended or group["options"][0]
+        candidate = primary_option["representative"]
+        copy_id = str(candidate["copy"]["copy_id"])
+        source_copy = candidate["copy"]
+        occupant_copy = candidate["occupant"]
+        status = candidate["status"]
+        binder_id = int(status["binder_id"])
+        meta = binders_meta.get(binder_id, {})
+
+        def option_payload(option):
+            option_candidate = option["representative"]
+            option_copy = option_candidate["copy"]
+            option_card = cards_by_id.get(str(option_copy.get("card_id")))
+            snapshot = _copy_snapshot(option_copy)
+            return {
+                "copy_id": str(option_copy.get("copy_id")),
+                "copy_ids": [
+                    str(entry["copy"]["copy_id"]) for entry in option["candidates"]
+                ],
+                "card_id": option_copy.get("card_id"),
+                "name": option_copy.get("name"),
+                "lang": option_copy.get("lang"),
+                "rarity": option_copy.get("rarity"),
+                "variant": option_copy.get("variant"),
+                "condition": option_copy.get("condition"),
+                "set_id": getattr(option_card, "set_id", None),
+                "number": getattr(option_card, "number", None),
+                "card": snapshot,
+                "from": copy.deepcopy(option_copy.get("location") or {"kind": "none"}),
+            }
+
+        option_payloads = [option_payload(option) for option in group["options"]]
+        recommended_copy_id = (
+            str(recommended["representative"]["copy"]["copy_id"])
+            if recommended is not None else None
+        )
+        chosen_copy_id = group.get("chosen_copy_id")
+        ordered_offers.append({
+            "copy_id": copy_id,
+            "card_id": source_copy.get("card_id"),
+            "name": source_copy.get("name"),
+            "lang": source_copy.get("lang"),
+            "rarity": source_copy.get("rarity"),
+            "variant": source_copy.get("variant"),
+            "condition": source_copy.get("condition"),
+            "card": _copy_snapshot(source_copy),
+            "copy": _copy_snapshot(occupant_copy),
+            "from": copy.deepcopy(source_copy.get("location") or {"kind": "none"}),
+            "to": {
+                "kind": "pocket",
+                "binder_id": binder_id,
+                "page": int(status["page"]),
+                "slot": int(status["slot"]),
+            },
+            "binder_name": meta.get("name") or "",
+            "ordered": {
+                "dex": status.get("dex"),
+                "label": status.get("label"),
+            },
+            "choice": group.get("choice"),
+            "chosen_copy_id": str(chosen_copy_id) if chosen_copy_id else None,
+            "recommended_copy_id": recommended_copy_id,
+            "options": option_payloads,
+        })
+
     preview = {
         "counts": counts,
         "sections": _preview_sections(
             db, world, binders_by_id, binders_meta, tasks, chosen_sections, pages_by_binder,
+            user_id=user.id, rules=rules,
         ),
         "left": left_payload,
         "holos": holos,
         "colours": colours,
+        "ordered_offers": ordered_offers,
         "moves_others": moves_others,
     }
     source = {
@@ -1354,8 +1689,10 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         "sections": chosen_sections,
         "special_copy_ids": payload["special_copy_ids"],
         "answers": payload["answers"],
+        "ordered_swaps": payload["ordered_swaps"],
         "add_wishes": payload["add_wishes"],
     }
+    planned_wishes_for_tasks(db, user.id, tasks, rules)
     return {
         "preview": preview,
         "tasks": tasks,

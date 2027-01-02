@@ -117,7 +117,7 @@ def displayed_destination(record, setup):
 def is_staying_record(record):
     if record.get("verdict") in {"keep", "same", "stay", "missing"}:
         return True
-    if record.get("reason") in {"duplicate", "duplicate_owned"} and record.get("verdict") == "stay":
+    if record.get("reason") in {"duplicate", "duplicate_owned", "duplicate_other"} and record.get("verdict") == "stay":
         return True
     if record.get("verdict") == "same":
         return True
@@ -390,12 +390,110 @@ class SortInvariantCases(unittest.TestCase):
         self.assertEqual(response.status_code, expect, response.text)
         return response.json()
 
+    # ── every offered decision is accepted and consistent ────────────────
+
+    def _job_state_snapshot(self, job):
+        self.db.expire_all()
+        row = self.db.get(ScanJob, job.id)
+        marks = {
+            binder.id: copy.deepcopy(binder.page_sections)
+            for binder in self.db.query(Binder).all()
+        }
+        return copy.deepcopy(row.sort_state), marks
+
+    def _restore_job_state(self, job, snapshot):
+        state, marks = snapshot
+        self.db.expire_all()
+        row = self.db.get(ScanJob, job.id)
+        row.sort_state = copy.deepcopy(state)
+        for binder in self.db.query(Binder).all():
+            binder.page_sections = copy.deepcopy(marks.get(binder.id))
+        self.db.commit()
+        self.db.expire_all()
+
+    def _offered_decisions_for(self, view, record):
+        copies = record.get("copies") or []
+        movable = [entry for entry in copies if entry.get("movable") is True]
+        ordered = any(
+            (entry.get("location") or {}).get("reason") == "ordered"
+            for entry in copies
+        )
+        answer = (view.get("choices") or {}).get(str(record.get("item_id")), {})
+        ordered_upgrade = (record.get("ordered") or {}).get("upgrade") is True
+        if ordered_upgrade:
+            options = [
+                {"decision": "keep_both"}, {"decision": "keep"},
+            ]
+        else:
+            can_swap = (
+                len(movable) == 1
+                or (len(movable) > 1 and bool(answer.get("copy_id")))
+                or ordered
+            )
+            options = []
+            if can_swap:
+                options.append({"decision": "swap"})
+            options.extend([{"decision": "keep_both"}, {"decision": "keep"}])
+        if answer.get("copy_id"):
+            for option in options:
+                if option["decision"] == "swap":
+                    option["copy_id"] = answer["copy_id"]
+        return options
+
+    def _audit_offered_decisions(self, seed, job, view):
+        setup = self.setup_value
+        for record in (view.get("verdicts") or {}).values():
+            if record.get("reason") in {"duplicate", "duplicate_owned", "duplicate_other"}:
+                continue
+            if record.get("question") in {"finish", "duplicate"}:
+                continue
+            copies = record.get("copies") or []
+            if not copies and record.get("verdict") not in {"swap", "keep", "same", "keep_both"}:
+                continue
+            for option in self._offered_decisions_for(view, record):
+                snapshot = self._job_state_snapshot(job)
+                try:
+                    choice = {"decision": option["decision"]}
+                    if option.get("copy_id"):
+                        choice["copy_id"] = option["copy_id"]
+                    response = self.client.put(
+                        f"/api/sort/jobs/{job.id}/choices",
+                        json={
+                            "rev": view["rev"],
+                            "choices": {str(record["item_id"]): choice},
+                        },
+                    )
+                    self.assertEqual(
+                        response.status_code, 200,
+                        f"seed {seed}: offered decision {option} for item "
+                        f"{record.get('item_id')} was rejected: {response.text}",
+                    )
+                    answered = response.json()
+                    planned = self.plan(job)
+                    self.assertEqual(
+                        planned.status_code, 200,
+                        f"seed {seed}: plan after offered decision {option} for item "
+                        f"{record.get('item_id')} failed: {planned.text}",
+                    )
+                    plan_view = planned.json()
+                    self._assert_preview_matches_plan_destinations(
+                        seed, answered, plan_view, setup,
+                    )
+                    self.assert_plan_view_invariants(
+                        seed, f"decision {option}", plan_view, setup,
+                    )
+                finally:
+                    self._restore_job_state(job, snapshot)
+
     # ── deterministic question answering ─────────────────────────────────
 
     def settle_questions(self, job, view, rnd, seed):
         sections = ["fire", "grass", "water", "lightning", "colorless", "fighting", "darkness", "metal"]
         for _ in range(80):
-            questions = list(view.get("questions") or [])
+            questions = [
+                question for question in (view.get("questions") or [])
+                if isinstance(question, dict) and question.get("blocking", True) is not False
+            ]
             if not questions:
                 return view
             question = questions.pop(0)
@@ -539,6 +637,21 @@ class SortInvariantCases(unittest.TestCase):
         copy_snapshot = task.get("copy") if isinstance(task.get("copy"), dict) else {}
         return copy_snapshot.get("item_id")
 
+    def _copy_id_for_item(self, item_id):
+        self.db.expire_all()
+        rows = self.db.query(BinderCard).filter(
+            BinderCard.collection_item_id == item_id,
+        ).order_by(BinderCard.id).all()
+        for row in rows:
+            placement = self.db.query(BinderPlacement).filter(
+                BinderPlacement.binder_card_id == row.id,
+            ).order_by(BinderPlacement.id).first()
+            if placement is not None:
+                return f"placement:{placement.id}"
+        if rows:
+            return f"binder-card:{rows[0].id}:unplaced:1"
+        return None
+
     def _unplaced_count(self, binder_id, item_id):
         self.db.expire_all()
         rows = (
@@ -641,6 +754,46 @@ class SortInvariantCases(unittest.TestCase):
                 )
         self._assert_no_wish_on_occupied_pocket(seed, stage)
 
+    def _wanted_identity(self, wish):
+        def number(value):
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return None
+        card_id = wish.get("card_id")
+        return (
+            number(wish.get("binder_id")),
+            number(wish.get("page")),
+            number(wish.get("slot")),
+            str(card_id) if card_id is not None else None,
+            number(wish.get("dex_id")),
+        )
+
+    def _planned_wish_identities(self, tasks):
+        identities = []
+        for task in tasks or []:
+            for wish in task.get("planned_wishes") or []:
+                if isinstance(wish, dict):
+                    identities.append(self._wanted_identity(wish))
+        return sorted(identities, key=str)
+
+    def _assert_wanted_plan_matches_created(self, seed, planned, created):
+        def identities(items):
+            found = []
+            for item in items or []:
+                if isinstance(item, tuple):
+                    found.append(item)
+                elif isinstance(item, dict):
+                    found.append(self._wanted_identity(item))
+            return sorted(set(found), key=str)
+        planned_ids = identities(planned)
+        created_ids = identities(created)
+        self.assertEqual(
+            planned_ids, created_ids,
+            f"seed {seed}: shown wanted pockets {planned_ids} differ from "
+            f"created wishes {created_ids}",
+        )
+
     def _assert_actual_task_destination(self, seed, task, before_unplaced):
         destination = task_destination(task)
         self.db.expire_all()
@@ -663,7 +816,24 @@ class SortInvariantCases(unittest.TestCase):
                 entry.card_id, task.get("card_id"),
                 f"seed {seed}: wrong card at planned pocket {destination} for {task['id']}",
             )
+            if task.get("kind") == "swap" and task.get("item_id") is None:
+                card_snapshot = task.get("card") if isinstance(task.get("card"), dict) else {}
+                self.assertEqual(
+                    entry.collection_item_id, card_snapshot.get("item_id"),
+                    f"seed {seed}: wrong incoming copy at planned pocket for {task['id']}",
+                )
             return
+        if task.get("kind") == "swap" and task.get("item_id") is None:
+            old_to = task.get("old_to") if isinstance(task.get("old_to"), dict) else {}
+            old_binder = old_to.get("binder_id")
+            old_item = self._task_item_id(task)
+            if old_binder is not None and old_item is not None:
+                after = self._unplaced_count(old_binder, old_item)
+                before = before_unplaced.get((task["id"], old_binder), 0)
+                self.assertGreaterEqual(
+                    after, before + 1,
+                    f"seed {seed}: swap task {task['id']} did not send the old copy to {old_to}",
+                )
         if destination[0] in {"box", "not_placed", "hold"}:
             target_binder = destination[1]
             item_id = self._task_item_id(task)
@@ -716,7 +886,95 @@ class SortInvariantCases(unittest.TestCase):
         # Pile screens show cards top-of-pile first (reverse scan order);
         # that rendering order is asserted by the shared frontend sorting tests.
 
+    def _assert_duplicate_question_invariants(self, seed, stage, view):
+        questions = [
+            question for question in (view.get("questions") or [])
+            if isinstance(question, dict) and question.get("type") == "duplicate"
+        ]
+        if not questions:
+            return
+        records = view.get("verdicts") if isinstance(view.get("verdicts"), dict) else {}
+        choices = view.get("choices") if isinstance(view.get("choices"), dict) else {}
+        for question in questions:
+            options = question.get("options") if isinstance(question.get("options"), list) else []
+            self.assertGreaterEqual(
+                len(options), 2,
+                f"seed {seed} {stage}: duplicate question has one option: {question}",
+            )
+            option_ids = []
+            option_by_item = {}
+            same_key = {}
+            for option in options:
+                item_ids = option.get("item_ids") if isinstance(option.get("item_ids"), list) else [option.get("item_id")]
+                self.assertTrue(item_ids, f"seed {seed} {stage}: option has no items")
+                option_ids.extend(item_ids)
+                key = (
+                    str(option.get("card_id") or ""),
+                    str(option.get("variant") or "Normal"),
+                    str(option.get("condition") or "NM"),
+                )
+                for item_id in item_ids:
+                    option_by_item[item_id] = option
+                    same_key[item_id] = key
+            self.assertEqual(
+                len(option_ids), len(set(option_ids)),
+                f"seed {seed} {stage}: duplicate option items repeat",
+            )
+            self.assertEqual(
+                sorted(option_ids), sorted(question.get("item_ids") or []),
+                f"seed {seed} {stage}: duplicate options do not cover every item",
+            )
+            winner_id = None
+            for item_id in question.get("item_ids") or []:
+                choice = choices.get(str(item_id))
+                winner = choice.get("duplicate_winner") if isinstance(choice, dict) else None
+                if winner in option_ids:
+                    winner_id = winner
+            if question.get("blocking"):
+                self.assertIsNone(
+                    winner_id,
+                    f"seed {seed} {stage}: blocking duplicate question already has a winner",
+                )
+                self.assertIsNone(
+                    question.get("recommended_item_id"),
+                    f"seed {seed} {stage}: blocking duplicate question recommends an option",
+                )
+                continue
+            recommended = question.get("recommended_item_id")
+            if recommended is not None:
+                self.assertIn(
+                    recommended, option_ids,
+                    f"seed {seed} {stage}: recommended duplicate option is not listed",
+                )
+            if winner_id is None:
+                self.assertIsNotNone(
+                    recommended,
+                    f"seed {seed} {stage}: non-blocking duplicate question has no recommended option",
+                )
+                winner_id = recommended
+            if winner_id is None:
+                continue
+            winner_record = records.get(str(winner_id)) if isinstance(records, dict) else None
+            if not isinstance(winner_record, dict):
+                continue
+            for item_id in question.get("item_ids") or []:
+                if item_id == winner_id:
+                    continue
+                loser = records.get(str(item_id))
+                if not isinstance(loser, dict):
+                    continue
+                expected_reason = (
+                    "duplicate" if same_key.get(item_id) == same_key.get(winner_id)
+                    else "duplicate_other"
+                )
+                self.assertEqual(
+                    (loser.get("verdict"), loser.get("reason")),
+                    ("stay", expected_reason),
+                    f"seed {seed} {stage}: loser {item_id} is not labelled {expected_reason}",
+                )
+
     def assert_plan_view_invariants(self, seed, stage, view, setup):
+        self._assert_duplicate_question_invariants(seed, stage, view)
         plan = view.get("plan") if isinstance(view.get("plan"), dict) else {}
         tasks = plan.get("tasks") if isinstance(plan.get("tasks"), list) else []
         self._assert_task_order(seed, tasks)
@@ -750,10 +1008,12 @@ class SortInvariantCases(unittest.TestCase):
                     location.get("binder_id"), protected_ids,
                     f"seed {seed} {stage}: swap touches a protected binder",
                 )
-                self.assertNotEqual(
-                    location.get("reason"), "ordered",
-                    f"seed {seed} {stage}: swap touches an ordered pocket",
-                )
+                if location.get("reason") == "ordered":
+                    ordered_meta = task.get("ordered") if isinstance(task.get("ordered"), dict) else {}
+                    self.assertIs(
+                        ordered_meta.get("upgrade"), True,
+                        f"seed {seed} {stage}: swap touches an ordered pocket without an upgrade task",
+                    )
         for destination, group in pocket_targets.items():
             if len(group) == 1:
                 continue
@@ -830,6 +1090,8 @@ class SortInvariantCases(unittest.TestCase):
     def _tick_all_with_invariants(self, seed, job, plan_view, setup):
         current = plan_view
         tasks = list(plan_view["plan"]["tasks"])
+        planned_wishes = self._planned_wish_identities(tasks)
+        created_wishes = []
         before_all = self.physical_snapshot()
         before_plan_snapshot = before_all
         for task in tasks:
@@ -860,6 +1122,7 @@ class SortInvariantCases(unittest.TestCase):
                     )
             tick_view = self.tick(job, task["id"], True, current["rev"])
             tick_record = (tick_view.get("ticks") or {}).get(task["id"]) or {}
+            created_wishes.extend(tick_record.get("created_wishes") or [])
             self._assert_wish_ops(seed, f"tick {task['id']}", task, tick_record)
             if before_source_allocated is not None:
                 after_source = self._binder_allocated_count(source_binder, source_copy_item)
@@ -898,6 +1161,7 @@ class SortInvariantCases(unittest.TestCase):
             )
         after_all = self.physical_snapshot()
         self._assert_physical_conserved(seed, "all ticks", before_all, after_all)
+        self._assert_wanted_plan_matches_created(seed, planned_wishes, created_wishes)
         current = self.reload(job)
         self.assert_plan_view_invariants(seed, "all ticks reload", current, setup)
         return current, before_plan_snapshot
@@ -1178,6 +1442,119 @@ class SortInvariantCases(unittest.TestCase):
             close = self.client.post(f"/api/sort/jobs/{job.id}/close")
             self.assertEqual(close.status_code, 200, f"seed {seed} prior sort close: {close.text}")
 
+    def _assert_ticked_tasks_preserved(self, seed, before_view, after_view):
+        before_ticks = before_view.get("ticks") if isinstance(before_view.get("ticks"), dict) else {}
+        after_ticks = after_view.get("ticks") if isinstance(after_view.get("ticks"), dict) else {}
+        ticked_ids = {str(key) for key in before_ticks}
+        self.assertEqual(
+            after_ticks, before_ticks,
+            f"seed {seed}: tick records changed after changing an answer",
+        )
+        before_tasks = {
+            str(task.get("id")): task
+            for task in (before_view.get("plan") or {}).get("tasks") or []
+            if isinstance(task, dict) and str(task.get("id")) in ticked_ids
+        }
+        after_tasks = {
+            str(task.get("id")): task
+            for task in (after_view.get("plan") or {}).get("tasks") or []
+            if isinstance(task, dict) and str(task.get("id")) in ticked_ids
+        }
+        self.assertEqual(
+            set(after_tasks), set(before_tasks),
+            f"seed {seed}: a ticked task disappeared after changing an answer",
+        )
+        for task_id, task in before_tasks.items():
+            self.assertEqual(
+                after_tasks.get(task_id), task,
+                f"seed {seed}: ticked task {task_id} changed after changing an answer",
+            )
+
+    def _exercise_answer_change_with_ticked_task(self, seed, job, plan_view, current, setup):
+        ticks = current.get("ticks") if isinstance(current.get("ticks"), dict) else {}
+        ticked_ids = {str(key) for key in ticks}
+        plan_tasks = [
+            task for task in (current.get("plan") or {}).get("tasks") or []
+            if isinstance(task, dict)
+        ]
+        ticked_tasks = [task for task in plan_tasks if str(task.get("id")) in ticked_ids]
+        protected_units = {
+            str(task.get("unit_key")) for task in ticked_tasks if task.get("unit_key")
+        }
+        protected_items = {
+            int(task["item_id"]) for task in ticked_tasks if task.get("item_id") is not None
+        }
+        verdicts = current.get("verdicts") if isinstance(current.get("verdicts"), dict) else {}
+        for record in verdicts.values():
+            if isinstance(record, dict) and record.get("unit_key") \
+                    and str(record["unit_key"]) in protected_units \
+                    and record.get("item_id") is not None:
+                protected_items.add(int(record["item_id"]))
+        candidate = None
+        unticked_tasks = {
+            str(task.get("item_id")): task for task in plan_tasks
+            if task.get("item_id") is not None and str(task.get("id")) not in ticked_ids
+            and task.get("kind") == "put"
+        }
+        for record in sorted(verdicts.values(), key=lambda entry: str(entry.get("item_id"))):
+            if not isinstance(record, dict):
+                continue
+            item_id = record.get("item_id")
+            if item_id is None:
+                continue
+            item_id = int(item_id)
+            if item_id in protected_items:
+                continue
+            if str(item_id) not in unticked_tasks:
+                continue
+            if record.get("reason") in {"duplicate", "duplicate_other", "duplicate_owned"}:
+                continue
+            if record.get("question") == "duplicate":
+                continue
+            unit_key = str(record.get("unit_key") or "")
+            if unit_key and unit_key in protected_units:
+                continue
+            candidate = (item_id, record)
+            break
+        if candidate is None:
+            return current
+        item_id, record = candidate
+        new_variant = "Holo" if (record.get("variant") or "Normal") != "Holo" else "Normal"
+        before_physical = self.physical_snapshot()
+        response = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": current["rev"], "choices": {str(item_id): {"variant": new_variant}}},
+        )
+        self.assertEqual(
+            response.status_code, 200,
+            f"seed {seed}: changing an unticked card's answer failed: {response.text}",
+        )
+        changed = response.json()
+        self._assert_ticked_tasks_preserved(seed, current, changed)
+        self.assertEqual(
+            self.physical_snapshot(), before_physical,
+            f"seed {seed}: changing an unticked answer moved a card",
+        )
+        self.assertEqual(
+            changed["verdicts"][str(item_id)]["variant"],
+            new_variant,
+            f"seed {seed}: changed answer did not reach the frozen view",
+        )
+        self.assert_plan_view_invariants(seed, "after answer change", changed, setup)
+        reloaded = self.reload(job)
+        self._assert_ticked_tasks_preserved(seed, current, reloaded)
+        self.assert_plan_view_invariants(seed, "answer change reload", reloaded, setup)
+
+        # Negative control: mutating a ticked task after an answer change is caught.
+        broken = copy.deepcopy(changed)
+        for task in broken["plan"]["tasks"]:
+            if str(task.get("id")) in ticked_ids:
+                task["kind"] = "broken-control"
+                break
+        with self.assertRaises(AssertionError):
+            self._assert_ticked_tasks_preserved(0, current, broken)
+        return changed
+
     def run_sort_guide_seed(self, seed):
         rnd = random.Random(seed)
         self._write_setup()
@@ -1193,12 +1570,26 @@ class SortInvariantCases(unittest.TestCase):
         view = self.reload(job)
         view = self.settle_questions(job, view, rnd, seed)
         self.assert_scan_order(seed, view)
+        if seed in {0, 1}:
+            self._audit_offered_decisions(seed, job, view)
         setup = self.setup_value
         before_plan = view
         allow_replan = seed % 4 == 0
         plan_view = self._plan_and_check(
             seed, job, view, setup, allow_replan=allow_replan, rnd=rnd,
         )
+        # The optional pile checklist stage persists after the list is made.
+        plan_tasks_before_stage = copy.deepcopy(plan_view["plan"]["tasks"])
+        stage_response = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": plan_view["rev"], "choices": {"_stage": "piles"}},
+        )
+        self.assertEqual(stage_response.status_code, 200, stage_response.text)
+        stage_view = stage_response.json()
+        self.assertEqual(stage_view["choices"]["_stage"], "piles")
+        self.assertEqual(stage_view["plan"]["tasks"], plan_tasks_before_stage)
+        self.assertEqual(self.reload(job)["choices"]["_stage"], "piles")
+        plan_view = stage_view
         frozen_destinations = self._record_destinations(plan_view, setup)
         # Preview before plan and frozen plan agree card for card.
         self._assert_preview_matches_plan_destinations(seed, before_plan, plan_view, setup)
@@ -1219,6 +1610,25 @@ class SortInvariantCases(unittest.TestCase):
             f"seed {seed}: destinations changed after untick",
         )
         self._assert_no_duplicate_pockets(seed, "restored")
+
+        # Changing an unticked answer after the list is made, with one task
+        # ticked: the ticked task and its undo stay exact.
+        restored_tasks = restored.get("plan", {}).get("tasks") or []
+        if restored_tasks:
+            physical_before = self.physical_snapshot()
+            first_task = restored_tasks[0]
+            ticked = self.tick(job, first_task["id"], True, restored["rev"])
+            ticked_before = copy.deepcopy(ticked)
+            changed = self._exercise_answer_change_with_ticked_task(
+                seed, job, restored, ticked, setup,
+            )
+            if changed is not ticked:
+                self._assert_ticked_tasks_preserved(seed, ticked_before, changed)
+                self.tick(job, first_task["id"], False, changed["rev"])
+                self._assert_snapshots_equal(
+                    seed, "answer change then untick", physical_before,
+                    self.physical_snapshot(),
+                )
 
     # ── generated organise job ───────────────────────────────────────────
 
@@ -1247,13 +1657,90 @@ class SortInvariantCases(unittest.TestCase):
                 ))
         return sorted(rows)
 
-    def _assert_ordered_placements_unchanged(self, seed, stage, before, after):
+    def _assert_ordered_placements_unchanged(
+        self, seed, stage, before, after, allowed_pockets=(),
+    ):
+        allowed = set(allowed_pockets or ())
         after_set = set(after)
-        missing = [row for row in before if row not in after_set]
+        missing = [
+            row for row in before
+            if row not in after_set
+            and (int(row[1]), int(row[3]), int(row[4])) not in allowed
+        ]
         self.assertEqual(
             missing, [],
             f"seed {seed} {stage}: an existing ordered-section placement changed",
         )
+
+    def _assert_organise_ordered_offers(self, seed, preview, tasks):
+        offers = preview.get("ordered_offers")
+        self.assertIsInstance(offers, list, f"seed {seed}: ordered_offers must be a list")
+        seen_copy_ids = set()
+        seen_slots = set()
+        left_ordered_ids = {
+            str(card.get("card_id"))
+            for group in preview.get("left") or []
+            if group.get("reason") == "ordered"
+            for card in group.get("cards") or []
+        }
+        swap_offer_ids = set()
+        for offer in offers:
+            copy_id = str(offer.get("copy_id") or "")
+            self.assertTrue(copy_id, f"seed {seed}: offer has no copy_id")
+            self.assertNotIn(copy_id, seen_copy_ids, f"seed {seed}: duplicate offer")
+            seen_copy_ids.add(copy_id)
+            card = offer.get("card") if isinstance(offer.get("card"), dict) else {}
+            occupant = offer.get("copy") if isinstance(offer.get("copy"), dict) else {}
+            self.assertEqual(
+                str(card.get("copy_id") or ""), copy_id,
+                f"seed {seed}: offer card snapshot copy mismatch",
+            )
+            self.assertIsNotNone(card.get("item_id"), f"seed {seed}: offer card has no item")
+            self.assertIsNotNone(occupant.get("item_id"), f"seed {seed}: offer occupant has no item")
+            to = offer.get("to") if isinstance(offer.get("to"), dict) else {}
+            self.assertEqual(to.get("kind"), "pocket", f"seed {seed}: offer target is not a pocket")
+            slot_key = (to.get("binder_id"), to.get("page"), to.get("slot"))
+            self.assertNotIn(slot_key, seen_slots, f"seed {seed}: two offers for one pocket")
+            seen_slots.add(slot_key)
+            choice = offer.get("choice")
+            self.assertIn(choice, {None, "swap", "keep"}, f"seed {seed}: invalid offer choice")
+            matching = [
+                task for task in tasks
+                if str((task.get("card") or {}).get("copy_id") or "") == copy_id
+            ]
+            if choice == "swap":
+                self.assertEqual(
+                    len(matching), 1,
+                    f"seed {seed}: accepted offer has no single swap task: {matching}",
+                )
+                task = matching[0]
+                self.assertEqual(task.get("kind"), "swap", f"seed {seed}: offer task is not a swap")
+                self.assertEqual(task.get("to"), to, f"seed {seed}: offer task target differs")
+                self.assertTrue(
+                    (task.get("ordered") or {}).get("upgrade"),
+                    f"seed {seed}: ordered swap task is not an upgrade",
+                )
+                self.assertEqual(task.get("card_id"), offer.get("card_id"))
+                self.assertEqual((task.get("old_to") or {}).get("kind"), "hold")
+                swap_offer_ids.add(copy_id)
+            else:
+                self.assertEqual(
+                    matching, [],
+                    f"seed {seed}: unanswered or kept offer has a task: {matching}",
+                )
+                if choice in {None, "keep"}:
+                    self.assertIn(
+                        str(offer.get("card_id")), left_ordered_ids,
+                        f"seed {seed}: staying ordered offer is not in the left list",
+                    )
+        for task in tasks:
+            if task.get("kind") != "swap":
+                continue
+            copy_id = str((task.get("card") or {}).get("copy_id") or "")
+            self.assertIn(
+                copy_id, swap_offer_ids,
+                f"seed {seed}: swap task without an accepted offer: {task}",
+            )
 
     def _assert_organise_preview_matches_tasks(self, seed, preview, tasks):
         self.assertEqual(
@@ -1304,22 +1791,40 @@ class SortInvariantCases(unittest.TestCase):
             sum(int(preview["counts"].get(key, 0)) for key in ("place", "box", "hold")),
             f"seed {seed}: preview counts do not match the organise task count",
         )
+        left_card_count = sum(
+            len(group.get("cards") or [])
+            for group in preview.get("left") or []
+            if isinstance(group, dict)
+        )
+        self.assertEqual(
+            int(preview["counts"].get("left", 0)), left_card_count,
+            f"seed {seed}: preview left count does not match the left list",
+        )
         def location_key(location):
             location = location if isinstance(location, dict) else {}
             return (
                 str(location.get("kind") or ""), location.get("binder_id"),
                 location.get("page"), location.get("slot"),
+                location.get("binder_card_id"), location.get("placement_id"),
             )
         left_keys = {
-            (card.get("card_id"), location_key(card.get("location")))
+            (card.get("copy_id"), card.get("card_id"), location_key(card.get("location")))
             for group in preview.get("left") or []
             for card in group.get("cards") or []
         }
         for task in tasks:
-            copy_item = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+            if task.get("kind") == "swap":
+                snapshot = task.get("card") if isinstance(task.get("card"), dict) else {}
+                source_location = snapshot.get("location") or task.get("from")
+                copy_id = snapshot.get("copy_id")
+            else:
+                snapshot = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+                source_location = snapshot.get("location") or task.get("from")
+                copy_id = snapshot.get("copy_id")
             key = (
-                task.get("card_id") or copy_item.get("card_id"),
-                location_key(copy_item.get("location") or task.get("from")),
+                copy_id,
+                task.get("card_id") or snapshot.get("card_id"),
+                location_key(source_location),
             )
             self.assertNotIn(
                 key, left_keys,
@@ -1344,10 +1849,50 @@ class SortInvariantCases(unittest.TestCase):
     def run_organise_seed(self, seed):
         rnd = random.Random(seed * 1000 + 7)
         binders, families, _pile_specs = self._generate_world(rnd, seed)
+        # Clear any generated ordered marks so the single ordered target below
+        # owns the dex-10 ordered pocket for every seed.
+        for binder in self.db.query(Binder).filter(Binder.user_id == self.user.id).all():
+            marks = binder.page_sections if isinstance(binder.page_sections, dict) else None
+            if not marks:
+                continue
+            cleaned = {
+                key: value for key, value in marks.items()
+                if value != "ordered" and not str(key).startswith("_")
+            }
+            if len(cleaned) != len(marks):
+                binder.page_sections = cleaned
+        self.db.commit()
+        # Ensure every Organise seed exercises one ordered B2 offer, with
+        # accepted, declined and unanswered choices across the fixed seeds.
+        ordered_source = self.add_binder(f"Invariant Ordered Source {seed}", 2, {})
+        ordered_target = self.add_binder(
+            f"Invariant Ordered Target {seed}", 4,
+            {
+                "1": "ordered", "2": "ordered",
+                "4": "grass",
+                "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+            },
+        )
+        ordered_card = self.add_card(
+            "Caterpie", id=f"ordered-swap-{seed}-{uuid.uuid4().hex[:6]}_en",
+            dex_ids=[10], types=["Grass"], rarity="Common",
+        )
+        ordered_occupant_item, _ = self.place_owned(
+            ordered_card, ordered_target, page=1, slots=(10,), condition="MP",
+        )
+        ordered_source_item, _ = self.place_owned(
+            ordered_card, ordered_source, page=1, slots=(1,), condition="NM",
+        )
+        ordered_source_copy_id = self._copy_id_for_item(ordered_source_item.id)
+        ordered_occupant_copy_id = self._copy_id_for_item(ordered_occupant_item.id)
+        binders = [*binders, ordered_source]
         chosen = [binder for binder in binders if not binder.sort_protected]
         if not chosen:
             chosen = binders
-        target_binders = rnd.sample(chosen, min(len(chosen), rnd.randint(1, 2)))
+        rest = [binder for binder in chosen if binder.id != ordered_source.id]
+        extra_count = min(len(rest), rnd.randint(0, 1))
+        target_binders = [ordered_source, *rnd.sample(rest, extra_count)]
+        chosen_binder_ids = [binder.id for binder in target_binders]
         def sections_of(binders):
             found = set()
             for binder in binders:
@@ -1370,18 +1915,29 @@ class SortInvariantCases(unittest.TestCase):
             sorted(available_sections),
             rnd.randint(1, min(len(available_sections), 3)),
         ))
+        if "grass" not in chosen_sections:
+            chosen_sections.append("grass")
         if "special" in global_sections and rnd.random() < 0.5:
             chosen_sections.append("special")
+        ordered_swaps = {}
+        if seed % 3 == 1:
+            ordered_swaps[ordered_source_copy_id] = "keep"
+        elif seed % 3 == 2:
+            ordered_swaps[ordered_source_copy_id] = "swap"
         special_ids = []
         placement_ids = [row.id for row in self.db.query(BinderPlacement.id).all()]
         for placement_id in placement_ids:
+            copy_id = f"placement:{placement_id}"
+            if copy_id in {ordered_source_copy_id, ordered_occupant_copy_id}:
+                continue
             if rnd.random() < 0.15:
-                special_ids.append(f"placement:{placement_id}")
+                special_ids.append(copy_id)
         body = {
-            "binder_ids": [binder.id for binder in target_binders],
+            "binder_ids": chosen_binder_ids,
             "sections": chosen_sections,
             "special_copy_ids": special_ids,
             "answers": {},
+            "ordered_swaps": ordered_swaps,
             "add_wishes": rnd.random() < 0.5,
         }
         preview_response = self.client.post("/api/sort/organise/preview", json=body)
@@ -1390,6 +1946,13 @@ class SortInvariantCases(unittest.TestCase):
             f"seed {seed}: sections={body['sections']} binders={body['binder_ids']} {preview_response.text}",
         )
         preview = preview_response.json()
+        preview_offer_ids = {
+            str(offer.get("copy_id")) for offer in preview.get("ordered_offers") or []
+        }
+        self.assertIn(
+            ordered_source_copy_id, preview_offer_ids,
+            f"seed {seed}: ordered B2 fixture was not offered",
+        )
         before_start = self.physical_snapshot()
         start_response = self.client.post("/api/sort/organise/start", json=body)
         self.assertEqual(start_response.status_code, 200, f"seed {seed}: {start_response.text}")
@@ -1397,16 +1960,26 @@ class SortInvariantCases(unittest.TestCase):
         tasks = started["tasks"]
         setup = self.setup_value
         self._assert_organise_preview_matches_tasks(seed, preview, tasks)
+        self._assert_organise_ordered_offers(seed, preview, tasks)
         # Task order within the frozen list follows production source order.
         self.setup_value = setup
         self._assert_no_duplicate_pockets(seed, "organise start")
         rev = started["rev"]
         before_ticks = self.physical_snapshot()
         ordered_before = self._ordered_placement_rows()
+        accepted_ordered_pockets = {
+            task_destination(task)[1:]
+            for task in tasks
+            if task.get("kind") == "swap" and task.get("item_id") is None
+            and task_destination(task)[0] == "pocket"
+        }
         self.assertEqual(before_ticks, before_start, f"seed {seed}: start moved cards")
         self._assert_ordered_placements_unchanged(
             seed, "organise start", ordered_before, self._ordered_placement_rows(),
+            allowed_pockets=accepted_ordered_pockets,
         )
+        planned_wishes = self._planned_wish_identities(tasks)
+        created_wishes = []
         for task in tasks:
             before = self.physical_snapshot()
             before_unplaced = {}
@@ -1416,6 +1989,13 @@ class SortInvariantCases(unittest.TestCase):
                 if item_id is not None:
                     before_unplaced[(task["id"], destination[1])] = (
                         self._unplaced_count(destination[1], item_id)
+                    )
+            old_to = task.get("old_to") if isinstance(task.get("old_to"), dict) else {}
+            if task.get("kind") == "swap" and old_to.get("binder_id") is not None:
+                old_item = self._task_item_id(task)
+                if old_item is not None:
+                    before_unplaced[(task["id"], int(old_to["binder_id"]))] = (
+                        self._unplaced_count(int(old_to["binder_id"]), old_item)
                     )
             before_wishes = self._wish_rows()
             source_binder = None
@@ -1441,6 +2021,7 @@ class SortInvariantCases(unittest.TestCase):
                 entry for wish_id, entry in after_wishes.items()
                 if wish_id not in before_wishes
             ]
+            created_wishes.extend(created)
             dropped = [
                 entry for wish_id, entry in before_wishes.items()
                 if wish_id not in after_wishes
@@ -1461,6 +2042,7 @@ class SortInvariantCases(unittest.TestCase):
             self._assert_ordered_placements_unchanged(
                 seed, f"organise tick {task['id']}", ordered_before,
                 self._ordered_placement_rows(),
+                allowed_pockets=accepted_ordered_pockets,
             )
             overview = self.client.get("/api/sort/organise").json()
             self.assertIn(task["id"], overview["open"]["ticks"], f"seed {seed}: tick lost after reload")
@@ -1475,6 +2057,7 @@ class SortInvariantCases(unittest.TestCase):
                 ],
                 f"seed {seed}: list destinations changed after reload",
             )
+        self._assert_wanted_plan_matches_created(seed, planned_wishes, created_wishes)
         for task in reversed(tasks):
             before = self.physical_snapshot()
             response = self.client.post(
@@ -1491,6 +2074,7 @@ class SortInvariantCases(unittest.TestCase):
         )
         self._assert_ordered_placements_unchanged(
             seed, "organise untick", ordered_before, self._ordered_placement_rows(),
+            allowed_pockets=accepted_ordered_pockets,
         )
         finish = self.client.post("/api/sort/organise/finish", json={"rev": rev})
         self.assertEqual(finish.status_code, 200, f"seed {seed}: {finish.text}")
@@ -1498,6 +2082,83 @@ class SortInvariantCases(unittest.TestCase):
 
 class SortInvariantsSqliteTests(SortInvariantCases):
     requires_postgres = False
+
+    def test_scan_missed_card_appends_to_same_open_sort_job(self):
+        from unittest.mock import AsyncMock, patch
+        from tests.test_scan_jobs_api import _jpeg_bytes
+
+        card = self.add_card("Appended Card")
+        job, items = self.make_job([card])
+        view = self.begin(job)
+        with patch("api.recognize.get_gemini_key", return_value="secret-key"), \
+                patch("api.scan_jobs.drain_scan_queue", new=AsyncMock(return_value=0)):
+            response = self.client.post(
+                f"/api/cards/recognize/jobs/{job.id}/items",
+                files=[("files", ("missed.jpg", _jpeg_bytes(), "image/jpeg"))],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        appended = response.json()["appended"]
+        self.assertEqual(len(appended), 1)
+        self.assertEqual(appended[0]["position"], 1)
+
+        # The open sort picks the new photo up from the same job without a state reset.
+        reloaded = self.reload(job)
+        self.assertEqual(reloaded["rev"], view["rev"])
+        by_id = {item["id"]: item for item in reloaded["items"]}
+        new_item = by_id[appended[0]["id"]]
+        self.assertEqual(new_item["status"], "pending")
+        self.assertIsNone(reloaded["verdicts"].get(str(appended[0]["id"])))
+
+        # Once recognised, the new item participates in the sort view and its answers validate.
+        stored = self.db.get(ScanJobItem, appended[0]["id"])
+        stored.status = "done"
+        stored.matches = [{
+            "id": card.id, "tcg_card_id": card.tcg_card_id, "name": card.name,
+        }]
+        stored.recognized = {"_agreement": {"agrees": True, "cardId": card.id}}
+        self.db.commit()
+        recognised = self.reload(job)
+        record = recognised["verdicts"][str(appended[0]["id"])]
+        self.assertEqual(record["card_id"], card.id)
+        chosen = self.choose(job, recognised, {
+            str(appended[0]["id"]): {"card_id": card.id},
+        })
+        self.assertEqual(chosen["verdicts"][str(appended[0]["id"])]["card_id"], card.id)
+
+    def test_frozen_plan_persists_piles_stage_and_still_rejects_answer_changes(self):
+        card = self.add_card("Pile Stage Card")
+        job, items = self.make_job([card])
+        view = self.begin(job)
+        filed = self.file_pile(job, view)
+        planned_response = self.plan(job)
+        self.assertEqual(planned_response.status_code, 200, planned_response.text)
+        planned = planned_response.json()
+        self.assertTrue(planned["plan"]["tasks"])
+
+        moved = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": planned["rev"], "choices": {"_stage": "piles"}},
+        )
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(moved.json()["choices"]["_stage"], "piles")
+        self.assertEqual(self.reload(job)["choices"]["_stage"], "piles")
+
+        unknown = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": moved.json()["rev"], "choices": {"_stage": "somewhere"}},
+        )
+        self.assertEqual(unknown.status_code, 422, unknown.text)
+        changed = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={
+                "rev": moved.json()["rev"],
+                "choices": {str(items[0].id): {"variant": "Holo"}},
+            },
+        )
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()["choices"]["_stage"], "piles")
+        self.assertEqual(changed.json()["verdicts"][str(items[0].id)]["variant"], "Holo")
+        self.assertEqual(self.reload(job)["choices"]["_stage"], "piles")
 
     def test_seeded_sort_guide_invariants(self):
         for seed in range(FAST_SEEDS):
@@ -1707,11 +2368,122 @@ class SortInvariantsSqliteTests(SortInvariantCases):
                 0, missing_ordered_preview, [ordered_task],
             )
 
-        # A changed existing ordered placement is rejected.
+        # A changed existing ordered placement is rejected unless an accepted
+        # ordered swap owns that pocket.
         with self.assertRaises(AssertionError):
             self._assert_ordered_placements_unchanged(
                 0, "control ordered", [("placement:ordered", 1, 2, 1, 1)], [],
             )
+        self._assert_ordered_placements_unchanged(
+            0, "control ordered allowed", [("placement:ordered", 1, 2, 1, 1)], [],
+            allowed_pockets={(1, 1, 1)},
+        )
+
+        control_offer = {
+            "copy_id": "placement:control-new",
+            "card_id": "control-card",
+            "card": {"copy_id": "placement:control-new", "item_id": 10},
+            "copy": {"copy_id": "placement:control-old", "item_id": 20},
+            "to": {"kind": "pocket", "binder_id": 2, "page": 1, "slot": 1},
+            "ordered": {"dex": 4, "label": "Demo Run"},
+            "choice": "swap",
+        }
+        control_swap_task = {
+            "id": "organise:placement:control-new",
+            "kind": "swap",
+            "item_id": None,
+            "card_id": "control-card",
+            "card": {"copy_id": "placement:control-new", "item_id": 10},
+            "copy": {"copy_id": "placement:control-old", "item_id": 20},
+            "to": control_offer["to"],
+            "ordered": {"dex": 4, "label": "Demo Run", "upgrade": True},
+            "old_to": {"kind": "hold", "binder_id": 1},
+        }
+        good_offer_preview = {"ordered_offers": [control_offer], "left": []}
+        self._assert_organise_ordered_offers(0, good_offer_preview, [control_swap_task])
+        # Accepted offer without its swap task is rejected.
+        with self.assertRaises(AssertionError):
+            self._assert_organise_ordered_offers(0, good_offer_preview, [])
+        # A keep answer with a swap task is rejected.
+        keep_offer = {**control_offer, "choice": "keep"}
+        keep_preview = {
+            "ordered_offers": [keep_offer],
+            "left": [{"reason": "ordered", "cards": [{"card_id": "control-card"}]}],
+        }
+        self._assert_organise_ordered_offers(0, keep_preview, [])
+        with self.assertRaises(AssertionError):
+            self._assert_organise_ordered_offers(
+                0, keep_preview, [control_swap_task],
+            )
+        # Two offers for one pocket (or one copy) are rejected.
+        with self.assertRaises(AssertionError):
+            self._assert_organise_ordered_offers(
+                0,
+                {"ordered_offers": [keep_offer, {**control_offer, "choice": None}],
+                 "left": keep_preview["left"]},
+                [],
+            )
+        # A swap task without an accepted offer is rejected.
+        no_offer_preview = {"ordered_offers": [], "left": []}
+        with self.assertRaises(AssertionError):
+            self._assert_organise_ordered_offers(
+                0, no_offer_preview, [control_swap_task],
+            )
+
+        # Wanted pockets shown on the spread must match the wishes ticking creates.
+        good_wanted = [{
+            "binder_id": 9, "page": 1, "slot": 2,
+            "card_id": "card-wanted", "dex_id": None,
+        }]
+        good_created = [{
+            "binder_id": 9, "page": 1, "slot": 2,
+            "card_id": "card-wanted", "dex_id": None,
+        }]
+        self._assert_wanted_plan_matches_created(0, good_wanted, good_created)
+        with self.assertRaises(AssertionError):
+            self._assert_wanted_plan_matches_created(0, good_wanted, [])
+        with self.assertRaises(AssertionError):
+            self._assert_wanted_plan_matches_created(0, [], good_created)
+        wrong_wanted = [{**good_wanted[0], "slot": 3}]
+        with self.assertRaises(AssertionError):
+            self._assert_wanted_plan_matches_created(0, wrong_wanted, good_created)
+        wrong_card = [{**good_wanted[0], "card_id": "card-other"}]
+        with self.assertRaises(AssertionError):
+            self._assert_wanted_plan_matches_created(0, wrong_card, good_created)
+
+        # Competing new-copy questions: every option is listed, a blocking
+        # question has no recommended option, and losers carry the right label.
+        good_duplicate_question = {
+            "questions": [{
+                "id": "duplicate:1", "type": "duplicate",
+                "item_id": 1, "item_ids": [1, 2],
+                "blocking": False, "recommended_item_id": 1,
+                "options": [
+                    {"item_id": 1, "item_ids": [1], "card_id": "card-a",
+                     "variant": "Normal", "condition": "NM"},
+                    {"item_id": 2, "item_ids": [2], "card_id": "card-b",
+                     "variant": "Normal", "condition": "NM"},
+                ],
+            }],
+            "choices": {},
+            "verdicts": {
+                "1": {"verdict": "new", "reason": None},
+                "2": {"verdict": "stay", "reason": "duplicate_other"},
+            },
+        }
+        self._assert_duplicate_question_invariants(0, "control", good_duplicate_question)
+        single_option = copy.deepcopy(good_duplicate_question)
+        single_option["questions"][0]["options"] = single_option["questions"][0]["options"][:1]
+        with self.assertRaises(AssertionError):
+            self._assert_duplicate_question_invariants(0, "control", single_option)
+        blocking_recommended = copy.deepcopy(good_duplicate_question)
+        blocking_recommended["questions"][0]["blocking"] = True
+        with self.assertRaises(AssertionError):
+            self._assert_duplicate_question_invariants(0, "control", blocking_recommended)
+        wrong_label = copy.deepcopy(good_duplicate_question)
+        wrong_label["verdicts"]["2"]["reason"] = "duplicate"
+        with self.assertRaises(AssertionError):
+            self._assert_duplicate_question_invariants(0, "control", wrong_label)
 
         # A box destination with a reason that disagrees with the preview text
         # is rejected by the consistency invariant.

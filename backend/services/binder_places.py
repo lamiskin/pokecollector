@@ -324,7 +324,12 @@ def ordered_card_target(world: dict, card: dict, *, action=None, claimed=None) -
             )
             if result == "swap":
                 return {"status": "upgrade", **base, "occupant": dict(occupant)}
-            return {"status": "none"}
+            # Same card in the ordered pocket, not better. An explicit
+            # "Put the new one in" still replaces it; never automatic.
+            return {
+                "status": "ordered_same", **base,
+                "occupant": dict(occupant), "upgrade": False,
+            }
         return _ordered_taken(
             world, binder, info, base, occupant, section, action, claimed,
             placements_by_page, wishes_by_page,

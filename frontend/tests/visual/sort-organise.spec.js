@@ -352,6 +352,12 @@ async function install(page, options = {}) {
     }
     if (path === '/api/sort/organise/finish' && method === 'POST') {
       finishWrites.push(body)
+      if (options.finishFailure) {
+        return json({ detail: { code: 'finish_failed', message: 'The list could not be finished. Try again.' } }, 500)
+      }
+      if (options.alreadyFinished) {
+        return json({ detail: { code: 'organise_not_started', message: 'There is no open organise list.' } }, 409)
+      }
       if (body?.rev !== rev) {
         return json({ detail: { code: 'stale_rev', message: 'List changed.' } }, 409)
       }
@@ -402,6 +408,7 @@ test('choose, preview, start, tick and untick send the expected request bodies',
     sections: ['fire', 'water', 'grass'],
     special_copy_ids: [],
     answers: {},
+    ordered_swaps: {},
     add_wishes: true,
   })
   await expect(page.getByRole('button', { name: 'Fire 2 cards' })).toHaveAttribute('aria-expanded', 'false')
@@ -659,17 +666,17 @@ test('preview shows colours, reasons and moves_others; colour answers update the
 test('preview sections start closed and lazy-load their page grid when opened', async ({ page }) => {
   const fixture = await install(page)
   await goToPreview(page, fixture)
-  await expect(page.getByText('Black Binder, page 3', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Black Binder · Page 3', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Arriving', { exact: true })).toBeVisible()
   await expect(page.getByText('Already there', { exact: true })).toBeVisible()
   await expect(page.getByText('Wanted', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: /^Fire.*cards$/ }).click()
-  await expect(page.getByText('Black Binder, page 3', { exact: true })).toBeVisible()
+  await expect(page.getByText('Black Binder · Page 3', { exact: true })).toBeVisible()
   const lazyImages = page.locator('img[loading="lazy"]')
   expect(await lazyImages.count()).toBeGreaterThan(0)
 })
 
-test('finish confirms both messages, posts rev and returns to /sort', async ({ page }) => {
+test('finish confirms both messages, posts rev and returns to binders', async ({ page }) => {
   const fixture = await openTicks(page)
   await page.getByRole('button', { name: /Box check/ }).click()
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
@@ -677,8 +684,29 @@ test('finish confirms both messages, posts rev and returns to /sort', async ({ p
   await expect(dialog).toContainText('5 cards stay where they are.')
   await expect(dialog).toContainText("You can't untick after finishing.")
   await dialog.getByRole('button', { name: 'Finish', exact: true }).click()
-  await expect(page).toHaveURL(/\/sort$/)
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Organise list finished. Your cards are filed.').first()).toBeVisible()
   expect(fixture.finishWrites).toEqual([{ rev: 1 }])
+})
+
+test('finish shows an error and stays when the request fails', async ({ page }) => {
+  const fixture = await openTicks(page, { finishFailure: true })
+  await page.getByRole('button', { name: /Box check/ }).click()
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page).toHaveURL(/\/sort\/organise$/)
+  await expect(page.getByText('The list could not be finished. Try again.').first()).toBeVisible()
+  expect(fixture.finishWrites).toHaveLength(1)
+})
+
+test('finishing an already-closed organise list still leaves the flow', async ({ page }) => {
+  const fixture = await openTicks(page, { alreadyFinished: true })
+  await page.getByRole('button', { name: /Box check/ }).click()
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Organise list finished. Your cards are filed.').first()).toBeVisible()
+  expect(fixture.finishWrites).toHaveLength(1)
 })
 
 test('links reach organise and an open list switches the start card to Continue organising', async ({ page }) => {

@@ -224,6 +224,11 @@ class SortStep3Tests(unittest.TestCase):
         asked = view["verdicts"][str(items[0].id)]
         self.assertEqual((asked["verdict"], asked["question"]), ("ask", "keep_both"))
         self.assertIsNone(asked["place"])
+        keep_both_question = next(
+            q for q in view["questions"] if q["type"] == "keep_both"
+        )
+        # A real keep-both (protected binder) is not an ordered upgrade.
+        self.assertIs(keep_both_question["ordered_upgrade"], False)
 
         resolved = self.answer(job, view, {str(items[0].id): {"decision": "keep_both"}})
         record = resolved["verdicts"][str(items[0].id)]
@@ -292,8 +297,13 @@ class SortStep3Tests(unittest.TestCase):
         resolved = self.answer(job, view, {
             str(duplicate["item_id"]): {"duplicate_winner": items[1].id},
         })
-        self.assertEqual([q for q in resolved["questions"] if q["type"] == "duplicate"], [])
+        resolved_question = next(
+            q for q in resolved["questions"] if q["type"] == "duplicate"
+        )
+        self.assertIs(resolved_question["blocking"], False)
+        self.assertEqual(len(resolved_question["options"]), 2)
         self.assertEqual(resolved["verdicts"][str(items[0].id)]["verdict"], "stay")
+        self.assertEqual(resolved["verdicts"][str(items[0].id)]["reason"], "duplicate_other")
         self.assertIsNone(resolved["verdicts"][str(items[0].id)]["place"])
         winner = resolved["verdicts"][str(items[1].id)]
         self.assertEqual((winner["verdict"], winner["question"]), ("new", None))
@@ -389,6 +399,12 @@ class SortStep3Tests(unittest.TestCase):
         self.assertEqual((record["card_id"], record["verdict"]), (card.id, "new"))
         # A lone family card waits for the plan's box rule; no place is promised.
         self.assertIsNone(record["place"])
+
+        # The scan-check stage saves and reloads like every other stage.
+        checked = self.answer(job, chosen, {"_stage": "scan_check"})
+        self.assertEqual(checked["choices"]["_stage"], "scan_check")
+        reloaded = self.client.get(f"/api/sort/jobs/{job.id}").json()
+        self.assertEqual(reloaded["choices"]["_stage"], "scan_check")
 
     # ── only cards going somewhere get a place / unit ────────────────────
 

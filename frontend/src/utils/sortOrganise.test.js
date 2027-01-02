@@ -8,6 +8,13 @@ import {
   groupProgress,
   holoCopyId,
   movesOthersList,
+  orderedOfferChoice,
+  orderedOfferKey,
+  orderedOfferOptions,
+  orderedOfferRecommendedCopyId,
+  orderedOfferSelectedCopyId,
+  orderedOffersList,
+  orderedSwapPayload,
   organiseProgress,
   previewTaskCount,
   taskAfterIds,
@@ -102,5 +109,67 @@ describe('sortOrganise helpers', () => {
     expect(movesOthersList([{ name: 'A' }])).toHaveLength(1)
     expect(movesOthersList({ cards: [{ name: 'B' }] })).toHaveLength(1)
     expect(movesOthersList(null)).toEqual([])
+  })
+
+  it('reads ordered swap offers and derives their answers', () => {
+    const offers = orderedOffersList({
+      ordered_offers: [
+        { copy_id: 'copy:a', choice: 'swap' },
+        null,
+        { id: 7, choice: null },
+      ],
+    })
+    expect(offers).toHaveLength(2)
+    expect(orderedOffersList(null)).toEqual([])
+    expect(orderedOffersList({ ordered_offers: 'bad' })).toEqual([])
+    expect(orderedOffersList({})).toEqual([])
+    expect(orderedOfferKey(offers[0])).toBe('copy:a')
+    expect(orderedOfferKey(offers[1])).toBe('7')
+    expect(orderedOfferKey(null)).toBe('')
+
+    // Local answers win over the server echo; unanswered remains null.
+    expect(orderedOfferChoice(offers[0], {})).toBe('swap')
+    expect(orderedOfferChoice(offers[0], { 'copy:a': 'keep' })).toBe('keep')
+    expect(orderedOfferChoice(offers[1], { '7': 'swap' })).toBe('swap')
+    expect(orderedOfferChoice(offers[1], {})).toBeNull()
+    // Control: invalid values are ignored.
+    expect(orderedOfferChoice({ copy_id: 'x', choice: 'maybe' }, { x: 'nope' })).toBeNull()
+    expect(orderedOfferChoice(null, null)).toBeNull()
+  })
+
+  it('sends only answered ordered swaps in the request payload', () => {
+    expect(orderedSwapPayload({ a: 'swap', b: 'keep', c: null, d: 'maybe' }))
+      .toEqual({ a: 'swap', b: 'keep' })
+    expect(orderedSwapPayload(null)).toEqual({})
+    expect(orderedSwapPayload(['swap'])).toEqual({})
+    expect(orderedSwapPayload({ a: null })).toEqual({})
+  })
+
+  it('lists distinguishable offer options and derives the selected copy', () => {
+    const offer = {
+      copy_id: 'copy:a',
+      options: [
+        { copy_id: 'copy:a', condition: 'NM' },
+        { copy_id: 'copy:b', condition: 'Mint' },
+      ],
+      recommended_copy_id: 'copy:b',
+    }
+    expect(orderedOfferOptions(offer).map(option => option.copy_id)).toEqual(['copy:a', 'copy:b'])
+    expect(orderedOfferRecommendedCopyId(offer)).toBe('copy:b')
+    expect(orderedOfferSelectedCopyId(offer, {}, {})).toBe('copy:b')
+    expect(orderedOfferSelectedCopyId(offer, {}, { 'copy:a': 'copy:a' })).toBe('copy:a')
+    expect(orderedOfferSelectedCopyId(offer, { 'copy:a': 'swap' }, {})).toBe('copy:a')
+    expect(orderedOfferSelectedCopyId(offer, { 'copy:a': 'keep' }, {})).toBe('copy:b')
+    expect(orderedOfferChoice(offer, { 'copy:a': 'swap' })).toBe('swap')
+    expect(orderedOfferChoice(offer, { 'copy:a': 'keep' })).toBe('keep')
+    // Equal-rank options have no default selection until the user picks one.
+    const equal = { ...offer, recommended_copy_id: null }
+    expect(orderedOfferSelectedCopyId(equal, {}, {})).toBeNull()
+    expect(orderedOfferSelectedCopyId(equal, {}, { 'copy:a': 'copy:a' })).toBe('copy:a')
+    // Single-option offers keep their existing shape.
+    const single = { copy_id: 'only', card: { name: 'Demo' }, from: { page: 1 } }
+    expect(orderedOfferOptions(single).map(option => option.copy_id)).toEqual(['only'])
+    expect(orderedOfferSelectedCopyId(single, {}, {})).toBe('only')
+    expect(orderedOfferOptions(null)).toEqual([])
   })
 })

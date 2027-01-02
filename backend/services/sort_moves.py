@@ -25,6 +25,8 @@ from services.card_sections import (
     is_fossil_member_key,
     plain_species_name,
 )
+from services.binder_wishes import wish_payloads
+from services.display_language import get_tcgdex_display_language
 from services.sort_rules import DEFAULT_RULES, effective_mark, rules_of
 
 
@@ -745,8 +747,21 @@ def wish_matches_task_member(db, wish, task, slot=None, rules=DEFAULT_RULES):
     )
 
 
-def create_unit_wishes(db, user_id: int, task: dict, rules=DEFAULT_RULES) -> list[dict]:
-    """Create wishes for missing members in the empty pockets of a placed family."""
+def wish_creation_enabled(task: dict) -> bool:
+    """Whether ticking this task creates wishes (same rule as apply_tick)."""
+    return str(task.get("kind") or "") == "put" or task.get("make_wishes") is True
+
+
+def unit_wish_candidates(
+    db, user_id: int, task: dict, rules=DEFAULT_RULES,
+    *, placement_overrides=None, wish_overrides=None, owned_keys=None,
+) -> list[BinderWish]:
+    """The wishes this task would create now, as unsaved BinderWish rows.
+
+    One shared rule for both creating wishes on tick and showing planned
+    wanted pockets on the spread and preview. Overrides let a dry plan
+    simulation see slots freed or filled by earlier tasks.
+    """
     unit = task.get("unit")
     if not isinstance(unit, dict) or not unit.get("is_family"):
         return []
@@ -759,31 +774,43 @@ def create_unit_wishes(db, user_id: int, task: dict, rules=DEFAULT_RULES) -> lis
     if line_id is None or binder_id is None or page is None or not member_slots:
         return []
     special_pages = _special_pages_for_user(db, user_id, rules)
-    owned = _owned_member_keys(db, user_id, line_id, rules, special_pages=special_pages)
-    created = []
+    owned = (
+        {str(key) for key in owned_keys}
+        if owned_keys is not None
+        else _owned_member_keys(db, user_id, line_id, rules, special_pages=special_pages)
+    )
+    candidates = []
     for member_key, raw_slot in sorted(member_slots.items(), key=lambda pair: (int(pair[1]), str(pair[0]))):
         key = str(member_key)
         if key in present or key in owned:
             continue
         slot = int(raw_slot)
-        placement = (
-            db.query(BinderPlacement)
-            .filter(
-                BinderPlacement.binder_id == int(binder_id),
-                BinderPlacement.page == int(page),
-                BinderPlacement.slot == slot,
-            )
-            .first()
-        )
-        if placement is not None:
+        slot_key = (int(binder_id), int(page), slot)
+        if placement_overrides is not None and slot_key in placement_overrides:
+            has_placement = bool(placement_overrides[slot_key])
+        else:
+            has_placement = (
+                db.query(BinderPlacement)
+                .filter(
+                    BinderPlacement.binder_id == int(binder_id),
+                    BinderPlacement.page == int(page),
+                    BinderPlacement.slot == slot,
+                )
+                .first()
+            ) is not None
+        if has_placement:
             continue
-        if _live_wish(db, binder_id, page, slot) is not None:
+        if wish_overrides is not None and slot_key in wish_overrides:
+            has_wish = bool(wish_overrides[slot_key])
+        else:
+            has_wish = _live_wish(db, binder_id, page, slot) is not None
+        if has_wish:
             continue
         target = _wish_for_member(db, key, line_id, lang, rules)
         if target is None:
             continue
-        wish = BinderWish(
-            id=str(uuid.uuid4()),
+        candidates.append(BinderWish(
+            id=None,
             binder_id=int(binder_id),
             page=int(page),
             slot=slot,
@@ -793,6 +820,225 @@ def create_unit_wishes(db, user_id: int, task: dict, rules=DEFAULT_RULES) -> lis
             rule=target.get("rule"),
             variant=None,
             condition=None,
+        ))
+    return candidates
+
+
+def task_wish_payloads(
+    db, user_id: int, task: dict, rules=DEFAULT_RULES,
+    *, placement_overrides=None, wish_overrides=None, owned_keys=None,
+) -> list[dict]:
+    """Planned wanted pockets for display, with the same card payload as wishes."""
+    if not wish_creation_enabled(task):
+        return []
+    candidates = unit_wish_candidates(
+        db, user_id, task, rules,
+        placement_overrides=placement_overrides,
+        wish_overrides=wish_overrides,
+        owned_keys=owned_keys,
+    )
+    if not candidates:
+        return []
+    language = get_tcgdex_display_language(db, user_id)
+    rows = wish_payloads(db, candidates, language=language)
+    by_slot = {(int(wish.page), int(wish.slot)): wish for wish in candidates}
+    result = []
+    for row in rows:
+        try:
+            key = (int(row.get("page")), int(row.get("slot")))
+        except (TypeError, ValueError):
+            continue
+        candidate = by_slot.get(key)
+        if candidate is None:
+            continue
+        result.append({
+            **row,
+            "binder_id": int(candidate.binder_id),
+            "planned": True,
+        })
+    return result
+
+
+def planned_wishes_for_tasks(db, user_id: int, tasks, rules=DEFAULT_RULES) -> None:
+    """Attach planned wanted pockets to tasks, simulating earlier task effects.
+
+    A slot filled or emptied by an earlier task in the same plan changes
+    whether a later family task creates a wish there, and moving a copy onto
+    a Special page changes whether that family member counts as owned. The dry
+    run mirrors both effects in task order instead of reading the untouched
+    database for every task.
+    """
+    placement_overrides = {}
+    wish_overrides = {}
+    special_pages = _special_pages_for_user(db, user_id, rules)
+
+    items = {}
+    owned_counts = {}
+    item_by_attrs = {}
+    item_rows = (
+        db.query(
+            Card, CollectionItem.id, CollectionItem.quantity,
+            CollectionItem.variant, CollectionItem.condition, CollectionItem.lang,
+        )
+        .join(CollectionItem, CollectionItem.card_id == Card.id)
+        .filter(CollectionItem.user_id == user_id, CollectionItem.quantity > 0)
+        .all()
+    )
+    item_ids = [int(row[1]) for row in item_rows]
+    item_special_counts = defaultdict(int)
+    if item_ids:
+        placement_rows = (
+            db.query(BinderCard.collection_item_id, BinderPlacement.binder_id, BinderPlacement.page)
+            .join(BinderPlacement, BinderPlacement.binder_card_id == BinderCard.id)
+            .filter(BinderCard.collection_item_id.in_(item_ids))
+            .all()
+        )
+        for collection_item_id, binder_id, page in placement_rows:
+            key = (int(binder_id), int(page))
+            if key in special_pages:
+                item_special_counts[int(collection_item_id)] += 1
+    for card, collection_item_id, quantity, variant, condition, lang in item_rows:
+        facts = card_facts(card, rules)
+        if facts.line_id is None or facts.member_key is None:
+            continue
+        item_id = int(collection_item_id)
+        item = {
+            "key": (str(facts.line_id), str(facts.member_key)),
+            "quantity": int(quantity or 0),
+            "special": item_special_counts.get(item_id, 0),
+        }
+        items[item_id] = item
+        attrs = (str(card.id), variant, condition, lang)
+        item_by_attrs.setdefault(attrs, []).append(item_id)
+        if item["special"] < item["quantity"]:
+            owned_counts[item["key"]] = owned_counts.get(item["key"], 0) + 1
+
+    def adjust_special(item_id, delta):
+        item = items.get(int(item_id)) if item_id is not None else None
+        if item is None or not delta:
+            return
+        before = item["special"] < item["quantity"]
+        item["special"] = max(0, item["special"] + delta)
+        after = item["special"] < item["quantity"]
+        if before != after:
+            owned_counts[item["key"]] = max(
+                0, owned_counts.get(item["key"], 0) + (1 if after else -1),
+            )
+
+    def find_item_id(card):
+        card = card if isinstance(card, dict) else {}
+        attrs = (
+            str(card.get("card_id") or card.get("id") or ""),
+            card.get("variant"), card.get("condition"), card.get("lang") or "en",
+        )
+        matches = item_by_attrs.get(attrs) or []
+        return matches[0] if matches else None
+
+    def pocket_key(location):
+        if not isinstance(location, dict) or location.get("kind") != "pocket":
+            return None
+        try:
+            return (int(location["binder_id"]), int(location["page"]), int(location["slot"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def location_is_special(location, section=None):
+        if section == "special":
+            return True
+        if not isinstance(location, dict) or location.get("kind") != "pocket":
+            return False
+        try:
+            return (int(location["binder_id"]), int(location["page"])) in special_pages
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    def apply_move(item_id, source_location, dest_location, dest_section=None):
+        if item_id is None:
+            return
+        source_special = location_is_special(source_location)
+        dest_special = location_is_special(dest_location, dest_section)
+        if source_special and not dest_special:
+            adjust_special(item_id, -1)
+        elif dest_special and not source_special:
+            adjust_special(item_id, 1)
+
+    for task in tasks or []:
+        if not isinstance(task, dict):
+            continue
+        kind = str(task.get("kind") or "")
+        target_key = pocket_key(task.get("to"))
+        if kind == "move":
+            copy = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+            item_id = copy.get("item_id")
+            source_key = pocket_key(task.get("from"))
+            if source_key is not None:
+                placement_overrides[source_key] = False
+            if target_key is not None:
+                placement_overrides[target_key] = True
+            apply_move(item_id, task.get("from"), task.get("to"), task.get("section"))
+        elif kind == "swap":
+            old_copy = task.get("copy") if isinstance(task.get("copy"), dict) else {}
+            old_item_id = old_copy.get("item_id")
+            if old_item_id is None:
+                old_item_id = find_item_id(old_copy)
+            source_key = pocket_key(task.get("from"))
+            if source_key is not None:
+                placement_overrides[source_key] = False
+            if target_key is not None:
+                placement_overrides[target_key] = True
+            apply_move(old_item_id, task.get("from"), task.get("old_to"), None)
+            card = task.get("card") if isinstance(task.get("card"), dict) else {}
+            new_item_id = find_item_id(card)
+            apply_move(new_item_id, {"kind": "not_placed"}, task.get("to"), task.get("section"))
+        elif kind == "put":
+            card = task.get("card") if isinstance(task.get("card"), dict) else {}
+            new_item_id = find_item_id(card)
+            apply_move(new_item_id, {"kind": "not_placed"}, task.get("to"), task.get("section"))
+            if target_key is not None:
+                placement_overrides[target_key] = True
+        elif kind == "box":
+            card = task.get("card") if isinstance(task.get("card"), dict) else {}
+            new_item_id = find_item_id(card)
+            apply_move(new_item_id, task.get("from") or {"kind": "not_placed"}, task.get("to"), None)
+        if target_key is not None:
+            wish_overrides[target_key] = False
+        unit = task.get("unit") if isinstance(task.get("unit"), dict) else {}
+        line_key = str(unit.get("line_id")) if unit.get("line_id") is not None else None
+        owned_keys = {
+            member_key
+            for (line_id, member_key), count in owned_counts.items()
+            if line_id == line_key and count > 0
+        } if line_key is not None else set()
+        payloads = task_wish_payloads(
+            db, user_id, task, rules,
+            placement_overrides=placement_overrides,
+            wish_overrides=wish_overrides,
+            owned_keys=owned_keys,
+        )
+        task["planned_wishes"] = payloads
+        for wish in payloads:
+            try:
+                key = (int(wish["binder_id"]), int(wish["page"]), int(wish["slot"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            wish_overrides[key] = True
+
+
+def create_unit_wishes(db, user_id: int, task: dict, rules=DEFAULT_RULES) -> list[dict]:
+    """Create wishes for missing members in the empty pockets of a placed family."""
+    created = []
+    for candidate in unit_wish_candidates(db, user_id, task, rules):
+        wish = BinderWish(
+            id=str(uuid.uuid4()),
+            binder_id=candidate.binder_id,
+            page=candidate.page,
+            slot=candidate.slot,
+            card_id=candidate.card_id,
+            dex_id=candidate.dex_id,
+            alternate_card_ids=candidate.alternate_card_ids,
+            rule=candidate.rule,
+            variant=candidate.variant,
+            condition=candidate.condition,
         )
         db.add(wish)
         db.flush()
@@ -1004,6 +1250,9 @@ def _task_item_ids(db, user_id, job_id, task, plan):
     copy_info = task.get("copy") if isinstance(task.get("copy"), dict) else None
     if copy_info and copy_info.get("item_id") is not None:
         ids.add(int(copy_info["item_id"]))
+    card_info = task.get("card") if isinstance(task.get("card"), dict) else None
+    if card_info and card_info.get("copy_id") and card_info.get("item_id") is not None:
+        ids.add(int(card_info["item_id"]))
     item_id = task.get("item_id")
     if item_id is not None and job_id is not None:
         scan_item = (
@@ -1034,6 +1283,11 @@ def _task_binder_ids(task, setup, plan):
     copy_info = task.get("copy") if isinstance(task.get("copy"), dict) else None
     if copy_info and isinstance(copy_info.get("location"), dict):
         location = copy_info["location"]
+        if location.get("binder_id") is not None:
+            ids.add(int(location["binder_id"]))
+    card_info = task.get("card") if isinstance(task.get("card"), dict) else None
+    if card_info and card_info.get("copy_id") and isinstance(card_info.get("location"), dict):
+        location = card_info["location"]
         if location.get("binder_id") is not None:
             ids.add(int(location["binder_id"]))
     for key in ("holdBinderId", "boxBinderId"):
@@ -1144,7 +1398,17 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
         old_item_id = copy_info.get("item_id")
         if old_item_id is None:
             _conflict("sort_task_missing", "This swap has no old copy.")
-        new_item_id, new_source = new_item_location()
+        if job_id is None and task.get("item_id") is None:
+            card_info = task.get("card") if isinstance(task.get("card"), dict) else {}
+            if not card_info.get("copy_id") or card_info.get("item_id") is None:
+                _conflict("sort_task_missing", "This swap has no incoming copy.")
+            new_item_id = int(card_info["item_id"])
+            new_source = _live_copy_location(
+                db, new_item_id, card_info.get("location") or {},
+                binders_by_id, user_id=user_id,
+            )
+        else:
+            new_item_id, new_source = new_item_location()
         expected_from = task.get("from") or copy_info.get("location") or {}
         old_from = dict(expected_from)
         if str(old_from.get("kind") or "none") == "none":

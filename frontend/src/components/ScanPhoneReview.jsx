@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import CardImage from './CardImage'
 import ScanSummary from './ScanSummary'
+import ScanMissedCardAction from './ScanMissedCardAction'
 import ScanReopenButton from './ScanReopenButton'
 import ScanPhoneBulkSheet from './ScanPhoneBulkSheet'
 import ScanPhoneFixSheet from './ScanPhoneFixSheet'
@@ -530,6 +531,7 @@ export default function ScanPhoneReview({
   onNotThisOne, onRowAdd, onDismiss, onReview, onRetry, onCustomCard, onFindCard,
   findCardItem, customCardHandled, retryNow,
   onReopen, onSkipOwned, skippingOwned,
+  jobId, onPhotosAdded, onSkipNoSuggestions, skippingNoSuggestions = false,
   phoneOverlayOpen, onPhoneOverlayChange,
 }) {
   const counts = tabCounts(groups)
@@ -674,6 +676,17 @@ export default function ScanPhoneReview({
               className="min-h-[44px] rounded-xl border border-border bg-bg-card px-3 text-xs font-semibold text-text-secondary disabled:cursor-default disabled:opacity-60"
             >
               {t('scanner.ownedSkipAll')}
+            </button>
+          )}
+          {tab.key === 'failed' && noSuggestionCount >= 2 && (
+            <button
+              type="button"
+              data-skip-no-suggestions="true"
+              disabled={skippingNoSuggestions || busy || !grouping.ready}
+              onClick={onSkipNoSuggestions}
+              className="min-h-[44px] rounded-xl border border-border bg-bg-card px-3 text-xs font-semibold text-text-secondary disabled:cursor-default disabled:opacity-60"
+            >
+              {t('scanner.skipAllNoSuggestions')}
             </button>
           )}
           {tab.key === 'autoApproved' && (
@@ -1042,8 +1055,17 @@ export default function ScanPhoneReview({
     )
   }
 
+  const noSuggestionCount = (groups.failed || []).filter(item => !(item.matches?.length)).length
   const renderBanners = () => (
     <>
+      <div className="mb-2 flex justify-end">
+        <ScanMissedCardAction
+          jobId={jobId}
+          busy={busy}
+          onUploaded={onPhotosAdded}
+          className="min-h-[44px] rounded-xl border border-border bg-bg-surface px-3 text-xs font-semibold text-text-secondary"
+        />
+      </div>
       {photoUploads.pending > 0 && (
         <p role="status" className="mb-2 flex items-center gap-2 text-xs text-text-secondary">
           <Loader2 size={13} className="animate-spin" aria-hidden />

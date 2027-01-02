@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildSortLiveSession,
+  chooseSortQuestions,
   groupPlanTasks,
   holoSortQuestions,
   initialSortStage,
+  noSuggestionSortItems,
   normalizeSortSetup,
+  nextSortStage,
+  previousSortStage,
+  sortRecognizedSummary,
+  sortScanCheckRows,
   placeSortQuestions,
   sortFilingPayload,
   sortItemsToFile,
@@ -12,6 +18,7 @@ import {
   sortSetupReady,
   stageBlocked,
   unsureSortItems,
+  SORT_STAGES,
 } from './sortCards'
 
 const setup = {
@@ -23,6 +30,104 @@ const setup = {
 }
 
 describe('sort new cards helpers', () => {
+  it('summarises scanner context from whatever fields exist', () => {
+    expect(sortRecognizedSummary({
+      recognized: { name: 'Primeape', set_code: 'ME05', number: '043', rarity: 'Common' },
+    })).toEqual({ name: 'Primeape', meta: 'ME05 · #043 · Common' })
+    expect(sortRecognizedSummary({
+      recognized: { name_en: 'Seen', number_local: '12' },
+    })).toEqual({ name: 'Seen', meta: '#12' })
+    expect(sortRecognizedSummary({
+      recognized: { text: 'blurry text' },
+    })).toEqual({ name: 'blurry text', meta: '' })
+    expect(sortRecognizedSummary({
+      recognized: {},
+      matches: [{ name: 'Fallback' }],
+    })).toEqual({ name: 'Fallback', meta: '' })
+    expect(sortRecognizedSummary(null)).toEqual({ name: '', meta: '' })
+  })
+
+  it('builds scan-check rows in first-scanned-first order with detected cards and gaps', () => {
+    const items = [
+      {
+        id: 3, position: 2, status: 'done', resolved: false, matches: [],
+        captureDefaults: { variant: 'Normal', condition: 'NM' },
+        recognized: { name: 'Seen Third', set_code: 'SV1', number: '7' },
+      },
+      {
+        id: 1, position: 0, status: 'done', resolved: false,
+        matches: [{ id: 'card-a' }], captureDefaults: { variant: 'Holo', condition: 'LP' },
+        recognized: {},
+      },
+      {
+        id: 2, position: 1, status: 'failed', resolved: true,
+        reviewOutcome: { result: 'dismissed' }, matches: [],
+        captureDefaults: { variant: 'Normal', condition: 'NM' },
+        recognized: {},
+      },
+    ]
+    const verdicts = {
+      1: {
+        card_id: 'card-a', name: 'First Found', set_id: 'ME05', number: '043',
+        variant: 'Holo', condition: 'LP', verdict: 'new',
+      },
+    }
+    const rows = sortScanCheckRows(items, verdicts)
+    expect(rows.map(row => row.item.id)).toEqual([1, 2, 3])
+    expect(rows.map(row => row.photoNumber)).toEqual([1, 2, 3])
+    expect(rows[0]).toMatchObject({
+      detected: true, name: 'First Found', meta: 'ME05 · #043',
+      variant: 'Holo', condition: 'LP',
+    })
+    expect(rows[1]).toMatchObject({
+      detected: false, dismissed: true, name: '', meta: '',
+    })
+    expect(rows[2]).toMatchObject({
+      detected: false, name: '', meta: '', contextName: 'Seen Third',
+    })
+    expect(rows.filter(row => row.detected)).toHaveLength(1)
+    expect(rows.filter(row => !row.detected)).toHaveLength(2)
+  })
+
+  it('finds unanswered photos with no card suggestions', () => {
+    const items = [
+      { id: 1, status: 'done', resolved: false, matches: [], position: 0 },
+      { id: 2, status: 'failed', resolved: false, matches: [], position: 1 },
+      { id: 3, status: 'done', resolved: false, matches: [{ id: 'card' }], position: 2 },
+      { id: 4, status: 'done', resolved: true, matches: [], position: 3 },
+      { id: 5, status: 'done', resolved: false, matches: [], position: 4 },
+      { id: 6, status: 'pending', resolved: false, matches: [], position: 5 },
+    ]
+    expect(noSuggestionSortItems(items, { 5: { card_id: 'chosen' } }).map(item => item.id))
+      .toEqual([1, 2])
+    expect(noSuggestionSortItems(items, {})).toHaveLength(3)
+    expect(noSuggestionSortItems(null, null)).toEqual([])
+  })
+
+  it('keeps non-blocking recommended duplicate questions out of the blocked count', () => {
+    const view = {
+      items: [{ id: 1, status: 'done', resolved: true, recognized: {} }],
+      questions: [
+        {
+          id: 'duplicate:1', type: 'duplicate', item_id: 1, item_ids: [1, 2],
+          blocking: false, recommended_item_id: 1, options: [{ item_id: 1 }, { item_id: 2 }],
+        },
+        {
+          id: 'duplicate:3', type: 'duplicate', item_id: 3, item_ids: [3, 4],
+          blocking: true, recommended_item_id: null, options: [{ item_id: 3 }, { item_id: 4 }],
+        },
+      ],
+    }
+    expect(chooseSortQuestions(view).map(question => question.id)).toEqual(['duplicate:3'])
+    expect(stageBlocked(view, 'choose')).toBe(true)
+    const answered = {
+      ...view,
+      questions: [{ ...view.questions[1], blocking: false }],
+    }
+    expect(chooseSortQuestions(answered)).toEqual([])
+    expect(stageBlocked(answered, 'choose')).toBe(false)
+  })
+
   it('keeps option keys out of the sort setup payload', () => {
     const payload = sortSetupPayload({
       ...setup,
@@ -108,17 +213,53 @@ describe('sort new cards helpers', () => {
     expect(stageBlocked(base, 'check')).toBe(false)
     const planned = { ...base, plan: { tasks: [{ id: 'put:1' }] } }
     expect(initialSortStage(planned)).toBe('list')
-    // A frozen plan resumes at the list even if a finish question reappears.
+    // A frozen plan resumes at the list by default, or the saved piles/check stage.
     expect(initialSortStage({
       ...planned, questions: [{ type: 'finish', item_id: 1 }],
     })).toBe('list')
     expect(initialSortStage({
+      ...planned, choices: { _stage: 'piles' },
+    })).toBe('piles')
+    expect(initialSortStage(planned, 'piles')).toBe('piles')
+    expect(initialSortStage({
+      ...planned, choices: { _stage: 'piles' },
+    }, 'finish')).toBe('piles')
+    expect(initialSortStage({
       ...planned, questions: [{ type: 'finish', item_id: 1 }],
     }, 'finish')).toBe('list')
+    expect(nextSortStage('check')).toBe('piles')
+    expect(nextSortStage('piles')).toBe('list')
+    expect(stageBlocked(planned, 'piles')).toBe(false)
     expect(stageBlocked(planned, 'list')).toBe(false)
     expect(stageBlocked(base, 'list')).toBe(true)
     expect(initialSortStage({ ...base, questions: [{ type: 'missing_card', item_id: 2 }] })).toBe('which_card')
     expect(stageBlocked({ ...base, questions: [{ type: 'missing_card', item_id: 2 }] }, 'which_card')).toBe(true)
+  })
+
+  it('places the scan check between finish and choose without blocking and keeps saved stages', () => {
+    const base = { items: [], choices: {}, verdicts: {}, questions: [] }
+    const withItems = {
+      ...base,
+      items: [{
+        id: 1, position: 0, status: 'done', resolved: false,
+        matches: [{ id: 'card-a' }],
+        recognized: { _agreement: { agrees: true, cardId: 'card-a' } },
+      }],
+    }
+    expect(SORT_STAGES.indexOf('scan_check')).toBe(2)
+    expect(nextSortStage('finish')).toBe('scan_check')
+    expect(nextSortStage('scan_check')).toBe('choose')
+    expect(previousSortStage('scan_check')).toBe('finish')
+    expect(stageBlocked(withItems, 'scan_check')).toBe(false)
+    expect(stageBlocked({
+      ...withItems,
+      questions: [{ type: 'compare', item_id: 1 }],
+    }, 'scan_check')).toBe(false)
+    // A fresh sort after identification lands on the scan check.
+    expect(initialSortStage(withItems)).toBe('scan_check')
+    // Saved sorts at an existing stage keep opening there.
+    expect(initialSortStage({ ...withItems, choices: { _stage: 'choose' } })).toBe('choose')
+    expect(initialSortStage({ ...withItems, choices: { _stage: 'finish' } })).toBe('finish')
   })
 
   it('orders finish, then holo, then choose questions and treats an open holo question like finish', () => {
