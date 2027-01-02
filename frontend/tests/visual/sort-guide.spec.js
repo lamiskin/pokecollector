@@ -529,12 +529,13 @@ test('scan list shows one photo and restart sort for a stopped sort', async ({ p
 })
 
 async function openSortList(page, options = {}) {
+  const { stopAtPiles = false, ...apiOptions } = options
   await page.addInitScript(user => {
     localStorage.setItem('token', 'sort-demo-token')
     localStorage.setItem('user', JSON.stringify(user))
     localStorage.setItem('app_language', 'en')
   }, USER)
-  const fixture = await installSortApi(page, options)
+  const fixture = await installSortApi(page, apiOptions)
   await page.goto('/sort/42')
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
   await page.getByRole('button', { name: 'Use Ember Pup', exact: true }).click()
@@ -554,9 +555,35 @@ async function openSortList(page, options = {}) {
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
   await page.getByRole('button', { name: 'Put them away' }).click()
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  if (stopAtPiles) return fixture
+  await page.getByRole('button', { name: 'Put the cards away' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   return fixture
 }
+
+test('pile checklist groups by destination in stack order, checks off and survives reload', async ({ page }, testInfo) => {
+  await openSortList(page, { stopAtPiles: true })
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.getByText('Step 7 of 8')).toBeVisible()
+  const summary = page.locator('[data-piles-summary="true"]')
+  await expect(summary).toContainText(/cards in \d+ piles/)
+  const destinations = page.locator('[data-pile-destination]')
+  await expect(destinations.first()).toBeVisible()
+  const firstDestination = destinations.first()
+  const firstItem = firstDestination.locator('[data-pile-item]').first()
+  await expect(firstItem).toBeVisible()
+  await firstItem.locator('button[aria-pressed]').first().click()
+  await expect(firstItem).toHaveAttribute('data-pile-checked', 'true')
+  await expect(summary).toContainText('1 checked')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: `/tmp/opencode/organise-swap-shots/${testInfo.project.name}-pile-checklist.png`, fullPage: true })
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.locator('[data-pile-item]').first()).toHaveAttribute('data-pile-checked', 'true')
+  await page.getByRole('button', { name: 'Skip this step' }).click()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+})
 
 async function taskButton(page, taskId) {
   return page.locator(`[data-sort-task="${taskId}"] button[aria-pressed]`).first()
@@ -689,7 +716,7 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
 
   await page.goto('/sort/42')
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
-  await expect(page.getByText('Step 2 of 7')).toBeVisible()
+  await expect(page.getByText('Step 2 of 8')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
   const emberMatch = page.locator('[data-sort-match="101"]')
@@ -746,6 +773,8 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByText('All cards go into the starting binder first, then the list is frozen.')).toBeVisible()
 
   await putAway.click()
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await page.getByRole('button', { name: 'Put the cards away' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   await expect(page.getByText('Tap a card after putting it away. Tap again to undo.')).toBeVisible()
   await expect(page.getByText('0 of 4 moved')).toBeVisible()

@@ -63,6 +63,7 @@ import {
   sortVerdictsReverseScan,
 } from '../utils/sortOrder'
 import { formatPlaceText } from '../utils/sortPlace'
+import { buildSortPiles, checkedPileIds, pileEntryCounts } from '../utils/sortPiles'
 import {
   formatSortLocation,
   formatSortPage,
@@ -365,6 +366,7 @@ function SortGuideInner() {
   const [holoTicks, setHoloTicks] = useState({})
   const [expandedChoices, setExpandedChoices] = useState({})
   const [scanCheckReverse, setScanCheckReverse] = useState(false)
+  const [checkedPiles, setCheckedPiles] = useState(() => new Set())
   const [findCardItem, setFindCardItem] = useState(null)
 
   useEffect(() => {
@@ -430,6 +432,22 @@ function SortGuideInner() {
   ), [bindersQuery.data])
   const setup = setupQuery.data || {}
   const holdName = binderName(t, bindersById, setup.holdBinderId)
+  const pileStorageKey = view?.plan
+    ? `sort-pile-checks:${jobId}:${view.plan.frozen_at || 'plan'}`
+    : ''
+
+  useEffect(() => {
+    if (!pileStorageKey) {
+      setCheckedPiles(new Set())
+      return
+    }
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(pileStorageKey) || '[]')
+      setCheckedPiles(new Set(Array.isArray(parsed) ? parsed.map(String) : []))
+    } catch {
+      setCheckedPiles(new Set())
+    }
+  }, [pileStorageKey])
 
   useEffect(() => {
     const entries = Array.isArray(view?.holos) ? view.holos : []
@@ -526,10 +544,27 @@ function SortGuideInner() {
     void submitChoices({ _stage: next }, next)
   }
 
+  function togglePileChecked(entry) {
+    const key = String(entry.itemId)
+    setCheckedPiles(previous => {
+      const next = new Set(previous)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      if (pileStorageKey) {
+        try {
+          window.localStorage.setItem(pileStorageKey, JSON.stringify(Array.from(next)))
+        } catch {
+          // Checklist ticks are a local convenience only.
+        }
+      }
+      return next
+    })
+  }
+
   async function putCardsAway() {
     if (filing || saving || !view) return
     if (view.plan && Array.isArray(view.plan.tasks)) {
-      setStage('list')
+      void goStage('piles')
       return
     }
     setFilingError('')
@@ -590,7 +625,13 @@ function SortGuideInner() {
       try {
         const planned = await createSortPlan(jobId)
         queryClient.setQueryData(['sort-job', jobId], planned)
-        setStage('list')
+        try {
+          const staged = await putSortChoices(jobId, planned.rev, { _stage: 'piles' })
+          queryClient.setQueryData(['sort-job', jobId], staged)
+        } catch {
+          // The piles step is still reachable if saving the stage failed.
+        }
+        setStage('piles')
       } catch (error) {
         const detail = error?.response?.data?.detail
         if (error?.response?.status === 409 && detail?.code === 'sort_not_in_hold') {
@@ -942,7 +983,7 @@ function SortGuideInner() {
   const processingDone = items.filter(item => ['done', 'failed'].includes(item?.status)).length
   const rawStage = stage || initialSortStage(view, requestedStage)
   const hasPlan = Boolean(view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks))
-  const currentStage = hasPlan && rawStage !== 'list' && rawStage !== 'check' ? 'list' : rawStage
+  const currentStage = hasPlan && !['list', 'check', 'piles'].includes(rawStage) ? 'list' : rawStage
   const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
   const itemsById = new Map(items.map(entry => [entry.id, entry]))
   const placeResults = view.places && typeof view.places === 'object' ? view.places : {}
@@ -956,6 +997,16 @@ function SortGuideInner() {
   const duplicateQuestions = sortQuestions(view, ['duplicate'])
   const missingQuestions = sortQuestions(view, ['missing_card'])
   const verdictsById = new Map(verdicts.map(record => [String(record.item_id), record]))
+  const pileGroups = buildSortPiles({
+    tasks: Array.isArray(view.plan?.tasks) ? view.plan.tasks : [],
+    verdicts,
+    itemsById,
+    bindersById,
+    holdId: view.plan?.holdBinderId ?? setup.holdBinderId,
+    holdName,
+    boxId: view.plan?.boxBinderId ?? setup.boxBinderId,
+    boxName,
+  })
   const chooseCards = verdicts.filter(record => (
     record.reason !== 'duplicate'
     && record.reason !== 'duplicate_other'
@@ -2184,6 +2235,137 @@ function SortGuideInner() {
               ? t('sortCards.guide.openTickList')
               : t('sortCards.guide.putAway'))}
           note={filingError || (view.plan ? null : t('sortCards.guide.putAwayNote'))}
+        />
+      </div>
+    )
+  }
+
+  if (currentStage === 'piles') {
+    const counts = pileEntryCounts(pileGroups)
+    const totalPileCards = counts.cards
+    const checkedCount = pileGroups.reduce((sum, group) => (
+      sum + group.entries.filter(entry => checkedPiles.has(String(entry.itemId))).length
+    ), 0)
+    return (
+      <div className="mx-auto max-w-xl space-y-4 pb-6">
+        {backToSort}
+        <StepHeader
+          step={SORT_STAGE_STEP.piles}
+          title={t('sortCards.guide.pilesTitle')}
+          subtitle={t('sortCards.guide.pilesSubtitle')}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-bg-card px-3 py-2">
+          <p data-piles-summary="true" className="text-sm font-semibold text-text-primary">
+            {fill(t('sortCards.guide.pilesSummary'), {
+              cards: totalPileCards,
+              groups: counts.groups,
+              checked: checkedCount,
+            })}
+          </p>
+          <button
+            type="button"
+            data-piles-skip="true"
+            disabled={saving}
+            onClick={() => void goStage('list')}
+            className="btn-ghost min-h-11 px-3 text-xs disabled:opacity-50"
+          >
+            {t('sortCards.guide.pilesSkip')}
+          </button>
+        </div>
+        {pileGroups.length === 0 ? (
+          <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
+            {t('sortCards.guide.pilesEmpty')}
+          </p>
+        ) : (
+          pileGroups.map(group => (
+            <section
+              key={group.key}
+              data-pile-destination={group.key}
+              className="space-y-2"
+              aria-label={fill(t('sortCards.guide.pilesDestination'), { name: group.name })}
+            >
+              <h2 className="flex items-baseline gap-2 text-sm font-black uppercase tracking-[0.12em] text-text-primary">
+                {group.name}
+                <span className="text-xs font-semibold text-text-muted">{group.entries.length}</span>
+                {group.kind === 'box' ? (
+                  <span className="rounded-full border border-border bg-bg-elevated px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-text-secondary">
+                    {t('sortCards.spread.boxCheckTitle')}
+                  </span>
+                ) : null}
+              </h2>
+              <ul className="space-y-2">
+                {group.entries.map(entry => {
+                  const key = String(entry.itemId)
+                  const checked = checkedPiles.has(key)
+                  const item = entry.item || itemsById.get(entry.itemId) || null
+                  const photoNumber = item?.position != null ? Number(item.position) + 1 : entry.itemId
+                  const name = entry.name || entry.record?.name || t('sortCards.guide.newCard')
+                  return (
+                    <li
+                      key={`${group.key}:${key}`}
+                      data-pile-item={entry.itemId}
+                      data-pile-checked={checked ? 'true' : 'false'}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={checked}
+                        aria-label={`${checked ? '✓ ' : ''}${name}`}
+                        onClick={() => togglePileChecked(entry)}
+                        className={`flex min-h-16 w-full items-center gap-2 rounded-2xl border p-2 text-left transition-colors ${
+                          checked
+                            ? 'border-green bg-green/10'
+                            : 'border-border bg-bg-card hover:border-text-muted'
+                        }`}
+                      >
+                        <span
+                          className={`grid h-6 w-6 flex-shrink-0 place-items-center rounded-md border-2 transition-colors ${
+                            checked ? 'border-green bg-green text-white' : 'border-border'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {checked ? <Check size={14} /> : null}
+                        </span>
+                        {item ? (
+                          <PhotoThumb
+                            jobId={jobId}
+                            item={item}
+                            label={fill(t('sortCards.guide.photoNumber'), { number: photoNumber })}
+                            className="h-16 w-11"
+                          />
+                        ) : null}
+                        <span className="w-10 flex-shrink-0">
+                          <CatalogueArtwork
+                            record={entry.record}
+                            size="small"
+                            zoomable
+                            zoomLabel={t('card.zoomImage')}
+                          />
+                        </span>
+                        <span className="min-w-0 flex-1 space-y-0.5">
+                          <span className="block break-words text-sm font-semibold text-text-primary">
+                            {name}
+                          </span>
+                          <span className="block text-[11px] text-text-muted">
+                            {fill(t('sortCards.guide.photoNumber'), { number: photoNumber })}
+                            {entry.staying ? ` · ${t('sortCards.guide.pilesStaying')}` : ''}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ))
+        )}
+        <GuideFooter
+          back={{
+            onClick: () => void goStage('check'),
+            disabled: saving,
+          }}
+          next={() => void goStage('list')}
+          nextDisabled={saving}
+          nextLabel={t('sortCards.guide.pilesNext')}
         />
       </div>
     )

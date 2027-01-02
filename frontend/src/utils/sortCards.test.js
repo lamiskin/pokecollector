@@ -213,13 +213,23 @@ describe('sort new cards helpers', () => {
     expect(stageBlocked(base, 'check')).toBe(false)
     const planned = { ...base, plan: { tasks: [{ id: 'put:1' }] } }
     expect(initialSortStage(planned)).toBe('list')
-    // A frozen plan resumes at the list even if a finish question reappears.
+    // A frozen plan resumes at the list by default, or the saved piles/check stage.
     expect(initialSortStage({
       ...planned, questions: [{ type: 'finish', item_id: 1 }],
     })).toBe('list')
     expect(initialSortStage({
+      ...planned, choices: { _stage: 'piles' },
+    })).toBe('piles')
+    expect(initialSortStage(planned, 'piles')).toBe('piles')
+    expect(initialSortStage({
+      ...planned, choices: { _stage: 'piles' },
+    }, 'finish')).toBe('piles')
+    expect(initialSortStage({
       ...planned, questions: [{ type: 'finish', item_id: 1 }],
     }, 'finish')).toBe('list')
+    expect(nextSortStage('check')).toBe('piles')
+    expect(nextSortStage('piles')).toBe('list')
+    expect(stageBlocked(planned, 'piles')).toBe(false)
     expect(stageBlocked(planned, 'list')).toBe(false)
     expect(stageBlocked(base, 'list')).toBe(true)
     expect(initialSortStage({ ...base, questions: [{ type: 'missing_card', item_id: 2 }] })).toBe('which_card')

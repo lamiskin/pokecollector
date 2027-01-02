@@ -4,10 +4,12 @@ import {
   BOX_STEP,
   adaptGuideTasks,
   adaptOrganiseTasks,
+  binderSpreadPageGroups,
   buildSortSpreads,
   classifyNonSpreadTask,
   firstIncompleteStep,
   leavingSlots,
+  neighbourSpreadPages,
   nextIncompleteStep,
   planSpreadTicks,
   runSpreadFill,
@@ -34,6 +36,27 @@ function task(id, to, extra = {}) {
 }
 
 describe('spread pairing', () => {
+  it('lists every physical spread and finds same-binder neighbours', () => {
+    const layout = { page_count: 6, rows: 3, columns: 4 }
+    expect(binderSpreadPageGroups(layout)).toEqual([[1, 2], [3, 4], [5, 6]])
+    expect(neighbourSpreadPages([3, 4], layout)).toEqual({
+      previous: [1, 2], next: [5, 6], index: 1, total: 3,
+    })
+    expect(neighbourSpreadPages([1, 2], layout)).toMatchObject({
+      previous: null, next: [3, 4],
+    })
+    expect(neighbourSpreadPages([5, 6], layout)).toMatchObject({
+      previous: [3, 4], next: null,
+    })
+    const singleFirst = { page_count: 5, rows: 3, columns: 4, first_page_single: true }
+    expect(binderSpreadPageGroups(singleFirst)).toEqual([[1], [2, 3], [4, 5]])
+    expect(neighbourSpreadPages([1], singleFirst).next).toEqual([2, 3])
+    expect(neighbourSpreadPages([4, 5], singleFirst).previous).toEqual([2, 3])
+    expect(neighbourSpreadPages([1, 2], null)).toEqual({
+      previous: null, next: null, index: -1, total: 0,
+    })
+  })
+
   it('honours first_page_single and stacked/side-by-side page pairs', () => {
     expect(spreadPagesForPage(1, { page_count: 6, rows: 3, columns: 4 })).toEqual([1, 2])
     expect(spreadPagesForPage(3, { page_count: 6, rows: 3, columns: 4 })).toEqual([3, 4])

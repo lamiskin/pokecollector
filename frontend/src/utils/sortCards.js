@@ -8,11 +8,11 @@ import { isAutoApproved } from './scanGroups.js'
 export const SORT_ROOMS = Object.freeze([4, 8, 12])
 export const SORT_FINISH_OPTIONS = Object.freeze(['', 'Normal', 'Reverse Holo', 'Holo'])
 export const SORT_STAGES = Object.freeze([
-  'which_card', 'finish', 'scan_check', 'choose', 'place', 'check', 'list',
+  'which_card', 'finish', 'scan_check', 'choose', 'place', 'check', 'piles', 'list',
 ])
-export const SORT_STAGE_TOTAL = 7
+export const SORT_STAGE_TOTAL = 8
 export const SORT_STAGE_STEP = Object.freeze({
-  which_card: 2, finish: 2, scan_check: 3, choose: 4, place: 5, check: 6, list: 7,
+  which_card: 2, finish: 2, scan_check: 3, choose: 4, place: 5, check: 6, piles: 7, list: 8,
 })
 export const SORT_ACTIVE_STATUSES = new Set(['pending', 'processing', 'retrying'])
 export const SORT_CHOOSE_QUESTION_TYPES = new Set(['compare', 'keep_both', 'choose_copy', 'duplicate'])
@@ -224,7 +224,14 @@ export function initialSortStage(view, requestedStage = null) {
   if (hasActiveSortItems(view.items)) return 'which_card'
   const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
   if (unsureSortItems(view.items, choices).length) return 'which_card'
-  if (view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks)) return 'list'
+  if (view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks)) {
+    const planStages = ['check', 'piles', 'list']
+    if (requestedStage && planStages.includes(requestedStage)) return requestedStage
+    if (typeof choices._stage === 'string' && planStages.includes(choices._stage)) {
+      return choices._stage
+    }
+    return 'list'
+  }
   if (missingSortQuestions(view).length) return 'which_card'
   if (finishSortQuestions(view).length) return 'finish'
   if (holoSortQuestions(view).length) return 'finish'
@@ -252,7 +259,7 @@ export function stageBlocked(view, stage) {
   if (stage === 'finish') {
     return finishSortQuestions(view).length > 0 || holoSortQuestions(view).length > 0
   }
-  if (stage === 'scan_check') return false
+  if (stage === 'scan_check' || stage === 'piles') return false
   if (stage === 'choose') return chooseSortQuestions(view).length > 0
   if (stage === 'place') return placeSortQuestions(view).length > 0
   if (stage === 'check') {

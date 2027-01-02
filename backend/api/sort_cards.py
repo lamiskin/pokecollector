@@ -655,7 +655,7 @@ def _duplicate_recommended_option(options: list[dict]):
 
 
 CHOICE_STAGES = frozenset({
-    "which_card", "finish", "scan_check", "choose", "place", "check", "list",
+    "which_card", "finish", "scan_check", "choose", "place", "check", "piles", "list",
 })
 CHOICE_DECISIONS = frozenset({"swap", "keep", "keep_both"})
 CHOICE_FIELDS = frozenset({
@@ -2100,19 +2100,37 @@ def put_sort_choices(
             status_code=409,
             detail={"code": "sort_job_closed", "message": "This sort has been closed."},
         )
-    if isinstance(state.get("plan"), dict):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "sort_plan_frozen",
-                "message": "The list is already made. Untick a card or find another place instead of changing answers.",
-            },
-        )
     if body.rev != state["rev"]:
         raise HTTPException(
             status_code=409,
             detail={"code": "stale_rev", "rev": state["rev"], "message": "The sort changed. Refresh and try again."},
         )
+    if isinstance(state.get("plan"), dict):
+        non_stage = {
+            str(key): value for key, value in (body.choices or {}).items()
+            if str(key) != "_stage"
+        }
+        if non_stage:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "sort_plan_frozen",
+                    "message": "The list is already made. Untick a card or find another place instead of changing answers.",
+                },
+            )
+        stage = (body.choices or {}).get("_stage")
+        if stage is not None and stage not in CHOICE_STAGES:
+            raise HTTPException(
+                status_code=422,
+                detail="Unknown sort stage.",
+            )
+        updated = merge_choices(state, body.choices or {})
+        job.sort_state = updated
+        job.updated_at = datetime.datetime.utcnow()
+        db.commit()
+        db.refresh(job)
+        setup = _job_setup(require_valid_sort_setup(db, current_user.id), state)
+        return _sort_view(db, current_user, job, updated, setup)
     setup = _job_setup(require_valid_sort_setup(db, current_user.id), state)
     _validate_sort_choices(db, current_user, job, setup, state, body.choices)
     updated = merge_choices(state, body.choices)

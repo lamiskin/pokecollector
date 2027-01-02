@@ -208,7 +208,7 @@ test('scan check lists photos in scan order, toggles pile order and fixes a card
   await fixture.mount(page)
   await page.goto('/sort/160')
   await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await expect(page.getByText('Step 3 of 7')).toBeVisible()
+  await expect(page.getByText('Step 3 of 8')).toBeVisible()
   await expect(page.locator('[data-scan-check-summary]'))
     .toHaveText('3 photos · 2 cards detected · 1 without a card')
 
@@ -354,6 +354,6 @@ test('saved sorts still open at their stage and a finish-complete sort lands on 
   await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await expect(page.getByText('Step 3 of 7')).toBeVisible()
+  await expect(page.getByText('Step 3 of 8')).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/${project}-scan-check-flow.png`, fullPage: true })
 })

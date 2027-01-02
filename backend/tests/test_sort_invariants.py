@@ -1981,6 +1981,40 @@ class SortInvariantsSqliteTests(SortInvariantCases):
         })
         self.assertEqual(chosen["verdicts"][str(appended[0]["id"])]["card_id"], card.id)
 
+    def test_frozen_plan_persists_piles_stage_and_still_rejects_answer_changes(self):
+        card = self.add_card("Pile Stage Card")
+        job, items = self.make_job([card])
+        view = self.begin(job)
+        filed = self.file_pile(job, view)
+        planned_response = self.plan(job)
+        self.assertEqual(planned_response.status_code, 200, planned_response.text)
+        planned = planned_response.json()
+        self.assertTrue(planned["plan"]["tasks"])
+
+        moved = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": planned["rev"], "choices": {"_stage": "piles"}},
+        )
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(moved.json()["choices"]["_stage"], "piles")
+        self.assertEqual(self.reload(job)["choices"]["_stage"], "piles")
+
+        unknown = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": moved.json()["rev"], "choices": {"_stage": "somewhere"}},
+        )
+        self.assertEqual(unknown.status_code, 422, unknown.text)
+        changed = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={
+                "rev": moved.json()["rev"],
+                "choices": {str(items[0].id): {"card_id": card.id}},
+            },
+        )
+        self.assertEqual(changed.status_code, 409, changed.text)
+        self.assertEqual(changed.json()["detail"]["code"], "sort_plan_frozen")
+        self.assertEqual(self.reload(job)["choices"]["_stage"], "piles")
+
     def test_seeded_sort_guide_invariants(self):
         for seed in range(FAST_SEEDS):
             if seed:

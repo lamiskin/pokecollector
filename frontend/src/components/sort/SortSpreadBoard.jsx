@@ -25,6 +25,7 @@ import {
   firstIncompleteStep,
   leavingSlots,
   locationBinderName,
+  neighbourSpreadPages,
   nextIncompleteStep,
   spreadComplete,
   spreadProgress,
@@ -80,18 +81,18 @@ function sourceBinderName(t, task, bindersById, holdName) {
   return t('sortCards.spread.looseSource')
 }
 
-function PocketArtDisplay({ src, alt, loading }) {
+function PocketArtDisplay({ src, alt, loading, zoomable = true }) {
   const [zoom, setZoom] = useState(null)
   return (
     <>
       <span className="sort-pocket-art">
         {src ? (
-          <img src={src} alt="" className="h-full w-full object-contain" draggable={false} />
+          <img src={src} alt={zoomable ? '' : alt} className="h-full w-full object-contain" draggable={false} />
         ) : loading ? (
           <span className="unified-card-skeleton absolute inset-0 block" aria-hidden="true" />
         ) : null}
       </span>
-      {src ? (
+      {src && zoomable ? (
         <button
           type="button"
           onClick={event => {
@@ -112,29 +113,29 @@ function PocketArtDisplay({ src, alt, loading }) {
   )
 }
 
-function ScanCardArt({ record, scanItem, jobId }) {
+function ScanCardArt({ record, scanItem, jobId, zoomable = true }) {
   const art = useNewCardArtSource(jobId, scanItem, record, 'large')
-  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} />
+  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} zoomable={zoomable} />
 }
 
-function CopyCardArt({ copy }) {
+function CopyCardArt({ copy, zoomable = true }) {
   const art = useCopyArtSource(copy, 'large')
-  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} />
+  return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} zoomable={zoomable} />
 }
 
-function WantedCardArt({ wish, name }) {
+function WantedCardArt({ wish, name, zoomable = true }) {
   const catalogue = useCatalogueArt({
     card_id: wish?.card_id || null,
     name: name || wish?.name || '',
     images_small: wish?.images_small || null,
     images_large: wish?.images_large || null,
   }, 'large')
-  return <PocketArtDisplay src={catalogue.src} alt={name} loading={catalogue.loading} />
+  return <PocketArtDisplay src={catalogue.src} alt={name} loading={catalogue.loading} zoomable={zoomable} />
 }
 
-function CardArt({ record, artKind, scanItem, jobId }) {
+function CardArt({ record, artKind, scanItem, jobId, zoomable = true }) {
   if (artKind === 'scan') {
-    return <ScanCardArt record={record} scanItem={scanItem} jobId={jobId} />
+    return <ScanCardArt record={record} scanItem={scanItem} jobId={jobId} zoomable={zoomable} />
   }
   if (artKind === 'occupant') {
     const entry = record || {}
@@ -148,10 +149,11 @@ function CardArt({ record, artKind, scanItem, jobId }) {
           images_small: entry.images_small,
           images_large: entry.images_large,
         }}
+        zoomable={zoomable}
       />
     )
   }
-  return <CopyCardArt copy={record} />
+  return <CopyCardArt copy={record} zoomable={zoomable} />
 }
 
 function RowTick({ ticked, busy }) {
@@ -295,6 +297,7 @@ export default function SortSpreadBoard({
   const leaving = useMemo(() => leavingSlots(tasks), [tasks])
 
   const [step, setStep] = useState(() => firstIncompleteStep(spreads, tickSetValue))
+  const [peek, setPeek] = useState(null)
 
   useEffect(() => {
     const keys = new Set([...spreads.map(spread => spread.key), BOX_STEP])
@@ -302,6 +305,19 @@ export default function SortSpreadBoard({
       setStep(firstIncompleteStep(spreads, tickSetValue))
     }
   }, [spreads, step, tickSetValue])
+
+  useEffect(() => {
+    if (!peek) return undefined
+    const onKeyDown = event => {
+      if (event.key === 'Escape') setPeek(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [peek])
+
+  useEffect(() => {
+    setPeek(null)
+  }, [step])
 
   const interactionsDisabled = closed || offline || bulkBusy || busy || Boolean(busyTaskId)
   const counts = progress || {
@@ -669,6 +685,228 @@ export default function SortSpreadBoard({
     )
   }
 
+  function peekPocket(binderId, layout, page, slot) {
+    const snapshot = snapshotsById.get(binderId)
+    const placements = Array.isArray(snapshot?.placements) ? snapshot.placements : []
+    const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : []
+    const placement = placements.find(item => (
+      Number(item.page) === Number(page) && Number(item.slot) === Number(slot)
+    ))
+    const occupant = placement
+      ? entries.find(entry => String(entry.binder_card_id) === String(placement.binder_card_id))
+        || { card_id: placement.card_id, name: placement.card_id }
+      : null
+    const wishes = Array.isArray(snapshot?.wishes) ? snapshot.wishes : []
+    const wish = wishes.find(item => (
+      Number(item?.page) === Number(page) && Number(item?.slot) === Number(slot)
+    ))
+    const pocketKey = `${binderId}:${page}:${slot}`
+    const location = formatSortPocket(
+      t,
+      binderNameFor(binderId, bindersById, ''),
+      page,
+      slot,
+    )
+    if (occupant) {
+      const name = occupant.name || occupant.card_id || ''
+      return (
+        <div
+          key={pocketKey}
+          role="img"
+          aria-label={fill(t('sortCards.spread.pocketThere'), { location, name })}
+          data-peek-pocket="there"
+          data-peek-binder={binderId}
+          data-peek-page={page}
+          data-peek-slot={slot}
+          className="sort-pocket sort-pocket--there sort-pocket--peek"
+        >
+          <CardArt record={occupant} artKind="occupant" zoomable={false} />
+        </div>
+      )
+    }
+    if (wish) {
+      const name = wish.name || t('sortCards.guide.newCard')
+      return (
+        <div
+          key={pocketKey}
+          role="img"
+          aria-label={fill(t('sortCards.spread.pocketWanted'), { location, name })}
+          data-peek-pocket="wanted"
+          data-peek-binder={binderId}
+          data-peek-page={page}
+          data-peek-slot={slot}
+          className="sort-pocket sort-pocket--wanted sort-pocket--peek"
+        >
+          <WantedCardArt wish={wish} name={name} zoomable={false} />
+        </div>
+      )
+    }
+    return (
+      <div
+        key={pocketKey}
+        aria-hidden="true"
+        data-peek-pocket="empty"
+        data-peek-page={page}
+        data-peek-slot={slot}
+        className="sort-pocket sort-pocket--empty sort-pocket--peek"
+      />
+    )
+  }
+
+  function peekSpreadPages(info, pages, large = false) {
+    if (!info?.layout) return null
+    return (
+      <div className={`sort-pages sort-peek-pages ${pages.length > 1 ? 'sort-pages--two' : ''} ${large ? 'sort-peek-pages--large' : ''}`}>
+        {pages.map(page => (
+          <div key={page} className="sort-page sort-page--peek">
+            <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-text-muted">
+              {fill(t('sortCards.spread.pageHeading'), { page })}
+            </p>
+            <div
+              className="sort-pocket-grid"
+              style={{ gridTemplateColumns: `repeat(${info.layout.columns}, minmax(0, 1fr))` }}
+            >
+              {Array.from({ length: info.layout.rows * info.layout.columns }, (_, index) => (
+                <span key={index} className="contents">
+                  {peekPocket(info.binderId, info.layout, page, index + 1)}
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  function renderPeekStrip(spread) {
+    const neighbour = neighbourSpreadPages(spread.pages, spread.layout)
+    if (!neighbour.previous && !neighbour.next) return null
+    const info = {
+      binderId: spread.binderId,
+      binderName: spread.binderName,
+      layout: spread.layout,
+      currentPages: spread.pages,
+    }
+    const openPeek = pages => setPeek({ ...info, pages })
+    const labelFor = pages => (pages.length > 1
+      ? fill(t('sortCards.spread.binderPages'), {
+        binder: spread.binderName, from: pages[0], to: pages[pages.length - 1],
+      })
+      : fill(t('sortCards.spread.binderPage'), { binder: spread.binderName, page: pages[0] }))
+    const previewButton = (pages, direction) => {
+      if (!pages) return <span className="min-w-0 flex-1" aria-hidden="true" />
+      const pageLabel = pages.length > 1
+        ? fill(t('sortCards.spread.neighbourPages'), { from: pages[0], to: pages[pages.length - 1] })
+        : fill(t('sortCards.spread.pageHeading'), { page: pages[0] })
+      return (
+        <button
+          type="button"
+          data-spread-peek={direction}
+          data-peek-pages={pages.join(',')}
+          aria-label={fill(t('sortCards.spread.peekNeighbour'), {
+            direction: t(direction === 'prev' ? 'sortCards.spread.peekPrevious' : 'sortCards.spread.peekNext'),
+            pages: pageLabel,
+          })}
+          onClick={() => openPeek(pages)}
+          className="sort-peek-preview min-w-0 flex-1 rounded-xl border border-border bg-bg-card p-2 text-left transition-colors hover:border-text-muted"
+        >
+          <span className="mb-1 block truncate text-[10px] font-black uppercase tracking-[0.08em] text-text-muted">
+            {direction === 'prev' ? '‹ ' : ''}{pageLabel}
+          </span>
+          <span aria-hidden="true" className="pointer-events-none block">
+            {peekSpreadPages(info, pages)}
+          </span>
+        </button>
+      )
+    }
+    return (
+      <div
+        data-spread-peek-strip="true"
+        aria-label={t('sortCards.spread.peekNeighboursLabel')}
+        className="flex items-stretch gap-2"
+      >
+        {previewButton(neighbour.previous, 'prev')}
+        {previewButton(neighbour.next, 'next')}
+      </div>
+    )
+  }
+
+  function renderPeekModal() {
+    if (!peek) return null
+    const neighbour = neighbourSpreadPages(peek.pages, peek.layout)
+    const label = peek.pages.length > 1
+      ? fill(t('sortCards.spread.binderPages'), {
+        binder: peek.binderName, from: peek.pages[0], to: peek.pages[peek.pages.length - 1],
+      })
+      : fill(t('sortCards.spread.binderPage'), { binder: peek.binderName, page: peek.pages[0] })
+    return (
+      <div
+        className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-3"
+        onClick={() => setPeek(null)}
+        role="presentation"
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={fill(t('sortCards.spread.peekDialogLabel'), { spread: label })}
+          data-spread-peek-dialog="true"
+          onClick={event => event.stopPropagation()}
+          className="flex max-h-[92dvh] w-full max-w-3xl flex-col gap-3 overflow-y-auto rounded-2xl border border-border bg-bg-primary p-3 shadow-2xl"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="min-w-0 text-base font-black text-text-primary">{label}</h3>
+            <button
+              type="button"
+              data-peek-back="true"
+              onClick={() => setPeek(null)}
+              className="btn-secondary min-h-11 px-3 text-xs"
+            >
+              {t('sortCards.spread.peekBack')}
+            </button>
+          </div>
+          <p className="text-xs text-text-secondary">{t('sortCards.spread.peekHint')}</p>
+          {peekSpreadPages(peek, peek.pages, true)}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              data-peek-step="prev"
+              disabled={!neighbour.previous}
+              onClick={() => {
+                if (neighbour.previous) setPeek(current => ({ ...current, pages: neighbour.previous }))
+              }}
+              className="btn-secondary min-h-11 flex-1 justify-center text-xs disabled:opacity-40"
+            >
+              {neighbour.previous
+                ? fill(t('sortCards.spread.peekStepPrevious'), {
+                  pages: neighbour.previous.length > 1
+                    ? `${neighbour.previous[0]}–${neighbour.previous[neighbour.previous.length - 1]}`
+                    : String(neighbour.previous[0]),
+                })
+                : t('sortCards.spread.peekPrevious')}
+            </button>
+            <button
+              type="button"
+              data-peek-step="next"
+              disabled={!neighbour.next}
+              onClick={() => {
+                if (neighbour.next) setPeek(current => ({ ...current, pages: neighbour.next }))
+              }}
+              className="btn-secondary min-h-11 flex-1 justify-center text-xs disabled:opacity-40"
+            >
+              {neighbour.next
+                ? fill(t('sortCards.spread.peekStepNext'), {
+                  pages: neighbour.next.length > 1
+                    ? `${neighbour.next[0]}–${neighbour.next[neighbour.next.length - 1]}`
+                    : String(neighbour.next[0]),
+                })
+                : t('sortCards.spread.peekNext')}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   function spreadView(spread) {
     const spreadState = spreadProgress(spread, tickSetValue)
     const numbers = new Map(spread.tasks.map((task, index) => [String(task.id), index + 1]))
@@ -684,7 +922,7 @@ export default function SortSpreadBoard({
       || plannedWishesForSpread.some(wish => Number(wish?.binder_id) === Number(spread.binderId) && Number(wish?.page) === Number(page))
     ))
     return (
-      <section className="space-y-4" aria-label={spreadHeading(spread)}>
+      <section className="space-y-4 pb-24" aria-label={spreadHeading(spread)}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-base font-black tracking-[0.02em] text-text-primary">
             {spreadHeading(spread)}
@@ -696,6 +934,8 @@ export default function SortSpreadBoard({
             })}
           </span>
         </div>
+
+        {renderPeekStrip(spread)}
 
         <div className={`sort-pages ${spread.pages.length > 1 ? 'sort-pages--two' : ''}`}>
           {spread.pages.map(page => (
@@ -760,25 +1000,31 @@ export default function SortSpreadBoard({
           </div>
         ) : null}
 
-        <button
-          type="button"
-          disabled={
-            interactionsDisabled && !spreadState.complete
-          }
-          onClick={() => void handleFillSpread()}
-          className="btn-primary min-h-12 w-full justify-center text-base disabled:opacity-60"
+        <div
+          data-fill-spread-sticky="true"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-bg-primary/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_24px_rgba(0,0,0,0.18)] backdrop-blur"
         >
-          {bulkBusy ? (
-            <>
-              <Loader2 size={17} className="animate-spin" aria-hidden="true" />
-              {t('sortCards.spread.filling')}
-            </>
-          ) : spreadState.complete ? (
-            t('sortCards.spread.next')
-          ) : (
-            fill(t('sortCards.spread.fillAll'), { count: spreadState.total })
-          )}
-        </button>
+          <button
+            type="button"
+            data-fill-spread="true"
+            disabled={
+              interactionsDisabled && !spreadState.complete
+            }
+            onClick={() => void handleFillSpread()}
+            className="btn-primary mx-auto min-h-12 w-full max-w-2xl justify-center text-base shadow-lg disabled:opacity-60"
+          >
+            {bulkBusy ? (
+              <>
+                <Loader2 size={17} className="animate-spin" aria-hidden="true" />
+                {t('sortCards.spread.filling')}
+              </>
+            ) : spreadState.complete ? (
+              t('sortCards.spread.next')
+            ) : (
+              fill(t('sortCards.spread.fillAll'), { count: spreadState.total })
+            )}
+          </button>
+        </div>
       </section>
     )
   }
@@ -1019,6 +1265,7 @@ export default function SortSpreadBoard({
 
   return (
     <div className="sort-board space-y-4">
+      {renderPeekModal()}
       <div className="space-y-2 rounded-xl border border-border bg-bg-card px-3 py-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm font-semibold text-text-primary">
