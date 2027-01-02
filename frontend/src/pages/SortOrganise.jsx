@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Loader2 } from 'lucide-react'
+import toast from 'react-hot-toast'
 
 import {
   finishOrganise,
@@ -35,6 +36,7 @@ import {
   tickSet,
 } from '../utils/sortOrganise'
 import { adaptOrganiseTasks, runSpreadFill } from '../utils/sortSpreads'
+import { formatSortLocation, formatSortPocket } from '../utils/sortLocation'
 
 const COLOUR_SECTIONS = SORT_SECTIONS.slice(0, 10)
 
@@ -103,20 +105,32 @@ function useOnline() {
   return online
 }
 
-function SlotCell({ slot, styleClass, zoomLabel }) {
+function SlotCell({ slot, styleClass, zoomLabel, wantedLabel = 'Wanted' }) {
+  const wanted = slot?.state === 'wanted'
   return (
     <div
-      className={`flex aspect-[2.5/3.5] min-w-0 items-center justify-center overflow-hidden rounded-md border ${styleClass}`}
+      className={`relative flex aspect-[2.5/3.5] min-w-0 items-center justify-center overflow-hidden rounded-md border ${styleClass} ${wanted ? 'opacity-90' : ''}`}
       title={slot?.name || ''}
+      data-preview-slot-state={slot?.state || undefined}
     >
       {slot?.images_small ? (
         <ZoomableImage
           src={slot.images_small}
           alt={slot.name || ''}
           zoomLabel={zoomLabel}
-          className="block h-full w-full"
+          className={`block h-full w-full ${wanted ? 'grayscale brightness-75 opacity-60' : ''}`}
           imgClassName="h-full w-full object-contain"
         />
+      ) : null}
+      {wanted ? (
+        <>
+          <span className="pointer-events-none absolute left-1 top-1 rounded-full border border-white/25 bg-black/70 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+            {wantedLabel}
+          </span>
+          <span className="pointer-events-none absolute inset-x-1 bottom-1 truncate rounded bg-black/70 px-1 py-0.5 text-[9px] font-semibold text-white">
+            {slot?.name || ''}
+          </span>
+        </>
       ) : null}
     </div>
   )
@@ -187,6 +201,7 @@ function SectionPreview({ section, open, onToggle, t, binderName }) {
                         slot={slot}
                         styleClass={SLOT_STYLES[slot.state] || 'border-border bg-bg-elevated/40'}
                         zoomLabel={t('card.zoomImage')}
+                        wantedLabel={t('sortCards.spread.wanted')}
                       />
                     )
                   })}
@@ -601,6 +616,11 @@ export default function SortOrganise() {
 
   async function finishList() {
     if (finishing || !list) return
+    if (list.status === 'closed') {
+      toast.success(tRef.current('sortCards.organise.ticks.finishToast'))
+      navigate('/binders', { replace: true })
+      return
+    }
     const tasks = list.tasks
     const progress = organiseProgress(tasks, ticks)
     const unticked = progress.total - progress.done
@@ -623,9 +643,21 @@ export default function SortOrganise() {
       await finishOrganise(rev)
       invalidateBinderState(queryClient)
       invalidateCardState(queryClient)
-      navigate('/sort')
+      toast.success(tRef.current('sortCards.organise.ticks.finishToast'))
+      navigate('/binders', { replace: true })
     } catch (error) {
-      setTickNotice(getApiErrorMessage(error, tRef.current('sortCards.organise.ticks.finishFailed')))
+      const status = error?.response?.status
+      const detail = error?.response?.data?.detail
+      if (status === 409 && detail && typeof detail === 'object' && detail.code === 'organise_not_started') {
+        invalidateBinderState(queryClient)
+        invalidateCardState(queryClient)
+        toast.success(tRef.current('sortCards.organise.ticks.finishToast'))
+        navigate('/binders', { replace: true })
+        return
+      }
+      const message = getApiErrorMessage(error, tRef.current('sortCards.organise.ticks.finishFailed'))
+      setTickNotice(message)
+      toast.error(message)
     } finally {
       setFinishing(false)
     }
@@ -658,24 +690,12 @@ export default function SortOrganise() {
       for (const card of Array.isArray(group.cards) ? group.cards : []) {
         if (!card) continue
         const location = card.location && typeof card.location === 'object' ? card.location : {}
-        const binder = location.binder_id != null
-          ? (binderNameById.get(Number(location.binder_id)) || location.binder_name || '')
-          : (location.binder_name || '')
-        let locationText = ''
-        if (location.kind === 'pocket') {
-          const place = fill(t('sortCards.guide.copyPage'), {
-            page: location.page, slot: location.slot,
-          })
-          locationText = binder ? `${binder} · ${place}` : place
-        } else if (location.kind === 'not_placed') {
-          locationText = fill(t('sortCards.guide.copyNotPlaced'), {
-            binder: binder || binderName(setup.boxBinderId, t('sortCards.organise.preview.startingBinder')),
-          })
-        } else if (location.kind === 'box') {
-          locationText = binder || t('sortCards.organise.preview.singlesBox')
-        } else if (binder) {
-          locationText = binder
-        }
+        const locationText = formatSortLocation(t, location, {
+          bindersById: binderNameById,
+          fallbackBinder: location.kind === 'box'
+            ? binderName(setup.boxBinderId, t('sortCards.organise.preview.singlesBox'))
+            : location.binder_name || '',
+        })
         entries.push({
           key: `${group.reason}:${card.copy_id || card.card_id || entries.length}`,
           name: card.name || card.card_id || '',
@@ -869,27 +889,17 @@ export default function SortOrganise() {
     const holdName = binderName(setup.holdBinderId, t('sortCards.organise.preview.startingBinder'))
     const startCount = previewTaskCount(counts)
     const offers = orderedOffersList(preview)
-    const copyLocationText = (location, fallbackBinder = '') => {
-      const value = location && typeof location === 'object' ? location : {}
-      const targetName = value.binder_name
-        || bindersById.get(Number(value.binder_id))?.name
-        || fallbackBinder
-        || t('sortCards.organise.preview.copyNoBinder')
-      if (value.kind === 'pocket') {
-        return fill(t('sortCards.organise.preview.copyPocket'), {
-          binder: targetName, page: value.page, slot: value.slot,
-        })
-      }
-      if (value.kind === 'not_placed') {
-        return fill(t('sortCards.organise.preview.copyNotPlaced'), { binder: targetName })
-      }
-      return targetName
-    }
+    const copyLocationText = (location, fallbackBinder = '') => (
+      formatSortLocation(t, location, { bindersById: binderNameById, fallbackBinder })
+    )
     const orderedPlaceText = offer => fill(t('sortCards.organise.preview.orderedPlace'), {
       label: offer?.ordered?.label || t('sortCards.sections.ordered'),
-      binder: offer?.binder_name || binderName(offer?.to?.binder_id),
-      page: offer?.to?.page,
-      slot: offer?.to?.slot,
+      location: formatSortPocket(
+        t,
+        offer?.binder_name || binderName(offer?.to?.binder_id),
+        offer?.to?.page,
+        offer?.to?.slot,
+      ),
     })
     const offerFactsRow = value => (
       <div className="flex flex-wrap justify-center gap-1 text-[10px] text-text-secondary">
@@ -973,7 +983,7 @@ export default function SortOrganise() {
                 )
               }
               const sourceBinder = offer?.from?.binder_name
-                || bindersById.get(Number(offer?.from?.binder_id))?.name
+                || binderNameById.get(Number(offer?.from?.binder_id))
                 || t('sortCards.organise.preview.copyNoBinder')
               return (
                 <article
@@ -1018,36 +1028,53 @@ export default function SortOrganise() {
                       </p>
                     </div>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
                     <button
                       type="button"
                       data-ordered-offer-choice="swap"
+                      aria-label={choice !== 'swap'
+                        ? `${t('sortCards.organise.preview.orderedSwapIn')} — ${t('sortCards.guide.recommended')}`
+                        : undefined}
+                      data-recommended={choice !== 'swap' ? 'true' : undefined}
+                      data-chosen={choice === 'swap' ? 'true' : undefined}
                       disabled={previewBusy || starting}
                       aria-pressed={choice === 'swap'}
                       onClick={() => chooseOrderedSwap(offer, 'swap')}
-                      className={`min-h-11 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                      className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 break-words rounded-xl px-2 py-1.5 text-center text-xs font-semibold leading-tight transition-colors disabled:opacity-50 ${
                         choice === 'swap'
-                          ? 'border-green bg-green/15 text-text-primary'
-                          : 'border-border bg-bg-elevated text-text-secondary hover:border-text-muted'
+                          ? 'border-2 border-green bg-green/15 text-text-primary'
+                          : 'border-2 border-brand-red bg-brand-red/10 text-text-primary hover:border-text-muted'
                       }`}
                     >
-                      {t('sortCards.organise.preview.orderedSwapIn')}
+                      <span className="break-words">{t('sortCards.organise.preview.orderedSwapIn')}</span>
+                      {choice !== 'swap' ? (
+                        <span className="text-[9px] font-black uppercase tracking-[0.08em] text-brand-red-light">
+                          {t('sortCards.guide.recommended')}
+                        </span>
+                      ) : null}
                     </button>
                     <button
                       type="button"
                       data-ordered-offer-choice="keep"
+                      data-chosen={choice === 'keep' ? 'true' : undefined}
                       disabled={previewBusy || starting}
                       aria-pressed={choice === 'keep'}
                       onClick={() => chooseOrderedSwap(offer, 'keep')}
-                      className={`min-h-11 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                      className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 break-words rounded-xl px-2 py-1.5 text-center text-xs font-semibold leading-tight transition-colors disabled:opacity-50 ${
                         choice === 'keep'
-                          ? 'border-green bg-green/15 text-text-primary'
-                          : 'border-border bg-bg-elevated text-text-secondary hover:border-text-muted'
+                          ? 'border-2 border-green bg-green/15 text-text-primary'
+                          : 'border border-border bg-bg-elevated text-text-secondary hover:border-text-muted'
                       }`}
                     >
-                      {t('sortCards.organise.preview.orderedKeepMine')}
+                      <span className="break-words">{t('sortCards.organise.preview.orderedKeepMine')}</span>
                     </button>
                   </div>
+                  <p className="flex items-center gap-1 text-[11px] text-text-muted">
+                    <Check size={12} aria-hidden />
+                    {fill(t('sortCards.guide.recommendedHint'), {
+                      choice: t('sortCards.organise.preview.orderedSwapIn'),
+                    })}
+                  </p>
                 </article>
               )
             })}

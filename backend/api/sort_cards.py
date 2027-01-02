@@ -42,6 +42,7 @@ from services.sort_plan import (
     annotate_plan,
     build_plan,
     mark_spare_pages,
+    ordered_upgrade_item_ids,
     replan_unit,
     spare_markings,
     validate_filed_items,
@@ -824,8 +825,13 @@ def _validate_sort_choices(db: Session, user: User, job: ScanJob, setup: dict, s
         if value.get("decision") == "swap":
             if card is None:
                 bad("Choose the card first.")
-            movable = [entry for entry in owned_copies(card, card_facts_value) if entry.get("movable")]
-            if not movable:
+            copies = owned_copies(card, card_facts_value)
+            movable = [entry for entry in copies if entry.get("movable")]
+            ordered_copy = next((
+                entry for entry in copies
+                if (entry.get("location") or {}).get("reason") == "ordered"
+            ), None)
+            if not movable and ordered_copy is None:
                 bad("There is no movable copy to swap out.")
             chosen_copy_id = effective_choice.get("copy_id")
             if len(movable) > 1 and not (
@@ -1393,13 +1399,26 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             decision = entry["choice"].get("decision")
             if decision not in CHOICE_DECISIONS:
                 decision = None
-            if decision == "swap" and owned and not any(copy_item.get("movable") for copy_item in owned):
+            ordered_swap_copy = next((
+                copy_item for copy_item in owned
+                if (copy_item.get("location") or {}).get("reason") == "ordered"
+            ), None)
+            if (
+                decision == "swap"
+                and owned
+                and not any(copy_item.get("movable") for copy_item in owned)
+                and ordered_swap_copy is None
+            ):
                 decision = None
             if decision is not None:
                 if decision == "swap":
                     if chosen_copy is None:
-                        chosen_copy = selected_copy or next(
-                            (copy_item for copy_item in owned if copy_item.get("movable")), None
+                        chosen_copy = (
+                            selected_copy
+                            or next(
+                                (copy_item for copy_item in owned if copy_item.get("movable")), None
+                            )
+                            or ordered_swap_copy
                         )
                 elif chosen_copy is None:
                     chosen_copy = result.get("copy")
@@ -1795,6 +1814,23 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             "section": first.get("section"),
             "spare": unit_result.get("spare"),
         })
+
+    keep_both_questions = [
+        question for question in questions if question.get("type") == "keep_both"
+    ]
+    if keep_both_questions:
+        upgrade_ids = ordered_upgrade_item_ids(
+            db, user, setup,
+            {
+                "verdicts": verdicts,
+                "choices": choices,
+                "ticks": copy.deepcopy(state.get("ticks") or {}),
+                "plan": copy.deepcopy(state.get("plan")),
+            },
+            [question.get("item_id") for question in keep_both_questions],
+        )
+        for question in keep_both_questions:
+            question["ordered_upgrade"] = str(question.get("item_id")) in upgrade_ids
 
     preview_plan = build_plan(
         db, user, setup,

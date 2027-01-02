@@ -7,12 +7,14 @@ and full-section spare pages. The seeded invariant suite complements them.
 """
 from __future__ import annotations
 
+import copy
 import json
 import unittest
 
 try:
     from models import (
-        Binder, BinderCard, BinderPlacement, BinderWish, CollectionItem, UserSetting,
+        Binder, BinderCard, BinderPlacement, BinderWish, CollectionItem, ScanJob,
+        UserSetting,
     )
     from tests.test_sort_invariants import SortInvariantCases
 
@@ -102,6 +104,100 @@ class SortRulesContractTests(SortInvariantCases):
     def _wishes(self):
         self.db.expire_all()
         return list(self.db.query(BinderWish).all())
+
+    def _job_state_snapshot(self, job):
+        self.db.expire_all()
+        row = self.db.get(ScanJob, job.id)
+        marks = {
+            binder.id: copy.deepcopy(binder.page_sections)
+            for binder in self.db.query(Binder).all()
+        }
+        return copy.deepcopy(row.sort_state), marks
+
+    def _restore_job_state(self, job, snapshot):
+        state, marks = snapshot
+        self.db.expire_all()
+        row = self.db.get(ScanJob, job.id)
+        row.sort_state = copy.deepcopy(state)
+        for binder in self.db.query(Binder).all():
+            binder.page_sections = copy.deepcopy(marks.get(binder.id))
+        self.db.commit()
+        self.db.expire_all()
+
+    def _offered_decisions(self, view, record, question=None):
+        """Mirror the decide buttons the sort guide renders for one record."""
+        copies = record.get("copies") or []
+        movable = [entry for entry in copies if entry.get("movable") is True]
+        ordered = [
+            entry for entry in copies
+            if (entry.get("location") or {}).get("reason") == "ordered"
+        ]
+        answer = (view.get("choices") or {}).get(str(record.get("item_id")), {})
+        ordered_upgrade = (
+            (question or {}).get("ordered_upgrade") is True
+            or (record.get("ordered") or {}).get("upgrade") is True
+        )
+        qtype = (question or {}).get("type")
+        options = []
+        if ordered_upgrade:
+            options = [
+                {"decision": "keep_both", "label": "ordered_swap"},
+                {"decision": "keep", "label": "keep_mine"},
+            ]
+        elif qtype == "choose_copy":
+            options = [
+                {"decision": "keep_both"}, {"decision": "keep"},
+            ]
+            for entry in (question or {}).get("options") or []:
+                if entry.get("copy_id"):
+                    options.append({
+                        "decision": "swap", "copy_id": entry["copy_id"],
+                    })
+        elif qtype == "compare":
+            options = []
+            if movable or ordered:
+                options.append({"decision": "swap"})
+            options.extend([{"decision": "keep_both"}, {"decision": "keep"}])
+        elif qtype == "keep_both":
+            options = [{"decision": "keep_both"}, {"decision": "keep"}]
+        else:
+            can_swap = (
+                len(movable) == 1
+                or (len(movable) > 1 and bool(answer.get("copy_id")))
+                or bool(ordered)
+            )
+            options = []
+            if can_swap:
+                options.append({"decision": "swap"})
+            options.extend([{"decision": "keep_both"}, {"decision": "keep"}])
+        return options
+
+    def _assert_decision_accepted_and_consistent(self, seed, job, view, record, option):
+        snapshot = self._job_state_snapshot(job)
+        try:
+            choice = {"decision": option["decision"]}
+            if option.get("copy_id"):
+                choice["copy_id"] = option["copy_id"]
+            response = self.client.put(
+                f"/api/sort/jobs/{job.id}/choices",
+                json={"rev": view["rev"], "choices": {str(record["item_id"]): choice}},
+            )
+            self.assertEqual(
+                response.status_code, 200,
+                f"seed {seed}: offered decision {option} rejected: {response.text}",
+            )
+            answered = response.json()
+            planned = self.plan(job)
+            self.assertEqual(
+                planned.status_code, 200,
+                f"seed {seed}: plan after offered decision {option} failed: {planned.text}",
+            )
+            plan_view = planned.json()
+            self._assert_preview_matches_plan_destinations(seed, answered, plan_view, self.setup_value)
+            self.assert_plan_view_invariants(seed, f"decision {option}", plan_view, self.setup_value)
+            return answered, plan_view
+        finally:
+            self._restore_job_state(job, snapshot)
 
     # ── family graduation ────────────────────────────────────────────────
 
@@ -544,6 +640,15 @@ class SortRulesContractTests(SortInvariantCases):
             group for group in preview_body["left"] if group["reason"] == "ordered"
         )
         self.assertEqual([card["card_id"] for card in ordered_left["cards"]], [card.id])
+        self.assertEqual(
+            ordered_left["cards"][0]["location"],
+            {
+                "kind": "pocket", "binder_id": source.id, "binder_name": "Source",
+                "binder_card_id": ordered_left["cards"][0]["location"]["binder_card_id"],
+                "placement_id": ordered_left["cards"][0]["location"]["placement_id"],
+                "page": 1, "slot": 1,
+            },
+        )
 
         # Unanswered: starting moves nothing and leaves the card staying.
         unanswered = self.client.post("/api/sort/organise/start", json=body)
@@ -801,10 +906,15 @@ class SortRulesContractTests(SortInvariantCases):
             [card["card_id"] for card in ordered_left["cards"]],
             [newcomer.id],
         )
-        self.assertTrue(all(
-            card["location"].get("kind") == "none"
-            for card in ordered_left["cards"]
-        ))
+        self.assertEqual(
+            ordered_left["cards"][0]["location"]["binder_id"], source.id,
+        )
+        self.assertEqual(
+            (ordered_left["cards"][0]["location"]["kind"],
+             ordered_left["cards"][0]["location"]["page"],
+             ordered_left["cards"][0]["location"]["slot"]),
+            ("pocket", 1, 1),
+        )
         self.assertEqual(preview_body["counts"]["place"], 0)
         started = self.client.post("/api/sort/organise/start", json=body)
         self.assertEqual(started.status_code, 200, started.text)
@@ -990,6 +1100,138 @@ class SortRulesContractTests(SortInvariantCases):
         self.assertEqual(placed[1], bulbasaur.id)
         self._untick_all(job, current)
         self.assertEqual(self.physical_snapshot(), before)
+
+    def test_explicit_swap_replaces_same_card_in_ordered_pocket_even_when_worse(self):
+        target = self.add_binder(
+            "Ordered Target", 4,
+            {
+                "1": "ordered", "2": "ordered", "3": "fire",
+                "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+            },
+        )
+        card = self.add_card(
+            "c-ord-worse", "Charmander", dex_ids=[4], types=["Fire"], rarity="Rare",
+        )
+        old_item, _ = self.place_owned(
+            card, target, page=1, slot=4, variant="Normal", condition="Mint",
+        )
+        job, _ = self._start_job([card], {0: {"variant": "Normal", "condition": "NM"}})
+        view = self.reload(job)
+        record = view["verdicts"][str(view["items"][0]["id"])]
+        self.assertEqual(record["question"], None)
+        self.assertEqual(record["verdict"], "keep")
+        ordered_copy = record["copies"][0]
+        self.assertEqual(ordered_copy["location"]["reason"], "ordered")
+        self.assertFalse(ordered_copy["movable"])
+        offered = self._offered_decisions(view, record)
+        self.assertEqual(
+            [option["decision"] for option in offered],
+            ["swap", "keep_both", "keep"],
+        )
+        before = self.physical_snapshot()
+
+        def check_ordered_swap_tick(answered, plan_view):
+            tasks = plan_view["plan"]["tasks"]
+            self.assertEqual(len(tasks), 1, tasks)
+            task = tasks[0]
+            self.assertEqual(task["kind"], "swap")
+            self.assertEqual(
+                (task["to"]["binder_id"], task["to"]["page"], task["to"]["slot"]),
+                (target.id, 1, 4),
+            )
+            self.assertEqual(task["old_to"]["binder_id"], self.hold.id)
+            self.assertIs(task["ordered"].get("upgrade"), True)
+            ticked = self.tick(job, task["id"], True, plan_view["rev"])
+            self.db.expire_all()
+            placed = self.db.query(BinderPlacement).filter(
+                BinderPlacement.binder_id == target.id,
+                BinderPlacement.page == 1,
+                BinderPlacement.slot == 4,
+            ).one()
+            item_id = answered["verdicts"][str(view["items"][0]["id"])]["chosen_copy"]
+            row = self.db.get(BinderCard, placed.binder_card_id)
+            self.assertIsNotNone(row)
+            self.assertEqual(self._placements_by_slot(target.id, 1)[4], card.id)
+            self.assertEqual(
+                self.db.query(BinderCard).filter(
+                    BinderCard.binder_id == self.hold.id,
+                    BinderCard.collection_item_id == old_item.id,
+                ).count() >= 1,
+                True,
+            )
+            unticked = self.tick(job, task["id"], False, ticked["rev"])
+            self.assertEqual(self.physical_snapshot(), before)
+
+        for option in offered:
+            snapshot = self._job_state_snapshot(job)
+            try:
+                choice = {"decision": option["decision"]}
+                response = self.client.put(
+                    f"/api/sort/jobs/{job.id}/choices",
+                    json={"rev": view["rev"], "choices": {str(record["item_id"]): choice}},
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                answered = response.json()
+                planned = self.plan(job)
+                self.assertEqual(planned.status_code, 200, planned.text)
+                plan_view = planned.json()
+                self._assert_preview_matches_plan_destinations(
+                    0, answered, plan_view, self.setup_value,
+                )
+                self.assert_plan_view_invariants(0, "explicit swap", plan_view, self.setup_value)
+                if option["decision"] == "swap":
+                    check_ordered_swap_tick(answered, plan_view)
+            finally:
+                self._restore_job_state(job, snapshot)
+
+    def test_unmovable_copies_never_offer_swap_and_backend_rejects_it(self):
+        for name, binder_type in (("Protected", "collection"), ("Real Deck", "physical_deck")):
+            with self.subTest(name=name):
+                self.tearDown()
+                self.setUp()
+                if binder_type == "physical_deck":
+                    binder = Binder(
+                        name=name, user_id=self.user.id, binder_type="physical_deck",
+                    )
+                    self.db.add(binder)
+                    self.db.commit()
+                else:
+                    binder = self.add_binder(name, 2, {"1": "fire"}, protected=True)
+                card = self.add_card(
+                    f"c-unmovable-{name.split()[0].lower()}", "Held Card",
+                    dex_ids=[4], types=["Fire"], rarity="Rare",
+                )
+                if binder_type == "physical_deck":
+                    self.place_owned(card, binder, variant="Normal", condition="LP")
+                else:
+                    self.place_owned(
+                        card, binder, page=1, slot=1, variant="Normal", condition="LP",
+                    )
+                job, _ = self._start_job(
+                    [card], {0: {"variant": "Normal", "condition": "NM"}},
+                )
+                view = self.reload(job)
+                record = view["verdicts"][str(view["items"][0]["id"])]
+                self.assertEqual((record["verdict"], record["question"]), ("ask", "keep_both"))
+                question = next(q for q in view["questions"] if q["type"] == "keep_both")
+                offered = self._offered_decisions(view, record, question)
+                self.assertEqual(
+                    [option["decision"] for option in offered],
+                    ["keep_both", "keep"],
+                )
+                self.assertFalse(any(option["decision"] == "swap" for option in offered))
+                rejected = self.client.put(
+                    f"/api/sort/jobs/{job.id}/choices",
+                    json={
+                        "rev": view["rev"],
+                        "choices": {str(record["item_id"]): {"decision": "swap"}},
+                    },
+                )
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                for option in offered:
+                    self._assert_decision_accepted_and_consistent(
+                        0, job, view, record, option,
+                    )
 
     def test_special_and_character_sections_route_to_their_marked_pages(self):
         special_binder = self.add_binder("Special", 2, {"1": "special"})

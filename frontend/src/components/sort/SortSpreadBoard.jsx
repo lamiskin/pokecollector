@@ -8,9 +8,11 @@ import ImageZoomOverlay from '../ImageZoomOverlay'
 import {
   SortThumbnail,
   useCopyArtSource,
+  useCatalogueArt,
   useNewCardArtSource,
 } from '../SortArtwork'
 import { firstAfterBlocker, tickSet } from '../../utils/sortOrganise'
+import { formatSortLocation, formatSortPocket } from '../../utils/sortLocation'
 import {
   binderOrderIndexFor,
   sortCheckItems,
@@ -43,39 +45,25 @@ function binderNameFor(id, bindersById, fallback = '') {
 
 function destinationText(t, location, bindersById, { holdName = '', boxName = '' } = {}) {
   const place = location && typeof location === 'object' ? location : {}
-  if (place.kind === 'pocket') {
-    return fill(t('sortCards.guide.placeFor'), {
-      binder: binderNameFor(place.binder_id, bindersById, place.binder_name || ''),
-      page: place.page,
-      slot: place.slot,
-    })
-  }
-  if (place.kind === 'box') {
-    return binderNameFor(place.binder_id, bindersById, place.binder_name || boxName)
-  }
-  if (place.kind === 'hold') {
-    return binderNameFor(place.binder_id, bindersById, place.binder_name || holdName)
-  }
-  if (place.kind === 'not_placed') {
-    return fill(t('sortCards.guide.copyNotPlaced'), {
-      binder: binderNameFor(place.binder_id, bindersById, place.binder_name || holdName),
-    })
-  }
-  if (place.kind === 'none' || !place.kind) return t('sortCards.spread.originLoose')
-  return binderNameFor(place.binder_id, bindersById, place.binder_name || '')
+  const fallback = place.kind === 'box'
+    ? boxName
+    : place.kind === 'hold'
+      ? holdName
+      : place.kind === 'not_placed'
+        ? holdName
+        : ''
+  return formatSortLocation(t, place, {
+    bindersById,
+    fallbackBinder: place.binder_id == null ? fallback : (place.binder_name || fallback),
+    noneText: t('sortCards.spread.originLoose'),
+  })
 }
 
-function originDetail(t, location) {
-  const place = location && typeof location === 'object' ? location : {}
-  if (place.kind === 'pocket') {
-    return fill(t('sortCards.spread.originPocket'), {
-      page: place.page,
-      slot: place.slot,
-    })
-  }
-  if (place.kind === 'not_placed') return t('sortCards.spread.originNotPlaced')
-  if (place.kind === 'box') return t('sortCards.spread.originBox')
-  return t('sortCards.spread.originLoose')
+function originDetail(t, location, bindersById) {
+  return formatSortLocation(t, location, {
+    bindersById,
+    noneText: t('sortCards.spread.originLoose'),
+  })
 }
 
 function sourceBinderName(t, task, bindersById, holdName) {
@@ -132,6 +120,16 @@ function ScanCardArt({ record, scanItem, jobId }) {
 function CopyCardArt({ copy }) {
   const art = useCopyArtSource(copy, 'large')
   return <PocketArtDisplay src={art.src} alt={art.alt} loading={art.loading} />
+}
+
+function WantedCardArt({ wish, name }) {
+  const catalogue = useCatalogueArt({
+    card_id: wish?.card_id || null,
+    name: name || wish?.name || '',
+    images_small: wish?.images_small || null,
+    images_large: wish?.images_large || null,
+  }, 'large')
+  return <PocketArtDisplay src={catalogue.src} alt={name} loading={catalogue.loading} />
 }
 
 function CardArt({ record, artKind, scanItem, jobId }) {
@@ -267,6 +265,21 @@ export default function SortSpreadBoard({
     return map
   }, [destinationBinderIds, layoutQueries])
 
+  const plannedWishesBySlot = useMemo(() => {
+    const map = new Map()
+    for (const task of Array.isArray(tasks) ? tasks : []) {
+      for (const wish of Array.isArray(task?.plannedWishes) ? task.plannedWishes : []) {
+        try {
+          const key = `${Number(wish.binder_id)}:${Number(wish.page)}:${Number(wish.slot)}`
+          if (!map.has(key)) map.set(key, wish)
+        } catch {
+          // Ignore a malformed planned wish; the tasks still work without it.
+        }
+      }
+    }
+    return map
+  }, [tasks])
+
   const board = useMemo(() => buildSortSpreads(tasks, {
     bindersById,
     layoutsById,
@@ -354,13 +367,18 @@ export default function SortSpreadBoard({
     const error = errors[taskId]
     const changed = Boolean(task.changed)
     const showReplan = Boolean(onReplan) && changed && !ticked && !closed && !oldCopyRow
-    const rowDetail = showOrigin && !detail ? originDetail(t, task.from) : detail
+    const rowDetail = showOrigin && !detail
+      ? originDetail(t, task.from, bindersById)
+      : detail
     const orderedNote = !oldCopyRow && task.ordered?.label && task.to?.kind === 'pocket'
       ? fill(t('sortCards.plan.taskOrdered'), {
         label: task.ordered.label,
-        binder: binderNameFor(task.to.binder_id, bindersById, task.to.binder_name || ''),
-        page: task.to.page,
-        slot: task.to.slot,
+        location: formatSortPocket(
+          t,
+          binderNameFor(task.to.binder_id, bindersById, task.to.binder_name || ''),
+          task.to.page,
+          task.to.slot,
+        ),
       })
       : ''
     const note = [extraNote, orderedNote].filter(Boolean).join(' ')
@@ -486,9 +504,15 @@ export default function SortSpreadBoard({
         : null
       const cardName = targetTask.name || t('sortCards.guide.newCard')
       const state = ticked ? 'ticked' : 'incoming'
+      const pocketLocation = formatSortPocket(
+        t,
+        binderNameFor(spread.binderId, bindersById, spread.binderName || ''),
+        page,
+        slot,
+      )
       const label = ticked
-        ? fill(t('sortCards.spread.pocketTargetDone'), { page, slot, name: cardName })
-        : fill(t('sortCards.spread.pocketTarget'), { page, slot, name: cardName })
+        ? fill(t('sortCards.spread.pocketTargetDone'), { location: pocketLocation, name: cardName })
+        : fill(t('sortCards.spread.pocketTarget'), { location: pocketLocation, name: cardName })
       return (
         <div
           key={pocketKey}
@@ -550,9 +574,15 @@ export default function SortSpreadBoard({
         : null
       const occupantName = occupant?.name || occupant?.card_id || slotLeaving?.name || ''
       const cardName = slotLeaving?.name || occupantName
+      const pocketLocation = formatSortPocket(
+        t,
+        binderNameFor(spread.binderId, bindersById, spread.binderName || ''),
+        page,
+        slot,
+      )
       const label = slotLeaving
-        ? fill(t('sortCards.spread.pocketLeaving'), { page, slot, name: cardName })
-        : fill(t('sortCards.spread.pocketThere'), { page, slot, name: cardName })
+        ? fill(t('sortCards.spread.pocketLeaving'), { location: pocketLocation, name: cardName })
+        : fill(t('sortCards.spread.pocketThere'), { location: pocketLocation, name: cardName })
       return (
         <div
           key={pocketKey}
@@ -586,6 +616,47 @@ export default function SortSpreadBoard({
       )
     }
 
+    const existingWishes = Array.isArray(snapshot?.wishes) ? snapshot.wishes : []
+    const existingWish = existingWishes.find(wish => (
+      Number(wish?.page) === Number(page) && Number(wish?.slot) === Number(slot)
+    ))
+    const plannedWish = plannedWishesBySlot.get(pocketKey)
+    const wanted = existingWish || plannedWish
+    if (wanted) {
+      const wantedName = wanted.name
+        || t('sortCards.guide.newCard')
+      const pocketLocation = formatSortPocket(
+        t,
+        binderNameFor(spread.binderId, bindersById, spread.binderName || ''),
+        page,
+        slot,
+      )
+      const wantedLabel = fill(t('sortCards.spread.pocketWanted'), {
+        location: pocketLocation,
+        name: wantedName,
+      })
+      return (
+        <div
+          key={pocketKey}
+          role="img"
+          aria-label={wantedLabel}
+          data-pocket-state="wanted"
+          data-wish-planned={plannedWish && !existingWish ? 'true' : 'false'}
+          data-page={page}
+          data-slot={slot}
+          className="sort-pocket sort-pocket--wanted"
+        >
+          <WantedCardArt wish={wanted} name={wantedName} />
+          <span className="sort-pocket-wanted-chip" aria-hidden="true">
+            {t('sortCards.spread.wanted')}
+          </span>
+          <span className="sort-pocket-wanted-name" title={wantedName}>
+            {wantedName}
+          </span>
+        </div>
+      )
+    }
+
     return (
       <div
         key={pocketKey}
@@ -603,6 +674,15 @@ export default function SortSpreadBoard({
     const numbers = new Map(spread.tasks.map((task, index) => [String(task.id), index + 1]))
     const groups = sourceRuns(spread.tasks, task => sourceBinderName(t, task, bindersById, holdName))
     const layout = spread.layout
+    const snapshotForSpread = snapshotsById.get(spread.binderId)
+    const existingWishesForSpread = Array.isArray(snapshotForSpread?.wishes)
+      ? snapshotForSpread.wishes
+      : []
+    const plannedWishesForSpread = Array.from(plannedWishesBySlot.values())
+    const hasWanted = spread.pages.some(page => (
+      existingWishesForSpread.some(wish => Number(wish?.binder_id ?? spread.binderId) === Number(spread.binderId) && Number(wish?.page) === Number(page))
+      || plannedWishesForSpread.some(wish => Number(wish?.binder_id) === Number(spread.binderId) && Number(wish?.page) === Number(page))
+    ))
     return (
       <section className="space-y-4" aria-label={spreadHeading(spread)}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -637,6 +717,15 @@ export default function SortSpreadBoard({
           ))}
         </div>
 
+        {hasWanted ? (
+          <p className="flex items-center gap-1.5 text-[11px] text-text-muted">
+            <span className="sort-pocket-wanted-chip sort-pocket-wanted-chip--legend" aria-hidden="true">
+              {t('sortCards.spread.wanted')}
+            </span>
+            {t('sortCards.spread.wantedLegend')}
+          </p>
+        ) : null}
+
         {groups.length > 0 ? (
           <div className="space-y-3">
             {groups.map(group => (
@@ -659,7 +748,7 @@ export default function SortSpreadBoard({
                     return taskRow({
                       task,
                       number,
-                      detail: `${originDetail(t, task.from)}`,
+                      detail: `${originDetail(t, task.from, bindersById)}`,
                       extraNote: notes.join(' '),
                       showOrigin: false,
                       keyPrefix: `${spread.key}:`,
@@ -876,11 +965,15 @@ export default function SortSpreadBoard({
                     <span className="block break-words text-xs text-text-secondary">
                       {entry.reason}
                     </span>
-                    {entry.locationText ? (
-                      <span className="block break-words text-[11px] text-text-muted">
-                        {entry.locationText}
-                      </span>
-                    ) : null}
+                    {(() => {
+                      const stayingLocation = entry.locationText
+                        || formatSortLocation(t, entry.location, { bindersById })
+                      return stayingLocation ? (
+                        <span className="block break-words text-[11px] text-text-muted">
+                          {stayingLocation}
+                        </span>
+                      ) : null
+                    })()}
                   </span>
                 </li>
               ))}

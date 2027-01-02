@@ -202,7 +202,7 @@ test('where should these go and the tick page render the same shared destination
   const pocketRow = page.locator('article', { hasText: 'Shared Pocket' })
   const blockedRow = page.locator('article', { hasText: 'Shared Blocked' })
   const loneRow = page.locator('article', { hasText: 'Shared Lone' })
-  await expect(pocketRow).toContainText('Black Binder, page 2, pocket 5')
+  await expect(pocketRow).toContainText('Black Binder · Page 2, pocket 5')
   await expect(blockedRow).toContainText('Waits in Singles Box until the protected page is changed')
   await expect(loneRow).toContainText('Waits in Singles Box for its family')
   // Both box rows name the same binder as the shared fixture.

@@ -224,6 +224,11 @@ class SortStep3Tests(unittest.TestCase):
         asked = view["verdicts"][str(items[0].id)]
         self.assertEqual((asked["verdict"], asked["question"]), ("ask", "keep_both"))
         self.assertIsNone(asked["place"])
+        keep_both_question = next(
+            q for q in view["questions"] if q["type"] == "keep_both"
+        )
+        # A real keep-both (protected binder) is not an ordered upgrade.
+        self.assertIs(keep_both_question["ordered_upgrade"], False)
 
         resolved = self.answer(job, view, {str(items[0].id): {"decision": "keep_both"}})
         record = resolved["verdicts"][str(items[0].id)]

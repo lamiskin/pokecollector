@@ -287,6 +287,6 @@ test('ordered slot question shows three buttons and the tick list shows label an
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
   await row.getByRole('button', { name: 'After section', exact: true }).click()
-  await expect(page.getByText('Kanto 1–151 · Red Binder, page 1, pocket 4')).toBeVisible()
-  await expect(page.getByText('Demo Sprout')).toBeVisible()
+  await expect(page.getByText('Kanto 1–151 · Red Binder · Page 1, pocket 4')).toBeVisible()
+  await expect(page.locator('[data-sort-task="put:201"]')).toContainText('Demo Sprout')
 })

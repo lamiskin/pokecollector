@@ -404,6 +404,9 @@ function copyTaskBase(task) {
     changedReason: task?.changed_reason
       || (typeof task?.changed === 'string' ? task.changed : null),
     ordered: task?.ordered && typeof task.ordered === 'object' ? task.ordered : null,
+    plannedWishes: Array.isArray(task?.planned_wishes)
+      ? task.planned_wishes.filter(wish => wish && typeof wish === 'object')
+      : [],
     raw: task,
   }
 }

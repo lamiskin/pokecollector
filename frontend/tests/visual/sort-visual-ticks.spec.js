@@ -78,8 +78,10 @@ test('organise visual spread board, box check and screenshots', async ({ page },
   const stay = card('card-stay', 'Full Family')
   const leave = card('card-leave', 'Moving Pal')
   const noPages = card('card-nopages', 'No Pages Pal')
+  const existingWant = card('card-want-existing', 'Jangmo-o')
+  const plannedWant = card('card-want-planned', 'Hakamo-o')
 
-  function makeTask({ id, record, from, to, reason = null, after = [] }) {
+  function makeTask({ id, record, from, to, reason = null, after = [], plannedWishes = [] }) {
     return {
       id: `organise:${id}`,
       unit_key: `unit:${id}`,
@@ -96,6 +98,7 @@ test('organise visual spread board, box check and screenshots', async ({ page },
       reason,
       member_key: `member:${id}`,
       after,
+      planned_wishes: plannedWishes,
     }
   }
 
@@ -114,6 +117,11 @@ test('organise visual spread board, box check and screenshots', async ({ page },
       id: 'c', record: leaf,
       from: { kind: 'pocket', binder_id: 3, binder_name: 'Red Binder', page: 2, slot: 1 },
       to: { kind: 'pocket', binder_id: 7, binder_name: 'Black Binder', page: 3, slot: 5 },
+      plannedWishes: [{
+        binder_id: 7, page: 3, slot: 2, card_id: plannedWant.card_id,
+        name: plannedWant.name, images_small: plannedWant.images_small,
+        images_large: plannedWant.images_large, planned: true,
+      }],
     }),
     makeTask({
       id: 'd', record: spark,
@@ -187,7 +195,11 @@ test('organise visual spread board, box check and screenshots', async ({ page },
       { binder_card_id: 11, card_id: 'card-there', name: 'Already There', images_small: '/api/images/card/card-there/small', has_scan_photo: false },
       { binder_card_id: 12, card_id: 'card-leave', name: 'Moving Pal', images_small: '/api/images/card/card-leave/small', has_scan_photo: false },
     ],
-    wishes: [],
+    wishes: [{
+      id: 'wish-existing', page: 2, slot: 5, card_id: existingWant.card_id,
+      dex_id: null, name: existingWant.name, images_small: existingWant.images_small,
+      images_large: existingWant.images_large, rule: 'name',
+    }],
   }
   const snap8 = {
     layout: { page_count: 2, rows: 1, columns: 2, first_page_single: false },
@@ -236,6 +248,16 @@ test('organise visual spread board, box check and screenshots', async ({ page },
   await expect(page.locator('.sort-pocket--there')).toHaveCount(1)
   await expect(page.locator('.sort-pocket--leaving')).toHaveCount(1)
   await expect(page.locator('.sort-pocket--empty').first()).toBeVisible()
+  await expect(page.locator('.sort-pocket--wanted')).toHaveCount(2)
+  await expect(page.locator('[data-pocket-state="wanted"][data-wish-planned="false"]'))
+    .toContainText('Jangmo-o')
+  await expect(page.locator('[data-pocket-state="wanted"][data-wish-planned="false"]'))
+    .toContainText('Wanted')
+  await expect(page.locator('[data-pocket-state="wanted"][data-wish-planned="true"]'))
+    .toContainText('Hakamo-o')
+  await expect(page.getByText('Wanted pockets are kept empty for missing family cards.')).toBeVisible()
+  await expect(page.locator('.sort-pocket--wanted .sort-pocket-hit')).toHaveCount(0)
+  await page.screenshot({ path: `${SHOTS}/${project}-organise-wanted.png`, fullPage: true })
   await expect(page.getByRole('heading', { name: 'Take from Red Binder' })).toBeVisible()
   await expect(page.locator('[data-sort-task="organise:a"]')).toContainText('Ember Buddy')
   await expect(page.locator('[data-sort-task="organise:a"]')).toContainText('Page 1, pocket 2')
@@ -250,6 +272,13 @@ test('organise visual spread board, box check and screenshots', async ({ page },
   await page.keyboard.press('Escape')
   await expect(pocketZoom).toHaveCount(0)
   await expect(page.locator('[data-task-id="organise:a"] .sort-pocket-zoom')).toBeFocused()
+  await page.locator('.sort-pocket--wanted .sort-pocket-zoom').first().click()
+  const wantedZoom = page.getByRole('dialog')
+  await expect(wantedZoom).toBeVisible()
+  await expect(wantedZoom).toBeFocused()
+  expect(tickWrites).toHaveLength(0)
+  await page.keyboard.press('Escape')
+  await expect(wantedZoom).toHaveCount(0)
   await expect(page.locator('[data-sort-task="organise:a"] button[aria-pressed]')).toHaveAttribute('aria-pressed', 'false')
   const reduced = await page.evaluate(() => {
     const style = document.styleSheets
@@ -319,6 +348,8 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
   const friend = card('card-friend_en', 'Finish Friend')
   const trainer = card('card-trainer_en', 'Mystery Trainer')
   const kept = card('card-kept_en', 'Kept Friend')
+  const guideWantExisting = card('card-guide-want-existing', 'Jangmo-o')
+  const guideWantPlanned = card('card-guide-want-planned', 'Hakamo-o')
   const items = [
     { id: 101, position: 0, status: 'done', resolved: false, matches: [{ id: ember.card_id, name: ember.name }], has_image: true },
     { id: 102, position: 1, status: 'done', resolved: false, matches: [{ id: tide.card_id, name: tide.name }], has_image: false },
@@ -338,6 +369,11 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
       card_id: ember.card_id, card: taskCard(ember, 101),
       to: { kind: 'pocket', binder_id: 4, page: 1, slot: 1 },
       section: 'fire', shape: 1, changed: false, changed_reason: null,
+      planned_wishes: [{
+        binder_id: 4, page: 2, slot: 2, card_id: guideWantPlanned.card_id,
+        name: guideWantPlanned.name, images_small: guideWantPlanned.images_small,
+        images_large: guideWantPlanned.images_large, planned: true,
+      }],
     },
     {
       id: 'move:102', unit_key: 'card:card-tide_en', kind: 'move', item_id: null,
@@ -395,7 +431,11 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
       { binder_card_id: 21, card_id: friend.card_id, name: friend.name, images_small: `/api/images/card/${friend.card_id}/small`, collection_item_id: 201, has_scan_photo: false },
       { binder_card_id: 22, card_id: 'card-there', name: 'Already There', images_small: '/api/images/card/card-there/small', collection_item_id: 202, has_scan_photo: false },
     ],
-    wishes: [],
+    wishes: [{
+      id: 'guide-wish-existing', page: 1, slot: 5, card_id: guideWantExisting.card_id,
+      dex_id: null, name: guideWantExisting.name, images_small: guideWantExisting.images_small,
+      images_large: guideWantExisting.images_large, rule: 'name',
+    }],
   }
   const buildView = () => ({
     job_id: 42,
@@ -453,12 +493,20 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
   await page.keyboard.press('Escape')
   await expect(spreadZoom).toHaveCount(0)
   await expect(page.getByText('0 of 4 moved')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'All 3 slots are filled → next' })).toBeVisible()
   await expect(page.locator('.sort-pocket--incoming')).toHaveCount(3)
   await expect(page.locator('.sort-pocket--there')).toHaveCount(1)
+  await expect(page.locator('.sort-pocket--wanted')).toHaveCount(2)
+  await expect(page.locator('[data-pocket-state="wanted"][data-wish-planned="false"]'))
+    .toContainText('Jangmo-o')
+  await expect(page.locator('[data-pocket-state="wanted"][data-wish-planned="true"]'))
+    .toContainText('Hakamo-o')
+  await expect(page.locator('.sort-pocket--wanted .sort-pocket-hit')).toHaveCount(0)
+  await page.screenshot({ path: `${SHOTS}/${project}-guide-wanted.png`, fullPage: true })
   await expect(page.getByRole('heading', { name: /^Take from / })).toHaveText(['Take from Hold Binder', 'Take from Blue Binder', 'Take from Hold Binder'])
   await expect(page.getByRole('heading', { name: 'Take from Blue Binder' })).toBeVisible()
   await expect(page.locator('[data-sort-task="move:102"]')).toContainText('Page 1, pocket 2')
-  await expect(page.locator('[data-sort-task="swap:103"]')).toContainText('page 2, pocket 3')
+  await expect(page.locator('[data-sort-task="swap:103"]')).toContainText('Page 2, pocket 3')
   await expect(page.locator('[data-sort-task="swap:103"]')).toContainText('Finish Friend leaves')
   await expect(page.locator('[data-task-id="swap:103"] .sort-pocket-leaving-chip')).toHaveText('Leaves')
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)

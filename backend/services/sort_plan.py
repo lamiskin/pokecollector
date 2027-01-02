@@ -11,13 +11,15 @@ from sqlalchemy import or_
 from models import Binder, BinderCard, BinderWish, Card, ScanJobItem
 from services.binder_allocations import stored_binder_quantity
 from services.binder_places import (
-    find_places, load_binder_world, ordered_card_target,
+    find_places, load_binder_world, ordered_card_target, ordered_section,
 )
 from services.card_sections import evolution_lines_by_id, is_fossil_member_key
 from services.sort_copies import (
     facts_for_copies, load_owned_copies, special_pages, without_job_scanned_copies,
 )
-from services.sort_moves import wish_matches_task_member
+from services.sort_moves import (
+    planned_wishes_for_tasks, task_wish_payloads, wish_matches_task_member,
+)
 from services.sort_rules import TYPE_SECTIONS, effective_mark, rules_of
 
 
@@ -616,6 +618,9 @@ def _record_organise_left(record, context, reason):
     copies_by_id = context.get("copies_by_id") if isinstance(context.get("copies_by_id"), dict) else {}
     copy_item = copies_by_id.get(str(record.get("item_id")))
     if copy_item is None:
+        all_copies_by_id = context.get("all_copies_by_id") if isinstance(context.get("all_copies_by_id"), dict) else {}
+        copy_item = all_copies_by_id.get(str(record.get("item_id")))
+    if copy_item is None:
         copy_item = {
             "copy_id": record.get("item_id"),
             "card_id": record.get("card_id"),
@@ -1031,6 +1036,16 @@ def _swap_task(record, context, world_state, unit_key_override=None):
             "placement_id": location.get("placement_id"),
             "binder_card_id": location.get("binder_card_id"),
         }
+        if location.get("reason") == "ordered":
+            info = None
+            for binder in (context.get("world") or {}).get("binders", []) or []:
+                if int(binder.get("id", -1)) == int(location.get("binder_id", -1)):
+                    info = ordered_section(binder)
+                    break
+            task["ordered"] = {
+                "label": info.get("label") if isinstance(info, dict) else None,
+                "upgrade": True,
+            }
         return [task]
     if kind in {"box", "not_placed"}:
         task["to"] = copy.deepcopy(location)
@@ -1325,13 +1340,57 @@ def build_plan(db, user, setup, view, only_unit_key=None, existing_plan=None, ex
         key = only_unit_key if (only_unit_key and only_unit_key.startswith("swap:")) else None
         tasks.extend(_swap_task(record, context, world_state, unit_key_override=key))
 
+    planned_tasks = order_plan_tasks(tasks)
+    planned_wishes_for_tasks(db, user.id, planned_tasks, rules_of(setup))
     return {
         "v": 1,
         "frozen_at": datetime.datetime.utcnow().isoformat(),
         "holdBinderId": setup.get("holdBinderId"),
         "boxBinderId": setup.get("boxBinderId"),
-        "tasks": order_plan_tasks(tasks),
+        "tasks": planned_tasks,
     }
+
+
+def ordered_upgrade_item_ids(db, user, setup, view, item_ids):
+    """Items among item_ids whose keep_both answer upgrades an ordered pocket.
+
+    Runs the real planner on a hypothetical copy of the view with those items
+    answering keep_both, so the question wording follows the same rule that
+    creates the swap task.
+    """
+    wanted = {str(item_id) for item_id in item_ids or ()}
+    if not wanted:
+        return set()
+    verdicts = view.get("verdicts") if isinstance(view.get("verdicts"), dict) else {}
+    hypothetical = copy.deepcopy(verdicts)
+    has_record = False
+    for item_id in wanted:
+        record = hypothetical.get(item_id)
+        if not isinstance(record, dict):
+            continue
+        has_record = True
+        if record.get("verdict") != "keep_both":
+            record["verdict"] = "keep_both"
+    if not has_record:
+        return set()
+    dry_view = {
+        "verdicts": hypothetical,
+        "choices": copy.deepcopy(view.get("choices") or {}),
+        "ticks": copy.deepcopy(view.get("ticks") or {}),
+        "plan": copy.deepcopy(view.get("plan")),
+    }
+    dry_plan = build_plan(db, user, setup, dry_view)
+    result = set()
+    for task in dry_plan.get("tasks") or []:
+        if not isinstance(task, dict):
+            continue
+        item_id = str(task.get("item_id"))
+        if item_id not in wanted or task.get("kind") != "swap":
+            continue
+        ordered = task.get("ordered") if isinstance(task.get("ordered"), dict) else {}
+        if ordered.get("upgrade") is True:
+            result.add(item_id)
+    return result
 
 
 def replan_unit(db, user, setup, view, plan, unit_key):
@@ -1643,6 +1702,9 @@ def annotate_plan(db, user, setup, plan, job_id=None, ticks=None):
                 reason = reason or "pocket"
         task["changed"] = changed
         task["changed_reason"] = reason
+    for task in tasks:
+        if "planned_wishes" not in task:
+            task["planned_wishes"] = task_wish_payloads(db, user.id, task, rules)
     return annotated
 
 

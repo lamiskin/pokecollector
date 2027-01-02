@@ -38,12 +38,18 @@ function placeholderArt(label, color = '#b45309', tag = 'ART') {
     + `</svg>`
 }
 
-function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false } = {}) {
+async function installSortApi(page, {
+  duplicateQuestion = false, allowAllTicks = false, closeFailure = false,
+  initiallyClosed = false,
+} = {}) {
   const choices = {}
-  const api = { resolvedAdds: [], planCalls: [] }
+  const api = {
+    resolvedAdds: [], planCalls: [],
+    setClosed() { jobStatus = 'closed' },
+  }
   let plan = null
   let ticks = {}
-  let jobStatus = 'open'
+  let jobStatus = initiallyClosed ? 'closed' : 'open'
   let rev = 1
   let holdBinderId = SETUP.holdBinderId
   let boxBinderId = SETUP.boxBinderId
@@ -273,7 +279,7 @@ function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false
 
   page.on('pageerror', error => console.error('PAGEERROR', error))
 
-  return page.route('**/api/**', route => {
+  await page.route('**/api/**', route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
     const method = request.method()
@@ -319,6 +325,7 @@ function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false
       })
     }
     if (path === '/api/sort/binders') return json({ binders: BINDERS })
+    if (path === '/api/binders/' || path === '/api/binders') return json([])
     if (path === '/api/binders/4/layout' && method === 'GET') {
       return json({
         binder_id: 4,
@@ -386,6 +393,9 @@ function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false
     if (path === '/api/sort/jobs/42/close' && method === 'POST') {
       let body = {}
       try { body = request.postDataJSON() || {} } catch { body = {} }
+      if (closeFailure) {
+        return json({ detail: { code: 'finish_failed', message: 'The sort could not be finished.' } }, 500)
+      }
       jobStatus = body.stopped ? 'stopped' : 'closed'
       rev += 1
       return json(buildView())
@@ -443,6 +453,7 @@ function installSortApi(page, { duplicateQuestion = false, allowAllTicks = false
     }
     return json({})
   })
+  return api
 }
 
 function installLiveApi(page, { sortEnabled, liveSetup = null, writes }) {
@@ -523,7 +534,7 @@ async function openSortList(page, options = {}) {
     localStorage.setItem('user', JSON.stringify(user))
     localStorage.setItem('app_language', 'en')
   }, USER)
-  await installSortApi(page, options)
+  const fixture = await installSortApi(page, options)
   await page.goto('/sort/42')
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
   await page.getByRole('button', { name: 'Use Ember Pup', exact: true }).click()
@@ -542,6 +553,7 @@ async function openSortList(page, options = {}) {
   await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
   await page.getByRole('button', { name: 'Put them away' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+  return fixture
 }
 
 async function taskButton(page, taskId) {
@@ -562,7 +574,8 @@ test('Finish confirms when any card is unticked', async ({ page }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Sort finished. Your cards are filed.').first()).toBeVisible()
 })
 
 test('Finish does not confirm when every card is ticked', async ({ page }) => {
@@ -574,7 +587,29 @@ test('Finish does not confirm when every card is ticked', async ({ page }) => {
   await expect(page.getByText('4 of 4 moved')).toBeVisible()
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Sort finished. Your cards are filed.').first()).toBeVisible()
+})
+
+test('Finish stays put with an error when the close request fails', async ({ page }) => {
+  await openSortList(page, { closeFailure: true })
+  await page.getByRole('button', { name: /Box check/ }).click()
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
+  await expect(page).toHaveURL(/\/sort\/42$/)
+  await expect(page.getByText('The sort could not be finished.').first()).toBeVisible()
+})
+
+test('an already-closed sort leaves the flow when Finished is pressed', async ({ page }) => {
+  const fixture = await openSortList(page)
+  fixture.setClosed()
+  await page.reload()
+  await page.getByRole('button', { name: /Box check/ }).click()
+  const finished = page.getByRole('button', { name: 'Finished', exact: true })
+  await expect(finished).toBeEnabled()
+  await finished.click()
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Sort finished. Your cards are filed.').first()).toBeVisible()
 })
 
 test('duplicate question shows the real card name and both pictures', async ({ page }) => {
@@ -607,6 +642,22 @@ test('Stop this sort confirms and returns to the sort setup from an early stage'
   await dialog.getByRole('button', { name: 'Stop this sort' }).click()
   await expect(page).toHaveURL(/\/sort$/)
   await expect(page.getByRole('heading', { name: 'Sort new cards' })).toBeVisible()
+  await expect(page.getByText('Sort stopped.').first()).toBeVisible()
+})
+
+test('Stop this sort shows an error and stays when the close request fails', async ({ page }) => {
+  await page.addInitScript(user => {
+    localStorage.setItem('token', 'sort-demo-token')
+    localStorage.setItem('user', JSON.stringify(user))
+    localStorage.setItem('app_language', 'en')
+  }, USER)
+  await installSortApi(page, { closeFailure: true })
+  await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Stop this sort' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop this sort' }).click()
+  await expect(page).toHaveURL(/\/sort\/42$/)
+  await expect(page.getByText('The sort could not be finished.').first()).toBeVisible()
 })
 
 test('sort setup and guided screens at 390px with demo data', async ({ page, isMobile }, testInfo) => {
@@ -679,7 +730,7 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('button', { name: 'Supporters' }).click()
-  await expect(page.getByText(/Red Binder, page 3/)).toBeVisible()
+  await expect(page.getByText(/Red Binder · Page 3/)).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
 
   await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
@@ -735,10 +786,8 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: 'Finish', exact: true }).click()
-  await expect(page.getByText('This sort is finished. Cards you did not tick stayed in the starting binder, and ticks can no longer be undone from this list.').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Finished' })).toBeDisabled()
-  await page.getByRole('button', { name: /Red Binder, pages 1–2/ }).click()
-  await expect(await taskButton(page, 'put:101')).toBeDisabled()
+  await expect(page).toHaveURL(/\/binders$/)
+  await expect(page.getByText('Sort finished. Your cards are filed.').first()).toBeVisible()
 })
 
 test('sort setup room selector at phone and desktop', async ({ page, isMobile }) => {

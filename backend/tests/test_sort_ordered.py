@@ -623,14 +623,35 @@ class SortOrderedApiTests(unittest.TestCase):
         ordered_copy = record["copies"][0]
         self.assertEqual(ordered_copy["location"].get("reason"), "ordered")
         self.assertFalse(ordered_copy["movable"])
-        # Never a silent swap.
-        refused = self.client.put(
+        question = next(q for q in view["questions"] if q["type"] == "keep_both")
+        self.assertIs(question["ordered_upgrade"], True)
+
+        # Negative control: the flag follows the planner. If the planner does
+        # not see an ordered upgrade, the same live view reports it as false.
+        from unittest.mock import patch
+        import services.sort_plan as sort_plan_module
+        with patch.object(
+            sort_plan_module, "ordered_card_target",
+            lambda *args, **kwargs: {"status": "none"},
+        ):
+            unplanned = self.client.get(f"/api/sort/jobs/{job.id}")
+            self.assertEqual(unplanned.status_code, 200, unplanned.text)
+            unplanned_question = next(
+                q for q in unplanned.json()["questions"] if q["type"] == "keep_both"
+            )
+            self.assertIs(unplanned_question["ordered_upgrade"], False)
+        # An explicit "Put the new one in" is accepted for the ordered pocket.
+        accepted = self.client.put(
             f"/api/sort/jobs/{job.id}/choices",
             json={"rev": view["rev"], "choices": {str(items[0].id): {"decision": "swap"}}},
         )
-        self.assertEqual(refused.status_code, 422)
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        accepted_view = accepted.json()
+        self.assertEqual(
+            accepted_view["verdicts"][str(items[0].id)]["verdict"], "swap",
+        )
 
-        answered = self.answer(job, view, {
+        answered = self.answer(job, accepted_view, {
             str(items[0].id): {"decision": "keep_both"},
         })
         record = answered["verdicts"][str(items[0].id)]

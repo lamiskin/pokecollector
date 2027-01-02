@@ -39,6 +39,7 @@ from services.card_sections import (
 from services.family_sections import family_sections
 from services.sort_compare import better_new_copy, compare_new_to_owned
 from services.sort_copies import facts_for_copies, load_owned_copies, special_pages
+from services.sort_moves import planned_wishes_for_tasks, task_wish_payloads
 from services.sort_plan import _copy_snapshot, _plan_context, _unit_tasks, annotate_plan
 from services.sort_rules import (
     TYPE_SECTIONS,
@@ -594,6 +595,7 @@ def _from_sort_key(task: dict):
 
 def _preview_sections(
     db, world, binders_by_id, binders_meta, tasks, chosen_sections, pages_by_binder,
+    *, user_id=None, rules=None,
 ) -> list[dict]:
     """The section grids: arriving, already there and wanted pockets."""
     chosen_set = set(chosen_sections)
@@ -615,29 +617,15 @@ def _preview_sections(
                 page_mark = pages_by_binder.get(key[0], {}).get(key[1])
                 if task.get("section") == ORDERED_MARK or page_mark == ORDERED_MARK:
                     ordered_target_pages.setdefault(key[0], set()).add(key[1])
-            if task.get("make_wishes") is True:
-                unit = task.get("unit") if isinstance(task.get("unit"), dict) else None
-                if unit and unit.get("is_family"):
+            if user_id is not None:
+                for wish in task_wish_payloads(db, int(user_id), task, rules):
                     try:
-                        unit_binder = int(unit.get("binder_id"))
-                        unit_page = int(unit.get("page"))
+                        wish_key = (
+                            int(wish["binder_id"]), int(wish["page"]), int(wish["slot"]),
+                        )
                     except (KeyError, TypeError, ValueError):
-                        unit_binder = unit_page = None
-                    if unit_binder is not None and unit_page is not None:
-                        present = {str(key) for key in (unit.get("present_members") or [])}
-                        lang = unit.get("lang") or "en"
-                        for member_key, raw_slot in (unit.get("member_slots") or {}).items():
-                            member_text = str(member_key)
-                            if member_text in present:
-                                continue
-                            try:
-                                slot = int(raw_slot)
-                            except (TypeError, ValueError):
-                                continue
-                            planned_wanted.setdefault(
-                                (unit_binder, unit_page, slot),
-                                {"name": plain_species_name(member_text, lang) or member_text},
-                            )
+                        continue
+                    planned_wanted.setdefault(wish_key, wish)
         source = task.get("from") if isinstance(task.get("from"), dict) else {}
         if source.get("kind") == "pocket":
             key = _pocket_key(source)
@@ -760,17 +748,21 @@ def _preview_sections(
                     "card_id": wish[3],
                     "name": name,
                     "images_small": getattr(card, "images_small", None),
+                    "images_large": getattr(card, "images_large", None),
                     "state": "wanted",
+                    "planned": False,
                 })
                 continue
             wanted = planned_wanted.get(key)
             if wanted is not None:
                 slots.append({
                     "slot": slot,
-                    "card_id": None,
-                    "name": wanted["name"],
-                    "images_small": None,
+                    "card_id": wanted.get("card_id"),
+                    "name": wanted.get("name"),
+                    "images_small": wanted.get("images_small"),
+                    "images_large": wanted.get("images_large"),
                     "state": "wanted",
+                    "planned": True,
                 })
         meta = binders_meta.get(binder_id, {})
         by_section_pages[section].append({
@@ -1559,6 +1551,7 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         "counts": counts,
         "sections": _preview_sections(
             db, world, binders_by_id, binders_meta, tasks, chosen_sections, pages_by_binder,
+            user_id=user.id, rules=rules,
         ),
         "left": left_payload,
         "holos": holos,
@@ -1574,6 +1567,7 @@ def plan_organise(db, user, setup: dict, request) -> dict:
         "ordered_swaps": payload["ordered_swaps"],
         "add_wishes": payload["add_wishes"],
     }
+    planned_wishes_for_tasks(db, user.id, tasks, rules)
     return {
         "preview": preview,
         "tasks": tasks,

@@ -18,7 +18,7 @@ function cardIdentity(card) {
   }
 }
 
-function useCatalogueArt(card, size) {
+export function useCatalogueArt(card, size) {
   const identity = cardIdentity(card)
   const url = identity?.card_id ? resolveCardImageUrl(identity, size) : null
   const { src, failed } = useCardImageSource(url, Boolean(url))

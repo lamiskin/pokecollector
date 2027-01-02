@@ -56,6 +56,11 @@ import {
   sortVerdictsReverseScan,
 } from '../utils/sortOrder'
 import { formatPlaceText } from '../utils/sortPlace'
+import {
+  formatSortLocation,
+  formatSortPage,
+  formatSortPocket,
+} from '../utils/sortLocation'
 import { isAutoApproved } from '../utils/scanGroups'
 import { SORT_SECTIONS, SORT_SECTION_COLORS, sortSectionLabel } from '../utils/sortSections'
 
@@ -79,35 +84,7 @@ function binderName(t, bindersById, binderId) {
 }
 
 function locationText(t, bindersById, location) {
-  if (!location || !location.kind) return t('sortCards.guide.copyNoBinder')
-  if (location.reason === 'ordered') {
-    return fill(t('sortCards.guide.copyOrdered'), {
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  if (location.kind === 'pocket') {
-    return fill(t('sortCards.guide.copyPage'), {
-      page: location.page,
-      slot: location.slot,
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  if (location.kind === 'not_placed') {
-    return fill(t('sortCards.guide.copyNotPlaced'), {
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  if (location.kind === 'protected') {
-    return fill(t('sortCards.guide.copyProtected'), {
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  if (location.kind === 'real_deck') {
-    return fill(t('sortCards.guide.copyRealDeck'), {
-      binder: binderName(t, bindersById, location.binder_id),
-    })
-  }
-  return t('sortCards.guide.copyNoBinder')
+  return formatSortLocation(t, location, { bindersById })
 }
 
 function boxReasonText(t, bindersById, record, fallbackBox) {
@@ -138,12 +115,19 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
   if (record?.box_reason && !place) {
     return boxReasonText(t, bindersById, record, boxName || holdName)
   }
+  const orderedLocation = ordered && ordered.page != null && ordered.slot != null
+    ? formatSortPocket(
+      t,
+      binderName(t, bindersById, ordered.binder_id),
+      ordered.page,
+      ordered.slot,
+    )
+    : formatSortLocation(t, ordered, { bindersById })
   if (ordered && ordered.upgrade) {
     return fill(t('sortCards.guide.placeOrderedUpgrade'), {
       label: ordered.label || `${ordered.dex}`,
-      binder: binderName(t, bindersById, ordered.binder_id),
-      page: ordered.page,
-      slot: ordered.slot,
+      location: orderedLocation,
+      hold: holdName || boxName,
     })
   }
   if (ordered && ordered.action === 'hold') {
@@ -154,14 +138,18 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
   if (ordered && !place && ordered.action !== 'hold') {
     return fill(t('sortCards.guide.placeOrderedAsk'), {
       label: ordered.label || `${ordered.dex}`,
+      location: orderedLocation,
     })
   }
   if (ordered && place) {
     return fill(t('sortCards.guide.placeOrdered'), {
       label: ordered.label || `${ordered.dex}`,
-      binder: binderName(t, bindersById, place.binder_id),
-      page: place.page,
-      slot: place.slot ?? (place.slots || [])[0],
+      location: formatSortPocket(
+        t,
+        binderName(t, bindersById, place.binder_id),
+        place.page,
+        place.slot ?? (place.slots || [])[0],
+      ),
     })
   }
   if (record?.verdict === 'swap') {
@@ -171,19 +159,22 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
     }
     if (location.kind === 'pocket') {
       return fill(t('sortCards.guide.placeSwapPocket'), {
-        binder: binderName(t, bindersById, location.binder_id),
-        page: location.page,
-        slot: location.slot,
+        location: formatSortPocket(
+          t,
+          binderName(t, bindersById, location.binder_id),
+          location.page,
+          location.slot,
+        ),
       })
     }
     if (location.kind === 'not_placed') {
       return fill(t('sortCards.guide.placeSwapNotPlaced'), {
-        binder: binderName(t, bindersById, location.binder_id),
+        location: formatSortLocation(t, location, { bindersById }),
       })
     }
     if (location.kind === 'box') {
       return fill(t('sortCards.guide.placeSwapBox'), {
-        binder: binderName(t, bindersById, location.binder_id),
+        location: formatSortLocation(t, location, { bindersById }),
       })
     }
     return locationText(t, bindersById, location)
@@ -194,8 +185,11 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
     if (unitResult.full && unitResult.spare) {
       if (choice.accept_spare === true) {
         return fill(t('sortCards.guide.placeSpareAccepted'), {
-          binder: binderName(t, bindersById, unitResult.spare.binder_id),
-          page: unitResult.spare.page,
+          location: formatSortPage(
+            t,
+            binderName(t, bindersById, unitResult.spare.binder_id),
+            unitResult.spare.page,
+          ),
         })
       }
       return fill(t('sortCards.guide.placeBox'), { box: boxName || holdName })
@@ -210,72 +204,10 @@ function placeText(t, bindersById, record, { places = {}, choices = {}, boxName 
   return formatPlaceText(t, binderName(t, bindersById, place.binder_id), record, place)
 }
 
-function taskTargetText(t, bindersById, task) {
-  const to = task?.to && typeof task.to === 'object' ? task.to : {}
-  if (to.kind === 'pocket') {
-    return fill(t('sortCards.guide.placeFor'), {
-      binder: binderName(t, bindersById, to.binder_id),
-      page: to.page,
-      slot: to.slot,
-    })
+function verdictLabel(t, verdict, record = null) {
+  if (verdict === 'keep_both' && record?.ordered?.upgrade) {
+    return t('sortCards.guide.verdictSwap')
   }
-  if (to.kind === 'box') {
-    return binderName(t, bindersById, to.binder_id)
-  }
-  if (to.kind === 'not_placed') {
-    return fill(t('sortCards.guide.copyNotPlaced'), {
-      binder: binderName(t, bindersById, to.binder_id),
-    })
-  }
-  return t('sortCards.guide.copyNoBinder')
-}
-
-function planTaskText(t, bindersById, task, { holdName = '', boxName = '' } = {}) {
-  if (task?.ordered && task.kind === 'swap' && task.ordered.upgrade) {
-    const to = task.to || {}
-    return fill(t('sortCards.plan.taskOrderedUpgrade'), {
-      label: task.ordered.label || `${task.ordered.dex}`,
-      binder: binderName(t, bindersById, to.binder_id),
-      page: to.page,
-      slot: to.slot,
-      hold: holdName,
-    })
-  }
-  if (task?.ordered && task.kind === 'put') {
-    const to = task.to || {}
-    return fill(t('sortCards.plan.taskOrdered'), {
-      label: task.ordered.label || `${task.ordered.dex}`,
-      binder: binderName(t, bindersById, to.binder_id),
-      page: to.page,
-      slot: to.slot,
-    })
-  }
-  if (task?.kind === 'swap') {
-    return fill(t('sortCards.plan.taskSwap'), {
-      to: taskTargetText(t, bindersById, task),
-      hold: holdName,
-    })
-  }
-  if (task?.kind === 'move') {
-    return fill(t('sortCards.plan.taskMove'), {
-      from: locationText(t, bindersById, task.from),
-      slot: task.to?.slot ?? '',
-    })
-  }
-  if (task?.kind === 'box') {
-    const reasonKey = {
-      lone: 'sortCards.plan.boxLone',
-      blocked: 'sortCards.plan.boxBlocked',
-      declined: 'sortCards.plan.boxFull',
-      full: 'sortCards.plan.boxFull',
-      swap_copy_missing: 'sortCards.plan.boxChanged',
-    }[task.reason] || 'sortCards.plan.boxFull'
-    return fill(t(reasonKey), { box: boxName })
-  }
-  return fill(t('sortCards.plan.taskPut'), { slot: task?.to?.slot ?? '' })
-}
-
-function verdictLabel(t, verdict) {
   return {
     new: t('sortCards.guide.verdictNew'),
     swap: t('sortCards.guide.verdictSwap'),
@@ -285,6 +217,17 @@ function verdictLabel(t, verdict) {
     ask: t('sortCards.guide.verdictAsk'),
     stay: t('sortCards.guide.verdictStay'),
   }[verdict] || t('sortCards.guide.verdictAsk')
+}
+
+function decisionLabel(t, record, decision) {
+  if (decision === 'keep_both' && record?.ordered?.upgrade) {
+    return t('sortCards.guide.decisionOrderedSwap')
+  }
+  return {
+    swap: t('sortCards.guide.decisionSwap'),
+    keep: t('sortCards.guide.decisionKeep'),
+    keep_both: t('sortCards.guide.decisionKeepBoth'),
+  }[decision] || verdictLabel(t, decision, record)
 }
 
 function StepHeader({ step, title, subtitle }) {
@@ -742,8 +685,14 @@ function SortGuideInner() {
     return { ok: false, ticks: result.ticks }
   }
 
-  async function finishSort({ navigateAfter = false } = {}) {
-    if (closing || !view || view.status === 'closed') return
+  async function finishSort() {
+    if (closing || !view) return
+    if (view.status === 'closed') {
+      invalidateBinderState(queryClient)
+      toast.success(tRef.current('sortCards.guide.finishedToast'))
+      navigate('/binders', { replace: true })
+      return
+    }
     const planTasks = Array.isArray(view.plan?.tasks) ? view.plan.tasks : []
     const ticks = view.ticks && typeof view.ticks === 'object' ? view.ticks : {}
     const unticked = planTasks.filter(task => !Object.prototype.hasOwnProperty.call(ticks, String(task.id)))
@@ -762,7 +711,8 @@ function SortGuideInner() {
       const updated = await closeSortJob(jobId)
       queryClient.setQueryData(['sort-job', jobId], updated)
       invalidateBinderState(queryClient)
-      if (navigateAfter) navigate('/sort')
+      toast.success(tRef.current('sortCards.guide.finishedToast'))
+      navigate('/binders', { replace: true })
     } catch (error) {
       const message = getApiErrorMessage(error, tRef.current('sortCards.plan.finishFailed'))
       setTickError(message)
@@ -787,6 +737,7 @@ function SortGuideInner() {
     })
     if (!confirmed) return
     if (view && view.status === 'closed') {
+      toast.success(tRef.current('sortCards.guide.stopDone'))
       navigate('/sort')
       return
     }
@@ -794,6 +745,7 @@ function SortGuideInner() {
     try {
       await closeSortJob(jobId, true)
       invalidateBinderState(queryClient)
+      toast.success(tRef.current('sortCards.guide.stopDone'))
       navigate('/sort')
     } catch (error) {
       const message = getApiErrorMessage(error, tRef.current('sortCards.plan.finishFailed'))
@@ -1237,32 +1189,51 @@ function SortGuideInner() {
   }
 
   if (currentStage === 'choose') {
-    const decisionMap = {
-      swap: t('sortCards.guide.decisionSwap'),
-      keep: t('sortCards.guide.decisionKeep'),
-      keep_both: t('sortCards.guide.decisionKeepBoth'),
-    }
     const collapseChoice = key => setExpandedChoices(previous => ({ ...previous, [key]: false }))
     const reopenChoice = key => setExpandedChoices(previous => ({ ...previous, [key]: true }))
-    const decisionButtons = (record, options) => (
-      <div className="grid gap-2 sm:grid-cols-2">
-        {options.map(option => (
-          <button
-            key={option.decision}
-            type="button"
-            disabled={saving}
-            aria-pressed={options.length === 1}
-            onClick={() => {
-              collapseChoice(`choose:${record.item_id}`)
-              void submitChoices({
-                [String(record.item_id)]: { decision: option.decision },
-              })
-            }}
-            className="min-h-11 rounded-xl border border-border bg-bg-elevated px-3 py-2 text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
-          >
-            {option.label}
-          </button>
-        ))}
+    const decisionButtons = (record, options, { recommended = null, chosen = null } = {}) => (
+      <div
+        data-decision-row="true"
+        className="grid gap-2"
+        style={{ gridTemplateColumns: `repeat(${Math.max(options.length, 1)}, minmax(0, 1fr))` }}
+      >
+        {options.map(option => {
+          const isRecommended = recommended === option.decision
+          const isChosen = chosen === option.decision
+          return (
+            <button
+              key={option.decision}
+              type="button"
+              disabled={saving}
+              aria-pressed={options.length === 1}
+              aria-label={isRecommended
+                ? `${option.label} — ${t('sortCards.guide.recommended')}`
+                : undefined}
+              data-recommended={isRecommended ? 'true' : undefined}
+              data-chosen={isChosen ? 'true' : undefined}
+              onClick={() => {
+                collapseChoice(`choose:${record.item_id}`)
+                void submitChoices({
+                  [String(record.item_id)]: { decision: option.decision },
+                })
+              }}
+              className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 break-words rounded-xl px-2 py-1.5 text-center text-xs font-semibold leading-tight disabled:opacity-50 ${
+                isChosen
+                  ? 'border-2 border-green bg-green/15 text-text-primary'
+                  : isRecommended
+                    ? 'border-2 border-brand-red bg-brand-red/10 text-text-primary'
+                    : 'border border-border bg-bg-elevated text-text-secondary hover:border-text-muted'
+              }`}
+            >
+              <span className="break-words">{option.label}</span>
+              {isRecommended ? (
+                <span className="text-[9px] font-black uppercase tracking-[0.08em] text-brand-red-light">
+                  {t('sortCards.guide.recommended')}
+                </span>
+              ) : null}
+            </button>
+          )
+        })}
       </div>
     )
     return (
@@ -1374,9 +1345,18 @@ function SortGuideInner() {
           const answer = choices[String(record.item_id)] || {}
           const answered = !question && typeof answer.decision === 'string'
           const open = expandedChoices[chooseKey] ?? !answered
+          const orderedUpgrade = (question?.type === 'keep_both' && question.ordered_upgrade === true)
+            || record.ordered?.upgrade === true
+          const orderedUpgradeNote = orderedUpgrade
+            ? fill(t('sortCards.guide.orderedSwapMoves'), { binder: holdName || boxName })
+            : ''
           if (answered && !open) {
             const chosenCopy = (record.copies || [])
               .find(copyItem => copyItem.copy_id === answer.copy_id)
+            const summaryDetail = [
+              chosenCopy ? locationText(t, bindersById, chosenCopy.location) : '',
+              orderedUpgrade && answer.decision === 'keep_both' ? orderedUpgradeNote : '',
+            ].filter(Boolean).join(' · ')
             return (
               <AnsweredSummary
                 key={record.item_id}
@@ -1389,13 +1369,61 @@ function SortGuideInner() {
                   />
                 )}
                 title={record.name}
-                subtitle={decisionMap[answer.decision] || verdictLabel(t, answer.decision)}
-                detail={chosenCopy ? locationText(t, bindersById, chosenCopy.location) : ''}
+                subtitle={decisionLabel(t, record, answer.decision)}
+                detail={summaryDetail}
                 onOpen={() => reopenChoice(chooseKey)}
                 openLabel={t('sortCards.guide.changeAnswer')}
               />
             )
           }
+          const movableCopies = (record.copies || []).filter(copyItem => copyItem?.movable === true)
+          const canSwap = movableCopies.length === 1
+            || (movableCopies.length > 1 && Boolean(answer.copy_id))
+            || (record.copies || []).some(copyItem => copyItem?.location?.reason === 'ordered')
+          const decisionOptions = (() => {
+            if (orderedUpgrade) {
+              return [
+                { decision: 'keep_both', label: t('sortCards.guide.decisionOrderedSwap') },
+                { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+              ]
+            }
+            if (question?.type === 'choose_copy') {
+              return [
+                { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
+                { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+              ]
+            }
+            if (question?.type === 'compare') {
+              return [
+                ...(canSwap ? [{ decision: 'swap', label: t('sortCards.guide.decisionSwap') }] : []),
+                { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
+                { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+              ]
+            }
+            if (question?.type === 'keep_both') {
+              return [
+                { decision: 'keep_both', label: t('sortCards.guide.decisionKeepThisToo') },
+                { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+              ]
+            }
+            return [
+              ...(canSwap ? [{ decision: 'swap', label: t('sortCards.guide.decisionSwap') }] : []),
+              { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
+              { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
+            ]
+          })()
+          const recommendedDecision = (() => {
+            if (orderedUpgrade) return 'keep_both'
+            if (!question && ['swap', 'keep', 'keep_both'].includes(record.verdict)
+              && decisionOptions.some(option => option.decision === record.verdict)) {
+              return record.verdict
+            }
+            return null
+          })()
+          const chosenDecision = answered ? answer.decision : null
+          const recommendedLabel = recommendedDecision
+            ? decisionOptions.find(option => option.decision === recommendedDecision)?.label || ''
+            : ''
           return (
             <article key={record.item_id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
               <div className="flex items-start justify-between gap-2">
@@ -1404,7 +1432,7 @@ function SortGuideInner() {
                 </h2>
                 <div className="flex flex-shrink-0 items-center gap-1">
                   <span className="rounded-full border border-border bg-bg-elevated px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-text-secondary">
-                    {verdictLabel(t, record.verdict)}
+                    {verdictLabel(t, record.verdict, record)}
                   </span>
                   {answered ? (
                     <button
@@ -1482,32 +1510,24 @@ function SortGuideInner() {
                         </div>
                       ))}
                     </div>
-                    {question?.type === 'choose_copy' ? (
-                      decisionButtons(record, [
-                        { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
-                        { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
-                      ])
-                    ) : question?.type === 'compare' || question?.type === 'keep_both' ? (
-                      decisionButtons(record, [
-                        ...(question.type === 'compare'
-                          ? [{ decision: 'swap', label: t('sortCards.guide.decisionSwap') }]
-                          : []),
-                        { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
-                        { decision: 'keep_both', label: question.type === 'keep_both'
-                          ? t('sortCards.guide.decisionKeepThisToo')
-                          : t('sortCards.guide.decisionKeepBoth') },
-                      ])
-                    ) : (
-                      decisionButtons(record, [
-                        { decision: 'swap', label: t('sortCards.guide.decisionSwap') },
-                        { decision: 'keep', label: t('sortCards.guide.decisionKeep') },
-                        { decision: 'keep_both', label: t('sortCards.guide.decisionKeepBoth') },
-                      ])
-                    )}
-                    {!question && decisionMap[record.verdict] ? (
+                    {orderedUpgradeNote ? (
+                      <p
+                        data-ordered-upgrade-note="true"
+                        className="rounded-xl border border-border bg-bg-primary/50 px-3 py-2 text-xs text-text-secondary"
+                      >
+                        {orderedUpgradeNote}
+                      </p>
+                    ) : null}
+                    {decisionButtons(record, decisionOptions, {
+                      recommended: recommendedDecision,
+                      chosen: chosenDecision,
+                    })}
+                    {recommendedDecision ? (
                       <p className="flex items-center gap-1 text-[11px] text-text-muted">
                         <Check size={13} aria-hidden />
-                        {fill(t('sortCards.guide.suggested'), { choice: decisionMap[record.verdict] })}
+                        {fill(t('sortCards.guide.recommendedHint'), {
+                          choice: recommendedLabel,
+                        })}
                       </p>
                     ) : null}
                   </div>
@@ -1720,7 +1740,7 @@ function SortGuideInner() {
                         {record.name}
                       </h2>
                       <span className="flex-shrink-0 rounded-full border border-border bg-bg-elevated px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-text-secondary">
-                        {verdictLabel(t, record.verdict)}
+                        {verdictLabel(t, record.verdict, record)}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-text-secondary">
@@ -1829,6 +1849,13 @@ function SortGuideInner() {
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-text-primary">{record.name}</p>
                     <p className="text-xs text-text-secondary">{stayingReason(record)}</p>
+                    <p className="text-[11px] text-text-muted">
+                      {formatSortLocation(
+                        t,
+                        { kind: 'not_placed', binder_id: setup.holdBinderId },
+                        { bindersById, fallbackBinder: holdName },
+                      )}
+                    </p>
                   </div>
                 </div>
               ))}
@@ -1896,7 +1923,11 @@ function SortGuideInner() {
       jobId,
       reason: stayingReason(record),
       location: { kind: 'not_placed', binder_id: holdId, binder_name: planHoldName || holdName },
-      locationText: planHoldName || holdName,
+      locationText: formatSortLocation(
+        t,
+        { kind: 'not_placed', binder_id: holdId, binder_name: planHoldName || holdName },
+        { bindersById, fallbackBinder: planHoldName || holdName },
+      ),
     }))
     return (
       <div className="mx-auto max-w-5xl space-y-4 pb-6">
@@ -1933,7 +1964,7 @@ function SortGuideInner() {
           emptyText={t('sortCards.plan.empty')}
           finishLabel={closed ? t('sortCards.plan.finished') : t('sortCards.plan.finish')}
           onFinish={() => void finishSort()}
-          finishDisabled={closed || busy || Boolean(replanning)}
+          finishDisabled={busy || Boolean(replanning)}
           finishNote={closed ? t('sortCards.plan.finishedNote') : t('sortCards.plan.finishNote')}
           finishing={closing}
           backLabel={t('sortCards.guide.back')}
