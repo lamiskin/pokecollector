@@ -7,9 +7,12 @@ import { isAutoApproved } from './scanGroups.js'
 
 export const SORT_ROOMS = Object.freeze([4, 8, 12])
 export const SORT_FINISH_OPTIONS = Object.freeze(['', 'Normal', 'Reverse Holo', 'Holo'])
-export const SORT_STAGES = Object.freeze(['which_card', 'finish', 'choose', 'place', 'check', 'list'])
+export const SORT_STAGES = Object.freeze([
+  'which_card', 'finish', 'scan_check', 'choose', 'place', 'check', 'list',
+])
+export const SORT_STAGE_TOTAL = 7
 export const SORT_STAGE_STEP = Object.freeze({
-  which_card: 2, finish: 2, choose: 3, place: 4, check: 5, list: 6,
+  which_card: 2, finish: 2, scan_check: 3, choose: 4, place: 5, check: 6, list: 7,
 })
 export const SORT_ACTIVE_STATUSES = new Set(['pending', 'processing', 'retrying'])
 export const SORT_CHOOSE_QUESTION_TYPES = new Set(['compare', 'keep_both', 'choose_copy', 'duplicate'])
@@ -98,6 +101,88 @@ export function unsureSortItems(items = [], choices = {}) {
   })
 }
 
+/**
+ * The scan-check list: every scanned photo in first-scanned-first order, with
+ * its detected card (or none) resolved from the sort view's verdicts.
+ */
+export function sortScanCheckRows(items = [], verdicts = {}) {
+  const verdictMap = verdicts instanceof Map
+    ? verdicts
+    : new Map(Object.entries(verdicts && typeof verdicts === 'object' ? verdicts : {}))
+  const list = Array.isArray(items) ? items.filter(Boolean) : []
+  return list
+    .map(item => {
+      const record = verdictMap.get(String(item.id)) || null
+      const context = sortRecognizedSummary(item)
+      const dismissed = item.reviewOutcome?.result === 'dismissed'
+      const detected = Boolean(
+        record
+        && record.card_id
+        && record.verdict !== 'missing'
+        && !dismissed,
+      )
+      const setName = detected ? (record.set_id || record.set || '') : ''
+      const cardNumber = detected ? (record.number || '') : ''
+      return {
+        item,
+        record,
+        detected,
+        dismissed,
+        photoNumber: Number(item.position ?? 0) + 1,
+        name: detected ? (record.name || context.name || '') : '',
+        setName,
+        number: cardNumber ? String(cardNumber) : '',
+        meta: [setName, cardNumber ? `#${cardNumber}` : null].filter(Boolean).join(' · '),
+        variant: detected ? (record.variant || item.captureDefaults?.variant || '') : '',
+        condition: detected ? (record.condition || item.captureDefaults?.condition || '') : '',
+        contextName: context.name,
+        contextMeta: context.meta,
+      }
+    })
+    .sort((left, right) => {
+      const leftPosition = Number.isFinite(Number(left.item.position))
+        ? Number(left.item.position)
+        : Number.MAX_SAFE_INTEGER
+      const rightPosition = Number.isFinite(Number(right.item.position))
+        ? Number(right.item.position)
+        : Number.MAX_SAFE_INTEGER
+      if (leftPosition !== rightPosition) return leftPosition - rightPosition
+      return String(left.item.id ?? '').localeCompare(String(right.item.id ?? ''))
+    })
+}
+
+/** Recognised scanner text for a scan item, with only the fields present. */
+export function sortRecognizedSummary(item) {
+  const recognized = item?.recognized && typeof item.recognized === 'object'
+    ? item.recognized
+    : {}
+  const name = recognized.name || recognized.name_en || recognized.text || ''
+  const number = recognized.number_local || recognized.number || ''
+  const set = recognized.set_code || recognized.set || ''
+  const rarity = recognized.rarity || ''
+  const meta = [set, number ? `#${number}` : null, rarity].filter(Boolean).join(' · ')
+  const fallbackName = Array.isArray(item?.matches) && item.matches[0]?.name
+    ? item.matches[0].name
+    : ''
+  return { name: name || fallbackName, meta }
+}
+
+/**
+ * Unanswered photos with no card suggestions at all: the photos a bulk skip
+ * would hide. They stay visible in the list until the collector skips them.
+ */
+export function noSuggestionSortItems(items = [], choices = {}) {
+  return (Array.isArray(items) ? items : []).filter(item => {
+    if (!item || item.resolved) return false
+    if (item.status !== 'done' && item.status !== 'failed') return false
+    if (isAutoApproved(item)) return false
+    const matches = Array.isArray(item.matches) ? item.matches.filter(Boolean) : []
+    if (matches.length) return false
+    const choice = choices?.[String(item.id)]
+    return !(choice && typeof choice === 'object' && typeof choice.card_id === 'string' && choice.card_id)
+  })
+}
+
 export function sortQuestions(view, types) {
   const wanted = types instanceof Set ? types : new Set(types || [])
   return (Array.isArray(view?.questions) ? view.questions : [])
@@ -143,11 +228,12 @@ export function initialSortStage(view, requestedStage = null) {
   if (missingSortQuestions(view).length) return 'which_card'
   if (finishSortQuestions(view).length) return 'finish'
   if (holoSortQuestions(view).length) return 'finish'
-  if (chooseSortQuestions(view).length) return 'choose'
-  if (placeSortQuestions(view).length) return 'place'
   if (requestedStage && SORT_STAGES.includes(requestedStage)) return requestedStage
   const saved = choices._stage
   if (typeof saved === 'string' && SORT_STAGES.includes(saved)) return saved
+  if (Array.isArray(view.items) && view.items.length > 0) return 'scan_check'
+  if (chooseSortQuestions(view).length) return 'choose'
+  if (placeSortQuestions(view).length) return 'place'
   const needsChoice = sortVerdicts(view).some(verdict => (
     (Array.isArray(verdict.copies) && verdict.copies.length > 0)
     || ['swap', 'keep', 'same', 'keep_both'].includes(verdict.verdict)
@@ -166,6 +252,7 @@ export function stageBlocked(view, stage) {
   if (stage === 'finish') {
     return finishSortQuestions(view).length > 0 || holoSortQuestions(view).length > 0
   }
+  if (stage === 'scan_check') return false
   if (stage === 'choose') return chooseSortQuestions(view).length > 0
   if (stage === 'place') return placeSortQuestions(view).length > 0
   if (stage === 'check') {

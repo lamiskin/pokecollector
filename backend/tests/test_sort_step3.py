@@ -400,6 +400,12 @@ class SortStep3Tests(unittest.TestCase):
         # A lone family card waits for the plan's box rule; no place is promised.
         self.assertIsNone(record["place"])
 
+        # The scan-check stage saves and reloads like every other stage.
+        checked = self.answer(job, chosen, {"_stage": "scan_check"})
+        self.assertEqual(checked["choices"]["_stage"], "scan_check")
+        reloaded = self.client.get(f"/api/sort/jobs/{job.id}").json()
+        self.assertEqual(reloaded["choices"]["_stage"], "scan_check")
+
     # ── only cards going somewhere get a place / unit ────────────────────
 
     def test_only_cards_going_somewhere_get_a_place(self):

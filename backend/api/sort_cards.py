@@ -654,7 +654,9 @@ def _duplicate_recommended_option(options: list[dict]):
     return None
 
 
-CHOICE_STAGES = frozenset({"which_card", "finish", "choose", "place", "check", "list"})
+CHOICE_STAGES = frozenset({
+    "which_card", "finish", "scan_check", "choose", "place", "check", "list",
+})
 CHOICE_DECISIONS = frozenset({"swap", "keep", "keep_both"})
 CHOICE_FIELDS = frozenset({
     "card_id", "variant", "condition", "copy_id", "decision", "duplicate_winner", "section",

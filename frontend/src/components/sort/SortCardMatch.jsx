@@ -6,6 +6,7 @@ import CardImage from '../CardImage'
 import { CardZoomModal, PhotoThumb } from '../ScanReview'
 import { SortThumbnail, ZoomableImage } from '../SortArtwork'
 import { useScanItemPhoto } from '../../hooks/useScanItemPhoto'
+import { sortRecognizedSummary } from '../../utils/sortCards'
 import AnsweredSummary from './AnsweredSummary'
 
 function fill(template, values) {
@@ -46,6 +47,7 @@ export default function SortCardMatch({
   t,
 }) {
   const photo = useScanItemPhoto(jobId, item)
+  const context = sortRecognizedSummary(item)
   const list = Array.isArray(matches) ? matches : []
   const initialIndex = Math.max(
     0,
@@ -130,10 +132,13 @@ export default function SortCardMatch({
           <p className="text-xs font-bold uppercase tracking-[0.12em] text-text-muted">
             {fill(t('sortCards.guide.photoNumber'), { number: Number(item.position ?? 0) + 1 })}
           </p>
-          {item.recognized?.name ? (
+          {context.name ? (
             <p className="truncate text-sm font-semibold text-text-primary">
-              {item.recognized.name}
+              {context.name}
             </p>
+          ) : null}
+          {context.meta ? (
+            <p className="truncate text-[11px] text-text-muted">{context.meta}</p>
           ) : null}
         </div>
         {answered ? (
@@ -148,62 +153,72 @@ export default function SortCardMatch({
         ) : null}
       </div>
 
+      <div className={list.length === 0
+        ? 'flex justify-center'
+        : 'grid grid-cols-2 items-start gap-3'}
+      >
+        <figure className={list.length === 0
+          ? 'flex w-full max-w-[190px] min-w-0 flex-col items-center'
+          : 'flex min-w-0 flex-col items-center'}
+        >
+          <PhotoThumb
+            url={photo.url}
+            status={photo.status}
+            source={photo.source}
+            originalUrl={photo.originalUrl}
+            cutOff={photo.cutOff}
+            onZoom={() => setZoomOpen(true)}
+            t={t}
+            className="w-full"
+          />
+          <figcaption className="mt-1 text-center text-[11px] font-semibold text-text-muted">
+            {t('scanner.yourPhoto')}
+          </figcaption>
+        </figure>
+        {currentMatch ? (
+          <figure className="flex min-w-0 flex-col items-center">
+            <button
+              type="button"
+              onClick={() => setZoomOpen(true)}
+              aria-label={fill(t('sortCards.guide.zoomMatch'), {
+                name: currentMatch?.name || t('sortCards.guide.newCard'),
+              })}
+              title={fill(t('sortCards.guide.zoomMatch'), {
+                name: currentMatch?.name || t('sortCards.guide.newCard'),
+              })}
+              className="relative block aspect-[2.5/3.5] w-full overflow-hidden rounded-xl border border-white/10 bg-bg-primary/50 text-left transition-colors hover:border-brand-red/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-red"
+            >
+              {currentImage ? (
+                <CardImage
+                  src={currentImage}
+                  alt={currentMatch?.name || ''}
+                  className="h-full w-full object-contain"
+                  compactError
+                />
+              ) : (
+                <span className="flex h-full w-full flex-col items-center justify-center gap-2 p-2 text-center text-[10px] text-text-muted">
+                  {t('scanner.noCatalogueImage')}
+                </span>
+              )}
+            </button>
+            <figcaption className="mt-1 w-full text-center">
+              <b className="block truncate text-[11px] font-bold text-text-primary">
+                {currentMatch?.name || currentMatch?.tcg_card_id}
+              </b>
+              <span className="block truncate text-[10px] text-text-muted">
+                {matchMeta(currentMatch)}
+              </span>
+            </figcaption>
+          </figure>
+        ) : null}
+      </div>
+
       {list.length === 0 ? (
-        <p className="text-xs text-text-secondary">{t('sortCards.guide.noCandidates')}</p>
+        <p className="text-xs text-text-secondary" data-no-candidates="true">
+          {t('sortCards.guide.noCandidates')}
+        </p>
       ) : (
         <>
-          <div className="grid grid-cols-2 items-start gap-3">
-            <figure className="flex min-w-0 flex-col items-center">
-              <PhotoThumb
-                url={photo.url}
-                status={photo.status}
-                source={photo.source}
-                originalUrl={photo.originalUrl}
-                cutOff={photo.cutOff}
-                onZoom={() => setZoomOpen(true)}
-                t={t}
-                className="w-full"
-              />
-              <figcaption className="mt-1 text-center text-[11px] font-semibold text-text-muted">
-                {t('scanner.yourPhoto')}
-              </figcaption>
-            </figure>
-            <figure className="flex min-w-0 flex-col items-center">
-              <button
-                type="button"
-                onClick={() => setZoomOpen(true)}
-                aria-label={fill(t('sortCards.guide.zoomMatch'), {
-                  name: currentMatch?.name || t('sortCards.guide.newCard'),
-                })}
-                title={fill(t('sortCards.guide.zoomMatch'), {
-                  name: currentMatch?.name || t('sortCards.guide.newCard'),
-                })}
-                className="relative block aspect-[2.5/3.5] w-full overflow-hidden rounded-xl border border-white/10 bg-bg-primary/50 text-left transition-colors hover:border-brand-red/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-red"
-              >
-                {currentImage ? (
-                  <CardImage
-                    src={currentImage}
-                    alt={currentMatch?.name || ''}
-                    className="h-full w-full object-contain"
-                    compactError
-                  />
-                ) : (
-                  <span className="flex h-full w-full flex-col items-center justify-center gap-2 p-2 text-center text-[10px] text-text-muted">
-                    {t('scanner.noCatalogueImage')}
-                  </span>
-                )}
-              </button>
-              <figcaption className="mt-1 w-full text-center">
-                <b className="block truncate text-[11px] font-bold text-text-primary">
-                  {currentMatch?.name || currentMatch?.tcg_card_id}
-                </b>
-                <span className="block truncate text-[10px] text-text-muted">
-                  {matchMeta(currentMatch)}
-                </span>
-              </figcaption>
-            </figure>
-          </div>
-
           <div className="space-y-1.5">
             <p className="text-[10px] font-black uppercase tracking-[0.16em] text-text-muted">
               {fill(t('sortCards.guide.otherMatches'), { count: list.length })}
@@ -304,7 +319,7 @@ export default function SortCardMatch({
         </button>
       </div>
 
-      {zoomOpen && zoomCard ? (
+      {zoomOpen ? (
         <CardZoomModal
           card={zoomCard}
           photoUrl={photo.url}
@@ -321,7 +336,7 @@ export default function SortCardMatch({
           matches={zoomMatches}
           index={safeIndex}
           onIndex={setActiveIndex}
-          onAccept={match => void choose(match)}
+          onAccept={match => { if (match) void choose(match) }}
           onClose={() => setZoomOpen(false)}
           busy={saving}
           t={t}

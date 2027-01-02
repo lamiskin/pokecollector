@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Camera, Check, Loader2, RefreshCw } from 'lucide-react'
+import { ArrowLeft, ArrowUpDown, Camera, Check, Loader2, RefreshCw, Search } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import { uploadScanFallbackPhoto } from '../components/CardScanner'
 import FindCardDialog from '../components/FindCardDialog'
+import ImageZoomOverlay from '../components/ImageZoomOverlay'
 import AnsweredSummary from '../components/sort/AnsweredSummary'
 import SortCardMatch from '../components/sort/SortCardMatch'
 import SortSpreadBoard from '../components/sort/SortSpreadBoard'
-import { CopyArtwork, NewCardArtwork, SortThumbnail } from '../components/SortArtwork'
+import { CatalogueArtwork, CopyArtwork, NewCardArtwork, SortThumbnail } from '../components/SortArtwork'
 import {
   beginSortJob,
   closeSortJob,
@@ -20,6 +21,7 @@ import {
   getSortSetup,
   postSortTick,
   putSortChoices,
+  reopenScanJobItem,
   resolveAndAddScanJobItem,
   resolveScanJobItem,
 } from '../api/client'
@@ -37,15 +39,19 @@ import {
   hasActiveSortItems,
   initialSortStage,
   nextSortStage,
+  noSuggestionSortItems,
   placeSortQuestions,
   previousSortStage,
   sortFilingPayload,
   sortItemsToFile,
   sortQuestions,
+  sortRecognizedSummary,
+  sortScanCheckRows,
   sortVerdicts,
   stageBlocked,
   unsureSortItems,
   SORT_STAGE_STEP,
+  SORT_STAGE_TOTAL,
 } from '../utils/sortCards'
 import { tickSet } from '../utils/sortOrganise'
 import { adaptGuideTasks, runSpreadFill } from '../utils/sortSpreads'
@@ -236,7 +242,7 @@ function StepHeader({ step, title, subtitle }) {
     <header className="space-y-2">
       <div className="flex items-center gap-2">
         <div className="flex flex-1 gap-1" aria-hidden="true">
-          {[1, 2, 3, 4, 5, 6].map(number => (
+          {Array.from({ length: SORT_STAGE_TOTAL }, (_, index) => index + 1).map(number => (
             <span
               key={number}
               className={`h-1.5 flex-1 rounded-full ${number <= step ? 'bg-brand-red' : 'bg-border'}`}
@@ -244,7 +250,7 @@ function StepHeader({ step, title, subtitle }) {
           ))}
         </div>
         <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-text-muted">
-          {fill(t('sortCards.guide.stepOf'), { step })}
+          {fill(t('sortCards.guide.stepOf'), { step, total: SORT_STAGE_TOTAL })}
         </span>
       </div>
       <div className="space-y-1">
@@ -255,22 +261,45 @@ function StepHeader({ step, title, subtitle }) {
   )
 }
 
-function PhotoThumb({ jobId, item, label }) {
+function PhotoThumb({ jobId, item, label, className = 'h-24 w-[74px]' }) {
   const photo = useScanItemPhoto(jobId, item)
+  const [zoom, setZoom] = useState(false)
+  const ready = photo.url && photo.status === 'ready'
+  const frame = ready ? (
+    <img src={photo.url} alt="" className="h-full w-full object-contain" />
+  ) : photo.status === 'loading' ? (
+    <span className="unified-card-skeleton block h-full w-full" />
+  ) : (
+    <Camera size={18} className="text-text-muted" aria-hidden />
+  )
   return (
-    <div
-      role="img"
-      aria-label={label}
-      className="grid h-24 w-[74px] flex-shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-bg-primary/60"
-    >
-      {photo.url && photo.status === 'ready' ? (
-        <img src={photo.url} alt="" className="h-full w-full object-contain" />
-      ) : photo.status === 'loading' ? (
-        <span className="unified-card-skeleton block h-full w-full" />
+    <>
+      {ready ? (
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          onClick={event => {
+            event.stopPropagation()
+            setZoom(true)
+          }}
+          className={`grid ${className} flex-shrink-0 cursor-zoom-in place-items-center overflow-hidden rounded-xl border border-border bg-bg-primary/60`}
+        >
+          {frame}
+        </button>
       ) : (
-        <Camera size={18} className="text-text-muted" aria-hidden />
+        <div
+          role="img"
+          aria-label={label}
+          className={`grid ${className} flex-shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-bg-primary/60`}
+        >
+          {frame}
+        </div>
       )}
-    </div>
+      {zoom && ready ? (
+        <ImageZoomOverlay src={photo.url} alt={label} onClose={() => setZoom(false)} />
+      ) : null}
+    </>
   )
 }
 
@@ -334,6 +363,7 @@ function SortGuideInner() {
   const [replanning, setReplanning] = useState(null)
   const [holoTicks, setHoloTicks] = useState({})
   const [expandedChoices, setExpandedChoices] = useState({})
+  const [scanCheckReverse, setScanCheckReverse] = useState(false)
   const [findCardItem, setFindCardItem] = useState(null)
 
   useEffect(() => {
@@ -432,20 +462,63 @@ function SortGuideInner() {
     }
   }
 
-  async function skipItem(item) {
-    if (saving) return
+  async function skipPhotos(targetItems) {
+    const list = (Array.isArray(targetItems) ? targetItems : []).filter(Boolean)
+    if (saving || list.length === 0) return
     setSaving(true)
     try {
-      await resolveScanJobItem(jobId, item.id, null, {
-        reviewGroup: item.matches?.length ? 'needsReview' : 'failed',
-      })
-      await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
-      await viewQuery.refetch()
+      for (const item of list) {
+        await resolveScanJobItem(jobId, item.id, null, {
+          reviewGroup: item.matches?.length ? 'needsReview' : 'failed',
+        })
+      }
     } catch (error) {
       toast.error(getApiErrorMessage(error, t('sortCards.guide.answerFailed')))
     } finally {
+      await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
+      try {
+        await viewQuery.refetch()
+      } catch {
+        // The view still refreshes on the next poll or reload.
+      }
       setSaving(false)
     }
+  }
+
+  async function skipItem(item) {
+    await skipPhotos([item])
+  }
+
+  async function reopenSkippedItem(item) {
+    if (saving || !item?.id) return null
+    setSaving(true)
+    let updated = null
+    try {
+      updated = await reopenScanJobItem(jobId, item.id)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, t('sortCards.guide.answerFailed')))
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
+      try {
+        await viewQuery.refetch()
+      } catch {
+        // The view still refreshes on the next poll or reload.
+      }
+      setSaving(false)
+    }
+    return updated
+  }
+
+  async function openFixCard(item) {
+    if (saving || !item) return
+    if (item.reviewOutcome?.result !== 'dismissed') {
+      setFindCardItem(item)
+      return
+    }
+    const reopened = await reopenSkippedItem(item)
+    setFindCardItem(reopened || {
+      ...item, resolved: false, reviewOutcome: null,
+    })
   }
 
   function goStage(next) {
@@ -951,6 +1024,10 @@ function SortGuideInner() {
       const answered = Boolean(choice && typeof choice.card_id === 'string' && choice.card_id)
       return answered || unsure.includes(item)
     }))
+    const noSuggestionTargets = noSuggestionSortItems(items, choices)
+    const skippedPhotos = sortItemsReverseScan(items.filter(item => (
+      item?.resolved && item?.reviewOutcome?.result === 'dismissed'
+    )))
     return (
       <div className="mx-auto max-w-xl space-y-4 pb-6">
         {backToSort}
@@ -963,6 +1040,17 @@ function SortGuideInner() {
           <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
             {t('sortCards.guide.whichCardEmpty')}
           </p>
+        ) : null}
+        {noSuggestionTargets.length >= 2 ? (
+          <button
+            type="button"
+            data-skip-no-suggestions="true"
+            disabled={saving}
+            onClick={() => void skipPhotos(noSuggestionTargets)}
+            className="btn-secondary min-h-11 w-full justify-center text-xs disabled:opacity-50"
+          >
+            {saving ? t('sortCards.guide.skipping') : t('sortCards.guide.skipAllNoSuggestions')}
+          </button>
         ) : null}
         {whichCardItems.length > 0 ? (
           <div className="space-y-3">
@@ -988,6 +1076,46 @@ function SortGuideInner() {
               />
             ))}
           </div>
+        ) : null}
+        {skippedPhotos.length > 0 ? (
+          <section className="space-y-2" aria-label={t('sortCards.guide.skippedPhotos')}>
+            <h2 className="text-xs font-black uppercase tracking-[0.12em] text-text-muted">
+              {t('sortCards.guide.skippedPhotos')}
+            </h2>
+            <div className="space-y-2">
+              {skippedPhotos.map(item => {
+                const context = sortRecognizedSummary(item)
+                return (
+                  <div
+                    key={item.id}
+                    data-sort-skipped={item.id}
+                    className="flex items-center gap-2 rounded-2xl border border-border bg-bg-card p-2"
+                  >
+                    <SortThumbnail jobId={jobId} item={item} record={null} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold uppercase tracking-[0.1em] text-text-muted">
+                        {fill(t('sortCards.guide.photoNumber'), { number: Number(item.position ?? 0) + 1 })}
+                      </p>
+                      <p className="truncate text-sm font-semibold text-text-primary">
+                        {context.name || t('sortCards.guide.noSuggestions')}
+                      </p>
+                      {context.meta ? (
+                        <p className="truncate text-[11px] text-text-muted">{context.meta}</p>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void reopenSkippedItem(item)}
+                      className="btn-secondary min-h-11 flex-shrink-0 px-3 text-xs disabled:opacity-50"
+                    >
+                      {t('sortCards.guide.showAgain')}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
         ) : null}
         {orderedMissingQuestions.length > 0 ? (
           <div className="space-y-3">
@@ -1185,6 +1313,141 @@ function SortGuideInner() {
             nextDisabled={saving || stageBlocked(view, 'finish')}
           />
         )}
+      </div>
+    )
+  }
+
+  if (currentStage === 'scan_check') {
+    const scanRows = sortScanCheckRows(items, verdictsById)
+    const orderedScanRows = scanCheckReverse ? [...scanRows].reverse() : scanRows
+    const detectedCount = scanRows.filter(row => row.detected).length
+    const withoutCount = scanRows.length - detectedCount
+    return (
+      <div className="mx-auto max-w-xl space-y-4 pb-6">
+        {backToSort}
+        <StepHeader
+          step={SORT_STAGE_STEP.scan_check}
+          title={t('sortCards.guide.scanCheckTitle')}
+          subtitle={t('sortCards.guide.scanCheckSubtitle')}
+        />
+        <div className="space-y-2 rounded-2xl border border-border bg-bg-card p-3">
+          <p
+            data-scan-check-summary="true"
+            className="text-sm font-semibold text-text-primary"
+          >
+            {fill(t('sortCards.guide.scanCheckSummary'), {
+              photos: scanRows.length,
+              cards: detectedCount,
+              without: withoutCount,
+            })}
+          </p>
+          <button
+            type="button"
+            data-scan-order-toggle="true"
+            aria-pressed={scanCheckReverse}
+            onClick={() => setScanCheckReverse(previous => !previous)}
+            className="btn-secondary min-h-11 w-full justify-center text-xs"
+          >
+            <ArrowUpDown size={14} aria-hidden="true" />
+            {scanCheckReverse
+              ? t('sortCards.guide.scanCheckPileOrder')
+              : t('sortCards.guide.scanCheckScanOrder')}
+          </button>
+        </div>
+        {scanRows.length === 0 ? (
+          <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">
+            {t('sortCards.guide.scanCheckEmpty')}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {orderedScanRows.map(row => {
+              const item = row.item
+              const finishText = row.variant ? finishLabel(t, row.variant) : ''
+              const details = [row.meta, finishText, row.condition].filter(Boolean).join(' · ')
+              const contextText = [row.contextName, row.contextMeta].filter(Boolean).join(' · ')
+              return (
+                <article
+                  key={item.id}
+                  data-scan-check={item.id}
+                  data-scan-check-detected={row.detected ? 'true' : 'false'}
+                  className={`flex items-start gap-2 rounded-2xl border p-2 ${
+                    row.detected
+                      ? 'border-border bg-bg-card'
+                      : 'border-yellow/50 bg-yellow/10'
+                  }`}
+                >
+                  <PhotoThumb
+                    jobId={jobId}
+                    item={item}
+                    label={fill(t('sortCards.guide.photoNumber'), { number: row.photoNumber })}
+                    className="h-20 w-[58px]"
+                  />
+                  {row.detected ? (
+                    <div className="w-10 flex-shrink-0">
+                      <CatalogueArtwork
+                        record={row.record}
+                        size="small"
+                        zoomable
+                        zoomLabel={t('card.zoomImage')}
+                      />
+                    </div>
+                  ) : null}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-text-muted">
+                      {fill(t('sortCards.guide.photoNumber'), { number: row.photoNumber })}
+                    </p>
+                    <p className={`break-words text-sm font-semibold ${
+                      row.detected ? 'text-text-primary' : 'text-yellow'
+                    }`}
+                    >
+                      {row.detected
+                        ? row.name
+                        : t('sortCards.guide.scanCheckNoCard')}
+                    </p>
+                    {details ? (
+                      <p className="break-words text-xs text-text-secondary">{details}</p>
+                    ) : null}
+                    {!row.detected && contextText ? (
+                      <p className="break-words text-[11px] text-text-muted">{contextText}</p>
+                    ) : null}
+                    {!view.plan ? (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void openFixCard(item)}
+                        className="btn-secondary mt-1 min-h-11 px-3 text-xs disabled:opacity-50"
+                      >
+                        <Search size={12} aria-hidden="true" />
+                        {t('sortCards.guide.fixCard')}
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        )}
+        {findCardItem ? (
+          <FindCardDialog
+            jobId={jobId}
+            item={findCardItem}
+            t={t}
+            onClose={() => setFindCardItem(null)}
+            onPicked={(_updatedItem, match) => {
+              const itemId = findCardItem.id
+              setFindCardItem(null)
+              void submitChoices({ [String(itemId)]: { card_id: match.id } })
+            }}
+          />
+        ) : null}
+        <GuideFooter
+          back={{
+            onClick: () => goStage(previousSortStage('scan_check')),
+            disabled: saving,
+          }}
+          next={() => goStage(nextSortStage('scan_check'))}
+          nextDisabled={saving}
+        />
       </div>
     )
   }

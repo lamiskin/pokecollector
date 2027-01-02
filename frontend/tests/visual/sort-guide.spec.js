@@ -543,6 +543,8 @@ async function openSortList(page, options = {}) {
   await expect(page.getByRole('heading', { name: 'Which finish are these?' })).toBeVisible()
   await page.getByRole('button', { name: /^Reverse/ }).first().click()
   await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
   const compareCard = page.locator('article', { hasText: 'Compare Card' })
   await compareCard.getByRole('button', { name: 'Put the new one in' }).click()
@@ -620,6 +622,8 @@ test('duplicate question shows the real card name and both pictures', async ({ p
   }, USER)
   await installSortApi(page, { duplicateQuestion: true })
   await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
   const article = page.locator('article', { hasText: 'Another Ember Pup is in this pile' })
   await expect(article).toBeVisible()
@@ -685,7 +689,7 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
 
   await page.goto('/sort/42')
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
-  await expect(page.getByText('Step 2 of 6')).toBeVisible()
+  await expect(page.getByText('Step 2 of 7')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
   const emberMatch = page.locator('[data-sort-match="101"]')
@@ -707,6 +711,8 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page.getByText('Every finish is clear.')).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
 
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
   const compareCard = page.locator('article', { hasText: 'Compare Card' })
   await expect(compareCard.locator('img')).toHaveCount(2)
@@ -1031,6 +1037,8 @@ test('holo list sends every holo answer in one request', async ({ page }) => {
     1: { special: true },
     2: { special: false },
   })
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
 })
 
@@ -1097,6 +1105,10 @@ test('colour question offers its ten colours and answers its item_id', async ({ 
     },
   })
   await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Which colour is Mystery Mon?' })).toBeVisible()
   await expect(page.getByText('The card list has no colour for it. Its family will be kept together under this one.')).toBeVisible()
   await expect(page.getByText('Choose a colour first')).toBeVisible()
@@ -1105,8 +1117,7 @@ test('colour question offers its ten colours and answers its item_id', async ({ 
   await expect(group.getByRole('button', { name: 'Fire' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await group.getByRole('button', { name: 'Fire' }).click()
-  await expect.poll(() => fixture.choicesWrites.length).toBe(1)
-  expect(fixture.choicesWrites[0]).toEqual({ 7: { section: 'fire' } })
+  await expect.poll(() => fixture.choicesWrites.at(-1)).toEqual({ 7: { section: 'fire' } })
 })
 
 test('unknown section question offers the job sections', async ({ page }) => {
@@ -1124,6 +1135,10 @@ test('unknown section question offers the job sections', async ({ page }) => {
     }),
   })
   await page.goto('/sort/42')
+  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Which section is Mystery Item?' })).toBeVisible()
   const group = page.getByRole('group', { name: 'Which section is Mystery Item?' })
   await expect(group.getByRole('button')).toHaveCount(2)
