@@ -128,6 +128,8 @@ def displayed_destination(record, setup):
 
 
 def is_staying_record(record):
+    if record.get("wanted") is True:
+        return False
     if record.get("verdict") in {"keep", "same", "stay", "missing"}:
         return True
     if record.get("reason") in {"duplicate", "duplicate_owned", "duplicate_other"} and record.get("verdict") == "stay":
@@ -1086,8 +1088,56 @@ class SortInvariantCases(unittest.TestCase):
                     f"seed {seed} {stage}: loser {item_id} is not labelled {expected_reason}",
                 )
 
+    def _assert_wanted_tasks_consistent(self, seed, stage, view):
+        tasks = [
+            task for task in ((view.get("plan") or {}).get("tasks") or [])
+            if isinstance(task, dict)
+        ]
+        verdicts = view.get("verdicts") if isinstance(view.get("verdicts"), dict) else {}
+        self.db.expire_all()
+        binder_rows = {int(row.id): row for row in self.db.query(Binder).all()}
+        wanted_task_items = set()
+        for task in tasks:
+            if task.get("wanted") is not True:
+                continue
+            to = task.get("to") if isinstance(task.get("to"), dict) else {}
+            self.assertEqual(
+                to.get("kind"), "pocket",
+                f"seed {seed} {stage}: wanted task {task.get('id')} does not target a pocket",
+            )
+            binder = binder_rows.get(int(to.get("binder_id")))
+            self.assertIsNotNone(binder, f"seed {seed} {stage}: wanted task binder missing")
+            self.assertIsNot(binder.show_wishes is False, True,
+                             f"seed {seed} {stage}: wanted task targets a hidden-wishes binder")
+            marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
+            mark = marks.get(str(to.get("page")))
+            if mark is None:
+                mark = marks.get(to.get("page"))
+            self.assertNotEqual(
+                mark, "ordered",
+                f"seed {seed} {stage}: wanted task targets an ordered page",
+            )
+            if task.get("item_id") is not None:
+                record = verdicts.get(str(task.get("item_id")))
+                self.assertIsInstance(
+                    record, dict,
+                    f"seed {seed} {stage}: wanted task {task.get('id')} has no record",
+                )
+                self.assertIs(
+                    record.get("wanted"), True,
+                    f"seed {seed} {stage}: wanted task {task.get('id')} record is not marked wanted",
+                )
+                wanted_task_items.add(str(task.get("item_id")))
+        for key, record in verdicts.items():
+            if isinstance(record, dict) and record.get("wanted") is True:
+                self.assertIn(
+                    str(record.get("item_id")), wanted_task_items,
+                    f"seed {seed} {stage}: wanted record {key} has no wanted task",
+                )
+
     def assert_plan_view_invariants(self, seed, stage, view, setup):
         self._assert_duplicate_question_invariants(seed, stage, view)
+        self._assert_wanted_tasks_consistent(seed, stage, view)
         plan = view.get("plan") if isinstance(view.get("plan"), dict) else {}
         tasks = plan.get("tasks") if isinstance(plan.get("tasks"), list) else []
         self._assert_task_order(seed, tasks)
@@ -1197,10 +1247,15 @@ class SortInvariantCases(unittest.TestCase):
                 self.fail(f"seed {seed} {stage}: record {item_key} has {len(record_tasks)} tasks: {record_tasks}")
             if record_tasks:
                 task = record_tasks[0]
-                self.assertNotIn(
-                    record.get("verdict"), {"keep", "same", "stay", "missing"},
-                    f"seed {seed} {stage}: staying record {item_key} has a task {task}",
-                )
+                if not (
+                    record.get("wanted") is True
+                    and record.get("verdict") in {"keep", "same", "stay"}
+                    and task.get("wanted") is True
+                ):
+                    self.assertNotIn(
+                        record.get("verdict"), {"keep", "same", "stay", "missing"},
+                        f"seed {seed} {stage}: staying record {item_key} has a task {task}",
+                    )
                 self.assertIsNone(
                     record.get("box_reason") if task.get("kind") == "put" else None,
                     f"seed {seed} {stage}: put record {item_key} has box reason",
@@ -2364,6 +2419,104 @@ class SortInvariantsSqliteTests(SortInvariantCases):
             with self.subTest(seed=seed):
                 self.run_organise_seed(seed)
 
+    # ── wanted pockets and whole families outside ordered pages ──────────
+
+    def test_wanted_pocket_scenario_and_untick_restores_wish(self):
+        card = self.add_card("Torkoal", id="inv-wanted_en", dex_ids=[324], types=["Fire"])
+        wish_binder = self.add_binder("Invariant Wishes", 2, {})
+        wish = BinderWish(
+            id="44444444-4444-4444-8444-444444444444",
+            binder_id=wish_binder.id, page=1, slot=2, card_id=card.id,
+            variant="Normal", condition="NM",
+        )
+        self.db.add(wish)
+        self.db.commit()
+        wish_id = wish.id
+        job, items = self.make_job([card])
+        view = self.begin(job)
+        view = self.file_pile(job, view)
+        self.db.expire_all()
+        self.assertEqual(self._wish_rows()[wish_id]["slot"], 2)
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        plan_view = planned.json()
+        task = next(entry for entry in plan_view["plan"]["tasks"] if entry.get("wanted"))
+        self.assertEqual(task["to"]["binder_id"], wish_binder.id)
+        self.assert_plan_view_invariants(0, "wanted plan", plan_view, self.setup_value)
+        before = self.physical_snapshot()
+        current = self.tick(job, task["id"], True, plan_view["rev"])
+        tick_record = current["ticks"][task["id"]]
+        self._assert_wish_ops(0, "wanted tick", task, tick_record)
+        self.assertNotIn(wish_id, self._wish_rows())
+        unticked = self.tick(job, task["id"], False, current["rev"])
+        self._assert_snapshots_equal(0, "wanted untick", before, self.physical_snapshot())
+        self.assertIn(wish_id, self._wish_rows())
+        self.assertFalse(unticked["ticks"])
+
+    def test_whole_family_outside_ordered_scenario(self):
+        horsea = self.add_card("Horsea", id="inv-116_en", dex_ids=[116], types=["Water"])
+        seadra = self.add_card("Seadra", id="inv-117_en", dex_ids=[117], types=["Water"])
+        kingdra = self.add_card("Kingdra", id="inv-230_en", dex_ids=[230], types=["Water"])
+        ordered = self.add_binder("Invariant Ordered", 14, {
+            **{str(page): "ordered" for page in range(1, 14)},
+            "_ordered": {"dex": [1, 151], "label": "Demo Run"},
+            "14": "water",
+        })
+        self.place_owned(horsea, ordered, page=10, slots=(8,))
+        self.place_owned(seadra, ordered, page=10, slots=(9,))
+        self.setup_value = {**self.setup_value, "wholeFamilies": True}
+        self._write_setup()
+        ordered_before = self._ordered_placement_rows()
+        job, items = self.make_job([kingdra])
+        view = self.begin(job)
+        view = self.file_pile(job, view)
+        planned = self.plan(job)
+        self.assertEqual(planned.status_code, 200, planned.text)
+        plan_view = planned.json()
+        task = next(
+            entry for entry in plan_view["plan"]["tasks"]
+            if str(entry.get("item_id")) == str(items[0].id)
+        )
+        self.assertEqual((task["to"]["binder_id"], task["to"]["page"]), (ordered.id, 14))
+        self.assert_plan_view_invariants(0, "whole family plan", plan_view, self.setup_value)
+        before = self.physical_snapshot()
+        ticked = self.tick(job, task["id"], True, plan_view["rev"])
+        tick_record = ticked["ticks"][task["id"]]
+        self._assert_wish_ops(0, "whole family tick", task, tick_record)
+        self.db.expire_all()
+        wishes = self.db.query(BinderWish).filter(
+            BinderWish.binder_id == ordered.id, BinderWish.page == 14,
+        ).all()
+        self.assertEqual(sorted(wish.dex_id for wish in wishes), [116, 117])
+        self._assert_ordered_placements_unchanged(
+            0, "whole family tick", ordered_before, self._ordered_placement_rows(),
+        )
+        self.tick(job, task["id"], False, ticked["rev"])
+        self._assert_snapshots_equal(0, "whole family untick", before, self.physical_snapshot())
+        self._assert_ordered_placements_unchanged(
+            0, "whole family untick", ordered_before, self._ordered_placement_rows(),
+        )
+
+        close = self.client.post(f"/api/sort/jobs/{job.id}/close")
+        self.assertEqual(close.status_code, 200, close.text)
+        # Setting off: the same outside member stays lone in the Singles box.
+        self.setup_value = {**self.setup_value, "wholeFamilies": False}
+        self._write_setup()
+        job2, items2 = self.make_job([kingdra])
+        view2 = self.begin(job2)
+        view2 = self.file_pile(job2, view2)
+        planned2 = self.plan(job2)
+        self.assertEqual(planned2.status_code, 200, planned2.text)
+        task2 = next(
+            entry for entry in planned2.json()["plan"]["tasks"]
+            if str(entry.get("item_id")) == str(items2[0].id)
+        )
+        self.assertEqual(task2["kind"], "box")
+        self.assertEqual(task2["reason"], "lone")
+        self._assert_ordered_placements_unchanged(
+            0, "whole family off", ordered_before, self._ordered_placement_rows(),
+        )
+
     # ── negative controls: every invariant rejects a broken version ──────
 
     def test_negative_controls_each_invariant_catches_a_broken_case(self):
@@ -2702,6 +2855,39 @@ class SortInvariantsSqliteTests(SortInvariantCases):
             self._assert_organise_ordered_offers(
                 0, no_offer_preview, [control_swap_task],
             )
+
+        # Wanted-task invariants reject a task in a hidden-wishes binder, an
+        # ordered page, or a record without the wanted mark.
+        control_binder = self.add_binder("Wanted Control", 2, {})
+        hidden_binder = self.add_binder("Hidden Control", 2, {})
+        hidden_binder.show_wishes = False
+        self.db.commit()
+        wanted_card = self.add_card("Wanted Control Card", dex_ids=[324], types=["Fire"])
+        wanted_record = {
+            "item_id": 1, "verdict": "new", "wanted": True,
+            "place": {"binder_id": control_binder.id, "page": 1, "slot": 1},
+        }
+        good_wanted_view = {
+            "verdicts": {"1": wanted_record},
+            "plan": {"tasks": [{
+                "id": "put:1", "kind": "put", "item_id": 1,
+                "wanted": True, "card_id": wanted_card.id,
+                "to": {"kind": "pocket", "binder_id": control_binder.id, "page": 1, "slot": 1},
+            }]},
+        }
+        self._assert_wanted_tasks_consistent(0, "control", good_wanted_view)
+        hidden_view = copy.deepcopy(good_wanted_view)
+        hidden_view["plan"]["tasks"][0]["to"]["binder_id"] = hidden_binder.id
+        with self.assertRaises(AssertionError):
+            self._assert_wanted_tasks_consistent(0, "control", hidden_view)
+        unmarked_record_view = copy.deepcopy(good_wanted_view)
+        unmarked_record_view["verdicts"]["1"].pop("wanted")
+        with self.assertRaises(AssertionError):
+            self._assert_wanted_tasks_consistent(0, "control", unmarked_record_view)
+        missing_task_view = copy.deepcopy(good_wanted_view)
+        missing_task_view["plan"]["tasks"] = []
+        with self.assertRaises(AssertionError):
+            self._assert_wanted_tasks_consistent(0, "control", missing_task_view)
 
         # Wanted pockets shown on the spread must match the wishes ticking creates.
         good_wanted = [{

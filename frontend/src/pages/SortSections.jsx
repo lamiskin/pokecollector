@@ -210,6 +210,7 @@ export default function SortSections() {
     const next = { ...(current || {}) }
     if (patch.character !== undefined) next.character = patch.character
     if (patch.regional !== undefined) next.regional = patch.regional
+    if (patch.wholeFamilies !== undefined) next.wholeFamilies = patch.wholeFamilies
     if (patch.special && typeof patch.special === 'object') {
       next.special = { ...(current?.special || {}), ...patch.special }
     }
@@ -385,6 +386,8 @@ export default function SortSections() {
     }))
     .filter(item => item.count < roomTarget)
   const hasAnySpare = ROOM_SECTIONS.some(key => Boolean(spares[key]))
+  const hasOrderedSection = binders.some(binder => orderedPages(binder).length > 0)
+  const wholeFamiliesOn = options?.wholeFamilies === true
   const boxName = roomInfo.boxBinderName || t('sortCards.start.boxHeading')
   const binderName = id => binders.find(binder => binder.id === id)?.name || t('sortCards.binder')
 
@@ -503,6 +506,43 @@ export default function SortSections() {
               onChange={patch => updateOrdered(currentBinder.id, patch)}
               disabled={!online}
             />
+          )}
+
+          {hasOrderedSection && options && (
+            <button
+              type="button"
+              aria-pressed={wholeFamiliesOn}
+              disabled={!online || savingOptions}
+              onClick={() => void updateOption({ wholeFamilies: !wholeFamiliesOn })}
+              className={`flex w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left transition-colors disabled:opacity-50 ${
+                wholeFamiliesOn
+                  ? 'border-green bg-green/10'
+                  : 'border-border bg-bg-card'
+              }`}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-text-primary">
+                  {t('sortCards.options.wholeFamilies')}
+                </span>
+                <span className="block text-xs text-text-secondary">
+                  {t('sortCards.options.wholeFamiliesDesc')}
+                </span>
+              </span>
+              <span
+                className={`relative h-6 w-11 flex-shrink-0 rounded-full transition-colors ${
+                  wholeFamiliesOn
+                    ? 'bg-green'
+                    : 'border border-border bg-bg-elevated'
+                }`}
+                aria-hidden="true"
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    wholeFamiliesOn ? 'translate-x-5' : ''
+                  }`}
+                />
+              </span>
+            </button>
           )}
 
           <section className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">

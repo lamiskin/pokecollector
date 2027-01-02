@@ -198,17 +198,24 @@ test('where should these go and the tick page render the same shared destination
   const project = testInfo.project.name
 
   await page.goto('/sort/143')
-  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
-  const pocketRow = page.locator('article', { hasText: 'Shared Pocket' })
-  const blockedRow = page.locator('article', { hasText: 'Shared Blocked' })
-  const loneRow = page.locator('article', { hasText: 'Shared Lone' })
-  await expect(pocketRow).toContainText('Black Binder · Page 2, pocket 5')
-  await expect(blockedRow).toContainText('Waits in Singles Box until the protected page is changed')
-  await expect(loneRow).toContainText('Waits in Singles Box for its family')
+  await expect(page.getByRole('heading', { name: 'Review your cards' })).toBeVisible()
+  const openDetail = async id => {
+    const row = page.locator(`[data-review-row="${id}"]`)
+    if (await row.locator('[data-review-row-detail]').count() === 0) {
+      await row.locator('[data-review-row-open]').click()
+    }
+    return row.locator('[data-review-row-detail]')
+  }
+  const pocketDetail = await openDetail(701)
+  await expect(pocketDetail).toContainText('Black Binder · Page 2, pocket 5')
+  const blockedDetail = await openDetail(702)
+  await expect(blockedDetail).toContainText('Waits in Singles Box until the protected page is changed')
+  const loneDetail = await openDetail(703)
+  await expect(loneDetail).toContainText('Waits in Singles Box for its family')
   // Both box rows name the same binder as the shared fixture.
   for (const spec of SHARED_DESTINATIONS.slice(1)) {
-    await expect(page.locator('article', { hasText: spec.name }))
-      .toContainText(spec.destination.binderName)
+    const detail = await openDetail(spec.itemId)
+    await expect(detail).toContainText(spec.destination.binderName)
   }
   await page.screenshot({ path: `${SHOTS}/${project}-shared-place.png`, fullPage: true })
 

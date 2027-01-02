@@ -75,6 +75,7 @@ def normalize_sort_setup(raw) -> dict:
         "special": options["special"],
         "character": options["character"],
         "regional": options["regional"],
+        "wholeFamilies": options["wholeFamilies"],
     }
 
 
@@ -115,6 +116,7 @@ def save_sort_options(db: Session, user_id: int, options) -> dict:
     setup["special"] = normalized["special"]
     setup["character"] = normalized["character"]
     setup["regional"] = normalized["regional"]
+    setup["wholeFamilies"] = normalized["wholeFamilies"]
     return save_sort_setup(db, user_id, setup)
 
 

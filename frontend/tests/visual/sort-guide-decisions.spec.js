@@ -69,6 +69,7 @@ function baseRecord(id, position, name, copy, extra = {}) {
 
 function installGuide(page, { placeOnly = false } = {}) {
   let rev = 1
+  const choiceWrites = []
   const choices = placeOnly
     ? { _stage: 'place', 503: { decision: 'keep_both' } }
     : { _stage: 'choose' }
@@ -89,7 +90,7 @@ function installGuide(page, { placeOnly = false } = {}) {
             },
           }),
         },
-        questions: [], places: {}, plan: null, ticks: {},
+        questions: [], places: {}, plan: null, ticks: {}, holos: [],
       }
     }
     const questions = []
@@ -150,7 +151,7 @@ function installGuide(page, { placeOnly = false } = {}) {
         item(501, 0, 'compare'), item(502, 1, 'protected'),
         item(503, 2, 'ordered'), item(504, 3, 'holder'),
       ],
-      verdicts, questions, places: {}, plan: null, ticks: {},
+      verdicts, questions, places: {}, plan: null, ticks: {}, holos: [],
     }
   }
 
@@ -192,8 +193,10 @@ function installGuide(page, { placeOnly = false } = {}) {
       if (path === `/api/sort/jobs/${jobId}/begin` && method === 'POST') return json(buildView())
       if (path === `/api/sort/jobs/${jobId}/choices` && method === 'PUT') {
         const body = request.postDataJSON() || {}
+        choiceWrites.push(body.choices)
         for (const [key, value] of Object.entries(body.choices || {})) {
-          choices[key] = { ...(choices[key] || {}), ...(value || {}) }
+          if (value === null) delete choices[key]
+          else choices[key] = { ...(choices[key] || {}), ...value }
         }
         rev += 1
         return json(buildView())
@@ -202,7 +205,7 @@ function installGuide(page, { placeOnly = false } = {}) {
     })
   }
 
-  return { mount }
+  return { mount, choiceWrites }
 }
 
 async function expectDecisionLabels(buttons, labels) {
@@ -227,101 +230,86 @@ async function assertSingleRow(buttons) {
     expect(boxes[index].x).toBeGreaterThan(boxes[index - 1].x)
     expect(Math.abs(boxes[index].width - boxes[0].width)).toBeLessThanOrEqual(2)
   }
-  return boxes.map(box => box.y)
 }
 
-test('decision buttons stay on one row in order and ordered upgrade wording matches the planner', async ({ page, isMobile }, testInfo) => {
+test('review carousel decision buttons stay on one row in order and ordered upgrade wording matches the planner', async ({ page, isMobile }, testInfo) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 900 })
   const project = testInfo.project.name
   const fixture = installGuide(page)
   await fixture.mount(page)
   await page.goto('/sort/142')
+  await expect(page.getByRole('heading', { name: 'Question 1 of 4' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
 
-  const compare = page.locator('article', { hasText: 'compare' })
-  await expect(compare).toContainText('Red Binder · Page 27, pocket 1')
-  const compareButtons = compare.locator('[data-decision-row] button')
-  await expectDecisionLabels(compareButtons, ['Put the new one in', 'Keep both', 'Keep mine'])
-  await expect(compareButtons.nth(0)).not.toHaveAttribute('data-recommended', 'true')
-  await assertSingleRow(compareButtons)
-
-  const protectedCard = page.locator('article', { hasText: 'protected' })
-  await expect(protectedCard).toContainText('Red Binder · Page 27, pocket 4 · Protected')
-  const protectedButtons = protectedCard.locator('[data-decision-row] button')
-  await expectDecisionLabels(protectedButtons, ['Keep this one too', 'Keep mine'])
-  await assertSingleRow(protectedButtons)
-
-  const ordered = page.locator('article').filter({
-    has: page.getByRole('heading', { name: 'ordered', exact: true }),
-  })
-  await expect(ordered).toContainText('Black Binder · Page 1, pocket 2 · Ordered')
-  const orderedButtons = ordered.locator('[data-decision-row] button')
-  await expectDecisionLabels(orderedButtons, ['Swap it in', 'Keep mine'])
-  await expect(orderedButtons.nth(0)).toHaveAttribute('data-recommended', 'true')
-  await expect(orderedButtons.nth(0)).toContainText('Recommended')
-  await expect(orderedButtons.nth(0)).toHaveAccessibleName(/Recommended/)
-  await assertSingleRow(orderedButtons)
-  await expect(ordered).toContainText('Your current copy moves to Starting Binder.')
-
-  const holder = page.locator('article', { hasText: 'Holder' })
-  const holderButtons = holder.locator('[data-decision-row] button')
+  // Top of the stack first: the automatically decided holder copy asks for its
+  // decision, with the old plan's recommendation.
+  const holderButtons = page.locator('[data-review-decision-row] button')
   await expectDecisionLabels(holderButtons, ['Put the new one in', 'Keep both', 'Keep mine'])
   await expect(holderButtons.nth(2)).toHaveAttribute('data-recommended', 'true')
-  await expect(holderButtons.nth(2)).toContainText('Recommended')
+  await expect(holderButtons.nth(2)).toContainText('Suggested')
   await expect(holderButtons.nth(2)).toHaveAccessibleName(/Keep mine.*Recommended/)
   await expect(holderButtons.nth(0)).not.toHaveAttribute('data-recommended', 'true')
   await assertSingleRow(holderButtons)
-  await expect(holder).toContainText('Recommended: Keep mine. Pick another to change it.')
-  await holderButtons.nth(0).click()
-  await expect(page.locator('[data-sort-answered="choose:504"]')).toContainText('Put the new one in')
-  await expect(page.locator('article').filter({
-    has: page.getByRole('heading', { name: 'holder', exact: true }),
-  })).toHaveCount(0)
+  await expect(page.locator('[data-review-copy="copy:holder"]')).toContainText('Black Binder · Page 1, pocket 6 · Ordered')
+
+  await page.locator('[data-review-question-dot="keep_both:503"]').click()
+  await expect(page.locator('[data-review-decision-row] button')).toHaveCount(2)
+  await expectDecisionLabels(page.locator('[data-review-decision-row] button'), ['Swap it in', 'Keep mine'])
+  await expect(page.locator('[data-review-decision-row] button').nth(0)).toHaveAttribute('data-recommended', 'true')
+  await expect(page.locator('[data-review-decision-row] button').nth(0)).toContainText('Suggested')
+  await expect(page.locator('[data-ordered-upgrade-note="true"]')).toContainText('Your current copy moves to Starting Binder.')
+  await expect(page.locator('[data-review-copy="copy:ordered"]')).toContainText('Black Binder · Page 1, pocket 2 · Ordered')
+
+  await page.locator('[data-review-question-dot="keep_both:502"]').click()
+  await expectDecisionLabels(page.locator('[data-review-decision-row] button'), ['Keep this one too', 'Keep mine'])
+  await expect(page.locator('[data-review-copy="copy:protected"]')).toContainText('Red Binder · Page 27, pocket 4 · Protected')
+
+  await page.locator('[data-review-question-dot="compare:501"]').click()
+  await expectDecisionLabels(page.locator('[data-review-decision-row] button'), ['Put the new one in', 'Keep both', 'Keep mine'])
+  await expect(page.locator('[data-review-decision-row] button').nth(0)).not.toHaveAttribute('data-recommended', 'true')
+  await expect(page.locator('[data-review-copy="copy:compare"]')).toContainText('Red Binder · Page 27, pocket 1')
+  await assertSingleRow(page.locator('[data-review-decision-row] button'))
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
   await page.screenshot({ path: `${SHOTS}/${project}-decisions-rows.png`, fullPage: true })
 
-  // Real keep-both keeps its wording after answering.
-  await protectedButtons.nth(0).click()
-  const protectedSummary = page.locator('[data-sort-answered="choose:502"]')
-  await expect(protectedSummary).toContainText('Keep both')
-  await expect(protectedSummary).not.toContainText('Swap it in')
-
-  // Ordered upgrade answer collapses with the swap wording.
-  await orderedButtons.nth(0).click()
-  await expect(page.locator('article').filter({
-    has: page.getByRole('heading', { name: 'ordered', exact: true }),
-  })).toHaveCount(0)
-  const orderedSummary = page.locator('[data-sort-answered="choose:503"]')
-  await expect(orderedSummary).toContainText('Swap it in')
-  await expect(orderedSummary).toContainText('Your current copy moves to Starting Binder.')
-  await page.screenshot({ path: `${SHOTS}/${project}-ordered-upgrade-collapsed.png`, fullPage: true })
-
-  await orderedSummary.getByRole('button', { name: 'Change answer' }).click()
-  const reopened = page.locator('article').filter({
-    has: page.getByRole('heading', { name: 'ordered', exact: true }),
-  })
-  await expect(reopened).toBeVisible()
-  // The name stays readable beside the verdict pill and Collapse on phones.
-  const nameBox = await reopened.getByRole('heading', { name: 'ordered', exact: true }).boundingBox()
-  expect(nameBox.height).toBeLessThan(44)
-  await expect(reopened).toContainText('Recommended: Swap it in. Pick another to change it.')
-  const reopenedButtons = reopened.locator('[data-decision-row] button')
-  await expectDecisionLabels(reopenedButtons, ['Swap it in', 'Keep mine'])
-  await expect(reopenedButtons.nth(0)).toHaveAttribute('data-chosen', 'true')
-  await expect(reopened).toContainText('Your current copy moves to Starting Binder.')
+  // Answering ordered upgrade sends keep_both, moves on and collapses to the row.
+  await page.locator('[data-review-question-dot="keep_both:503"]').click()
+  await page.locator('[data-review-decision-row] button').nth(0).click()
+  await expect.poll(() => fixture.choiceWrites.some(entry => entry?.['503']?.decision === 'keep_both')).toBe(true)
+  const orderedRow = page.locator('[data-review-row="503"]')
+  await expect(orderedRow).toContainText('Swap it in')
+  await orderedRow.locator('[data-review-change-answer]').click()
+  await expect(page.locator('[data-review-question-card="true"]')).toBeVisible()
+  await expect(page.locator('[data-review-option="keep_both"]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-ordered-upgrade-note="true"]')).toContainText('Your current copy moves to Starting Binder.')
   await page.screenshot({ path: `${SHOTS}/${project}-ordered-upgrade-expanded.png`, fullPage: true })
+
+  // Real keep-both keeps its wording after answering.
+  await page.locator('[data-review-question-dot="keep_both:502"]').click()
+  await page.locator('[data-review-decision-row] button').nth(0).click()
+  await expect.poll(() => fixture.choiceWrites.some(entry => entry?.['502']?.decision === 'keep_both')).toBe(true)
+  await expect(page.locator('[data-review-row="502"]')).toContainText('Keep both')
+  await expect(page.locator('[data-review-row="502"]')).not.toContainText('Swap it in')
+
+  // The holder card switches its answer to swap and updates its row.
+  await page.locator('[data-review-row="504"] [data-review-change-answer]').click()
+  await page.locator('[data-review-decision-row] button').nth(0).click()
+  await expect.poll(() => fixture.choiceWrites.some(entry => entry?.['504']?.decision === 'swap')).toBe(true)
+  await expect(page.locator('[data-review-row="504"]')).toContainText('Put the new one in')
 })
 
-test('place screen uses the ordered swap wording and shared binder location', async ({ page }, testInfo) => {
+test('review shows ordered swap wording and shared binder location', async ({ page }, testInfo) => {
   const project = testInfo.project.name
   const fixture = installGuide(page, { placeOnly: true })
   await fixture.mount(page)
   await page.goto('/sort/143')
-  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
-  const article = page.locator('article', { hasText: 'ordered' })
-  await expect(article).toContainText(
+  await expect(page.getByRole('heading', { name: 'Review your cards' })).toBeVisible()
+  const row = page.locator('[data-review-row="503"]')
+  await expect(row).toContainText('Swap it in')
+  await row.locator('[data-review-row-actions]').click()
+  const detail = row.locator('[data-review-row-detail]')
+  await expect(detail).toContainText(
     'Swap it in: Kanto 1–151 · Black Binder · Page 1, pocket 2; your current copy moves to Starting Binder',
   )
-  await expect(article).toContainText('Swap in the new card')
   await page.screenshot({ path: `${SHOTS}/${project}-place-ordered-upgrade.png`, fullPage: true })
 })

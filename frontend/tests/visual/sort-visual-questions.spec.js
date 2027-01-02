@@ -80,7 +80,7 @@ function handleCommon(path, method, json, route, { sets = false } = {}) {
   return null
 }
 
-test('which card compares, zooms, collapses in reverse scan order and finds a searched card', async ({ page }, testInfo) => {
+test('which card compares, zooms, moves in reverse scan order and finds a searched card', async ({ page }, testInfo) => {
   await installCommon(page, { sets: true })
   const project = testInfo.project.name
   const items = [
@@ -107,7 +107,6 @@ test('which card compares, zooms, collapses in reverse scan order and finds a se
   let choices = {}
   const candidateWrites = []
   const buildView = () => {
-    const answered = Object.keys(choices).filter(key => key !== '_stage')
     const verdicts = {}
     for (const item of items) {
       if (!choices[String(item.id)]?.card_id) continue
@@ -146,7 +145,8 @@ test('which card compares, zooms, collapses in reverse scan order and finds a se
       const body = request.postDataJSON()
       if (body.rev !== rev) return json({ detail: { code: 'stale_rev', rev } }, 409)
       for (const [key, value] of Object.entries(body.choices || {})) {
-        choices[key] = { ...(choices[key] || {}), ...(value || {}) }
+        if (value === null) delete choices[key]
+        else choices[key] = { ...(choices[key] || {}), ...(value || {}) }
       }
       rev += 1
       return json(buildView())
@@ -168,59 +168,60 @@ test('which card compares, zooms, collapses in reverse scan order and finds a se
   })
 
   await page.goto('/sort/142')
+  await expect(page.getByRole('heading', { name: 'Question 1 of 3' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
-  const cards = page.locator('[data-sort-match]')
-  await expect(cards).toHaveCount(3)
-  await expect.poll(() => cards.evaluateAll(elements => elements.map(element => element.getAttribute('data-sort-match'))))
-    .toEqual(['203', '202', '201'])
+  // Top of the stack is asked first: the last scanned photo is question 1.
+  await expect(page.locator('[data-review-question-dot]')).toHaveCount(3)
+  await page.locator('[data-review-photo="true"]').click()
+  const zoom = page.getByRole('dialog')
+  await expect(zoom).toBeVisible()
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(zoom).toHaveCount(0)
+  await page.locator('[data-review-card="true"]').click()
+  const cardZoom = page.getByRole('dialog')
+  await expect(cardZoom).toBeVisible()
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(cardZoom).toHaveCount(0)
+  await expect(page.locator('[data-review-question-card] [data-review-option]')).toHaveCount(2)
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
   await page.screenshot({ path: `${SHOTS}/${project}-guide-which-card-expanded.png`, fullPage: true })
 
-  const top = page.locator('[data-sort-match="203"]')
-  await expect(top.locator('figure img')).toHaveCount(2)
-  await top.getByRole('button', { name: 'Zoom Top Scan A' }).click()
-  const zoom = page.getByRole('dialog')
-  await expect(zoom).toBeVisible()
-  await expect(zoom).toContainText('Top Scan A')
-  await page.getByRole('button', { name: 'Next match' }).click()
-  await expect(zoom).toContainText('Top Scan B')
-  await page.getByRole('button', { name: 'Close' }).click()
-  await expect(zoom).toHaveCount(0)
-
-  await top.getByRole('button', { name: 'Use Top Scan B', exact: true }).click()
-  const topSummary = page.locator('[data-sort-match="203"][data-sort-match-answered="true"]')
-  await expect(topSummary).toContainText('Top Scan B')
-  const summaryZoom = topSummary.locator('button[aria-label^="Zoom"]')
-  await expect(summaryZoom).toBeVisible()
-  await summaryZoom.click()
-  const fullImage = page.getByRole('dialog')
-  await expect(fullImage).toBeVisible()
-  await expect(fullImage).toBeFocused()
-  await expect(fullImage.locator('img').first()).toHaveCSS('object-fit', 'contain')
-  await page.keyboard.press('Escape')
-  await expect(fullImage).toHaveCount(0)
-  await expect(page.locator('[data-sort-match="203"][data-sort-match-answered="true"]')).toBeVisible()
-  await topSummary.getByRole('button', { name: 'Change chosen card: Top Scan B' }).click()
-  await expect(page.locator('[data-sort-match="203"]').getByRole('button', { name: 'Use Top Scan A', exact: true })).toBeVisible()
-  await page.locator('[data-sort-match="203"]').getByRole('button', { name: 'Use Top Scan A', exact: true }).click()
-  await expect(topSummary).toContainText('Top Scan A')
+  // Choose Top Scan B for the first question; it advances to the next photo.
+  await page.locator('[data-review-option="card-top-b_en"]').click()
+  await expect(page.getByRole('heading', { name: 'Question 2 of 3' })).toBeVisible()
+  await expect(page.locator('[data-review-option="card-middle_en"]')).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/${project}-guide-which-card-collapsed.png`, fullPage: true })
 
-  const middle = page.locator('[data-sort-match="202"]')
-  await middle.getByRole('button', { name: 'Not one of these? Find the card' }).click()
+  const topRow = page.locator('[data-review-row="203"]')
+  await expect(topRow).toContainText('Top Scan B')
+  await topRow.locator('[data-review-change-answer]').click()
+  await expect(page.locator('[data-review-option="card-top-b_en"]')).toHaveAttribute('aria-pressed', 'true')
+  await page.locator('[data-review-option="card-top-a_en"]').click()
+  await expect(topRow).toContainText('Top Scan A')
+
+  // The next open photo is the middle one; search for its card by set/number.
+  if (await page.locator('[data-review-question-dot="which_card:202"][aria-current="true"]').count() === 0) {
+    await page.locator('[data-review-question-dot="which_card:202"]').click()
+  }
+  await page.locator('[data-review-action="search"]').click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('Find the card')
   await dialog.getByLabel('Card number').fill('077')
   await expect(dialog.getByRole('button', { name: 'Use this card' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Use this card' }).click()
   await expect(dialog).toHaveCount(0)
-  await expect(page.locator('[data-sort-match="202"][data-sort-match-answered="true"]')).toContainText('Found Card')
+  await expect(page.locator('[data-review-row="202"]')).toContainText('Found Card')
   expect(candidateWrites).toEqual([{ card_id: 'card-found_en' }])
-  await expect(page.locator('[data-sort-match="201"]')).toBeVisible()
+
+  // All rows are listed in stack order, with the remaining question open.
+  const rows = page.locator('[data-review-row]')
+  await expect.poll(() => rows.evaluateAll(elements => elements.map(el => el.getAttribute('data-review-row'))))
+    .toEqual(['203', '202', '201'])
+  await expect(page.locator('[data-review-question-dot="which_card:201"]')).toBeVisible()
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
 })
 
-test('place rows show each family card its own pocket', async ({ page }, testInfo) => {
+test('review rows show each family card its own pocket', async ({ page }, testInfo) => {
   await installCommon(page)
   const project = testInfo.project.name
   const place = {
@@ -280,20 +281,27 @@ test('place rows show each family card its own pocket', async ({ page }, testInf
     return json([])
   })
   await page.goto('/sort/142')
-  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
-  const deino = page.locator('article', { hasText: 'Deino' })
-  const hydreigon = page.locator('article', { hasText: 'Hydreigon' })
+  await expect(page.getByRole('heading', { name: 'Review your cards' })).toBeVisible()
+  const openDetail = async id => {
+    const row = page.locator(`[data-review-row="${id}"]`)
+    if (await row.locator('[data-review-row-detail]').count() === 0) {
+      await row.locator('[data-review-row-actions]').click()
+    }
+    return row.locator('[data-review-row-detail]')
+  }
+  const deino = await openDetail(501)
+  const hydreigon = await openDetail(502)
   await expect(deino).toContainText('Black Binder · Page 28, pocket 6')
   await expect(deino).not.toContainText('pockets')
   await expect(hydreigon).toContainText('Black Binder · Page 28, pocket 10')
   await expect(hydreigon).not.toContainText('pockets')
-  const sneasel = page.locator('article', { hasText: 'Sneasel' })
+  const sneasel = await openDetail(503)
   await expect(sneasel).toContainText('Waits in Singles Box until the protected page is changed')
   await expect(sneasel).toContainText('A relative is in a protected binder or on an unmarked page.')
   await page.screenshot({ path: `${SHOTS}/${project}-guide-place-own-pocket.png`, fullPage: true })
 })
 
-test('preference answers collapse and reopen in reverse scan order with screenshots', async ({ page }, testInfo) => {
+test('preference answers stay in reverse scan order, collapse to rows and reopen with zoom', async ({ page }, testInfo) => {
   await installCommon(page)
   const project = testInfo.project.name
   const copy = name => ({
@@ -380,7 +388,8 @@ test('preference answers collapse and reopen in reverse scan order with screensh
       const body = request.postDataJSON()
       if (body.rev !== rev) return json({ detail: { code: 'stale_rev', rev } }, 409)
       for (const [key, value] of Object.entries(body.choices || {})) {
-        choices[key] = { ...(choices[key] || {}), ...(value || {}) }
+        if (value === null) delete choices[key]
+        else choices[key] = { ...(choices[key] || {}), ...(value || {}) }
       }
       rev += 1
       return json(buildView())
@@ -389,36 +398,35 @@ test('preference answers collapse and reopen in reverse scan order with screensh
   })
 
   await page.goto('/sort/142')
+  await expect(page.getByRole('heading', { name: 'Question 2 of 3' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
-  const topSummary = page.locator('[data-sort-answered="choose:403"]')
-  await expect(topSummary).toContainText('Top Choice')
-  await expect(topSummary).toContainText('Put the new one in')
-  const articles = page.locator('article')
-  await expect(articles).toHaveCount(2)
-  await expect(articles.nth(0)).toContainText('Middle Choice')
-  await expect(articles.nth(0)).toContainText('Black Binder · Page 2, pocket 3')
-  await expect(articles.nth(1)).toContainText('Bottom Choice')
+  // Top of the stack (403) is already answered, so its dot is answered and the
+  // next open question (Middle Choice) is shown first.
+  await expect(page.locator('[data-review-row="403"]')).toContainText('Put the new one in')
+  await expect(page.locator('[data-review-row="402"]')).toContainText('Not answered')
+  await expect(page.locator('[data-review-copy]')).toContainText('Black Binder · Page 2, pocket 3')
+  const copyZoom = page.locator('[data-review-copy] button[aria-label^="Zoom"]').first()
+  await copyZoom.click()
+  const zoom = page.getByRole('dialog')
+  await expect(zoom).toBeVisible()
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(zoom).toHaveCount(0)
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
   await page.screenshot({ path: `${SHOTS}/${project}-guide-preference.png`, fullPage: true })
 
-  await articles.nth(0).getByRole('button', { name: 'Keep both' }).click()
-  await expect(page.locator('article', { hasText: 'Middle Choice' })).toHaveCount(0)
-  const middleSummary = page.locator('[data-sort-answered="choose:402"]')
-  await expect(middleSummary).toContainText('Middle Choice')
-  await expect(middleSummary).toContainText('Keep both')
-  await expect(page.locator('article', { hasText: 'Bottom Choice' })).toBeVisible()
-  const preferenceThumb = middleSummary.locator('button[aria-label^="Zoom"]')
-  await preferenceThumb.click()
-  const preferenceZoom = page.getByRole('dialog')
-  await expect(preferenceZoom).toBeVisible()
-  await expect(preferenceZoom).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.locator('[data-sort-answered="choose:402"]')).toBeVisible()
-  await middleSummary.getByRole('button', { name: 'Change answer' }).click()
-  const reopened = page.locator('article', { hasText: 'Middle Choice' })
-  await expect(reopened).toBeVisible()
-  await reopened.getByRole('button', { name: 'Put the new one in' }).click()
-  await expect(page.locator('article', { hasText: 'Middle Choice' })).toHaveCount(0)
-  await expect(middleSummary).toContainText('Put the new one in')
+  await page.locator('[data-review-option="keep_both"]').click()
+  await expect(page.getByRole('heading', { name: 'Question 3 of 3' })).toBeVisible()
+  await page.locator('[data-review-option="swap"]').click()
+  await expect(page.locator('[data-review-all-answered="true"]')).toBeVisible()
+  // Rows stay in reverse scan order and show the answers.
+  const rows = page.locator('[data-review-row]')
+  await expect.poll(() => rows.evaluateAll(elements => elements.map(el => el.getAttribute('data-review-row'))))
+    .toEqual(['403', '402', '401'])
+  await expect(page.locator('[data-review-row="402"]')).toContainText('Keep both')
+  await expect(page.locator('[data-review-row="401"]')).toContainText('Put the new one in')
+  await page.locator('[data-review-row="402"] [data-review-change-answer]').click()
+  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
+  await expect(page.locator('[data-review-option="keep_both"]')).toHaveAttribute('aria-pressed', 'true')
+  await page.locator('[data-review-option="swap"]').click()
+  await expect(page.locator('[data-review-row="402"]')).toContainText('Put the new one in')
 })

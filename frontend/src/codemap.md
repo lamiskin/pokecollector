@@ -36,9 +36,13 @@ Entry point: `main.jsx` → `App.jsx`.
   - `/offline` is the protected sync center inside `Layout`.
 - **Sort new cards.** The optional `/sort` flow (`SortStart`, `SortSections`,
   `SortGuide`) is gated by `sort_cards_enabled`; when off `/sort/*` redirects
-  to `/binders` and no new UI appears. It uses `utils/sortCards.js`, the
-  `api/client` sort helpers and the normal Live scan in `?sort=1` mode, which
-  must not write Live scan setup/review defaults.
+  to `/binders` and no new UI appears. `SortGuide` runs four numbered steps:
+  scan, review (one question at a time in a stack-ordered carousel with photo
+  and found-card zoom, compact card rows and an unanswered-question warning),
+  destination piles, and put away (the frozen spread board). It uses
+  `utils/sortCards.js`, `utils/sortReview.js`, the `api/client` sort helpers and
+  the normal Live scan in `?sort=1` mode, which must not write Live scan setup
+  or review defaults.
 - **PWA + offline shell.** `main.jsx` registers the opt-in service worker
   (`pwa/register.js`) and `UpdateBanner` offers a waiting update. `offline/`
   provides `OfflineProvider` (outbox, reachability probe, read-cache restore,

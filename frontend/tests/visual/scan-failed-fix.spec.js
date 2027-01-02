@@ -290,29 +290,41 @@ test('phone review: a failed photo opens Fix with Find the card and Retry', asyn
 test('sort guide: a failed photo offers Find the card and files the picked card', async ({ page }, testInfo) => {
   const state = await install(page, { sortChoices: true })
   await page.goto('/sort/777')
-  const card = page.locator('[data-sort-match="1701"]')
-  await expect(card).toBeVisible()
-  await expect(card.getByText('The scanner could not read this card.')).toHaveCount(0)
+  const row = page.locator('[data-review-row="1701"]')
+  await expect(row).toBeVisible()
+  // The review carousel offers both Retry and Find the card for the failed photo.
+  const carousel = page.locator('[data-review-carousel="true"]')
+  await expect(carousel).toHaveAttribute('data-review-question-type', 'empty')
+  await expect(carousel.getByRole('button', { name: /Find the card/ })).toBeVisible()
+  await expect(carousel.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+  // The compact row keeps the same controls in its details.
+  await row.locator('[data-review-row-actions="1701"]').click()
+  const detail = row.locator('[data-review-row-detail="1701"]')
+  await expect(detail.getByRole('button', { name: 'Fix card', exact: true })).toBeVisible()
+  await expect(detail.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+  await expect(row).not.toContainText('The scanner could not read this card.')
+  await row.locator('[data-review-row-actions="1701"]').click()
   await page.screenshot({
     path: `${SHOTS}/${isPhone(testInfo) ? 'mobile' : 'desktop'}-sort-failed-photo.png`,
     fullPage: true,
   })
-  await openAndPick(page, card)
+  await openAndPick(page, carousel)
   await expect.poll(() => state.candidateCalls).toEqual([{ card_id: 'sv03-177_en' }])
   await expect.poll(() => state.choiceCalls.at(-1)?.choices).toMatchObject({
     1701: { card_id: 'sv03-177_en' },
   })
-  await expect(page.locator('[data-sort-match="1701"][data-sort-match-answered="true"]')).toBeVisible()
-  await expect(page.locator('[data-sort-match="1701"]')).toContainText('Gumshoos')
+  await expect(page.locator('[data-review-row="1701"]')).toContainText('Gumshoos')
 })
 
 test('sort guide: a failed photo can be retried', async ({ page }, testInfo) => {
   const state = await install(page, { sortChoices: true })
   await page.goto('/sort/777')
-  const card = page.locator('[data-sort-match="1701"]')
-  await expect(card).toBeVisible()
-  const retry = card.getByRole('button', { name: 'Retry', exact: true })
+  const row = page.locator('[data-review-row="1701"]')
+  await expect(row).toBeVisible()
+  const carousel = page.locator('[data-review-carousel="true"]')
+  const retry = carousel.getByRole('button', { name: 'Retry', exact: true })
   await expect(retry).toBeVisible()
+  await expect(retry).toBeEnabled()
   await page.screenshot({
     path: `${SHOTS}/${isPhone(testInfo) ? 'mobile' : 'desktop'}-sort-failed-retry.png`,
     fullPage: true,
@@ -328,11 +340,16 @@ test('sort guide: a retry that still fails says why', async ({ page }, testInfo)
     retryFailure: { status: 409, detail: 'The stored scan photo is no longer available.' },
   })
   await page.goto('/sort/777')
-  const card = page.locator('[data-sort-match="1701"]')
-  await expect(card).toBeVisible()
-  await card.getByRole('button', { name: 'Retry', exact: true }).click()
+  const row = page.locator('[data-review-row="1701"]')
+  await expect(row).toBeVisible()
+  const carousel = page.locator('[data-review-carousel="true"]')
+  await carousel.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect.poll(() => state.retryCalls).toEqual([1701])
-  await expect(card.getByRole('alert')).toHaveText('The stored scan photo is no longer available.')
+  await expect(carousel.getByRole('alert')).toHaveText('The stored scan photo is no longer available.')
+  // The row detail shows the same retry failure reason.
+  await row.locator('[data-review-row-actions="1701"]').click()
+  await expect(row.locator('[data-review-row-detail="1701"]').getByRole('alert'))
+    .toHaveText('The stored scan photo is no longer available.')
   await page.screenshot({
     path: `${SHOTS}/${isPhone(testInfo) ? 'mobile' : 'desktop'}-sort-retry-error.png`,
     fullPage: true,

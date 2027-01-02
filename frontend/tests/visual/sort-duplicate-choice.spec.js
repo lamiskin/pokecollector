@@ -145,6 +145,7 @@ function installDuplicatePage(page) {
       places: {},
       plan: null,
       ticks: {},
+      holos: [],
     }
   }
 
@@ -191,7 +192,8 @@ function installDuplicatePage(page) {
       if (path === '/api/sort/jobs/152/choices' && method === 'PUT') {
         const body = request.postDataJSON() || {}
         for (const [key, value] of Object.entries(body.choices || {})) {
-          choices[key] = { ...(choices[key] || {}), ...(value || {}) }
+          if (value === null) delete choices[key]
+          else choices[key] = { ...(choices[key] || {}), ...value }
         }
         rev += 1
         return json(buildView())
@@ -203,61 +205,61 @@ function installDuplicatePage(page) {
   return { mount, choices }
 }
 
-test('competing printings collapse exact copies, ask, collapse and change the pick', async ({ page, isMobile }, testInfo) => {
+test('competing printings collapse exact copies, ask, answer and change the pick', async ({ page, isMobile }, testInfo) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 900 })
   const project = testInfo.project.name
   const fixture = installDuplicatePage(page)
   await fixture.mount(page)
   await page.goto('/sort/152')
-  await expect(page.getByRole('heading', { name: 'Which new one goes in?' })).toBeVisible()
-  const article = page.locator('article', { hasText: 'Another Primeape is in this pile' })
-  await expect(article).toBeVisible()
-  const options = article.locator('[data-duplicate-option]')
+  await expect(page.getByRole('heading', { name: 'Two new copies. Which goes in the binder?' })).toBeVisible()
+  const options = page.locator('[data-review-question-card] [data-review-option]')
   // Two exact ME05 copies collapse to one option beside the SV10 printing.
   await expect(options).toHaveCount(2)
-  const me = article.locator('[data-duplicate-option="301"]')
-  const sv = article.locator('[data-duplicate-option="303"]')
-  await expect(me).toContainText('ME05 · 043')
+  const me = page.locator('[data-review-option="301"]')
+  const sv = page.locator('[data-review-option="303"]')
+  await expect(me).toContainText('ME05')
+  await expect(me).toContainText('#043')
   await expect(me).toContainText('Normal · NM')
-  await expect(sv).toContainText('SV10 · 091')
+  await expect(sv).toContainText('SV10')
+  await expect(sv).toContainText('#091')
   await expect(me).not.toHaveAttribute('data-recommended', 'true')
   await expect(sv).not.toHaveAttribute('data-recommended', 'true')
-  const optionButtons = article.locator('[data-duplicate-option] button[aria-label], [data-duplicate-option] button:has-text("Use this one")')
-  const useButtons = article.getByRole('button', { name: /Use this one/ })
-  await expect(useButtons).toHaveCount(2)
   for (let index = 0; index < 2; index += 1) {
-    const box = await useButtons.nth(index).boundingBox()
+    const box = await options.nth(index).boundingBox()
     expect(box.height).toBeGreaterThanOrEqual(44)
   }
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
   await page.screenshot({ path: `${SHOTS}/${project}-duplicate-choice-open.png`, fullPage: true })
 
-  await sv.getByRole('button', { name: /Use this one/ }).click()
-  const summary = page.locator('[data-sort-answered="duplicate:301"]')
-  await expect(summary).toContainText('Primeape')
-  await expect(summary).toContainText('SV10 · 091')
-  await expect(article).toHaveCount(0)
+  await sv.click()
+  const row = page.locator('[data-review-row="301"]')
+  await expect(row).toContainText('Primeape')
+  await expect(row).toContainText('SV10')
+  await expect(page.locator('[data-review-question-card]')).toHaveCount(0)
   await page.screenshot({ path: `${SHOTS}/${project}-duplicate-choice-collapsed.png`, fullPage: true })
 
-  await summary.getByRole('button', { name: 'Change answer' }).click()
-  await expect(article).toBeVisible()
-  await me.getByRole('button', { name: /Use this one/ }).click()
-  await expect(summary).toContainText('ME05 · 043')
+  await row.locator('[data-review-change-answer]').click()
+  await expect(page.locator('[data-review-question-card]')).toBeVisible()
+  await expect(page.locator('[data-review-option="303"]')).toHaveAttribute('aria-pressed', 'true')
+  await page.locator('[data-review-option="301"]').click()
+  await expect(row).toContainText('ME05')
   // The pick is saved on the group item with the selected option's id.
   expect(fixture.choices['301']?.duplicate_winner).toBe(301)
 })
 
-test('strictly better competing printing shows Recommended and does not block', async ({ page, isMobile }, testInfo) => {
+test('strictly better competing printing shows Suggested and can be accepted', async ({ page, isMobile }, testInfo) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 900 })
   const project = testInfo.project.name
-  const USER_ROUTE = USER
   await page.addInitScript(user => {
     localStorage.setItem('token', 'synthetic-duplicate-recommended-token')
     localStorage.setItem('user', JSON.stringify(user))
     localStorage.setItem('app_language', 'en')
-  }, USER_ROUTE)
+  }, USER)
   const optionMint = { ...OPTION_ME, item_id: 401, item_ids: [401], condition: 'Mint' }
   const optionWorn = { ...OPTION_SV, item_id: 402, item_ids: [402], condition: 'MP' }
+  let rev = 1
+  const choices = { _stage: 'choose' }
+  const choicesWrites = []
   const records = {
     401: duplicateRecord(401, 0, optionMint, {
       verdict: 'new', question: null, question_id: null, reason: null,
@@ -270,6 +272,21 @@ test('strictly better competing printing shows Recommended and does not block', 
   }
   records[401].name = 'Eevee'
   records[402].name = 'Eevee'
+  const buildStrictView = () => ({
+    job_id: 153, status: 'open', rev,
+    choices: { ...choices },
+    items: [
+      item(401, 0, 'card-me05-043', 'Eevee', { variant: 'Normal', condition: 'Mint' }),
+      item(402, 1, 'card-sv10-091', 'Eevee', { variant: 'Normal', condition: 'MP' }),
+    ],
+    verdicts: records,
+    questions: [{
+      id: 'duplicate:401', type: 'duplicate', item_id: 401, item_ids: [401, 402],
+      card_id: 'card-me05-043', card_name: 'Eevee',
+      blocking: false, recommended_item_id: 401, options: [optionMint, optionWorn],
+    }],
+    places: {}, plan: null, ticks: {}, holos: [],
+  })
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -298,38 +315,35 @@ test('strictly better competing printing shows Recommended and does not block', 
       return json({ holdBinderId: 3, boxBinderId: 5, variant: 'Normal', condition: 'NM', room: 4 })
     }
     if (path === '/api/sort/jobs') return json({ jobs: [] })
-    const buildStrictView = () => ({
-      job_id: 153, status: 'open', rev: 1,
-      choices: { _stage: 'choose' },
-      items: [
-        item(401, 0, 'card-me05-043', 'Eevee', { variant: 'Normal', condition: 'Mint' }),
-        item(402, 1, 'card-sv10-091', 'Eevee', { variant: 'Normal', condition: 'MP' }),
-      ],
-      verdicts: records,
-      questions: [{
-        id: 'duplicate:401', type: 'duplicate', item_id: 401, item_ids: [401, 402],
-        card_id: 'card-me05-043', card_name: 'Eevee',
-        blocking: false, recommended_item_id: 401, options: [optionMint, optionWorn],
-      }],
-      places: {}, plan: null, ticks: {},
-    })
     if (path === '/api/sort/jobs/153' && request.method() === 'GET') {
       return json(buildStrictView())
     }
     if (path === '/api/sort/jobs/153/begin' && request.method() === 'POST') {
       return json(buildStrictView())
     }
+    if (path === '/api/sort/jobs/153/choices' && request.method() === 'PUT') {
+      const body = request.postDataJSON() || {}
+      choicesWrites.push(body.choices)
+      for (const [key, value] of Object.entries(body.choices || {})) {
+        if (value === null) delete choices[key]
+        else choices[key] = { ...(choices[key] || {}), ...value }
+      }
+      rev += 1
+      return json(buildStrictView())
+    }
     return json([])
   })
   await page.goto('/sort/153')
-  const article = page.locator('article', { hasText: 'Another Eevee is in this pile' })
-  await expect(article).toBeVisible()
-  const mint = article.locator('[data-duplicate-option="401"]')
-  const worn = article.locator('[data-duplicate-option="402"]')
+  const mint = page.locator('[data-review-option="401"]')
+  const worn = page.locator('[data-review-option="402"]')
   await expect(mint).toHaveAttribute('data-recommended', 'true')
   await expect(worn).not.toHaveAttribute('data-recommended', 'true')
-  await expect(mint.getByRole('button', { name: /Use this one/ })).toHaveAccessibleName(/Recommended/)
-  await expect(mint.getByRole('button', { name: /Use this one/ })).toContainText('Recommended')
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeEnabled()
+  await expect(mint).toContainText('Suggested')
+  await expect(mint).toHaveAccessibleName(/Eevee.*Recommended/)
+  await expect(page.locator('[data-review-accept-suggestions="true"]')).toBeVisible()
+  await expect(page.getByRole('button', { name: /Make piles/ })).toBeEnabled()
   await page.screenshot({ path: `${SHOTS}/${project}-duplicate-recommended.png`, fullPage: true })
+  await page.locator('[data-review-accept-suggestions="true"]').click()
+  await expect.poll(() => choicesWrites.some(body => body?.['401']?.duplicate_winner === 401)).toBe(true)
+  await expect(page.locator('[data-review-row="401"]')).toContainText('Eevee')
 })

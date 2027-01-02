@@ -590,8 +590,8 @@ Rules:
   through `test_sort_step6_postgres.py`, `test_sort_review_postgres.py`,
   `test_existing_endpoints_postgres.py`, `test_sort_rules.py`,
   `test_sort_rules_flow.py`, `test_sort_ordered.py`, `test_sort_organise.py`,
-  `test_sort_fossils.py` (plus their PostgreSQL suites); frontend sort unit
-  and visual specs including `sort-organise.spec.js` and
+  `test_sort_fossils.py`, `test_sort_skip.py` (plus their PostgreSQL suites);
+  frontend sort unit and visual specs including `sort-organise.spec.js` and
   `sort-ordered.spec.js`.
 - **Changes in fork-v1.67.1-14:** sections are chosen by the colour printed
   on the card (families follow the earliest owned stage; missing colours
@@ -629,6 +629,17 @@ Rules:
   the list is made, choice between competing new copies and ordered-section
   swap offers. Live scan's detector sharpness floor is raised so a blank,
   textured table is not captured.
+- **Review flow (unreleased):** the sort guide has four steps — scan, review,
+  piles and put away. Review asks one question at a time in a stack-ordered
+  carousel beside the scan photo and found card, with every question type the
+  backend raises answerable there, compact card rows with fix/remove/put back
+  actions, and a warning when moving to piles with questions neither answered
+  nor explicitly skipped (continue treats them as skipped). Explicit skips are
+  stored with the job choices so they survive reload and other devices; a
+  skipped swap keeps the current card, skipped which-card/finish/two-copies
+  cards are kept aside, and a skipped empty scan is left out. Pile checklist
+  and the existing spread ticking remain as the piles and put-away steps; the
+  old check-before-put-away step and Your answers screen are removed.
 
 ### 17. Same-origin Advanced Holo publisher in fork builds
 

@@ -595,6 +595,7 @@ class SortSetupAndStateApiTests(unittest.TestCase):
             },
             "character": False,
             "regional": False,
+            "wholeFamilies": False,
         })
         normalized = normalize_sort_setup({
             "holdBinderId": "5", "boxBinderId": 6, "variant": "Holo",
@@ -609,6 +610,7 @@ class SortSetupAndStateApiTests(unittest.TestCase):
             },
             "character": False,
             "regional": False,
+            "wholeFamilies": False,
         })
         bad = normalize_sort_setup({
             "holdBinderId": True, "boxBinderId": "-2", "variant": "Sparkle",
@@ -642,6 +644,7 @@ class SortSetupAndStateApiTests(unittest.TestCase):
             },
             "character": False,
             "regional": False,
+            "wholeFamilies": False,
         })
         self.assertEqual(client.get("/api/sort/setup").json()["room"], 8)
         # Another collector has no saved setup.

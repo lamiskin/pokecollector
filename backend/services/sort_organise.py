@@ -40,7 +40,10 @@ from services.family_sections import family_sections
 from services.sort_compare import better_new_copy, compare_new_to_owned
 from services.sort_copies import facts_for_copies, load_owned_copies, special_pages
 from services.sort_moves import planned_wishes_for_tasks, task_wish_payloads
-from services.sort_plan import _copy_snapshot, _plan_context, _unit_tasks, annotate_plan
+from services.sort_plan import (
+    _copy_snapshot, _create_wanted_task, _plan_context, _unit_tasks,
+    _wanted_assignment, annotate_plan,
+)
 from services.sort_rules import (
     TYPE_SECTIONS,
     effective_mark,
@@ -663,6 +666,8 @@ def _preview_sections(
     ordered_sections = [section for section in SECTIONS if section in chosen_set]
     ordered_sections.extend(section for section in chosen_sections if section not in SECTIONS)
     ordered_target_pages = {}
+    wanted_pages = []
+    wanted_section_names = []
     targets = {}
     sources = set()
     planned_wanted = {}
@@ -678,6 +683,12 @@ def _preview_sections(
                 page_mark = pages_by_binder.get(key[0], {}).get(key[1])
                 if task.get("section") == ORDERED_MARK or page_mark == ORDERED_MARK:
                     ordered_target_pages.setdefault(key[0], set()).add(key[1])
+                if task.get("wanted") is True:
+                    section = task.get("section") or page_mark
+                    wanted_pages.append((section, key[0], key[1]))
+                    if section is not None and section not in chosen_sections \
+                            and section not in wanted_section_names:
+                        wanted_section_names.append(section)
             if user_id is not None:
                 for wish in task_wish_payloads(db, int(user_id), task, rules):
                     try:
@@ -727,6 +738,21 @@ def _preview_sections(
             page_entries.append((ORDERED_MARK, binder_id, page, rows, columns))
             page_keys.add((binder_id, page))
             page_binder_ids.add(binder_id)
+    for section, binder_id, page in wanted_pages:
+        if (binder_id, page) in page_keys:
+            continue
+        binder = binders_by_id.get(binder_id)
+        layout = binder.get("layout") if isinstance(binder, dict) and isinstance(binder.get("layout"), dict) else None
+        if not layout:
+            continue
+        try:
+            rows = int(layout.get("rows", 3))
+            columns = int(layout.get("columns", 3))
+        except (TypeError, ValueError):
+            continue
+        page_entries.append((section, binder_id, page, rows, columns))
+        page_keys.add((binder_id, page))
+        page_binder_ids.add(binder_id)
     wishes_map = {}
     if page_binder_ids:
         for row in (
@@ -835,6 +861,9 @@ def _preview_sections(
             "slots": slots,
         })
     section_order = list(ordered_sections)
+    for section in wanted_section_names:
+        if section not in section_order:
+            section_order.append(section)
     if ordered_target_pages and ORDERED_MARK not in section_order:
         section_order.append(ORDERED_MARK)
     payload = []
@@ -1437,6 +1466,8 @@ def plan_organise(db, user, setup: dict, request) -> dict:
             )
             if isinstance(raw.get("ordered"), dict):
                 task["ordered"] = copy.deepcopy(raw.get("ordered"))
+            if raw.get("wanted") is True:
+                task["wanted"] = True
             tasks.append(task)
             continue
         if kind == "box":
@@ -1470,6 +1501,42 @@ def plan_organise(db, user, setup: dict, request) -> dict:
             if facts.line_id
             else unit_key(None, lang, copy_item.get("card_id"))
         )
+        extra_record = {
+            "item_id": copy_id,
+            "position": 0,
+            "card_id": copy_item.get("card_id"),
+            "name": copy_item.get("name"),
+            "lang": lang,
+            "rarity": copy_item.get("rarity"),
+            "variant": copy_item.get("variant"),
+            "condition": copy_item.get("condition"),
+            "section": getattr(facts, "section", None),
+            "member_key": facts.member_key,
+            "line_id": str(facts.line_id) if facts.line_id is not None else None,
+            "unit_key": key_value,
+            "verdict": "new",
+            "question": None,
+        }
+        wanted_pocket = _wanted_assignment(extra_record, context, world_state)
+        if wanted_pocket is not None:
+            raw_wanted = _create_wanted_task(
+                extra_record, wanted_pocket, context, world_state,
+            )
+            task = _organise_task(
+                copy_item,
+                unit_key_value=str(raw_wanted.get("unit_key")),
+                section=raw_wanted.get("section"),
+                to=raw_wanted.get("to") or {},
+                shape=1,
+                reason=None,
+                member_key=raw_wanted.get("member_key") or copy_item.get("card_id"),
+                unit=None,
+                task_id=f"organise:{copy_id}",
+                add_wishes=payload["add_wishes"],
+            )
+            task["wanted"] = True
+            tasks.append(task)
+            continue
         tasks.append(_organise_task(
             copy_item,
             unit_key_value=key_value,

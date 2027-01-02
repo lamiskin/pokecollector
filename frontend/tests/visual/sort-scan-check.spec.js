@@ -155,6 +155,14 @@ function installScanCheck(page) {
         }
         return json({ ...item, matches: [...item.matches] })
       }
+      const skipMatch = path.match(/^\/api\/cards\/recognize\/jobs\/160\/items\/(\d+)\/(resolve|reopen)$/)
+      if (skipMatch && method === 'POST') {
+        const item = items.find(entry => String(entry.id) === skipMatch[1])
+        const removed = skipMatch[2] === 'resolve'
+        item.resolved = removed
+        item.reviewOutcome = removed ? { result: 'dismissed', group: 'needsReview' } : null
+        return json({ ...item })
+      }
       if (path === '/api/sort/binders') {
         return json({
           binders: [
@@ -201,57 +209,43 @@ function installScanCheck(page) {
   return { mount, candidateWrites, stageWrites, missedUploads }
 }
 
-test('scan check lists photos in scan order, toggles pile order and fixes a card', async ({ page, isMobile }, testInfo) => {
+test('review lists photos in stack order, shows removed context and fixes a card', async ({ page, isMobile }, testInfo) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 900 })
   const project = testInfo.project.name
   const fixture = installScanCheck(page)
   await fixture.mount(page)
   await page.goto('/sort/160')
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await expect(page.getByText('Step 3 of 8')).toBeVisible()
-  await expect(page.locator('[data-scan-check-summary]'))
-    .toHaveText('3 photos · 2 cards detected · 1 without a card')
+  await expect(page.getByRole('heading', { name: 'Review your cards' })).toBeVisible()
+  await expect(page.locator('[data-sort-step="review"]')).toHaveAttribute('aria-current', 'step')
 
-  const rows = page.locator('[data-scan-check]')
+  const rows = page.locator('[data-review-row]')
   await expect(rows).toHaveCount(3)
-  await expect.poll(() => rows.evaluateAll(elements => elements.map(el => el.getAttribute('data-scan-check'))))
-    .toEqual(['701', '702', '703'])
-  const first = page.locator('[data-scan-check="701"]')
-  await expect(first).toContainText('Photo 1')
-  await expect(first).toContainText('First Found')
-  await expect(first).toContainText('ME05 · #001 · Holo · NM')
-  await expect(first.locator('img')).toHaveCount(2)
-  await expect(first.getByRole('button', { name: 'Photo 1' })).toBeVisible()
-  await expect(first.locator('button[aria-label^="Zoom"]')).toBeVisible()
+  await expect.poll(() => rows.evaluateAll(elements => elements.map(el => el.getAttribute('data-review-row'))))
+    .toEqual(['703', '702', '701'])
 
-  const gap = page.locator('[data-scan-check="702"]')
-  await expect(gap).toHaveAttribute('data-scan-check-detected', 'false')
-  await expect(gap).toContainText('Photo 2')
-  await expect(gap).toContainText('No card detected')
+  const first = page.locator('[data-review-row="701"]')
+  await expect(first).toContainText('First Found')
+  await expect(first.locator('img')).toHaveCount(2)
+  await expect(first.locator('button[aria-label^="Enlarge photo"]')).toBeVisible()
+  await first.locator('[data-review-row-actions="701"]').click()
+  const firstDetail = first.locator('[data-review-row-detail]')
+  await expect(firstDetail).toContainText('ME05 · #001 · Holo · NM')
+
+  const gap = page.locator('[data-review-row="702"]')
+  await expect(gap).toHaveAttribute('data-review-row-dismissed', 'true')
+  await expect(gap).toContainText('Removed from this sort')
   await expect(gap).toContainText('Empty table')
   await expect(gap.locator('img')).toHaveCount(1)
 
-  // Photo zoom opens the full-screen viewer.
-  await first.getByRole('button', { name: 'Photo 1' }).click()
+  // Photo zoom opens the full-screen viewer from the row thumb.
+  await first.locator('button[aria-label^="Enlarge photo"]').first().click()
   const zoom = page.getByRole('dialog')
   await expect(zoom).toBeVisible()
-  await expect(zoom).toBeFocused()
   await expect(zoom.locator('img')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-
-  await page.getByRole('button', { name: 'First scanned first' }).click()
-  await expect(page.getByRole('button', { name: 'Top of pile first (last scanned)' }))
-    .toHaveAttribute('aria-pressed', 'true')
-  await expect.poll(() => rows.evaluateAll(elements => elements.map(el => el.getAttribute('data-scan-check'))))
-    .toEqual(['703', '702', '701'])
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
-  await page.screenshot({ path: `${SHOTS}/${project}-scan-check-pile-order.png`, fullPage: true })
-
-  await page.getByRole('button', { name: 'Top of pile first (last scanned)' }).click()
-  await expect.poll(() => rows.evaluateAll(elements => elements.map(el => el.getAttribute('data-scan-check'))))
-    .toEqual(['701', '702', '703'])
-  await page.screenshot({ path: `${SHOTS}/${project}-scan-check-scan-order.png`, fullPage: true })
+  await page.screenshot({ path: `${SHOTS}/${project}-scan-check-stack-order.png`, fullPage: true })
 
   // Fix a wrong card through the existing Find the card flow.
   await first.getByRole('button', { name: 'Fix card' }).click()
@@ -262,16 +256,20 @@ test('scan check lists photos in scan order, toggles pile order and fixes a card
   await dialog.getByRole('button', { name: 'Use this card' }).click()
   await expect(dialog).toHaveCount(0)
   expect(fixture.candidateWrites).toEqual([{ card_id: 'card-found_en' }])
-  await expect(page.locator('[data-scan-check="701"]')).toContainText('Found Card')
-  await expect(page.locator('[data-scan-check="701"]')).toContainText('ME05 · #077 · Holo · NM')
+  await expect(page.locator('[data-review-row="701"]')).toContainText('Found Card')
+  const fixed = page.locator('[data-review-row="701"]')
+  if (await fixed.locator('[data-review-row-detail]').count() === 0) {
+    await fixed.locator('[data-review-row-actions="701"]').click()
+  }
+  await expect(fixed.locator('[data-review-row-detail]')).toContainText('ME05 · #077 · Holo · NM')
   await page.screenshot({ path: `${SHOTS}/${project}-scan-check-fixed.png`, fullPage: true })
 
-  // The check never blocks progression.
-  const next = page.getByRole('button', { name: 'Continue' })
+  // The review step never blocks progression.
+  const next = page.getByRole('button', { name: /Make piles/ })
   await expect(next).toBeEnabled()
 
   // A missed card is scanned into the same scan job from this step.
-  await page.locator('[data-scan-missed-card="true"]').click()
+  await page.locator('[data-scan-missed-card="true"]').first().click()
   const missedDialog = page.locator('[data-scan-missed-dialog="true"]')
   await expect(missedDialog).toBeVisible()
   await page.locator('[data-scan-missed-gallery="true"]').setInputFiles({
@@ -282,12 +280,12 @@ test('scan check lists photos in scan order, toggles pile order and fixes a card
   await missedDialog.getByRole('button', { name: 'Add to this scan' }).click()
   await expect.poll(() => fixture.missedUploads.length).toBe(1)
   await expect.poll(() => fixture.missedUploads[0]).toContain('name="files"')
-  await expect(page.locator('[data-scan-check="704"]')).toContainText('Missed Card')
-  await expect(page.locator('[data-scan-check]')).toHaveCount(4)
+  await expect(page.locator('[data-review-row="704"]')).toContainText('Missed Card')
+  await expect(page.locator('[data-review-row]')).toHaveCount(4)
   await page.screenshot({ path: `${SHOTS}/${project}-scan-check-rescan.png`, fullPage: true })
 })
 
-test('saved sorts still open at their stage and a finish-complete sort lands on scan check', async ({ page }, testInfo) => {
+test('saved sorts with old stages open on the review step', async ({ page }, testInfo) => {
   const project = testInfo.project.name
   await page.addInitScript(user => {
     localStorage.setItem('token', 'synthetic-scan-check-flow-token')
@@ -351,9 +349,26 @@ test('saved sorts still open at their stage and a finish-complete sort lands on 
     return json([])
   })
   await page.goto('/sort/161')
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await expect(page.getByText('Step 3 of 8')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Review your cards' })).toBeVisible()
+  await expect(page.locator('[data-review-row]')).toHaveCount(3)
+  await expect(page.locator('[data-sort-step="review"]')).toHaveAttribute('aria-current', 'step')
   await page.screenshot({ path: `${SHOTS}/${project}-scan-check-flow.png`, fullPage: true })
+})
+
+test('review removes an extra scan and puts it back', async ({ page }, testInfo) => {
+  const fixture = installScanCheck(page)
+  await fixture.mount(page)
+  await page.goto('/sort/160')
+  const third = page.locator('[data-review-row="703"]')
+  await expect(third).toContainText('Third Found')
+  await third.locator('[data-review-row-actions="703"]').click()
+  await third.locator('[data-review-remove="703"]').click()
+  await expect.poll(() => fixture.candidateWrites).toEqual([])
+  await expect(page.locator('[data-review-row="703"]')).toHaveAttribute('data-review-row-dismissed', 'true')
+  await expect(page.locator('[data-review-row="703"]')).toContainText('Removed from this sort')
+  await expect(page.locator('[data-review-row="703"]').getByRole('button', { name: 'Remove' })).toHaveCount(0)
+  await page.screenshot({ path: `${SHOTS}/${testInfo.project.name}-scan-check-removed.png`, fullPage: true })
+  await page.locator('[data-review-row="703"]').getByRole('button', { name: 'Put back' }).click()
+  await expect(page.locator('[data-review-row="703"]')).toContainText('Third Found')
+  await expect(page.locator('[data-review-row="703"]')).toHaveAttribute('data-review-row-dismissed', 'false')
 })
