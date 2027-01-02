@@ -61,6 +61,57 @@ const OFFER = {
   choice: null,
 }
 
+const SOURCE_COPY_B = {
+  ...SOURCE_COPY,
+  copy_id: 'placement:src-2',
+  item_id: 12,
+  condition: 'Mint',
+  location: {
+    kind: 'pocket', binder_id: 3, binder_name: 'Red Binder', page: 2, slot: 1,
+  },
+}
+
+function optionPayload(copy, set, number) {
+  return {
+    copy_id: copy.copy_id,
+    card_id: copy.card_id,
+    name: copy.name,
+    lang: copy.lang,
+    rarity: copy.rarity,
+    variant: copy.variant,
+    condition: copy.condition,
+    set_id: set,
+    number,
+    card: copy,
+    from: copy.location,
+  }
+}
+
+function multiOffer(orderedSwaps, recommendedCopyId = null) {
+  const options = [
+    optionPayload(SOURCE_COPY, 'ME05', '043'),
+    optionPayload(SOURCE_COPY_B, 'SV10', '091'),
+  ]
+  const swapOption = options.find(option => orderedSwaps[option.copy_id] === 'swap')
+  const keepOption = options.find(option => orderedSwaps[option.copy_id] === 'keep')
+  const choice = swapOption ? 'swap' : keepOption ? 'keep' : null
+  const chosen = swapOption || keepOption || options.find(option => (
+    recommendedCopyId && option.copy_id === recommendedCopyId
+  )) || null
+  return {
+    ...OFFER,
+    copy_id: options[0].copy_id,
+    condition: options[0].condition,
+    card: options[0].card,
+    from: options[0].from,
+    options,
+    recommended_copy_id: recommendedCopyId,
+    chosen_copy_id: swapOption ? swapOption.copy_id : null,
+    choice,
+    _chosen: chosen,
+  }
+}
+
 const SWAP_TASK = {
   id: 'organise:placement:src-1',
   unit_key: 'card:card-demo',
@@ -106,7 +157,58 @@ const SORT_BINDERS = [
   },
 ]
 
-function buildPreview(orderedSwaps = {}) {
+function buildPreview(orderedSwaps = {}, options = {}) {
+  if (options.multi) {
+    const offer = multiOffer(orderedSwaps, options.recommendedCopyId || null)
+    const chosen = offer._chosen
+    const cleanOffer = { ...offer }
+    delete cleanOffer._chosen
+    if (offer.choice === 'swap' && chosen) {
+      return {
+        counts: { place: 1, box: 0, hold: 0, left: 0 },
+        sections: [{
+          section: 'ordered',
+          cards: 1,
+          pages: [{
+            binder_id: 7,
+            binder_name: 'Black Binder',
+            page: 1,
+            rows: 3,
+            columns: 4,
+            slots: [{
+              slot: 10,
+              card_id: chosen.card_id,
+              name: chosen.name,
+              images_small: chosen.card.images_small,
+              state: 'new',
+            }],
+          }],
+        }],
+        left: [],
+        holos: [],
+        colours: [],
+        ordered_offers: [cleanOffer],
+        moves_others: [],
+      }
+    }
+    return {
+      counts: { place: 0, box: 0, hold: 0, left: 2 },
+      sections: [],
+      left: [{
+        reason: 'ordered',
+        cards: cleanOffer.options.map(option => ({
+          card_id: option.card_id,
+          name: option.name,
+          copy_id: option.copy_id,
+          location: option.from,
+        })),
+      }],
+      holos: [],
+      colours: [],
+      ordered_offers: [cleanOffer],
+      moves_others: [],
+    }
+  }
   const raw = orderedSwaps[OFFER.copy_id]
   const choice = raw === 'swap' || raw === 'keep' ? raw : null
   if (choice === 'swap') {
@@ -151,7 +253,7 @@ function buildPreview(orderedSwaps = {}) {
   }
 }
 
-async function install(page) {
+async function install(page, options = {}) {
   const previewWrites = []
   const startWrites = []
   const tickWrites = []
@@ -221,13 +323,27 @@ async function install(page) {
     }
     if (path === '/api/sort/organise/preview' && method === 'POST') {
       previewWrites.push(body)
-      return json(buildPreview(body?.ordered_swaps || {}))
+      return json(buildPreview(body?.ordered_swaps || {}, options))
     }
     if (path === '/api/sort/organise/start' && method === 'POST') {
       startWrites.push(body)
-      const preview = buildPreview(body?.ordered_swaps || {})
+      const preview = buildPreview(body?.ordered_swaps || {}, options)
+      const chosenOffer = preview.ordered_offers?.[0]
+      const chosenOption = chosenOffer?.options?.find(
+        option => option.copy_id === chosenOffer?.chosen_copy_id,
+      )
+      const chosenCard = chosenOption?.card
+      const task = chosenCard
+        ? {
+          ...SWAP_TASK,
+          id: `organise:${chosenCard.copy_id}`,
+          card_id: chosenCard.card_id,
+          card: chosenCard,
+          from: chosenCard.location,
+        }
+        : SWAP_TASK
       openList = true
-      openTasks = preview.counts.place > 0 ? [SWAP_TASK] : []
+      openTasks = preview.counts.place > 0 ? [task] : []
       openLeft = preview.left
       serverTicks = []
       swapTicked = false
@@ -250,7 +366,7 @@ async function install(page) {
       } else {
         serverTicks = serverTicks.filter(id => id !== String(body.task_id))
       }
-      swapTicked = serverTicks.includes(String(SWAP_TASK.id))
+      swapTicked = serverTicks.includes(String(openTasks[0]?.id || SWAP_TASK.id))
       rev += 1
       return json({ rev, ticks: serverTicks, changed: {} })
     }
@@ -417,4 +533,51 @@ test('unanswered and kept ordered swaps stay in the source binder and create no 
   await page.getByRole('button', { name: /^Start with 0 cards/ }).click()
   await expect(page.getByText('Nothing to move.')).toBeVisible()
   expect(fixture.startWrites[1].ordered_swaps).toEqual({ [OFFER.copy_id]: 'keep' })
+})
+
+test('organise ordered offer lists multiple distinguishable copies and sends the picked one', async ({ page, isMobile }, testInfo) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 900 })
+  const project = testInfo.project.name
+  const fixture = await install(page, { multi: true })
+  await openPreview(page, fixture)
+  const card = offer(page)
+  const optionA = card.locator('[data-ordered-option="placement:src-1"]')
+  const optionB = card.locator('[data-ordered-option="placement:src-2"]')
+  await expect(optionA).toContainText('ME05 · 043')
+  await expect(optionB).toContainText('SV10 · 091')
+  await expect(optionA).not.toHaveAttribute('data-recommended', 'true')
+  await expect(optionB).not.toHaveAttribute('data-recommended', 'true')
+  const swapButton = card.locator('[data-ordered-offer-choice="swap"]')
+  // Equal-rank copies wait for a pick instead of choosing one silently.
+  await expect(swapButton).toBeDisabled()
+  await optionB.locator('button[aria-pressed]').click()
+  await expect(optionB).toHaveAttribute('data-selected', 'true')
+  await expect(swapButton).toBeEnabled()
+  await page.screenshot({ path: `${SHOTS}/${project}-offer-multi-open.png`, fullPage: true })
+  await swapButton.click()
+  await page.getByRole('button', { name: 'Update plan' }).click()
+  await expect.poll(() => fixture.previewWrites.at(-1)?.ordered_swaps).toEqual({
+    'placement:src-2': 'swap',
+  })
+  await expect(page.locator('[data-ordered-offer-state="swap"]'))
+    .toContainText('SV10 · 091')
+  await page.screenshot({ path: `${SHOTS}/${project}-offer-multi-collapsed.png`, fullPage: true })
+})
+
+test('organise ordered offer marks the strictly better copy as Recommended', async ({ page }, testInfo) => {
+  const project = testInfo.project.name
+  const fixture = await install(page, {
+    multi: true, recommendedCopyId: 'placement:src-2',
+  })
+  await openPreview(page, fixture)
+  const card = offer(page)
+  const optionA = card.locator('[data-ordered-option="placement:src-1"]')
+  const optionB = card.locator('[data-ordered-option="placement:src-2"]')
+  await expect(optionB).toHaveAttribute('data-recommended', 'true')
+  await expect(optionA).not.toHaveAttribute('data-recommended', 'true')
+  await expect(optionB).toHaveAttribute('data-selected', 'true')
+  await expect(optionB.locator('button[aria-pressed]')).toHaveAccessibleName(/Recommended/)
+  await expect(optionB).toContainText('Recommended')
+  await expect(card.locator('[data-ordered-offer-choice="swap"]')).toBeEnabled()
+  await page.screenshot({ path: `${SHOTS}/${project}-offer-multi-recommended.png`, fullPage: true })
 })

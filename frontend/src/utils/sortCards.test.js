@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildSortLiveSession,
+  chooseSortQuestions,
   groupPlanTasks,
   holoSortQuestions,
   initialSortStage,
@@ -23,6 +24,30 @@ const setup = {
 }
 
 describe('sort new cards helpers', () => {
+  it('keeps non-blocking recommended duplicate questions out of the blocked count', () => {
+    const view = {
+      items: [{ id: 1, status: 'done', resolved: true, recognized: {} }],
+      questions: [
+        {
+          id: 'duplicate:1', type: 'duplicate', item_id: 1, item_ids: [1, 2],
+          blocking: false, recommended_item_id: 1, options: [{ item_id: 1 }, { item_id: 2 }],
+        },
+        {
+          id: 'duplicate:3', type: 'duplicate', item_id: 3, item_ids: [3, 4],
+          blocking: true, recommended_item_id: null, options: [{ item_id: 3 }, { item_id: 4 }],
+        },
+      ],
+    }
+    expect(chooseSortQuestions(view).map(question => question.id)).toEqual(['duplicate:3'])
+    expect(stageBlocked(view, 'choose')).toBe(true)
+    const answered = {
+      ...view,
+      questions: [{ ...view.questions[1], blocking: false }],
+    }
+    expect(chooseSortQuestions(answered)).toEqual([])
+    expect(stageBlocked(answered, 'choose')).toBe(false)
+  })
+
   it('keeps option keys out of the sort setup payload', () => {
     const payload = sortSetupPayload({
       ...setup,

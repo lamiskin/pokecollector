@@ -1233,6 +1233,409 @@ class SortRulesContractTests(SortInvariantCases):
                         0, job, view, record, option,
                     )
 
+    # ── competing new copies: printing / finish / condition choices ──────
+
+    def _duplicate_question(self, view):
+        questions = [
+            question for question in view.get("questions") or []
+            if question.get("type") == "duplicate"
+        ]
+        return questions[0] if questions else None
+
+    def test_two_distinct_printings_ask_and_changing_pick_uses_the_new_winner(self):
+        target = self.add_binder("Fire", 2, {"1": "fire"})
+        me05 = self.add_card(
+            "c-ditto-me05_en", "Ditto", dex_ids=[132], types=["Fire"],
+            rarity="Common", set_id="me05", number="043",
+        )
+        sv10 = self.add_card(
+            "c-ditto-sv10_en", "Ditto", dex_ids=[132], types=["Fire"],
+            rarity="Common", set_id="sv10", number="091",
+        )
+        job, items = self.make_job([me05, sv10])
+        view = self.begin(job)
+        view = self.file_pile(job, view)
+        question = self._duplicate_question(view)
+        self.assertIsNotNone(question)
+        self.assertEqual(len(question["options"]), 2)
+        self.assertIs(question["blocking"], True)
+        self.assertIsNone(question["recommended_item_id"])
+        self.assertEqual(
+            {(option["set_id"], option["number"]) for option in question["options"]},
+            {("me05", "043"), ("sv10", "091")},
+        )
+        self.assertEqual(
+            sorted(item["item_id"] for item in question["options"]),
+            sorted(item.id for item in items),
+        )
+        self.assertEqual(question["item_id"], items[0].id)
+        # Saved decision on one candidate does not skip the pick while pending.
+        for item in items:
+            record = view["verdicts"][str(item.id)]
+            self.assertEqual((record["verdict"], record["question"]), ("ask", "duplicate"))
+        first_pick = self.choose(job, view, {
+            str(question["item_id"]): {"duplicate_winner": items[1].id},
+        })
+        question_after = self._duplicate_question(first_pick)
+        self.assertEqual(question_after["id"], question["id"])
+        self.assertIs(question_after["blocking"], False)
+        winner_record = first_pick["verdicts"][str(items[1].id)]
+        loser_record = first_pick["verdicts"][str(items[0].id)]
+        self.assertEqual(winner_record["card_id"], sv10.id)
+        self.assertNotEqual(winner_record["verdict"], "stay")
+        self.assertEqual(winner_record["place"]["binder_id"], target.id)
+        self.assertEqual(
+            (loser_record["verdict"], loser_record["reason"]),
+            ("stay", "duplicate_other"),
+        )
+        snapshot = self._job_state_snapshot(job)
+        try:
+            plan_view = self._plan_ok(job)
+            self.assertEqual(len(plan_view["plan"]["tasks"]), 1)
+            self.assertEqual(plan_view["plan"]["tasks"][0]["card_id"], sv10.id)
+        finally:
+            self._restore_job_state(job, snapshot)
+
+        changed = self.choose(job, first_pick, {
+            str(question["item_id"]): {"duplicate_winner": items[0].id},
+        })
+        changed_question = self._duplicate_question(changed)
+        self.assertEqual(changed_question["id"], question["id"])
+        self.assertIs(changed_question["blocking"], False)
+        changed_winner = changed["verdicts"][str(items[0].id)]
+        changed_loser = changed["verdicts"][str(items[1].id)]
+        self.assertEqual(changed_winner["card_id"], me05.id)
+        self.assertEqual(changed_winner["place"]["binder_id"], target.id)
+        self.assertEqual(
+            (changed_loser["verdict"], changed_loser["reason"]),
+            ("stay", "duplicate_other"),
+        )
+        snapshot = self._job_state_snapshot(job)
+        try:
+            changed_plan = self._plan_ok(job)
+            self.assertEqual(changed_plan["plan"]["tasks"][0]["card_id"], me05.id)
+        finally:
+            self._restore_job_state(job, snapshot)
+
+    def test_three_candidates_collapse_exact_duplicates_and_label_losers(self):
+        target = self.add_binder("Fire", 2, {"1": "fire"})
+        me05 = self.add_card(
+            "c-ditto2-me05_en", "Ditto", dex_ids=[132], types=["Fire"],
+            rarity="Common", set_id="me05", number="043",
+        )
+        sv10 = self.add_card(
+            "c-ditto2-sv10_en", "Ditto", dex_ids=[132], types=["Fire"],
+            rarity="Common", set_id="sv10", number="091",
+        )
+        job, items = self.make_job([me05, me05, sv10])
+        view = self.begin(job)
+        view = self.file_pile(job, view)
+        question = self._duplicate_question(view)
+        self.assertEqual(len(question["options"]), 2)
+        me_option = next(option for option in question["options"] if option["set_id"] == "me05")
+        sv_option = next(option for option in question["options"] if option["set_id"] == "sv10")
+        self.assertEqual(sorted(me_option["item_ids"]), sorted([items[0].id, items[1].id]))
+        self.assertEqual(sv_option["item_ids"], [items[2].id])
+        self.assertEqual(len(question["item_ids"]), 3)
+
+        picked_sv = self.choose(job, view, {
+            str(question["item_id"]): {"duplicate_winner": sv_option["item_id"]},
+        })
+        for item in items[:2]:
+            record = picked_sv["verdicts"][str(item.id)]
+            self.assertEqual(
+                (record["verdict"], record["reason"]), ("stay", "duplicate_other"),
+            )
+        self.assertEqual(picked_sv["verdicts"][str(items[2].id)]["place"]["binder_id"], target.id)
+        picked_me = self.choose(job, picked_sv, {
+            str(question["item_id"]): {"duplicate_winner": me_option["item_id"]},
+        })
+        self.assertEqual(
+            picked_me["verdicts"][str(items[2].id)]["reason"], "duplicate_other",
+        )
+        me_records = [picked_me["verdicts"][str(item.id)] for item in items[:2]]
+        self.assertEqual(sorted(record["verdict"] for record in me_records), ["new", "stay"])
+        loser = next(record for record in me_records if record["verdict"] == "stay")
+        self.assertEqual(loser["reason"], "duplicate")
+
+    def test_exact_only_pile_copies_never_ask(self):
+        me05 = self.add_card(
+            "c-ditto3-me05_en", "Ditto", dex_ids=[132], types=["Fire"],
+            rarity="Common", set_id="me05", number="043",
+        )
+        job, items = self.make_job([me05, me05])
+        view = self.begin(job)
+        view = self.file_pile(job, view)
+        self.assertIsNone(self._duplicate_question(view))
+        records = [view["verdicts"][str(item.id)] for item in items]
+        self.assertEqual(
+            sorted((record["verdict"], record["reason"]) for record in records),
+            [("new", None), ("stay", "duplicate")],
+        )
+
+    def test_strictly_better_candidate_is_recommended_and_does_not_block(self):
+        target = self.add_binder("Fire", 2, {"1": "fire"})
+        mint_card = self.add_card(
+            "c-ditto4-me05_en", "Ditto", dex_ids=[132], types=["Fire"],
+            rarity="Common", set_id="me05", number="043",
+        )
+        worn_card = self.add_card(
+            "c-ditto4-sv10_en", "Ditto", dex_ids=[132], types=["Fire"],
+            rarity="Common", set_id="sv10", number="091",
+        )
+        job, items = self.make_job(
+            [mint_card, worn_card],
+            {0: {"variant": "Normal", "condition": "Mint"},
+             1: {"variant": "Normal", "condition": "MP"}},
+        )
+        view = self.begin(job)
+        view = self.file_pile(job, view)
+        question = self._duplicate_question(view)
+        self.assertEqual(len(question["options"]), 2)
+        self.assertIs(question["blocking"], False)
+        self.assertEqual(question["recommended_item_id"], items[0].id)
+        # No answer needed: the recommended option continues by default.
+        default_record = view["verdicts"][str(items[0].id)]
+        self.assertEqual(default_record["place"]["binder_id"], target.id)
+        self.assertEqual(
+            view["verdicts"][str(items[1].id)]["reason"], "duplicate_other",
+        )
+        snapshot = self._job_state_snapshot(job)
+        try:
+            plan_view = self._plan_ok(job)
+            self.assertEqual(plan_view["plan"]["tasks"][0]["card_id"], mint_card.id)
+        finally:
+            self._restore_job_state(job, snapshot)
+
+        try:
+            picked = self.client.put(
+                f"/api/sort/jobs/{job.id}/choices",
+                json={
+                    "rev": view["rev"],
+                    "choices": {
+                        str(question["item_id"]): {"duplicate_winner": items[1].id},
+                    },
+                },
+            )
+            self.assertEqual(picked.status_code, 200, picked.text)
+            picked_view = picked.json()
+            self.assertEqual(
+                picked_view["verdicts"][str(items[1].id)]["place"]["binder_id"],
+                target.id,
+            )
+            self.assertEqual(
+                picked_view["verdicts"][str(items[0].id)]["reason"],
+                "duplicate_other",
+            )
+            picked_question = self._duplicate_question(picked_view)
+            # The recommendation stays on the strictly better copy.
+            self.assertEqual(picked_question["recommended_item_id"], items[0].id)
+            planned_pick = self.plan(job)
+            self.assertEqual(planned_pick.status_code, 200, planned_pick.text)
+            self.assertEqual(
+                planned_pick.json()["plan"]["tasks"][0]["card_id"], worn_card.id,
+            )
+        finally:
+            self._restore_job_state(job, snapshot)
+
+    def test_saved_swap_decision_on_previous_winner_does_not_leak_or_block(self):
+        owned_binder = self.add_binder("Fire", 2, {"1": "fire"})
+        me05 = self.add_card(
+            "c-ditto5-me05_en", "Ditto", dex_ids=[132], types=["Fire"],
+            rarity="Common", set_id="me05", number="043",
+        )
+        sv10 = self.add_card(
+            "c-ditto5-sv10_en", "Ditto", dex_ids=[132], types=["Fire"],
+            rarity="Common", set_id="sv10", number="091",
+        )
+        owned_item, _ = self.place_owned(
+            me05, owned_binder, page=1, slot=1,
+            variant="Normal", condition="Mint",
+        )
+        job, items = self.make_job(
+            [me05, sv10],
+            {0: {"variant": "Normal", "condition": "NM"},
+             1: {"variant": "Normal", "condition": "NM"}},
+        )
+        view = self.begin(job)
+        view = self.file_pile(job, view)
+        question = self._duplicate_question(view)
+        self.assertIsNotNone(question)
+        saved = self.choose(job, view, {
+            str(items[0].id): {"decision": "swap"},
+        })
+        question_after = self._duplicate_question(saved)
+        self.assertIs(question_after["blocking"], True)
+        self.assertTrue(all(
+            record["question"] == "duplicate"
+            for record in saved["verdicts"].values()
+        ))
+        blocked_plan = self.plan(job)
+        self.assertEqual(blocked_plan.status_code, 409, blocked_plan.text)
+
+        picked_sv = self.choose(job, saved, {
+            str(question["item_id"]): {"duplicate_winner": items[1].id},
+        })
+        self.assertIs(self._duplicate_question(picked_sv)["blocking"], False)
+        stale_winner = picked_sv["verdicts"][str(items[0].id)]
+        self.assertEqual(
+            (stale_winner["verdict"], stale_winner["reason"]),
+            ("stay", "duplicate_other"),
+        )
+        snapshot = self._job_state_snapshot(job)
+        try:
+            plan_sv = self._plan_ok(job)
+            self.assertFalse([
+                task for task in plan_sv["plan"]["tasks"]
+                if task["kind"] == "swap" or task.get("card_id") == me05.id
+            ])
+        finally:
+            self._restore_job_state(job, snapshot)
+        self.assertEqual(picked_sv["verdicts"][str(items[1].id)]["verdict"], "keep")
+        # Changing the pick back to the previous winner uses its saved decision.
+        picked_me = self.choose(job, picked_sv, {
+            str(question["item_id"]): {"duplicate_winner": items[0].id},
+        })
+        me_record = picked_me["verdicts"][str(items[0].id)]
+        self.assertEqual(me_record["verdict"], "swap")
+        self.assertEqual(me_record["place"]["source"], "swap")
+        self.assertEqual(
+            picked_me["verdicts"][str(items[1].id)]["reason"], "duplicate_other",
+        )
+        snapshot = self._job_state_snapshot(job)
+        try:
+            plan_me = self._plan_ok(job)
+            self.assertEqual(len(plan_me["plan"]["tasks"]), 1)
+            self.assertEqual(plan_me["plan"]["tasks"][0]["kind"], "swap")
+            self.assertEqual(plan_me["plan"]["tasks"][0]["card_id"], me05.id)
+        finally:
+            self._restore_job_state(job, snapshot)
+
+    def test_family_place_tie_asks_instead_of_silently_picking_a_printing(self):
+        grass = self.add_binder("Grass", 2, {"1": "grass"})
+        me05 = self.add_card(
+            "c-bulba-me05_en", "Bulbasaur", dex_ids=[1], types=["Grass"],
+            rarity="Common", set_id="me05", number="001",
+        )
+        sv10 = self.add_card(
+            "c-bulba-sv10_en", "Bulbasaur", dex_ids=[1], types=["Grass"],
+            rarity="Common", set_id="sv10", number="002",
+        )
+        ivysaur = self.add_card(
+            "c-ivy-relative_en", "Ivysaur", dex_ids=[2], types=["Grass"],
+            rarity="Common",
+        )
+        self.place_owned(ivysaur, self.box)
+        job, items = self.make_job([me05, sv10])
+        view = self.begin(job)
+        view = self.file_pile(job, view)
+        question = self._duplicate_question(view)
+        self.assertIsNotNone(question)
+        self.assertEqual(len(question["options"]), 2)
+        self.assertIs(question["blocking"], True)
+        picked = self.choose(job, view, {
+            str(question["item_id"]): {"duplicate_winner": items[1].id},
+        })
+        self.assertEqual(
+            picked["verdicts"][str(items[0].id)]["reason"], "duplicate_other",
+        )
+        plan_view = self._plan_ok(job)
+        tasks = plan_view["plan"]["tasks"]
+        chosen_tasks = [task for task in tasks if task.get("card_id") == sv10.id]
+        self.assertEqual(len(chosen_tasks), 1)
+        self.assertEqual(chosen_tasks[0]["to"]["binder_id"], grass.id)
+        self.assertFalse([
+            task for task in tasks if task.get("card_id") == me05.id
+        ])
+
+    def test_organise_ordered_offer_lists_distinguishable_copies_and_honours_pick(self):
+        source = self.add_binder("Source", 3, {})
+        target = self.add_binder(
+            "Target", 4,
+            {
+                "1": "ordered", "2": "ordered",
+                "4": "grass",
+                "_ordered": {"dex": [1, 151], "label": "Kanto 1–151"},
+            },
+        )
+        occupant_card = self.add_card(
+            "c-ord-multi-occ", "Bulbasaur", dex_ids=[1], types=["Grass"],
+            rarity="Common", set_id="me05", number="001",
+        )
+        self.place_owned(occupant_card, target, page=1, slots=(1,), condition="MP")
+        opt_a = self.add_card(
+            "c-ord-multi-a", "Bulbasaur", dex_ids=[1], types=["Grass"],
+            rarity="Common", set_id="me05", number="001",
+        )
+        opt_b = self.add_card(
+            "c-ord-multi-b", "Bulbasaur", dex_ids=[1], types=["Grass"],
+            rarity="Common", set_id="sv10", number="002",
+        )
+        copy_a_item, _ = self.place_owned(opt_a, source, page=1, slots=(1,), condition="NM")
+        copy_b_item, _ = self.place_owned(opt_b, source, page=2, slots=(1,), condition="NM")
+        copy_a_id = self._copy_id_for_item(copy_a_item.id)
+        copy_b_id = self._copy_id_for_item(copy_b_item.id)
+        body = {
+            "binder_ids": [source.id], "sections": ["grass"],
+            "special_copy_ids": [], "answers": {}, "add_wishes": True,
+        }
+        preview = self.client.post("/api/sort/organise/preview", json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        offers = preview.json()["ordered_offers"]
+        self.assertEqual(len(offers), 1)
+        offer = offers[0]
+        self.assertEqual(len(offer["options"]), 2)
+        self.assertEqual(
+            {option["copy_id"] for option in offer["options"]},
+            {copy_a_id, copy_b_id},
+        )
+        self.assertIsNone(offer["recommended_copy_id"])
+        self.assertEqual(
+            {(option["set_id"], option["number"]) for option in offer["options"]},
+            {("me05", "001"), ("sv10", "002")},
+        )
+        by_a = self.client.post(
+            "/api/sort/organise/preview",
+            json={**body, "ordered_swaps": {copy_a_id: "swap"}},
+        )
+        offer_a = by_a.json()["ordered_offers"][0]
+        self.assertEqual(offer_a["choice"], "swap")
+        self.assertEqual(offer_a["chosen_copy_id"], copy_a_id)
+        started_a = self.client.post(
+            "/api/sort/organise/start",
+            json={**body, "ordered_swaps": {copy_a_id: "swap"}},
+        )
+        self.assertEqual(started_a.status_code, 200, started_a.text)
+        swap_tasks = [task for task in started_a.json()["tasks"] if task["kind"] == "swap"]
+        self.assertEqual(len(swap_tasks), 1)
+        self.assertEqual(swap_tasks[0]["card"]["copy_id"], copy_a_id)
+        rev = started_a.json()["rev"]
+        ticked = self.client.post(
+            "/api/sort/organise/ticks",
+            json={"task_id": swap_tasks[0]["id"], "on": True, "rev": rev},
+        )
+        self.assertEqual(ticked.status_code, 200, ticked.text)
+        self.assertEqual(self._placements_by_slot(target.id, 1)[1], opt_a.id)
+        unticked = self.client.post(
+            "/api/sort/organise/ticks",
+            json={"task_id": swap_tasks[0]["id"], "on": False, "rev": ticked.json()["rev"]},
+        )
+        self.assertEqual(unticked.status_code, 200, unticked.text)
+        self._finish_organise(unticked.json()["rev"])
+
+        # A fresh run choosing the other printing swaps that one in instead.
+        started_b = self.client.post(
+            "/api/sort/organise/start",
+            json={**body, "ordered_swaps": {copy_b_id: "swap"}},
+        )
+        self.assertEqual(started_b.status_code, 200, started_b.text)
+        swap_tasks_b = [
+            task for task in started_b.json()["tasks"] if task["kind"] == "swap"
+        ]
+        self.assertEqual(len(swap_tasks_b), 1)
+        self.assertEqual(swap_tasks_b[0]["card"]["copy_id"], copy_b_id)
+        self._finish_organise(started_b.json()["rev"])
+
     def test_special_and_character_sections_route_to_their_marked_pages(self):
         special_binder = self.add_binder("Special", 2, {"1": "special"})
         character_binder = self.add_binder("Character", 2, {"1": "character"})

@@ -114,6 +114,7 @@ export function holoSortQuestions(view) {
 
 export function chooseSortQuestions(view) {
   return sortQuestions(view, SORT_CHOOSE_QUESTION_TYPES)
+    .filter(question => question?.blocking !== false)
 }
 
 export function placeSortQuestions(view) {

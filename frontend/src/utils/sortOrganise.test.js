@@ -10,6 +10,9 @@ import {
   movesOthersList,
   orderedOfferChoice,
   orderedOfferKey,
+  orderedOfferOptions,
+  orderedOfferRecommendedCopyId,
+  orderedOfferSelectedCopyId,
   orderedOffersList,
   orderedSwapPayload,
   organiseProgress,
@@ -140,5 +143,33 @@ describe('sortOrganise helpers', () => {
     expect(orderedSwapPayload(null)).toEqual({})
     expect(orderedSwapPayload(['swap'])).toEqual({})
     expect(orderedSwapPayload({ a: null })).toEqual({})
+  })
+
+  it('lists distinguishable offer options and derives the selected copy', () => {
+    const offer = {
+      copy_id: 'copy:a',
+      options: [
+        { copy_id: 'copy:a', condition: 'NM' },
+        { copy_id: 'copy:b', condition: 'Mint' },
+      ],
+      recommended_copy_id: 'copy:b',
+    }
+    expect(orderedOfferOptions(offer).map(option => option.copy_id)).toEqual(['copy:a', 'copy:b'])
+    expect(orderedOfferRecommendedCopyId(offer)).toBe('copy:b')
+    expect(orderedOfferSelectedCopyId(offer, {}, {})).toBe('copy:b')
+    expect(orderedOfferSelectedCopyId(offer, {}, { 'copy:a': 'copy:a' })).toBe('copy:a')
+    expect(orderedOfferSelectedCopyId(offer, { 'copy:a': 'swap' }, {})).toBe('copy:a')
+    expect(orderedOfferSelectedCopyId(offer, { 'copy:a': 'keep' }, {})).toBe('copy:b')
+    expect(orderedOfferChoice(offer, { 'copy:a': 'swap' })).toBe('swap')
+    expect(orderedOfferChoice(offer, { 'copy:a': 'keep' })).toBe('keep')
+    // Equal-rank options have no default selection until the user picks one.
+    const equal = { ...offer, recommended_copy_id: null }
+    expect(orderedOfferSelectedCopyId(equal, {}, {})).toBeNull()
+    expect(orderedOfferSelectedCopyId(equal, {}, { 'copy:a': 'copy:a' })).toBe('copy:a')
+    // Single-option offers keep their existing shape.
+    const single = { copy_id: 'only', card: { name: 'Demo' }, from: { page: 1 } }
+    expect(orderedOfferOptions(single).map(option => option.copy_id)).toEqual(['only'])
+    expect(orderedOfferSelectedCopyId(single, {}, {})).toBe('only')
+    expect(orderedOfferOptions(null)).toEqual([])
   })
 })

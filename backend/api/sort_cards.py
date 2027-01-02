@@ -29,6 +29,7 @@ from services.family_sections import family_sections
 from services.sort_compare import (
     available_finishes,
     better_new_copy,
+    compare_new_to_owned,
     finish_verdicts,
     needs_finish_question,
     verdict_for_copies,
@@ -400,6 +401,8 @@ def _copy_summary(copy_item: dict) -> dict:
 def _record_card_fields(card) -> dict:
     return {
         "tcg_card_id": getattr(card, "tcg_card_id", None),
+        "set_id": getattr(card, "set_id", None),
+        "number": getattr(card, "number", None),
         "images_small": getattr(card, "images_small", None),
         "images_large": getattr(card, "images_large", None),
     }
@@ -624,6 +627,31 @@ def _duplicate_group_key(entry: dict):
     if pool_value == "special-printing" or section == "supporters":
         return (card.lang, pool_value, str(card.id))
     return (card.lang, pool_value, same_name_key(card.name))
+
+
+def _duplicate_option_key(entry: dict):
+    """One option among same-name new copies: same printing, finish and condition."""
+    card = entry["card"]
+    return (
+        str(card.id),
+        str(entry.get("variant") or "Normal"),
+        str(entry.get("condition") or "NM"),
+    )
+
+
+def _duplicate_recommended_option(options: list[dict]):
+    """The single strictly better option, or None when rank is tied/ambiguous."""
+    if len(options) < 2:
+        return None
+    for option in options:
+        fields = _entry_facts(option["representative"])
+        if all(
+            other is option
+            or compare_new_to_owned(fields, _entry_facts(other["representative"])) == "swap"
+            for other in options
+        ):
+            return option
+    return None
 
 
 CHOICE_STAGES = frozenset({"which_card", "finish", "choose", "place", "check", "list"})
@@ -984,64 +1012,116 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             "item_ids": holo_ask_ids,
         })
 
-    # Two of the same new card in one pile: the better one continues, the
-    # other stays in the starting binder; an unclear pair asks (unless answered).
+    # Several new copies of the same card in one pile compete for the same
+    # place. Exact copies (same printing, finish and condition) collapse to one
+    # option and are never asked about. Distinguishable options always get one
+    # choice listing all of them; a strictly better option is recommended
+    # without blocking, and an equal-rank group is a genuine ask.
     groups = {}
     for entry in entries:
         groups.setdefault(_duplicate_group_key(entry), []).append(entry)
-    duplicate_stay_ids = set()
+    duplicate_loser_reasons = {}  # item_id -> "duplicate" or "duplicate_other"
     duplicate_ask_ids = {}  # item_id -> duplicate question id
     for group in groups.values():
         if len(group) < 2:
             continue
         group_ids = {entry["item"].id for entry in group}
+        options = []
+        option_by_key = {}
+        option_by_item = {}
+        for entry in group:
+            key = _duplicate_option_key(entry)
+            option = option_by_key.get(key)
+            if option is None:
+                option = {
+                    "key": key,
+                    "entries": [],
+                    "representative": entry,
+                }
+                option_by_key[key] = option
+                options.append(option)
+            option["entries"].append(entry)
+            option_by_item[entry["item"].id] = option
+        answered_entry = None
         winner_ids = []
         for entry in group:
             winner = entry["choice"].get("duplicate_winner")
             if isinstance(winner, int) and not isinstance(winner, bool) and winner in group_ids:
                 winner_ids.append(winner)
-        best = None
-        unclear = False
-        if winner_ids:
-            if len(set(winner_ids)) == 1:
-                best = next(entry for entry in group if entry["item"].id == winner_ids[0])
-            else:
-                unclear = True
+        unique_winner_ids = set(winner_ids)
+        if len(unique_winner_ids) == 1:
+            answered_entry = next(
+                entry for entry in group if entry["item"].id == next(iter(unique_winner_ids))
+            )
+        if len(options) == 1:
+            # Exact duplicates only: never ask, one continues and the rest are
+            # duplicates waiting in the starting binder.
+            winner_entry = answered_entry or options[0]["representative"]
+            for entry in group:
+                if entry is not winner_entry:
+                    duplicate_loser_reasons[entry["item"].id] = "duplicate"
+            continue
+        recommended_option = _duplicate_recommended_option(options)
+        if answered_entry is not None:
+            winner_entry = answered_entry
+            blocking = False
+        elif recommended_option is not None:
+            winner_entry = recommended_option["representative"]
+            blocking = False
         else:
-            best = group[0]
-            for contender in group[1:]:
-                result = better_new_copy(_entry_facts(best), _entry_facts(contender))
-                if result == "first":
+            winner_entry = None
+            blocking = True
+        winner_option = option_by_item.get(winner_entry["item"].id) if winner_entry else None
+        if winner_entry is not None:
+            for entry in group:
+                if entry is winner_entry:
                     continue
-                if result == "second":
-                    best = contender
-                    continue
-                unclear = True
-                break
-        if unclear:
-            question_id = f"duplicate:{group[0]['item'].id}"
-            item_ids = [entry["item"].id for entry in group]
+                if option_by_item.get(entry["item"].id) is winner_option:
+                    duplicate_loser_reasons[entry["item"].id] = "duplicate"
+                else:
+                    duplicate_loser_reasons[entry["item"].id] = "duplicate_other"
+        question_id = f"duplicate:{group[0]['item'].id}"
+        if blocking:
             for entry in group:
                 duplicate_ask_ids[entry["item"].id] = question_id
-            questions.append({
-                "id": question_id,
-                "type": "duplicate",
-                "item_id": group[0]["item"].id,
-                "item_ids": item_ids,
-                "card_id": group[0]["card"].id,
-                "options": [
-                    {
-                        "item_id": entry["item"].id,
-                        "variant": entry["variant"],
-                        "condition": entry["condition"],
-                    }
-                    for entry in group
-                ],
-            })
-        else:
-            for entry in group:
-                if entry is not best:
-                    duplicate_stay_ids.add(entry["item"].id)
+
+        def option_payload(option):
+            chosen = (
+                answered_entry
+                if answered_entry is not None
+                and option_by_item.get(answered_entry["item"].id) is option
+                else None
+            )
+            representative = chosen or option["representative"]
+            card = representative["card"]
+            return {
+                "item_id": representative["item"].id,
+                "item_ids": [entry["item"].id for entry in option["entries"]],
+                "card_id": card.id,
+                "variant": representative.get("variant"),
+                "condition": representative.get("condition"),
+                "rarity": getattr(card, "rarity", None),
+                "set_id": getattr(card, "set_id", None),
+                "number": getattr(card, "number", None),
+                "images_small": getattr(card, "images_small", None),
+                "images_large": getattr(card, "images_large", None),
+            }
+
+        option_payloads = [option_payload(option) for option in options]
+        recommended_item_id = None
+        if recommended_option is not None:
+            recommended_item_id = option_payload(recommended_option)["item_id"]
+        questions.append({
+            "id": question_id,
+            "type": "duplicate",
+            "item_id": group[0]["item"].id,
+            "item_ids": [entry["item"].id for entry in group],
+            "card_id": group[0]["card"].id,
+            "card_name": group[0]["card"].name,
+            "blocking": blocking,
+            "recommended_item_id": recommended_item_id,
+            "options": option_payloads,
+        })
 
     pages_by_binder = {}
     for binder in world.get("binders", []) or []:
@@ -1105,7 +1185,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         lang = card.lang or ""
         item_id = item.id
         record_id = f"entry:{item_id}"
-        pending = item_id in duplicate_stay_ids or item_id in duplicate_ask_ids
+        pending = item_id in duplicate_loser_reasons or item_id in duplicate_ask_ids
         choice_value = entry["choice"] if isinstance(entry["choice"], dict) else {}
         ordered_action = choice_value.get("ordered_action")
         if ordered_action not in ORDERED_ACTIONS:
@@ -1197,7 +1277,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         owned_summary = [_copy_summary(copy_item) for copy_item in owned]
         item_id = item.id
 
-        if item_id in duplicate_stay_ids:
+        if item_id in duplicate_loser_reasons:
             record = {
                 "item_id": item_id,
                 "position": item.position,
@@ -1214,7 +1294,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                 "verdict": "stay",
                 "question": None,
                 "question_id": None,
-                "reason": "duplicate",
+                "reason": duplicate_loser_reasons[item_id],
                 "unit_key": entry_unit_key,
                 "copies": owned_summary,
                 "place": None,
@@ -2177,7 +2257,7 @@ def plan_sort_job(
     view = _sort_view(db, current_user, job, state, setup)
     blocking_questions = [
         question for question in view.get("questions", [])
-        if question.get("type") != "spare"
+        if question.get("type") != "spare" and question.get("blocking", True) is not False
     ]
     if blocking_questions:
         raise HTTPException(

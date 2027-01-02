@@ -417,19 +417,80 @@ def _ordered_offer_card(copy_item: dict, facts, cards_by_id: dict) -> dict:
     }
 
 
-def _pick_ordered_swap_offer(candidates: list[dict]) -> dict:
+def _ordered_option_key(candidate: dict):
+    copy_item = candidate["copy"]
+    return (
+        str(copy_item.get("card_id")),
+        str(copy_item.get("variant") or "Normal"),
+        str(copy_item.get("condition") or "NM"),
+    )
+
+
+def _ordered_candidate_options(candidates: list[dict]) -> list[dict]:
+    """Distinguishable better copies for one ordered pocket; exact copies collapse."""
     ordered = sorted(candidates, key=lambda entry: _copy_order_key(entry["copy"]))
-    best = ordered[0]
-    for candidate in ordered[1:]:
-        decision = better_new_copy(
-            _compare_fields(candidate["copy"]), _compare_fields(best["copy"]),
-        )
-        equal = compare_new_to_owned(
-            _compare_fields(candidate["copy"]), _compare_fields(best["copy"]),
-        ) == "same"
-        if decision == "first" and not equal:
-            best = candidate
-    return best
+    options = []
+    by_key = {}
+    for candidate in ordered:
+        key = _ordered_option_key(candidate)
+        option = by_key.get(key)
+        if option is None:
+            option = {
+                "key": key,
+                "candidates": [],
+                "representative": candidate,
+            }
+            by_key[key] = option
+            options.append(option)
+        option["candidates"].append(candidate)
+    return options
+
+
+def _ordered_recommended_option(options: list[dict]):
+    """The single strictly better option across distinguishable choices."""
+    if len(options) < 2:
+        return None
+    for option in options:
+        fields = _compare_fields(option["representative"]["copy"])
+        if all(
+            other is option
+            or compare_new_to_owned(fields, _compare_fields(other["representative"]["copy"])) == "swap"
+            for other in options
+        ):
+            return option
+    return None
+
+
+def _resolve_ordered_offer_choice(offer_group: dict, ordered_swaps: dict):
+    """Choice for one slot group from saved per-copy swap/keep values."""
+    options = offer_group["options"]
+    swap_options = []
+    for option in options:
+        if any(
+            ordered_swaps.get(str(candidate["copy"]["copy_id"])) == "swap"
+            for candidate in option["candidates"]
+        ):
+            swap_options.append(option)
+    if swap_options:
+        recommended = offer_group.get("recommended")
+        chosen = recommended if recommended in swap_options else swap_options[0]
+        return "swap", chosen
+    keep = any(
+        ordered_swaps.get(str(candidate["copy"]["copy_id"])) == "keep"
+        for option in options
+        for candidate in option["candidates"]
+    )
+    if keep:
+        return "keep", None
+    return None, None
+
+
+def _pick_ordered_swap_offer(candidates: list[dict]) -> dict:
+    options = _ordered_candidate_options(candidates)
+    recommended = _ordered_recommended_option(options)
+    if recommended is not None:
+        return recommended["representative"]
+    return options[0]["representative"]
 
 
 def _copy_order_key(copy_item: dict):
@@ -1099,26 +1160,46 @@ def plan_organise(db, user, setup: dict, request) -> dict:
     for candidate in ordered_candidates:
         candidates_by_slot[candidate["slot_key"]].append(candidate)
     offers_by_slot = {}
-    non_offered_ordered_ids = set()
     for slot_key in sorted(candidates_by_slot):
-        candidates = candidates_by_slot[slot_key]
-        best = _pick_ordered_swap_offer(candidates)
-        offers_by_slot[slot_key] = best
-        for candidate in candidates:
-            if candidate["copy"]["copy_id"] != best["copy"]["copy_id"]:
-                non_offered_ordered_ids.add(candidate["copy"]["copy_id"])
+        options = _ordered_candidate_options(candidates_by_slot[slot_key])
+        recommended = _ordered_recommended_option(options)
+        offers_by_slot[slot_key] = {
+            "slot_key": slot_key,
+            "options": options,
+            "recommended": recommended,
+        }
+    offered_ids = {
+        option["representative"]["copy"]["copy_id"]
+        for group in offers_by_slot.values()
+        for option in group["options"]
+    }
+    non_offered_ordered_ids = {
+        str(candidate["copy"]["copy_id"])
+        for candidates in candidates_by_slot.values()
+        for candidate in candidates
+        if candidate["copy"]["copy_id"] not in offered_ids
+    }
     movers_by_id = {copy_item["copy_id"]: copy_item for copy_item in movers}
     if non_offered_ordered_ids:
         for copy_id in sorted(non_offered_ordered_ids):
-            left_entries.append(_left_entry(movers_by_id[copy_id], "ordered"))
+            copy_item = movers_by_id.get(copy_id)
+            if copy_item is not None:
+                left_entries.append(_left_entry(copy_item, "ordered"))
         movers = [
             copy_item for copy_item in movers
             if copy_item["copy_id"] not in non_offered_ordered_ids
         ]
         movers_by_id = {copy_item["copy_id"]: copy_item for copy_item in movers}
-    offered_ids = {
-        candidate["copy"]["copy_id"] for candidate in offers_by_slot.values()
-    }
+    ordered_offer_choices = {}
+    for slot_key, group in offers_by_slot.items():
+        choice, chosen_option = _resolve_ordered_offer_choice(group, payload["ordered_swaps"])
+        group["choice"] = choice
+        group["chosen_option"] = chosen_option
+        group["chosen_copy_id"] = (
+            chosen_option["representative"]["copy"]["copy_id"]
+            if chosen_option is not None else None
+        )
+        ordered_offer_choices[slot_key] = group
 
     # 6. Same card: keep the best mover, or send extras to the starting binder.
     groups = defaultdict(list)
@@ -1273,6 +1354,11 @@ def plan_organise(db, user, setup: dict, request) -> dict:
     context["organise_left"] = []
     context["ordered_swaps"] = payload["ordered_swaps"]
     context["ordered_offer_ids"] = offered_ids
+    context["ordered_chosen_ids"] = {
+        group["chosen_copy_id"]
+        for group in offers_by_slot.values()
+        if group.get("choice") == "swap" and group.get("chosen_copy_id")
+    }
     context["all_copies"] = copies
     context["all_copies_by_id"] = copies_by_id
     world_state = context["world_state"]
@@ -1398,15 +1484,21 @@ def plan_organise(db, user, setup: dict, request) -> dict:
 
     left_entries.extend(context.get("organise_left") or [])
     accepted_offer_ids = {
-        copy_id for copy_id in offered_ids
-        if payload["ordered_swaps"].get(str(copy_id)) == "swap"
+        str(group["chosen_copy_id"])
+        for group in offers_by_slot.values()
+        if group.get("choice") == "swap" and group.get("chosen_copy_id")
     }
-    accepted_old_ids = {
-        str(candidate["occupant"]["copy_id"])
-        for candidate in offers_by_slot.values()
-        if str(candidate["copy"]["copy_id"]) in accepted_offer_ids
-        and candidate["occupant"].get("copy_id") is not None
-    }
+    accepted_old_ids = set()
+    for group in offers_by_slot.values():
+        chosen_option = group.get("chosen_option")
+        if chosen_option is None:
+            continue
+        chosen_candidate = chosen_option["representative"]
+        if str(chosen_candidate["copy"]["copy_id"]) not in accepted_offer_ids:
+            continue
+        occupant_copy_id = chosen_candidate.get("occupant", {}).get("copy_id")
+        if occupant_copy_id is not None:
+            accepted_old_ids.add(str(occupant_copy_id))
     if accepted_old_ids:
         left_entries = [
             entry for entry in left_entries
@@ -1512,16 +1604,46 @@ def plan_organise(db, user, setup: dict, request) -> dict:
 
     ordered_offers = []
     for slot_key in sorted(offers_by_slot):
-        candidate = offers_by_slot[slot_key]
+        group = offers_by_slot[slot_key]
+        recommended = group.get("recommended")
+        chosen_option = group.get("chosen_option")
+        primary_option = chosen_option or recommended or group["options"][0]
+        candidate = primary_option["representative"]
         copy_id = str(candidate["copy"]["copy_id"])
-        choice = payload["ordered_swaps"].get(copy_id)
-        if choice not in {"swap", "keep"}:
-            choice = None
         source_copy = candidate["copy"]
         occupant_copy = candidate["occupant"]
         status = candidate["status"]
         binder_id = int(status["binder_id"])
         meta = binders_meta.get(binder_id, {})
+
+        def option_payload(option):
+            option_candidate = option["representative"]
+            option_copy = option_candidate["copy"]
+            option_card = cards_by_id.get(str(option_copy.get("card_id")))
+            snapshot = _copy_snapshot(option_copy)
+            return {
+                "copy_id": str(option_copy.get("copy_id")),
+                "copy_ids": [
+                    str(entry["copy"]["copy_id"]) for entry in option["candidates"]
+                ],
+                "card_id": option_copy.get("card_id"),
+                "name": option_copy.get("name"),
+                "lang": option_copy.get("lang"),
+                "rarity": option_copy.get("rarity"),
+                "variant": option_copy.get("variant"),
+                "condition": option_copy.get("condition"),
+                "set_id": getattr(option_card, "set_id", None),
+                "number": getattr(option_card, "number", None),
+                "card": snapshot,
+                "from": copy.deepcopy(option_copy.get("location") or {"kind": "none"}),
+            }
+
+        option_payloads = [option_payload(option) for option in group["options"]]
+        recommended_copy_id = (
+            str(recommended["representative"]["copy"]["copy_id"])
+            if recommended is not None else None
+        )
+        chosen_copy_id = group.get("chosen_copy_id")
         ordered_offers.append({
             "copy_id": copy_id,
             "card_id": source_copy.get("card_id"),
@@ -1544,7 +1666,10 @@ def plan_organise(db, user, setup: dict, request) -> dict:
                 "dex": status.get("dex"),
                 "label": status.get("label"),
             },
-            "choice": choice,
+            "choice": group.get("choice"),
+            "chosen_copy_id": str(chosen_copy_id) if chosen_copy_id else None,
+            "recommended_copy_id": recommended_copy_id,
+            "options": option_payloads,
         })
 
     preview = {

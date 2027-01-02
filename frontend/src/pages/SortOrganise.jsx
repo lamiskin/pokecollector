@@ -28,6 +28,9 @@ import {
   movesOthersList,
   orderedOfferChoice,
   orderedOfferKey,
+  orderedOfferOptions,
+  orderedOfferRecommendedCopyId,
+  orderedOfferSelectedCopyId,
   orderedOffersList,
   orderedSwapPayload,
   organiseProgress,
@@ -239,6 +242,7 @@ export default function SortOrganise() {
   const [specialIds, setSpecialIds] = useState([])
   const [answers, setAnswers] = useState({})
   const [swapChoices, setSwapChoices] = useState({})
+  const [offerPicks, setOfferPicks] = useState({})
   const [expandedOffers, setExpandedOffers] = useState({})
   const [planDirty, setPlanDirty] = useState(false)
   const [previewBusy, setPreviewBusy] = useState(false)
@@ -391,6 +395,7 @@ export default function SortOrganise() {
       setSpecialIds([])
       setAnswers({})
       setSwapChoices({})
+      setOfferPicks({})
       setExpandedOffers({})
       setPlanDirty(false)
       setPreviewError('')
@@ -477,12 +482,40 @@ export default function SortOrganise() {
     setPlanDirty(true)
   }
 
-  function chooseOrderedSwap(offer, choice) {
+  function chooseOrderedSwap(offer, choice, selectedCopyId = null) {
     const key = orderedOfferKey(offer)
-    if (!key || (choice !== 'swap' && choice !== 'keep')) return
-    setSwapChoices(previous => ({ ...previous, [key]: choice }))
+    const options = orderedOfferOptions(offer)
+    const ids = options.map(option => String(option.copy_id)).filter(Boolean)
+    if (!key || !ids.length || (choice !== 'swap' && choice !== 'keep')) return
+    if (choice === 'swap') {
+      const selected = selectedCopyId
+        || orderedOfferSelectedCopyId(offer, swapChoices, offerPicks)
+      if (!selected || !ids.includes(String(selected))) return
+      setSwapChoices(previous => {
+        const next = { ...previous }
+        delete next[key]
+        for (const id of ids) delete next[id]
+        next[String(selected)] = 'swap'
+        return next
+      })
+      setOfferPicks(previous => ({ ...previous, [key]: String(selected) }))
+    } else {
+      setSwapChoices(previous => {
+        const next = { ...previous }
+        delete next[key]
+        for (const id of ids) delete next[id]
+        for (const id of ids) next[id] = 'keep'
+        return next
+      })
+    }
     setExpandedOffers(previous => ({ ...previous, [key]: false }))
     setPlanDirty(true)
+  }
+
+  function pickOrderedCopy(offer, copyId) {
+    const key = orderedOfferKey(offer)
+    if (!key || copyId == null) return
+    setOfferPicks(previous => ({ ...previous, [key]: String(copyId) }))
   }
 
   function setOfferExpanded(offer, open) {
@@ -958,8 +991,29 @@ export default function SortOrganise() {
               const answered = choice === 'swap' || choice === 'keep'
               const open = expandedOffers[key] ?? !answered
               const offerName = offer?.name || offer?.card?.name || t('sortCards.guide.newCard')
+              const options = orderedOfferOptions(offer)
+              const selectedCopyId = orderedOfferSelectedCopyId(offer, swapChoices, offerPicks)
+              const selectedOption = options.find(option => (
+                String(option.copy_id) === String(selectedCopyId)
+              )) || null
+              const recommendedCopyId = orderedOfferRecommendedCopyId(offer)
+              const optionPrinting = option => {
+                const label = fill(t('sortCards.organise.preview.orderedOptionLabel'), {
+                  set: option?.set_id || '—',
+                  number: option?.number || '—',
+                })
+                return option?.set_id || option?.number
+                  ? label
+                  : copyLocationText(option?.from)
+              }
               if (answered && !open) {
-                const chosen = choice === 'swap' ? offer.card : offer.copy
+                const chosen = choice === 'swap'
+                  ? (selectedOption?.card || offer.card)
+                  : offer.copy
+                const swapDetail = [
+                  options.length > 1 && selectedOption ? optionPrinting(selectedOption) : '',
+                  orderedPlaceText(offer),
+                ].filter(Boolean).join(' · ')
                 return (
                   <AnsweredSummary
                     key={key}
@@ -975,7 +1029,7 @@ export default function SortOrganise() {
                       ? t('sortCards.organise.preview.orderedSwapDone')
                       : t('sortCards.organise.preview.orderedKeepDone')}
                     detail={choice === 'swap'
-                      ? orderedPlaceText(offer)
+                      ? swapDetail
                       : copyLocationText(offer?.from)}
                     onOpen={() => setOfferExpanded(offer, true)}
                     openLabel={t('sortCards.guide.changeAnswer')}
@@ -1006,28 +1060,104 @@ export default function SortOrganise() {
                       </button>
                     ) : null}
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1.5 rounded-xl border border-border bg-bg-primary/60 p-2">
+                  {options.length > 1 ? (
+                    <div className="space-y-2" data-ordered-options="true">
                       <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
-                        {fill(t('sortCards.organise.preview.orderedFrom'), { binder: sourceBinder })}
+                        {t('sortCards.organise.preview.orderedWhichCopy')}
                       </p>
-                      <CopyArtwork copy={offer.card} zoomLabel={t('card.zoomImage')} />
-                      {offerFactsRow(offer.card)}
-                      <p className="text-center text-[11px] text-text-secondary">
-                        {copyLocationText(offer?.from)}
-                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {options.map(option => {
+                          const recommended = recommendedCopyId != null
+                            && String(recommendedCopyId) === String(option.copy_id)
+                          const selected = String(selectedCopyId) === String(option.copy_id)
+                          return (
+                            <div
+                              key={option.copy_id}
+                              data-ordered-option={option.copy_id}
+                              data-recommended={recommended ? 'true' : undefined}
+                              data-selected={selected ? 'true' : undefined}
+                              className={`space-y-1.5 rounded-xl border p-2 ${
+                                selected
+                                  ? 'border-2 border-green bg-green/10'
+                                  : recommended
+                                    ? 'border-2 border-brand-red bg-brand-red/10'
+                                    : 'border-border bg-bg-primary/60'
+                              }`}
+                            >
+                              <CopyArtwork copy={option.card} zoomLabel={t('card.zoomImage')} />
+                              <p className="text-center text-[11px] font-semibold text-text-primary">
+                                {optionPrinting(option)}
+                              </p>
+                              {offerFactsRow(option.card)}
+                              <p className="text-center text-[11px] text-text-secondary">
+                                {copyLocationText(option.from)}
+                              </p>
+                              <button
+                                type="button"
+                                disabled={previewBusy || starting}
+                                aria-pressed={selected}
+                                aria-label={recommended
+                                  ? `${t('sortCards.organise.preview.orderedUseCopy')} — ${t('sortCards.guide.recommended')}`
+                                  : undefined}
+                                onClick={() => pickOrderedCopy(offer, option.copy_id)}
+                                className={`flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 text-xs font-semibold disabled:opacity-50 ${
+                                  selected
+                                    ? 'border-green bg-green/15 text-text-primary'
+                                    : recommended
+                                      ? 'border-brand-red bg-bg-card text-text-primary'
+                                      : 'border-border bg-bg-card text-text-secondary'
+                                }`}
+                              >
+                                <span>
+                                  {selected
+                                    ? t('sortCards.organise.preview.orderedSelectedCopy')
+                                    : t('sortCards.organise.preview.orderedUseCopy')}
+                                </span>
+                                {recommended ? (
+                                  <span className="text-[9px] font-black uppercase tracking-[0.08em] text-brand-red-light">
+                                    {t('sortCards.guide.recommended')}
+                                  </span>
+                                ) : null}
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                      <div className="space-y-1.5 rounded-xl border border-border bg-bg-primary/60 p-2">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
+                          {t('sortCards.organise.preview.orderedYours')}
+                        </p>
+                        <CopyArtwork copy={offer.copy} zoomLabel={t('card.zoomImage')} />
+                        {offerFactsRow(offer.copy)}
+                        <p className="text-center text-[11px] text-text-secondary">
+                          {orderedPlaceText(offer)}
+                        </p>
+                      </div>
                     </div>
-                    <div className="space-y-1.5 rounded-xl border border-border bg-bg-primary/60 p-2">
-                      <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
-                        {t('sortCards.organise.preview.orderedYours')}
-                      </p>
-                      <CopyArtwork copy={offer.copy} zoomLabel={t('card.zoomImage')} />
-                      {offerFactsRow(offer.copy)}
-                      <p className="text-center text-[11px] text-text-secondary">
-                        {orderedPlaceText(offer)}
-                      </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1.5 rounded-xl border border-border bg-bg-primary/60 p-2">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
+                          {fill(t('sortCards.organise.preview.orderedFrom'), { binder: sourceBinder })}
+                        </p>
+                        <CopyArtwork copy={offer.card} zoomLabel={t('card.zoomImage')} />
+                        {offerFactsRow(offer.card)}
+                        <p className="text-center text-[11px] text-text-secondary">
+                          {copyLocationText(offer?.from)}
+                        </p>
+                      </div>
+                      <div className="space-y-1.5 rounded-xl border border-border bg-bg-primary/60 p-2">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">
+                          {t('sortCards.organise.preview.orderedYours')}
+                        </p>
+                        <CopyArtwork copy={offer.copy} zoomLabel={t('card.zoomImage')} />
+                        {offerFactsRow(offer.copy)}
+                        <p className="text-center text-[11px] text-text-secondary">
+                          {orderedPlaceText(offer)}
+                        </p>
+                      </div>
                     </div>
-                  </div>
+                  )}
                   <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
                     <button
                       type="button"
@@ -1037,9 +1167,9 @@ export default function SortOrganise() {
                         : undefined}
                       data-recommended={choice !== 'swap' ? 'true' : undefined}
                       data-chosen={choice === 'swap' ? 'true' : undefined}
-                      disabled={previewBusy || starting}
+                      disabled={previewBusy || starting || (options.length > 1 && !selectedCopyId)}
                       aria-pressed={choice === 'swap'}
-                      onClick={() => chooseOrderedSwap(offer, 'swap')}
+                      onClick={() => chooseOrderedSwap(offer, 'swap', selectedCopyId)}
                       className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 break-words rounded-xl px-2 py-1.5 text-center text-xs font-semibold leading-tight transition-colors disabled:opacity-50 ${
                         choice === 'swap'
                           ? 'border-2 border-green bg-green/15 text-text-primary'
@@ -1071,9 +1201,11 @@ export default function SortOrganise() {
                   </div>
                   <p className="flex items-center gap-1 text-[11px] text-text-muted">
                     <Check size={12} aria-hidden />
-                    {fill(t('sortCards.guide.recommendedHint'), {
-                      choice: t('sortCards.organise.preview.orderedSwapIn'),
-                    })}
+                    {options.length > 1 && !selectedCopyId
+                      ? t('sortCards.organise.preview.orderedPickCopyHint')
+                      : fill(t('sortCards.guide.recommendedHint'), {
+                        choice: t('sortCards.organise.preview.orderedSwapIn'),
+                      })}
                   </p>
                 </article>
               )

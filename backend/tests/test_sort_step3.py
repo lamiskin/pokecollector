@@ -297,8 +297,13 @@ class SortStep3Tests(unittest.TestCase):
         resolved = self.answer(job, view, {
             str(duplicate["item_id"]): {"duplicate_winner": items[1].id},
         })
-        self.assertEqual([q for q in resolved["questions"] if q["type"] == "duplicate"], [])
+        resolved_question = next(
+            q for q in resolved["questions"] if q["type"] == "duplicate"
+        )
+        self.assertIs(resolved_question["blocking"], False)
+        self.assertEqual(len(resolved_question["options"]), 2)
         self.assertEqual(resolved["verdicts"][str(items[0].id)]["verdict"], "stay")
+        self.assertEqual(resolved["verdicts"][str(items[0].id)]["reason"], "duplicate_other")
         self.assertIsNone(resolved["verdicts"][str(items[0].id)]["place"])
         winner = resolved["verdicts"][str(items[1].id)]
         self.assertEqual((winner["verdict"], winner["question"]), ("new", None))

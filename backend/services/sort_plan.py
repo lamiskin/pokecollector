@@ -651,9 +651,9 @@ def _ordered_tasks_for_record(record, status, unit_key_value, context, world_sta
         return []
     if kind == "upgrade":
         if organise:
-            choices = context.get("ordered_swaps") if isinstance(context.get("ordered_swaps"), dict) else {}
             offer_ids = context.get("ordered_offer_ids") if isinstance(context.get("ordered_offer_ids"), set) else set()
-            if str(item_id) not in offer_ids or choices.get(str(item_id)) != "swap":
+            chosen_ids = context.get("ordered_chosen_ids") if isinstance(context.get("ordered_chosen_ids"), set) else set()
+            if str(item_id) not in offer_ids or str(item_id) not in chosen_ids:
                 _record_organise_left(record, context, "ordered")
                 return []
             occupant = status.get("occupant") or {}

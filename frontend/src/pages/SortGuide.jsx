@@ -884,6 +884,7 @@ function SortGuideInner() {
   const verdictsById = new Map(verdicts.map(record => [String(record.item_id), record]))
   const chooseCards = verdicts.filter(record => (
     record.reason !== 'duplicate'
+    && record.reason !== 'duplicate_other'
     && record.reason !== 'duplicate_owned'
     && !['finish', 'duplicate'].includes(record.question)
     && (Array.isArray(record.copies) && record.copies.length > 0
@@ -1259,6 +1260,14 @@ function SortGuideInner() {
           const winnerId = choices[String(question.item_id)]?.duplicate_winner ?? null
           const answered = winnerId != null
           const open = expandedChoices[duplicateKey] ?? !answered
+          const optionPrinting = option => {
+            const bits = [option?.set_id, option?.number].filter(Boolean)
+            if (bits.length) return bits.join(' · ')
+            const item = itemsById.get(option?.item_id)
+            return fill(t('sortCards.guide.duplicateOption'), {
+              position: Number(item?.position ?? 0) + 1,
+            })
+          }
           if (answered && !open) {
             const winnerOption = (question.options || [])
               .find(option => option.item_id === winnerId)
@@ -1272,11 +1281,7 @@ function SortGuideInner() {
                   <SortThumbnail jobId={jobId} item={winnerItem} record={winnerRecord} />
                 )}
                 title={winnerRecord?.name || record?.name || t('sortCards.guide.newCard')}
-                subtitle={winnerOption
-                  ? fill(t('sortCards.guide.duplicateOption'), {
-                    position: Number(winnerItem?.position ?? 0) + 1,
-                  })
-                  : ''}
+                subtitle={winnerOption ? optionPrinting(winnerOption) : ''}
                 detail={winnerOption
                   ? [winnerOption.variant ? finishLabel(t, winnerOption.variant) : null, winnerOption.condition]
                     .filter(Boolean).join(' · ')
@@ -1303,8 +1308,19 @@ function SortGuideInner() {
                   .map(option => {
                   const item = itemsById.get(option.item_id)
                   const optionRecord = verdictsById.get(String(option.item_id))
+                  const recommended = question.recommended_item_id != null
+                    && String(question.recommended_item_id) === String(option.item_id)
                   return (
-                    <div key={option.item_id} className="space-y-2 rounded-xl border border-border bg-bg-elevated p-2">
+                    <div
+                      key={option.item_id}
+                      data-duplicate-option={option.item_id}
+                      data-recommended={recommended ? 'true' : undefined}
+                      className={`space-y-2 rounded-xl border p-2 ${
+                        recommended
+                          ? 'border-2 border-brand-red bg-brand-red/10'
+                          : 'border-border bg-bg-elevated'
+                      }`}
+                    >
                       <NewCardArtwork
                         jobId={jobId}
                         item={item}
@@ -1312,7 +1328,7 @@ function SortGuideInner() {
                         zoomLabel={t('card.zoomImage')}
                       />
                       <p className="text-center text-xs font-semibold text-text-primary">
-                        {fill(t('sortCards.guide.duplicateOption'), { position: Number(item?.position ?? 0) + 1 })}
+                        {optionPrinting(option)}
                       </p>
                       <p className="text-center text-[11px] text-text-muted">
                         {[option.variant ? finishLabel(t, option.variant) : null, option.condition]
@@ -1321,15 +1337,27 @@ function SortGuideInner() {
                       <button
                         type="button"
                         disabled={saving}
+                        aria-label={recommended
+                          ? `${t('sortCards.guide.duplicateUseThisOne')} — ${t('sortCards.guide.duplicateRecommended')}`
+                          : undefined}
                         onClick={() => {
                           collapseChoice(duplicateKey)
                           void submitChoices({
                             [String(question.item_id)]: { duplicate_winner: option.item_id },
                           })
                         }}
-                        className="min-h-11 w-full rounded-xl border border-border bg-bg-card px-2 py-2 text-xs font-semibold text-text-secondary hover:border-text-muted disabled:opacity-50"
+                        className={`flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-2 text-xs font-semibold disabled:opacity-50 ${
+                          recommended
+                            ? 'border-brand-red bg-bg-card text-text-primary hover:border-text-muted'
+                            : 'border-border bg-bg-card text-text-secondary hover:border-text-muted'
+                        }`}
                       >
-                        {t('sortCards.guide.decisionKeepThisOne')}
+                        <span>{t('sortCards.guide.duplicateUseThisOne')}</span>
+                        {recommended ? (
+                          <span className="text-[9px] font-black uppercase tracking-[0.08em] text-brand-red-light">
+                            {t('sortCards.guide.duplicateRecommended')}
+                          </span>
+                        ) : null}
                       </button>
                     </div>
                   )
@@ -1787,6 +1815,7 @@ function SortGuideInner() {
     const stayingReason = record => {
       if (record.reason === 'duplicate_owned') return t('sortCards.guide.stayReasonDuplicateOwned')
       if (record.reason === 'duplicate') return t('sortCards.guide.stayReasonDuplicate')
+      if (record.reason === 'duplicate_other') return t('sortCards.guide.stayReasonDuplicateOther')
       if (record.verdict === 'same') return t('sortCards.guide.stayReasonSame')
       return t('sortCards.guide.stayReasonKeep')
     }
@@ -1908,6 +1937,7 @@ function SortGuideInner() {
     const stayingReason = record => {
       if (record.reason === 'duplicate_owned') return t('sortCards.guide.stayReasonDuplicateOwned')
       if (record.reason === 'duplicate') return t('sortCards.guide.stayReasonDuplicate')
+      if (record.reason === 'duplicate_other') return t('sortCards.guide.stayReasonDuplicateOther')
       if (record.verdict === 'same') return t('sortCards.guide.stayReasonSame')
       return t('sortCards.guide.stayReasonKeep')
     }

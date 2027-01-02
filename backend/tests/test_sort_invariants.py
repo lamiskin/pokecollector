@@ -117,7 +117,7 @@ def displayed_destination(record, setup):
 def is_staying_record(record):
     if record.get("verdict") in {"keep", "same", "stay", "missing"}:
         return True
-    if record.get("reason") in {"duplicate", "duplicate_owned"} and record.get("verdict") == "stay":
+    if record.get("reason") in {"duplicate", "duplicate_owned", "duplicate_other"} and record.get("verdict") == "stay":
         return True
     if record.get("verdict") == "same":
         return True
@@ -443,7 +443,7 @@ class SortInvariantCases(unittest.TestCase):
     def _audit_offered_decisions(self, seed, job, view):
         setup = self.setup_value
         for record in (view.get("verdicts") or {}).values():
-            if record.get("reason") in {"duplicate", "duplicate_owned"}:
+            if record.get("reason") in {"duplicate", "duplicate_owned", "duplicate_other"}:
                 continue
             if record.get("question") in {"finish", "duplicate"}:
                 continue
@@ -490,7 +490,10 @@ class SortInvariantCases(unittest.TestCase):
     def settle_questions(self, job, view, rnd, seed):
         sections = ["fire", "grass", "water", "lightning", "colorless", "fighting", "darkness", "metal"]
         for _ in range(80):
-            questions = list(view.get("questions") or [])
+            questions = [
+                question for question in (view.get("questions") or [])
+                if isinstance(question, dict) and question.get("blocking", True) is not False
+            ]
             if not questions:
                 return view
             question = questions.pop(0)
@@ -883,7 +886,95 @@ class SortInvariantCases(unittest.TestCase):
         # Pile screens show cards top-of-pile first (reverse scan order);
         # that rendering order is asserted by the shared frontend sorting tests.
 
+    def _assert_duplicate_question_invariants(self, seed, stage, view):
+        questions = [
+            question for question in (view.get("questions") or [])
+            if isinstance(question, dict) and question.get("type") == "duplicate"
+        ]
+        if not questions:
+            return
+        records = view.get("verdicts") if isinstance(view.get("verdicts"), dict) else {}
+        choices = view.get("choices") if isinstance(view.get("choices"), dict) else {}
+        for question in questions:
+            options = question.get("options") if isinstance(question.get("options"), list) else []
+            self.assertGreaterEqual(
+                len(options), 2,
+                f"seed {seed} {stage}: duplicate question has one option: {question}",
+            )
+            option_ids = []
+            option_by_item = {}
+            same_key = {}
+            for option in options:
+                item_ids = option.get("item_ids") if isinstance(option.get("item_ids"), list) else [option.get("item_id")]
+                self.assertTrue(item_ids, f"seed {seed} {stage}: option has no items")
+                option_ids.extend(item_ids)
+                key = (
+                    str(option.get("card_id") or ""),
+                    str(option.get("variant") or "Normal"),
+                    str(option.get("condition") or "NM"),
+                )
+                for item_id in item_ids:
+                    option_by_item[item_id] = option
+                    same_key[item_id] = key
+            self.assertEqual(
+                len(option_ids), len(set(option_ids)),
+                f"seed {seed} {stage}: duplicate option items repeat",
+            )
+            self.assertEqual(
+                sorted(option_ids), sorted(question.get("item_ids") or []),
+                f"seed {seed} {stage}: duplicate options do not cover every item",
+            )
+            winner_id = None
+            for item_id in question.get("item_ids") or []:
+                choice = choices.get(str(item_id))
+                winner = choice.get("duplicate_winner") if isinstance(choice, dict) else None
+                if winner in option_ids:
+                    winner_id = winner
+            if question.get("blocking"):
+                self.assertIsNone(
+                    winner_id,
+                    f"seed {seed} {stage}: blocking duplicate question already has a winner",
+                )
+                self.assertIsNone(
+                    question.get("recommended_item_id"),
+                    f"seed {seed} {stage}: blocking duplicate question recommends an option",
+                )
+                continue
+            recommended = question.get("recommended_item_id")
+            if recommended is not None:
+                self.assertIn(
+                    recommended, option_ids,
+                    f"seed {seed} {stage}: recommended duplicate option is not listed",
+                )
+            if winner_id is None:
+                self.assertIsNotNone(
+                    recommended,
+                    f"seed {seed} {stage}: non-blocking duplicate question has no recommended option",
+                )
+                winner_id = recommended
+            if winner_id is None:
+                continue
+            winner_record = records.get(str(winner_id)) if isinstance(records, dict) else None
+            if not isinstance(winner_record, dict):
+                continue
+            for item_id in question.get("item_ids") or []:
+                if item_id == winner_id:
+                    continue
+                loser = records.get(str(item_id))
+                if not isinstance(loser, dict):
+                    continue
+                expected_reason = (
+                    "duplicate" if same_key.get(item_id) == same_key.get(winner_id)
+                    else "duplicate_other"
+                )
+                self.assertEqual(
+                    (loser.get("verdict"), loser.get("reason")),
+                    ("stay", expected_reason),
+                    f"seed {seed} {stage}: loser {item_id} is not labelled {expected_reason}",
+                )
+
     def assert_plan_view_invariants(self, seed, stage, view, setup):
+        self._assert_duplicate_question_invariants(seed, stage, view)
         plan = view.get("plan") if isinstance(view.get("plan"), dict) else {}
         tasks = plan.get("tasks") if isinstance(plan.get("tasks"), list) else []
         self._assert_task_order(seed, tasks)
@@ -2138,6 +2229,40 @@ class SortInvariantsSqliteTests(SortInvariantCases):
         wrong_card = [{**good_wanted[0], "card_id": "card-other"}]
         with self.assertRaises(AssertionError):
             self._assert_wanted_plan_matches_created(0, wrong_card, good_created)
+
+        # Competing new-copy questions: every option is listed, a blocking
+        # question has no recommended option, and losers carry the right label.
+        good_duplicate_question = {
+            "questions": [{
+                "id": "duplicate:1", "type": "duplicate",
+                "item_id": 1, "item_ids": [1, 2],
+                "blocking": False, "recommended_item_id": 1,
+                "options": [
+                    {"item_id": 1, "item_ids": [1], "card_id": "card-a",
+                     "variant": "Normal", "condition": "NM"},
+                    {"item_id": 2, "item_ids": [2], "card_id": "card-b",
+                     "variant": "Normal", "condition": "NM"},
+                ],
+            }],
+            "choices": {},
+            "verdicts": {
+                "1": {"verdict": "new", "reason": None},
+                "2": {"verdict": "stay", "reason": "duplicate_other"},
+            },
+        }
+        self._assert_duplicate_question_invariants(0, "control", good_duplicate_question)
+        single_option = copy.deepcopy(good_duplicate_question)
+        single_option["questions"][0]["options"] = single_option["questions"][0]["options"][:1]
+        with self.assertRaises(AssertionError):
+            self._assert_duplicate_question_invariants(0, "control", single_option)
+        blocking_recommended = copy.deepcopy(good_duplicate_question)
+        blocking_recommended["questions"][0]["blocking"] = True
+        with self.assertRaises(AssertionError):
+            self._assert_duplicate_question_invariants(0, "control", blocking_recommended)
+        wrong_label = copy.deepcopy(good_duplicate_question)
+        wrong_label["verdicts"]["2"]["reason"] = "duplicate"
+        with self.assertRaises(AssertionError):
+            self._assert_duplicate_question_invariants(0, "control", wrong_label)
 
         # A box destination with a reason that disagrees with the preview text
         # is rejected by the consistency invariant.

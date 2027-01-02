@@ -175,16 +175,70 @@ export function orderedOfferKey(offer) {
   return value == null ? '' : String(value)
 }
 
+/** The distinguishable copy options for one ordered swap offer. */
+export function orderedOfferOptions(offer) {
+  const options = Array.isArray(offer?.options)
+    ? offer.options.filter(option => option && typeof option === 'object')
+    : []
+  if (options.length) return options
+  if (!offer) return []
+  return [{
+    copy_id: offer.copy_id,
+    card_id: offer.card_id,
+    name: offer.name,
+    rarity: offer.rarity,
+    variant: offer.variant,
+    condition: offer.condition,
+    set_id: offer.set_id,
+    number: offer.number,
+    card: offer.card,
+    from: offer.from,
+  }]
+}
+
+export function orderedOfferRecommendedCopyId(offer) {
+  const value = offer?.recommended_copy_id
+  return value == null ? null : String(value)
+}
+
+/**
+ * The selected copy for an offer: a current local pick wins, then a local
+ * swap entry, then the server's chosen/recommended copy, then the only option.
+ */
+export function orderedOfferSelectedCopyId(offer, choices, picks = {}) {
+  const options = orderedOfferOptions(offer)
+  const ids = new Set(options.map(option => String(option.copy_id)).filter(Boolean))
+  const key = orderedOfferKey(offer)
+  const pickValue = picks && typeof picks === 'object' ? picks[key] : null
+  if (pickValue != null && ids.has(String(pickValue))) return String(pickValue)
+  const local = choices && typeof choices === 'object' && !Array.isArray(choices)
+    ? choices
+    : {}
+  const localSwap = options.find(option => local[String(option.copy_id)] === 'swap')
+  if (localSwap) return String(localSwap.copy_id)
+  if (local[key] === 'swap' && ids.has(key)) return key
+  if (offer?.chosen_copy_id != null && ids.has(String(offer.chosen_copy_id))) {
+    return String(offer.chosen_copy_id)
+  }
+  const recommended = orderedOfferRecommendedCopyId(offer)
+  if (recommended && ids.has(recommended)) return recommended
+  if (options.length === 1) return String(options[0].copy_id)
+  return null
+}
+
 /**
  * The answer for one ordered swap offer: a local answer wins, then the
  * server's echoed choice; anything else is unanswered.
  */
 export function orderedOfferChoice(offer, choices) {
-  const key = orderedOfferKey(offer)
+  const options = orderedOfferOptions(offer)
   const local = choices && typeof choices === 'object' && !Array.isArray(choices)
-    ? choices[key]
-    : null
-  if (local === 'swap' || local === 'keep') return local
+    ? choices
+    : {}
+  const key = orderedOfferKey(offer)
+  if (options.some(option => local[String(option.copy_id)] === 'swap')) return 'swap'
+  if (local[key] === 'swap' || local[key] === 'keep') return local[key]
+  if (options.some(option => local[String(option.copy_id)] === 'keep')) return 'keep'
   if (offer?.choice === 'swap' || offer?.choice === 'keep') return offer.choice
   return null
 }
