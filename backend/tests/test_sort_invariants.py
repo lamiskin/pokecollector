@@ -43,7 +43,7 @@ except ModuleNotFoundError:
     INVARIANT_DEPS = False
 
 # Fixed fast set in the normal suite; a large run uses SORT_INVARIANT_SEEDS.
-FAST_SEEDS = int(os.environ.get("SORT_INVARIANT_SEEDS", "6"))
+FAST_SEEDS = int(os.environ.get("SORT_INVARIANT_SEEDS", "60"))
 USE_POSTGRES = (
     os.environ.get("SORT_INVARIANTS_POSTGRES") == "1"
     and os.environ.get("DATABASE_URL", "").startswith(("postgresql://", "postgres://"))
@@ -625,6 +625,37 @@ class SortInvariantCases(unittest.TestCase):
         )
         self._assert_no_duplicate_pockets(seed, stage)
 
+    def _assert_answer_change_kept_allocations(self, seed, before, after):
+        """An answer change may update the filed copy's finish, not move cards."""
+        self.assertEqual(
+            after["collections_total"], before["collections_total"],
+            f"seed {seed}: changing an answer changed the owned quantity",
+        )
+        self.assertEqual(
+            after["allocated_total"], before["allocated_total"],
+            f"seed {seed}: changing an answer changed the allocated quantity",
+        )
+        self.assertEqual(
+            after["placements"], before["placements"],
+            f"seed {seed}: changing an answer moved a placed card",
+        )
+        self.assertEqual(
+            after["wishes"], before["wishes"],
+            f"seed {seed}: changing an answer changed a pocket wish",
+        )
+
+        def per_binder(snapshot):
+            totals = defaultdict(int)
+            for row in snapshot["entries"]:
+                totals[row[1]] += int(row[4] or 0)
+            return dict(totals)
+
+        self.assertEqual(
+            per_binder(after), per_binder(before),
+            f"seed {seed}: changing an answer moved a card to another binder",
+        )
+        self._assert_no_duplicate_pockets(seed, "answer change")
+
     def _assert_snapshots_equal(self, seed, label, before, after):
         self.assertEqual(
             after, before,
@@ -862,6 +893,75 @@ class SortInvariantCases(unittest.TestCase):
 
     # ── destination and order invariants ─────────────────────────────────
 
+    def _assert_after_dependencies(self, seed, stage, tasks):
+        task_ids = {str(task.get("id")) for task in tasks}
+        source_tasks = defaultdict(list)
+        for task in tasks:
+            key = _pocket_key_dict(task.get("from"))
+            if key is not None:
+                source_tasks[key].append(str(task.get("id")))
+        for task in tasks:
+            raw_after = task.get("after")
+            if isinstance(raw_after, list):
+                actual = sorted(str(value) for value in raw_after)
+            elif isinstance(raw_after, str) and raw_after:
+                actual = [raw_after]
+            else:
+                actual = []
+            for dependency in actual:
+                self.assertIn(
+                    dependency, task_ids,
+                    f"seed {seed} {stage}: task {task.get('id')} waits for an unknown task {dependency}",
+                )
+            target = _pocket_key_dict(task.get("to"))
+            expected = []
+            if target is not None:
+                expected = sorted({
+                    source_id for source_id in source_tasks.get(target, [])
+                    if source_id != str(task.get("id"))
+                })
+            self.assertEqual(
+                actual, expected,
+                f"seed {seed} {stage}: task {task.get('id')} after={actual} should be {expected}",
+            )
+
+    def _assert_spare_answers_honored(self, seed, stage, view):
+        choices = view.get("choices") if isinstance(view.get("choices"), dict) else {}
+        places = view.get("places") if isinstance(view.get("places"), dict) else {}
+        tasks = [
+            task for task in ((view.get("plan") or {}).get("tasks") or [])
+            if isinstance(task, dict)
+        ]
+        tasks_by_item = defaultdict(list)
+        for task in tasks:
+            if task.get("item_id") is not None:
+                tasks_by_item[str(task.get("item_id"))].append(task)
+        for record in (view.get("verdicts") or {}).values():
+            if not isinstance(record, dict):
+                continue
+            choice = choices.get(str(record.get("item_id")))
+            if not isinstance(choice, dict) or choice.get("accept_spare") is not True:
+                continue
+            if record.get("reason") in {"duplicate", "duplicate_owned", "duplicate_other"}:
+                continue
+            if record.get("box_reason") not in {"full", "declined"}:
+                continue
+            unit_result = places.get(record.get("unit_key")) or {}
+            if unit_result.get("duplicate_spare") or unit_result.get("lone"):
+                continue
+            if record.get("box_reason") == "declined":
+                self.fail(
+                    f"seed {seed} {stage}: accepted spare answer {choice} was declined for "
+                    f"item {record.get('item_id')}",
+                )
+            if unit_result.get("full") and unit_result.get("spare"):
+                tasks_for_item = tasks_by_item.get(str(record.get("item_id"))) or []
+                if any(task.get("kind") == "box" for task in tasks_for_item) or not tasks_for_item:
+                    self.fail(
+                        f"seed {seed} {stage}: accepted spare answer was not used for "
+                        f"item {record.get('item_id')}: {tasks_for_item}",
+                    )
+
     def _assert_task_order(self, seed, tasks):
         ordered_ids = [str(task.get("id")) for task in order_plan_tasks(copy.deepcopy(tasks))]
         self.assertEqual(
@@ -991,6 +1091,15 @@ class SortInvariantCases(unittest.TestCase):
         plan = view.get("plan") if isinstance(view.get("plan"), dict) else {}
         tasks = plan.get("tasks") if isinstance(plan.get("tasks"), list) else []
         self._assert_task_order(seed, tasks)
+        self._assert_after_dependencies(seed, stage, tasks)
+        self._assert_spare_answers_honored(seed, stage, view)
+        if view.get("plan") is not None:
+            for key, record in (view.get("verdicts") or {}).items():
+                if isinstance(record, dict) and record.get("question"):
+                    self.fail(
+                        f"seed {seed} {stage}: plan has unresolved question "
+                        f"{record.get('question')} for item {key}: {record}",
+                    )
         tasks_by_item = defaultdict(list)
         for task in tasks:
             if task.get("item_id") is not None:
@@ -1568,21 +1677,29 @@ class SortInvariantCases(unittest.TestCase):
         if candidate is None:
             return current
         item_id, record = candidate
-        new_variant = "Holo" if (record.get("variant") or "Normal") != "Holo" else "Normal"
+        new_variant = "Normal" if (record.get("variant") or "Normal") != "Normal" else "Reverse Holo"
         before_physical = self.physical_snapshot()
         response = self.client.put(
             f"/api/sort/jobs/{job.id}/choices",
             json={"rev": current["rev"], "choices": {str(item_id): {"variant": new_variant}}},
         )
+        if response.status_code == 409 and \
+                response.json().get("detail", {}).get("code") == "sort_answer_needs_question":
+            # A change that would open a new question is refused (bug 5);
+            # nothing may have moved or changed.
+            self.assertEqual(self.physical_snapshot(), before_physical)
+            unchanged = self.reload(job)
+            self.assertEqual(unchanged["rev"], current["rev"])
+            self._assert_ticked_tasks_preserved(seed, current, unchanged)
+            return current
         self.assertEqual(
             response.status_code, 200,
             f"seed {seed}: changing an unticked card's answer failed: {response.text}",
         )
         changed = response.json()
         self._assert_ticked_tasks_preserved(seed, current, changed)
-        self.assertEqual(
-            self.physical_snapshot(), before_physical,
-            f"seed {seed}: changing an unticked answer moved a card",
+        self._assert_answer_change_kept_allocations(
+            seed, before_physical, self.physical_snapshot(),
         )
         self.assertEqual(
             changed["verdicts"][str(item_id)]["variant"],
@@ -1674,9 +1791,11 @@ class SortInvariantCases(unittest.TestCase):
             if changed is not ticked:
                 self._assert_ticked_tasks_preserved(seed, ticked_before, changed)
                 self.tick(job, first_task["id"], False, changed["rev"])
-                self._assert_snapshots_equal(
-                    seed, "answer change then untick", physical_before,
-                    self.physical_snapshot(),
+                # The answer change may have updated the filed copy's finish
+                # and split its collection row, so only allocations, places
+                # and totals must match the pre-tick state.
+                self._assert_answer_change_kept_allocations(
+                    seed, physical_before, self.physical_snapshot(),
                 )
 
     # ── generated organise job ───────────────────────────────────────────
@@ -2197,6 +2316,7 @@ class SortInvariantsSqliteTests(SortInvariantCases):
             json={"rev": moved.json()["rev"], "choices": {"_stage": "somewhere"}},
         )
         self.assertEqual(unknown.status_code, 422, unknown.text)
+        before = self.physical_snapshot()
         changed = self.client.put(
             f"/api/sort/jobs/{job.id}/choices",
             json={
@@ -2204,9 +2324,28 @@ class SortInvariantsSqliteTests(SortInvariantCases):
                 "choices": {str(items[0].id): {"variant": "Holo"}},
             },
         )
-        self.assertEqual(changed.status_code, 200, changed.text)
-        self.assertEqual(changed.json()["choices"]["_stage"], "piles")
-        self.assertEqual(changed.json()["verdicts"][str(items[0].id)]["variant"], "Holo")
+        # This change would raise a new question and leave the card without a
+        # task, so it is refused and nothing changes (bug 5).
+        self.assertEqual(changed.status_code, 409, changed.text)
+        self.assertEqual(
+            changed.json()["detail"]["code"], "sort_answer_needs_question",
+        )
+        self.assertEqual(self.physical_snapshot(), before)
+        reloaded = self.reload(job)
+        self.assertEqual(reloaded["choices"]["_stage"], "piles")
+        self.assertEqual(reloaded["plan"], planned["plan"])
+        # A change that does not need another answer is still accepted and keeps
+        # the saved piles stage.
+        accepted = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={
+                "rev": reloaded["rev"],
+                "choices": {str(items[0].id): {"condition": "LP"}},
+            },
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(accepted.json()["choices"]["_stage"], "piles")
+        self.assertEqual(accepted.json()["verdicts"][str(items[0].id)]["condition"], "LP")
         self.assertEqual(self.reload(job)["choices"]["_stage"], "piles")
 
     def test_seeded_sort_guide_invariants(self):
@@ -2331,6 +2470,43 @@ class SortInvariantsSqliteTests(SortInvariantCases):
         ]
         with self.assertRaises(AssertionError):
             self.assert_plan_view_invariants(0, "control", move_then_swap_view, setup)
+
+        # A task that enters a pocket another task empties must wait for it.
+        missing_after = [
+            {"id": "move:1", "kind": "move", "from": {"kind": "pocket", "binder_id": 10, "page": 1, "slot": 1},
+             "to": {"kind": "pocket", "binder_id": 10, "page": 2, "slot": 1}},
+            {"id": "put:2", "kind": "put", "from": {"kind": "none"},
+             "to": {"kind": "pocket", "binder_id": 10, "page": 1, "slot": 1}},
+        ]
+        with self.assertRaises(AssertionError):
+            self._assert_after_dependencies(0, "control", missing_after)
+        self._assert_after_dependencies(0, "control", [
+            {**missing_after[0], "after": []},
+            {**missing_after[1], "after": ["move:1"]},
+        ])
+        # A plan view may not hide an unresolved question (bug 5).
+        questioned = copy.deepcopy(good_view)
+        questioned["verdicts"]["1"] = {
+            "item_id": 1, "verdict": "ask", "question": "holo", "section": "fire",
+        }
+        with self.assertRaises(AssertionError):
+            self.assert_plan_view_invariants(0, "control", questioned, setup)
+        # Accepting a spare page cannot still leave the card in the box.
+        spare_view = copy.deepcopy(good_view)
+        spare_view["choices"] = {"1": {"accept_spare": True}}
+        spare_view["places"] = {"u:1": {"full": True, "spare": {"binder_id": 10, "page": 2}}}
+        spare_view["verdicts"]["1"]["verdict"] = "new"
+        spare_view["verdicts"]["1"]["section"] = "fire"
+        spare_view["verdicts"]["1"]["unit_key"] = "u:1"
+        spare_view["verdicts"]["1"]["place"] = None
+        spare_view["verdicts"]["1"]["box_reason"] = "full"
+        spare_view["verdicts"]["1"]["box_binder_id"] = self.box.id
+        spare_view["plan"]["tasks"] = [{
+            "id": "box:1", "kind": "box", "item_id": 1, "card_id": "card-1", "unit_key": "u:1",
+            "to": {"kind": "box", "binder_id": self.box.id}, "reason": "full",
+        }]
+        with self.assertRaises(AssertionError):
+            self.assert_plan_view_invariants(0, "control", spare_view, setup)
 
         # Task order: out of binder/page/pocket order.
         bad_order = [

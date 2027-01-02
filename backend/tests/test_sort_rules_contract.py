@@ -1782,8 +1782,16 @@ class SortRulesContractTests(SortInvariantCases):
         self.assertEqual(kept["ticks"][first_task["id"]], tick_record)
 
         # The ticked move still undoes exactly back to the starting state.
+        # The answer change updated the filed copy's finish, so only the
+        # allocations, places and quantities match the pre-change snapshot.
         restored = self.tick(job, first_task["id"], False, kept["rev"])
-        self.assertEqual(self.physical_snapshot(), before_physical)
+        after = self.physical_snapshot()
+        self.assertEqual(after["entries"], before_physical["entries"])
+        self.assertEqual(after["placements"], before_physical["placements"])
+        self.assertEqual(after["wishes"], before_physical["wishes"])
+        self.assertEqual(after["collections_total"], before_physical["collections_total"])
+        filed_copy = [row for row in after["items"] if row[1] == two.id]
+        self.assertEqual([row[3] for row in filed_copy], ["Holo"])
 
     def test_ticked_card_and_family_sibling_refuse_answer_changes_with_reason(self):
         self.add_binder("Lock Fire", 2, {"1": "fire"})
