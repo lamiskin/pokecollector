@@ -420,7 +420,7 @@ test('organise ordered swap compares, collapses, updates the plan and ticks on t
   expect(fixture.previewWrites[0].ordered_swaps).toEqual({})
   const offerCard = offer(page)
   await expect(offerCard).toContainText('Demo Buddy')
-  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
   await expect(offerCard).toContainText('From Red Binder')
   await expect(offerCard).toContainText('In your ordered section')
   await expect(offerCard).toContainText('Kanto 1–151 · Black Binder · Page 1, pocket 10')
@@ -506,7 +506,7 @@ test('unanswered and kept ordered swaps stay in the source binder and create no 
   const project = testInfo.project.name
   const fixture = await install(page)
   await openPreview(page, fixture)
-  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
   await expect(offer(page)).toContainText('Demo Buddy')
   await expect(page.getByText('Staying where they are')).toBeVisible()
   await expect(page.locator('li').filter({ hasText: 'Demo Buddy' })).toBeVisible()

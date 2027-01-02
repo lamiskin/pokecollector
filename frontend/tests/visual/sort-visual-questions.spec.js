@@ -389,7 +389,7 @@ test('preference answers collapse and reopen in reverse scan order with screensh
   })
 
   await page.goto('/sort/142')
-  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
   const topSummary = page.locator('[data-sort-answered="choose:403"]')
   await expect(topSummary).toContainText('Top Choice')
   await expect(topSummary).toContainText('Put the new one in')

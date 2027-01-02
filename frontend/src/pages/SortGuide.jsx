@@ -1505,10 +1505,10 @@ function SortGuideInner() {
         {backToSort}
         <StepHeader
           step={SORT_STAGE_STEP.choose}
-          title={orderedDuplicateQuestions.length && orderedChooseCards.length === 0
+          title={orderedChooseCards.length
             ? t('sortCards.guide.chooseTitle')
-            : orderedChooseCards.length
-              ? t('sortCards.guide.chooseTitle')
+            : orderedDuplicateQuestions.length
+              ? t('sortCards.guide.chooseTitleNewOnly')
               : t('sortCards.guide.chooseEmpty')}
           subtitle={orderedChooseCards.length
             ? (orderedChooseCards[0]?.copies?.length

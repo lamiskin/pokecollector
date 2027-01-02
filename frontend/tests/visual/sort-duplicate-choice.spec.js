@@ -209,7 +209,7 @@ test('competing printings collapse exact copies, ask, collapse and change the pi
   const fixture = installDuplicatePage(page)
   await fixture.mount(page)
   await page.goto('/sort/152')
-  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Which new one goes in?' })).toBeVisible()
   const article = page.locator('article', { hasText: 'Another Primeape is in this pile' })
   await expect(article).toBeVisible()
   const options = article.locator('[data-duplicate-option]')

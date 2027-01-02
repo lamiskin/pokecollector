@@ -236,7 +236,7 @@ test('decision buttons stay on one row in order and ordered upgrade wording matc
   const fixture = installGuide(page)
   await fixture.mount(page)
   await page.goto('/sort/142')
-  await expect(page.getByRole('heading', { name: 'Which one do you prefer?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
 
   const compare = page.locator('article', { hasText: 'compare' })
   await expect(compare).toContainText('Red Binder · Page 27, pocket 1')
