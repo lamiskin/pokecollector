@@ -12,6 +12,8 @@ import { useConfirmDialog } from '../contexts/ConfirmDialogContext'
 import { useDeckQuantitySync } from '../hooks/useDeckQuantitySync'
 import DeckCompositionBar from '../components/decks/DeckCompositionBar'
 import DeckCardViewer from '../components/decks/DeckCardViewer'
+import DeckRecommendations from '../components/decks/DeckRecommendations'
+import DeckConversionDialog from '../components/decks/DeckConversionDialog'
 import DeckValidationPanel from '../components/decks/DeckValidationPanel'
 import DeckAnalyticsPanel from '../components/decks/DeckAnalyticsPanel'
 import BinderCsvImportModal from '../components/binders/BinderCsvImportModal'
@@ -35,8 +37,9 @@ export default function DeckEditor() {
   const [viewerIndex, setViewerIndex] = useState(null)
   const [view, setView] = useState('editor')
   const [detailsOpen, setDetailsOpen] = useState(false)
-  const [pickerOpen, setPickerOpen] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem('pokecollector.deckEditor.ownedCardsCollapsed') === 'false')
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [showCsvImportModal, setShowCsvImportModal] = useState(false)
+  const [conversionOpen, setConversionOpen] = useState(false)
   const label = (key, values) => Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, value), t(key))
   const { data: deck, isLoading } = useQuery({ queryKey: ['deck', deckId], queryFn: () => getDeck(deckId).then(response => response.data) })
   const { data: collection = [] } = useQuery({ queryKey: ['deck-picker-collection'], queryFn: () => getCollection({}).then(response => response.data) })
@@ -97,6 +100,7 @@ export default function DeckEditor() {
             card_id: item.id,
             required_quantity: item.quantity,
             variant: item.variant,
+            ...(item.requirement_mode ? { requirement_mode: item.requirement_mode } : {}),
           })
           succeededIds.push(item.id)
           updatedDeck = response.data
@@ -141,6 +145,8 @@ export default function DeckEditor() {
   if (!deck) return null
 
   const isRealDeck = deck.binder_type === 'physical_deck'
+  const hasGroups = entries.some(entry => entry.requirement_mode === 'equivalent')
+  const hasMissingGroups = entries.some(entry => entry.requirement_mode === 'equivalent' && entry.shortage > 0)
   const progress = { ...deckProgress({ ...deck, current_card_count: entries.reduce((total, entry) => total + entry.required_quantity, 0) }), missing: deck.missing_copy_count }
   const saveDetails = event => {
     event.preventDefault()
@@ -151,11 +157,11 @@ export default function DeckEditor() {
   const nextCard = () => setViewerIndex(index => nextDeckCardIndex(index, entries.length))
   const setDeckPickerOpen = next => {
     setPickerOpen(next)
-    window.localStorage.setItem('pokecollector.deckEditor.ownedCardsCollapsed', String(!next))
   }
 
   return (
     <div className={`space-y-4 ${bulkRemoval.active ? 'pb-48 lg:pb-6' : 'pb-6'}`}>
+      {conversionOpen && <DeckConversionDialog deck={deck} onClose={() => setConversionOpen(false)} onConverted={() => { onSuccess(); toast.success(t('decks.convertedToReal')) }} t={t} label={label} />}
       <header className={`space-y-4 ${bulkRemoval.active ? 'lg:sticky lg:top-3 lg:z-30' : ''}`}>
         <button onClick={() => navigate('/binders')} className="btn-ghost py-1.5 text-sm">
           <ArrowLeft size={14} /> {t('nav.binders')}
@@ -177,14 +183,15 @@ export default function DeckEditor() {
           <BulkRemovalActions selection={bulkRemoval} empty={entries.length === 0}>
           <div className="flex flex-wrap items-center gap-2">
             <BulkRemovalToggle selection={bulkRemoval} empty={entries.length === 0} />
-            <button className="btn-primary flex-shrink-0" onClick={() => setDeckPickerOpen(!pickerOpen)} aria-expanded={pickerOpen} aria-controls="deck-owned-cards-content"><Plus size={16} /> {t('decks.addCards')}</button>
+            <button className="btn-primary flex-shrink-0" onClick={() => setDeckPickerOpen(true)} aria-haspopup="dialog" aria-expanded={pickerOpen}><Plus size={16} /> {t('decks.addCards')}</button>
+            {!isRealDeck && <DeckRecommendations deck={deck} collection={collection} disabled={pendingEntryIds.size > 0 || addEntriesMutation.isPending || removeMutation.isPending || importMutation.isPending || convertMutation.isPending || switchPrintMutation.isPending || bulkRemoval.active} t={t} label={label} />}
             {isRealDeck ? (
               <button className="btn-ghost flex-shrink-0 px-2" disabled={convertMutation.isPending} onClick={async () => { if (await confirm({ title: t('decks.convertToPlanned'), message: t('decks.convertToPlannedConfirm') })) convertMutation.mutate('deck') }}><Layers3 size={16} /> {t('decks.convertToPlanned')}</button>
             ) : (
-              <button className="btn-ghost flex-shrink-0 px-2" disabled={convertMutation.isPending || deck.shared_missing_copy_count > 0} onClick={async () => { if (await confirm({ title: t('decks.convertToReal'), message: t('decks.convertToRealConfirm') })) convertMutation.mutate('physical_deck') }} title={deck.shared_missing_copy_count > 0 ? t('decks.convertToRealUnavailable') : t('decks.convertToRealHelp')}><PackageCheck size={16} /> {t('decks.convertToReal')}</button>
+              <button className="btn-ghost flex-shrink-0 px-2" disabled={convertMutation.isPending || deck.shared_missing_copy_count > 0} onClick={async () => { if (hasGroups) setConversionOpen(true); else if (await confirm({ title: t('decks.convertToReal'), message: t('decks.convertToRealConfirm') })) convertMutation.mutate('physical_deck') }} title={deck.shared_missing_copy_count > 0 ? t('decks.convertToRealUnavailable') : t('decks.convertToRealHelp')}><PackageCheck size={16} /> {t('decks.convertToReal')}</button>
             )}
             <button className="btn-ghost px-3" onClick={() => setDetailsOpen(value => !value)} aria-expanded={detailsOpen} aria-label={t('decks.editDetails')}><Pencil size={17} /></button>
-            {!isRealDeck && <button className="btn-ghost flex-shrink-0 px-2" disabled={wishlistMutation.isPending || deck.missing_copy_count === 0} onClick={() => wishlistMutation.mutate()} title={t('binderTypes.addMissingToWishlist')} aria-label={t('binderTypes.addMissingToWishlist')}><Heart size={16} /> {t('binderTypes.addMissingShort')}</button>}
+            {!isRealDeck && <button className="btn-ghost flex-shrink-0 px-2" disabled={wishlistMutation.isPending || pendingEntryIds.size > 0 || hasMissingGroups || deck.missing_copy_count === 0} onClick={() => wishlistMutation.mutate()} title={t('binderTypes.addMissingToWishlist')} aria-label={t('binderTypes.addMissingToWishlist')} aria-describedby={hasMissingGroups ? 'deck-wishlist-requirements' : undefined}><Heart size={16} /> {t('binderTypes.addMissingShort')}</button>}
             {!isRealDeck && <button className="btn-ghost flex-shrink-0 px-2" disabled={importMutation.isPending} onClick={() => setShowCsvImportModal(true)} title={t('binderTypes.importDeckList')} aria-label={t('binderTypes.importDeckList')}><Upload size={16} /> CSV</button>}
             <button className="btn-ghost flex-shrink-0 px-2" disabled={exportMutation.isPending || entries.length === 0} onClick={() => exportMutation.mutate()} title={t('binderTypes.exportDeckList')} aria-label={t('binderTypes.exportDeckList')}><Download size={16} /> CSV</button>
             <button className="btn-ghost px-3" disabled={duplicateMutation.isPending} onClick={() => duplicateMutation.mutate()} title={t('decks.duplicate')} aria-label={t('decks.duplicate')}><Copy size={16} /></button>
@@ -193,6 +200,7 @@ export default function DeckEditor() {
           </div>
         </BulkRemovalActions>
         </div>
+        {!isRealDeck && hasMissingGroups && <p id="deck-wishlist-requirements" className="text-sm text-text-secondary">{t('decks.wishlistNeedsExactPrints')}</p>}
       </header>
 
       {detailsOpen && <form onSubmit={saveDetails} className="card grid gap-3 md:grid-cols-[1fr_10rem_10rem_auto] md:items-end">
@@ -204,10 +212,12 @@ export default function DeckEditor() {
        </form>}
        {!isRealDeck && deck.shared_missing_copy_count > 0 && <p className="rounded-lg bg-yellow/10 px-3 py-2 text-sm text-yellow">{label('decks.unavailableAfterAllocations', { count: deck.shared_missing_copy_count })}</p>}
 
+
       <div className="inline-flex rounded-xl border border-border bg-bg-card p-1" role="tablist"><button type="button" role="tab" aria-selected={view === 'editor'} className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${view === 'editor' ? 'bg-brand-red text-white shadow' : 'text-text-secondary hover:text-text-primary'}`} onClick={() => setView('editor')}>{t('decks.editor')}</button><button type="button" role="tab" aria-selected={view === 'analytics'} className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${view === 'analytics' ? 'bg-brand-red text-white shadow' : 'text-text-secondary hover:text-text-primary'}`} onClick={() => setView('analytics')}>{t('decks.analytics')}</button></div>
 
       {view === 'analytics' ? <DeckAnalyticsPanel analysis={deck.analysis} deckId={deckId} entries={entries} t={t} /> : <div className="space-y-3">
         <CardListPicker
+          popup
           key={deck.binder_type}
           open={pickerOpen}
           title={t('decks.addCards')}
@@ -216,6 +226,8 @@ export default function DeckEditor() {
           chooseFinish
           selectionMode="card"
           allowCatalog={!isRealDeck}
+          allowOwnedPreference={!isRealDeck}
+          allowEquivalentRequirements={!isRealDeck}
           limitOwnedQuantity={isRealDeck}
           maximumQuantityField={isRealDeck ? 'available_quantity' : undefined}
           unavailableReason={isRealDeck ? t('decks.noFreeCopies') : undefined}

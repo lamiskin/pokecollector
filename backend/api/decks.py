@@ -13,6 +13,7 @@ from schemas import (
     DeckCreate,
     DeckEntryCreate,
     DeckEntryUpdate,
+    DeckRecommendationApply,
     DeckProbabilityResponse,
     DeckResponse,
     DeckUpdate,
@@ -160,6 +161,9 @@ def _deck_response(
         for row in deck.allocations:
             usage[row.collection_item_id] = max(usage.get(row.collection_item_id, 0) - row.required_quantity, 0)
         finish_quantities = planned_entry_quantities(entries, rows, usage)
+    if deck.binder_type == "deck":
+        from services.deck_groups import planned_deck_quantities
+        finish_quantities = planned_deck_quantities(db, deck)
     target_size = int(deck.target_size or 60)
     current_card_count = sum(int(entry.required_quantity or 0) for entry in entries)
     composition_counts = {category: 0 for category in COMPOSITION_CATEGORIES}
@@ -226,6 +230,8 @@ def _deck_response(
             {
                 "id": entry.id,
                 "card_id": entry.card_id,
+                "requirement_mode": entry.requirement_mode,
+                "available_prints": finish_quantities.get(entry.id, {}).get("available_prints", []),
                 "variant": entry.required_variant,
                 "required_quantity": entry.required_quantity,
                 "owned_quantity": finish_quantities.get(entry.id, {}).get('owned_quantity', int(owned_quantities.get(entry.card_id, 0))),
@@ -358,6 +364,7 @@ def duplicate_deck(deck_id: int, current_user: User = Depends(get_current_user),
             binder_id=duplicate.id,
             card_id=entry.card_id,
             required_variant=entry.required_variant,
+            requirement_mode=entry.requirement_mode,
             required_quantity=entry.required_quantity,
             added_at=now,
         )
@@ -369,17 +376,42 @@ def duplicate_deck(deck_id: int, current_user: User = Depends(get_current_user),
     return _deck_response(db, duplicate, owned, _standard_legal_fingerprints(db, _deck_fingerprints(duplicate)))
 
 
+from schemas import DeckConversionSelection
+
+
+@router.get("/{deck_id}/conversion-options")
+def get_deck_conversion_options(deck_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from services.deck_groups import conversion_options
+    deck = _deck_or_404(db, deck_id, current_user.id, with_entries=True)
+    if deck.binder_type != 'deck':
+        raise HTTPException(status_code=400, detail='Only planned decks have conversion choices')
+    return conversion_options(db, deck)
+
+
 @router.post("/{deck_id}/convert-to-real", response_model=DeckResponse)
 def convert_deck_to_real(
     deck_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    selection: DeckConversionSelection | None = None,
 ):
     """Atomically turn a plan into a Real Deck and reserve every owned copy."""
     lock_user_card_allocations(db, current_user.id)
     deck = _locked_deck_or_404(db, deck_id, current_user.id)
     if deck.binder_type == PHYSICAL_DECK_TYPE:
+        if selection is not None:
+            raise HTTPException(status_code=409, detail='This deck is already real')
         return get_deck(deck_id, current_user, db)
+    if selection is not None:
+        from services.deck_groups import apply_conversion_selection
+        apply_conversion_selection(db, deck, selection)
+        deck.binder_type = PHYSICAL_DECK_TYPE
+        deck.updated_at = datetime.datetime.utcnow()
+        db.commit()
+        db.expire_all()
+        return get_deck(deck_id, current_user, db)
+    if any(entry.requirement_mode == 'equivalent' for entry in deck.entries):
+        raise HTTPException(status_code=409, detail='Review and choose exact prints before making this deck real')
 
     # Old previews allowed optional allocations on planned decks. Drop those
     # rows first so conversion always recomputes availability from one source
@@ -438,6 +470,54 @@ def convert_deck_to_planned(
     deck.binder_type = "deck"
     deck.updated_at = datetime.datetime.utcnow()
     db.commit()
+    return get_deck(deck_id, current_user, db)
+
+
+@router.get("/{deck_id}/recommendations")
+def get_deck_recommendations(deck_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from services.deck_recommendations import deck_recommendations
+    deck = _deck_or_404(db, deck_id, current_user.id, with_entries=True)
+    if deck.binder_type != "deck":
+        raise HTTPException(status_code=400, detail="Recommendations are only available for planned decks")
+    return deck_recommendations(db, deck)
+
+
+@router.post("/{deck_id}/recommendations", response_model=DeckResponse)
+def apply_deck_recommendation(
+    deck_id: int, payload: DeckRecommendationApply,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    from services.deck_recommendations import deck_recommendations
+    lock_user_card_allocations(db, current_user.id)
+    deck = _locked_deck_or_404(db, deck_id, current_user.id)
+    if deck.binder_type != "deck":
+        raise HTTPException(status_code=400, detail="Recommendations are only available for planned decks")
+    db.expire(deck, ['binder_cards'])
+    proposal = next((rec for rec in deck_recommendations(db, deck)['recommendations']
+                     if rec['entry_id'] == payload.entry_id), None)
+    if proposal != payload.model_dump():
+        raise HTTPException(status_code=409, detail="This recommendation changed. Review the refreshed alternatives before accepting.")
+    source = next(entry for entry in deck.entries if entry.id == payload.entry_id)
+    entries = {(entry.card_id, entry.required_variant): entry for entry in deck.entries if entry.requirement_mode == "exact"}
+    for replacement in payload.replacements:
+        target = entries.get((replacement.card_id, replacement.variant))
+        if target and target.required_quantity + replacement.quantity > 99:
+            raise HTTPException(status_code=409, detail="The alternative would exceed 99 copies of one print and finish")
+    now = datetime.datetime.utcnow()
+    for replacement in payload.replacements:
+        target = entries.get((replacement.card_id, replacement.variant))
+        if target:
+            target.required_quantity += replacement.quantity
+        else:
+            db.add(BinderCard(binder_id=deck.id, card_id=replacement.card_id,
+                              required_variant=replacement.variant, required_quantity=replacement.quantity,
+                              added_at=now))
+        source.required_quantity -= replacement.quantity
+    if source.required_quantity == 0:
+        db.delete(source)
+    deck.updated_at = now
+    db.commit()
+    db.expire(deck, ['binder_cards'])
     return get_deck(deck_id, current_user, db)
 
 
@@ -603,14 +683,28 @@ def add_deck_entry(
 ):
     lock_user_card_allocations(db, current_user.id)
     deck = _locked_deck_or_404(db, deck_id, current_user.id)
+    card = db.get(Card, payload.card_id)
+    if not card or (card.is_custom and card.custom_owner_id != current_user.id):
+        raise HTTPException(status_code=404, detail="Card not found")
+    if payload.requirement_mode == "equivalent" and (deck.binder_type != "deck" or card.is_custom or not card.playable_fingerprint):
+        raise HTTPException(status_code=422, detail="Equivalent-print requirements need a planned deck and verified gameplay data")
     entry = db.query(BinderCard).filter(
         BinderCard.binder_id == deck.id,
         BinderCard.card_id == payload.card_id,
         BinderCard.collection_item_id.is_(None),
         BinderCard.required_variant == payload.variant,
+        BinderCard.requirement_mode == payload.requirement_mode,
     ).first()
+    if payload.requirement_mode == 'equivalent':
+        entry = next((e for e in deck.entries
+                      if e.requirement_mode == 'equivalent' and e.required_variant == payload.variant
+                      and e.card and not e.card.is_custom and e.card.lang == card.lang
+                      and e.card.playable_fingerprint == card.playable_fingerprint), None)
     if entry:
-        entry.required_quantity = min(int(entry.required_quantity or 0) + payload.required_quantity, 99)
+        merged_quantity = int(entry.required_quantity or 0) + payload.required_quantity
+        if merged_quantity > 99:
+            raise HTTPException(status_code=422, detail="A deck requirement cannot exceed 99 copies. No copies were added.")
+        entry.required_quantity = merged_quantity
     else:
         card = db.query(Card).filter(Card.id == payload.card_id).first()
         if not card or (card.is_custom and card.custom_owner_id != current_user.id):
@@ -621,6 +715,7 @@ def add_deck_entry(
             binder_id=deck.id,
             card_id=card.id,
             required_variant=payload.variant,
+            requirement_mode=payload.requirement_mode,
             required_quantity=min(payload.required_quantity, 99),
             added_at=datetime.datetime.utcnow(),
         )

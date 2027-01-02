@@ -61,7 +61,8 @@ export default function CardListGallery({
             key={entry.binder_card_id || entry.id || card.id}
             item={collectionItem}
             card={displayCard}
-            price={entry.finish_requirements?.length > 1 ? null : price > 0 ? formatPrice(price) : null}
+            price={entry.requirement_mode === 'equivalent' || entry.finish_requirements?.length > 1 ? null : price > 0 ? formatPrice(price) : null}
+            captionDetail={(entry.finish_requirements || [entry]).some(row => row.requirement_mode === 'equivalent') ? t((entry.finish_requirements || [entry]).every(row => row.requirement_mode === 'equivalent') ? 'decks.anyEquivalentPrint' : 'decks.mixedRequirements') : undefined}
             variantEffectSource={entry.display_variant || variant || card}
             showStateIndicators
             dimWhenUnowned={planned}

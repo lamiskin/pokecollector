@@ -379,9 +379,39 @@ class DeckUpdate(BaseModel):
 
 
 class DeckEntryCreate(BaseModel):
+    requirement_mode: Literal["exact", "equivalent"] = "exact"
     card_id: str
     required_quantity: int = Field(default=1, ge=1, le=99)
     variant: CollectionVariant | None = None
+
+
+class DeckRecommendationReplacement(BaseModel):
+    card_id: str = Field(min_length=1, max_length=255)
+    variant: CollectionVariant
+    quantity: int = Field(ge=1, le=99, strict=True)
+
+
+class DeckRecommendationApply(BaseModel):
+    entry_id: int = Field(ge=1, strict=True)
+    card_id: str = Field(min_length=1, max_length=255)
+    variant: CollectionVariant | None
+    required_quantity: int = Field(ge=1, le=99, strict=True)
+    missing_quantity: int = Field(ge=1, le=99, strict=True)
+    replacements: List[DeckRecommendationReplacement] = Field(min_length=1, max_length=99)
+
+
+class DeckConversionPrint(BaseModel):
+    collection_item_id: int = Field(ge=1, strict=True)
+    quantity: int = Field(ge=1, le=99, strict=True)
+
+
+class DeckConversionEntry(BaseModel):
+    entry_id: int = Field(ge=1, strict=True)
+    prints: List[DeckConversionPrint] = Field(max_length=99)
+
+
+class DeckConversionSelection(BaseModel):
+    entries: List[DeckConversionEntry] = Field(max_length=1000)
 
 
 class DeckEntryUpdate(BaseModel):
@@ -397,7 +427,14 @@ class DeckAllocatedPrintResponse(BaseModel):
     printing_details: List[PrintingDetailTagResponse] = Field(default_factory=list)
 
 
+class DeckAvailablePrintResponse(DeckAllocatedPrintResponse):
+    card_id: str
+    card: Optional[CardWithSet] = None
+
+
 class DeckEntryResponse(BaseModel):
+    requirement_mode: Literal["exact", "equivalent"] = "exact"
+    available_prints: List[DeckAvailablePrintResponse] = Field(default_factory=list)
     id: int
     card_id: str
     variant: CollectionVariant | None = None

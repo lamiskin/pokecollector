@@ -1365,6 +1365,7 @@ def add_card_to_binder(
         BinderCard.card_id == card_id,
         BinderCard.collection_item_id.is_(None),
         BinderCard.required_variant == required_variant,
+        BinderCard.requirement_mode == "exact",
     ).first()
 
     if existing:
@@ -1932,6 +1933,7 @@ def switch_binder_entry_card(
         BinderCard.card_id == target_card.id,
         BinderCard.collection_item_id.is_(None),
         BinderCard.required_variant == bc.required_variant,
+        BinderCard.requirement_mode == bc.requirement_mode,
         BinderCard.id != bc.id,
     ).first()
     if existing:
@@ -1997,6 +1999,8 @@ def add_binder_entry_to_wishlist(
     if not bc:
         raise HTTPException(status_code=404, detail="Binder entry not found")
 
+    if bc.requirement_mode == "equivalent":
+        raise HTTPException(status_code=422, detail="Choose a specific print before adding an equivalent-print requirement to the wishlist.")
     plan = None
     if binder_type in PLANNING_TYPES and bc.collection_item_id is None:
         required_quantity = _safe_required_quantity(bc.required_quantity)
@@ -2116,11 +2120,18 @@ def add_binder_cards_to_wishlist(
     if (binder.binder_type or "collection") not in PLANNING_TYPES:
         raise HTTPException(status_code=400, detail="Missing-card wishlist add is only available for planned binders and decks")
 
+    if binder.binder_type == "deck":
+        from services.deck_groups import planned_deck_quantities, equivalent_requirement
+        quantities = planned_deck_quantities(db, binder)
+        if any(equivalent_requirement(e) and quantities[e.id]['available_quantity'] < e.required_quantity for e in binder.entries):
+            raise HTTPException(status_code=422, detail="Choose a specific print before adding missing equivalent-print requirements to the wishlist.")
+
     binder_cards = db.query(BinderCard.card_id, BinderCard.required_quantity).join(
         Card, Card.id == BinderCard.card_id
     ).filter(
         BinderCard.binder_id == binder_id,
         BinderCard.collection_item_id.is_(None),
+        BinderCard.requirement_mode == "exact",
         visible_any_card_filter(db, current_user.id, "all"),
     ).all()
     entries = []
@@ -2192,7 +2203,8 @@ def export_binder_csv(
     rows = _deck_plan_query(rows_query, binder_type).order_by(BinderCard.added_at.asc()).all()
 
     output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=BINDER_CSV_COLUMNS)
+    group_csv = any(entry.requirement_mode == "equivalent" for entry in rows)
+    writer = csv.DictWriter(output, fieldnames=[*BINDER_CSV_COLUMNS, "requirement_mode"] if group_csv else BINDER_CSV_COLUMNS)
     writer.writeheader()
     for entry in rows:
         card = entry.card
@@ -2230,6 +2242,7 @@ def export_binder_csv(
                 if entry.collection_item else ""
             ),
             "collection_item_id": entry.collection_item_id or "",
+            **({"requirement_mode": entry.requirement_mode} if group_csv else {}),
         })
 
     filename = f"binder-{binder_id}.csv"
@@ -2277,6 +2290,7 @@ async def import_binder_csv(
 
     reader = csv.DictReader(io.StringIO(text), delimiter=",")
     if reader.fieldnames not in (
+        [*BINDER_CSV_COLUMNS, "requirement_mode"],
         BINDER_CSV_COLUMNS,
         BINDER_CSV_COLUMNS_V1,
         BINDER_CSV_PHYSICAL_COLUMNS,
@@ -2302,7 +2316,7 @@ async def import_binder_csv(
     errors: List[str] = []
     row_count = 0
     validated_rows = []
-    planned_card_rows: dict[tuple[str, str | None], dict] = {}
+    planned_card_rows: dict[tuple[str, str | None, str], dict] = {}
     planned_collection_rows: dict[int, dict] = {}
     collection_item_usage_counts = _collection_binder_usage_counts(db, current_user)
     for row_number, row in enumerate(reader, start=2):
@@ -2443,7 +2457,10 @@ async def import_binder_csv(
                     failed += 1
                     errors.append(f"row {row_number}: choose a canonical finish for this planned entry")
                     continue
-            plan_key = (card.id, required_variant)
+            requirement_mode = (row.get("requirement_mode") or "exact").strip()
+            if requirement_mode not in {"exact", "equivalent"} or (requirement_mode == "equivalent" and (binder_type != "deck" or card.is_custom or not card.playable_fingerprint)):
+                raise ValueError("Equivalent requirements need a planned deck and verified gameplay data")
+            plan_key = (card.id, required_variant, requirement_mode)
             planned_row = planned_card_rows.get(plan_key)
             if planned_row:
                 try:
@@ -2462,6 +2479,7 @@ async def import_binder_csv(
                 BinderCard.card_id == card.id,
                 BinderCard.collection_item_id.is_(None),
                 BinderCard.required_variant == required_variant,
+                BinderCard.requirement_mode == requirement_mode,
             ).first()
             if existing:
                 try:
@@ -2487,6 +2505,7 @@ async def import_binder_csv(
                     "required_quantity": required_quantity,
                 }
             planned_row["required_variant"] = required_variant
+            planned_row["requirement_mode"] = requirement_mode
             planned_card_rows[plan_key] = planned_row
             validated_rows.append(planned_row)
         except ValueError as exc:
@@ -2550,13 +2569,14 @@ async def import_binder_csv(
             })
             validated_rows.append(planned)
     else:
-        for (card_id, required_variant), planned in planned_card_rows.items():
+        for (card_id, required_variant, requirement_mode), planned in planned_card_rows.items():
             increment = int(planned["increment"])
             existing = db.query(BinderCard).filter(
                 BinderCard.binder_id == binder_id,
                 BinderCard.card_id == card_id,
                 BinderCard.collection_item_id.is_(None),
                 BinderCard.required_variant == required_variant,
+                BinderCard.requirement_mode == requirement_mode,
             ).first()
             base_quantity = _safe_required_quantity(existing.required_quantity) if existing else 0
             try:
@@ -2603,6 +2623,7 @@ async def import_binder_csv(
                     binder_id=binder_id,
                     card_id=card.id,
                     required_variant=item["required_variant"],
+                    requirement_mode=item["requirement_mode"],
                     required_quantity=item["required_quantity"],
                     added_at=datetime.datetime.utcnow(),
                 ))

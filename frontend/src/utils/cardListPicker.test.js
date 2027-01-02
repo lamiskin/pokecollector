@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aggregateCollectionItems, cardListPickerOptions, filterCollectionCards, orderPickerEntries } from './cardListPicker'
+import { aggregateCollectionItems, preferOwnedEquivalentPrints, cardListPickerOptions, filterCollectionCards, orderPickerEntries } from './cardListPicker'
 
 const collection = [
   { quantity: 2, lang: 'en', card: { id: 'pika', name: 'Pikachu', number: '025', supertype: 'Pokemon', lang: 'en', set_ref: { id: 'sv1', name: 'Scarlet & Violet' } } },
@@ -9,6 +9,27 @@ const collection = [
 ]
 
 describe('card list picker utilities', () => {
+  it('prefers free owned gameplay equivalents without hiding other artwork or matching names alone', () => {
+    const source = { id: 'a', name: 'Pikachu', lang: 'en', playable_fingerprint: 'game' }
+    const other = { ...source, id: 'b' }
+    const owned = { ...source, id: 'c' }
+    const unavailable = { ...source, id: 'd' }
+    const wrong = { ...source, id: 'e', playable_fingerprint: 'different' }
+    const foreign = { ...source, id: 'f', lang: 'de' }
+    const items = [
+      { card: unavailable, quantity: 3, available_quantity: 0 },
+      { card: owned, quantity: 2, available_quantity: 1 },
+      { card: wrong, quantity: 4, available_quantity: 4 },
+      { card: foreign, quantity: 4, available_quantity: 4 },
+    ]
+    const result = preferOwnedEquivalentPrints([source, other], items)
+    expect(result.map(card => card.id)).toEqual(['c', 'd', 'a', 'b'])
+    expect(result[0].collection_summary).toMatchObject({ owned_quantity: 2, available_quantity: 1 })
+    expect(source.collection_summary).toBeUndefined()
+    expect(preferOwnedEquivalentPrints([source, owned], items).filter(card => card.id === 'c')).toHaveLength(1)
+    expect(preferOwnedEquivalentPrints([{ ...source, playable_fingerprint: null }], items).map(card => card.id)).toEqual(['a'])
+  })
+
   it('aggregates localized collection rows by card identity', () => {
     expect(aggregateCollectionItems(collection).find(item => item.card.id === 'pika').quantity).toBe(3)
   })

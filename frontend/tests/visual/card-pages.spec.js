@@ -1597,7 +1597,7 @@ test('Deck editor filters the owned-card browser and requires an explicit add ac
   const addRequest = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/decks/1/entries'))
   await page.getByRole('button', { name: 'Add (1)' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Add' }).click()
-  expect((await addRequest).postDataJSON()).toEqual({ card_id: 'visual-card-4', required_quantity: 1, variant: 'Normal' })
+  expect((await addRequest).postDataJSON()).toEqual({ card_id: 'visual-card-4', required_quantity: 1, requirement_mode: 'exact', variant: 'Normal' })
 })
 
 test('Deck picker preserves card proportions for a large scrollable collection', async ({ page }) => {
@@ -1635,7 +1635,8 @@ test('Deck editor supports multi-select and quantity entry on mobile', async ({ 
   await page.goto('/decks/1')
   await expandDeckPicker(page)
 
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'Add cards', exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Add · Quantity', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Select Visual card 4' }).click()
   await page.getByRole('button', { name: 'Select Visual card 5' }).click()
   await expect(page.getByLabel('Selected')).toHaveCount(2)
@@ -1643,6 +1644,10 @@ test('Deck editor supports multi-select and quantity entry on mobile', async ({ 
   const dialog = page.getByRole('dialog', { name: 'Add · Quantity' })
   await expect(dialog.getByLabel('Quantity: Visual card 4')).toBeVisible()
   await expect(dialog.getByLabel('Quantity: Visual card 5')).toBeVisible()
+  await dialog.getByLabel('Quantity: Visual card 4').fill('2')
+  await dialog.getByLabel('Quantity: Visual card 5').fill('3')
+  await expect(dialog.getByLabel('Quantity: Visual card 4')).toHaveValue('2')
+  await expect(dialog.getByLabel('Quantity: Visual card 5')).toHaveValue('3')
 })
 
 test('shared Card List picker preserves failed Deck selections after a partial batch', async ({ page }) => {

@@ -268,8 +268,11 @@ export const deletePrintingDetailTag = (id, confirm = false) => api.delete(`/col
 // Decks
 export const getDecks = () => api.get('/decks/')
 export const getDeck = (id) => api.get(`/decks/${id}`)
+export const getDeckRecommendations = id => api.get(`/decks/${id}/recommendations`)
+export const applyDeckRecommendation = (id, proposal) => api.post(`/decks/${id}/recommendations`, proposal)
 export const duplicateDeck = (id) => api.post(`/decks/${id}/duplicate`)
-export const convertDeckToReal = (id) => api.post(`/decks/${id}/convert-to-real`)
+export const getDeckConversionOptions = (id) => api.get(`/decks/${id}/conversion-options`)
+export const convertDeckToReal = (id, selection) => api.post(`/decks/${id}/convert-to-real`, selection)
 export const convertDeckToPlanned = (id) => api.post(`/decks/${id}/convert-to-planned`)
 export const compareDecks = (params) => api.get('/decks/compare', { params })
 export const updateDeck = (id, data) => api.patch(`/decks/${id}`, data)
