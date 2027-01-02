@@ -48,6 +48,7 @@ export function useDeckQuantitySync({ deckId, queryClient, onError }) {
     debug('request start', { entryId, quantity, sequence })
 
     try {
+      await queryClient.cancelQueries({ queryKey: ['deck', String(deckId)] })
       const response = await updateDeckEntry(deckId, entryId, { required_quantity: quantity })
       const serverEntry = response.data.entries?.find(entry => entry.id === entryId)
       const serverQuantity = serverEntry?.required_quantity
@@ -58,7 +59,12 @@ export function useDeckQuantitySync({ deckId, queryClient, onError }) {
       if (latestDesired === quantity) {
         desired.current.delete(entryId)
         clearOptimistic(entryId)
-        queryClient.setQueryData(['deck', String(deckId)], response.data)
+        // Each PATCH returns a full snapshot that may predate another row's PATCH.
+        // Only accept the row owned by this request; reconcile shared totals below.
+        queryClient.setQueryData(['deck', String(deckId)], current => current && serverEntry ? {
+          ...current,
+          entries: current.entries.map(entry => entry.id === entryId ? serverEntry : entry),
+        } : current)
         queryClient.invalidateQueries({ queryKey: ['decks'] })
       } else {
         debug('stale response ignored', { entryId, sequence, latestDesired })
@@ -79,6 +85,9 @@ export function useDeckQuantitySync({ deckId, queryClient, onError }) {
       inFlight.current.delete(entryId)
       setPending(entryId, false)
       if (desired.current.has(entryId)) schedule(entryId, 0)
+      if (inFlight.current.size === 0 && desired.current.size === 0) {
+        queryClient.invalidateQueries({ queryKey: ['deck', String(deckId)] })
+      }
     }
   }
 

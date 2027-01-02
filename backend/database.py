@@ -264,6 +264,7 @@ def _run_migrations(conn):
         # Optional planned-finish tracking is additive. Existing lists keep
         # card-only requirements; no owned copies or allocations are changed.
         "ALTER TABLE binder_cards ADD COLUMN IF NOT EXISTS required_variant VARCHAR",
+        "ALTER TABLE binder_cards ADD COLUMN IF NOT EXISTS requirement_mode VARCHAR NOT NULL DEFAULT 'exact'",
         # v47: Store gameplay data for playable-equivalent print matching.
         "ALTER TABLE cards ADD COLUMN IF NOT EXISTS stage VARCHAR",
         "ALTER TABLE cards ADD COLUMN IF NOT EXISTS evolve_from VARCHAR",

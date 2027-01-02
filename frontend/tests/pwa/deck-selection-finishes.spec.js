@@ -44,9 +44,10 @@ for (const width of [1100, 390]) for (const type of ['deck', 'physical_deck']) f
     await dialog.getByRole('spinbutton').fill('2')
     await dialog.getByRole('button', { name: 'Add', exact: true }).click()
     await expect.poll(() => requests.length).toBe(1)
-    expect(requests[0]).toEqual({ card_id: card.id, required_quantity: 2, variant: 'Reverse Holo' })
+    expect(requests[0]).toEqual({ card_id: card.id, required_quantity: 2, variant: 'Reverse Holo', ...(type === 'deck' ? { requirement_mode: 'exact' } : {}) })
     {
-      // A second finish must remain selectable without duplicating artwork.
+      // Successful submission closes the popup; reopen to choose another finish.
+      await page.getByRole('button', { name: 'Add cards', exact: true }).click()
       await picker.locator('[data-window-item]').first().click()
       await page.getByRole('button', { name: 'Add (1)', exact: true }).filter({ visible: true }).first().click()
       await dialog.getByRole('combobox', { name: /Finish/ }).selectOption('Normal')

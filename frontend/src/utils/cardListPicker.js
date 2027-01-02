@@ -49,6 +49,38 @@ export function orderPickerEntries(entries = [], showBlocked = false) {
   return showBlocked ? [...available, ...blocked] : available
 }
 
+// Preference only changes discovery order. Selection always keeps the chosen print ID.
+export function preferOwnedEquivalentPrints(cards = [], collection = []) {
+  const groupKey = card => !card.is_custom && card.playable_fingerprint && card.lang
+    ? `${card.lang}:${card.playable_fingerprint}` : `print:${card.id}`
+  const groups = new Map()
+  cards.forEach(card => {
+    const key = groupKey(card)
+    if (!groups.has(key)) groups.set(key, new Map())
+    groups.get(key).set(card.id, card)
+  })
+  const owned = new Map()
+  collection.forEach(item => {
+    if (!item.card?.id || !(item.quantity > 0)) return
+    const value = owned.get(item.card.id) || { card: item.card, owned: 0, available: 0 }
+    value.owned += Number(item.quantity)
+    // Unknown availability must not be presented as a free copy.
+    value.available += Math.max(Number(item.available_quantity) || 0, 0)
+    owned.set(item.card.id, value)
+  })
+  owned.forEach(({ card }) => {
+    const group = groups.get(groupKey(card))
+    if (group && !group.has(card.id)) group.set(card.id, card)
+  })
+  const rank = card => owned.get(card.id)?.available > 0 ? 2 : owned.has(card.id) ? 1 : 0
+  return [...groups.values()].flatMap(group => [...group.values()]
+    .sort((a, b) => rank(b) - rank(a))
+    .map(card => owned.has(card.id) ? {
+      ...card, collection_summary: { ...card.collection_summary,
+        owned_quantity: owned.get(card.id).owned, available_quantity: owned.get(card.id).available },
+    } : card))
+}
+
 export function cardListPickerOptions(items = []) {
   const sets = new Map()
   const languages = new Set()
