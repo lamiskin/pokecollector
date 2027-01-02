@@ -236,6 +236,74 @@ def _card_snapshot(record):
     }
 
 
+def _swap_old_copy(record, copies_by_id):
+    """The owned copy a swap record replaces, from the planner's live copies."""
+    chosen_id = record.get("chosen_copy")
+    if chosen_id:
+        old_copy = copies_by_id.get(chosen_id)
+        if old_copy is not None:
+            return old_copy
+    for candidate in record.get("copies") or []:
+        if not candidate.get("movable"):
+            continue
+        old_copy = copies_by_id.get(candidate.get("copy_id"))
+        if old_copy is not None:
+            return old_copy
+    return None
+
+
+def folded_swap_records(verdicts, copies_by_id):
+    """Swap records whose new card takes the slot of a family being filed.
+
+    A family unit files every member, including a member answered as swap whose
+    old copy sits in the Singles box or another binder. The incoming copy takes
+    that member's family slot and the old copy goes straight to the starting
+    binder, so the old copy is never moved into the pocket first. Returns
+    ``{item_id: {"record", "old_copy", "unit_key"}}`` for those records.
+    """
+    if not isinstance(verdicts, dict) or not copies_by_id:
+        return {}
+    plain_units = defaultdict(list)
+    for record in verdicts.values():
+        if not isinstance(record, dict):
+            continue
+        if record.get("verdict") not in {"new", "keep_both"}:
+            continue
+        if record.get("section") is None or record.get("ordered") is not None:
+            continue
+        key = str(record.get("unit_key") or "")
+        if key:
+            plain_units[key].append(record)
+    folded = {}
+    for record in verdicts.values():
+        if not isinstance(record, dict) or record.get("verdict") != "swap":
+            continue
+        if not record.get("line_id") or record.get("section") is None:
+            continue
+        key = str(record.get("unit_key") or "")
+        unit_records = plain_units.get(key) or []
+        if not unit_records:
+            continue
+        member_key = str(record.get("member_key") or record.get("card_id"))
+        if any(
+            str(other.get("member_key") or other.get("card_id")) == member_key
+            for other in unit_records
+        ):
+            continue
+        old_copy = _swap_old_copy(record, copies_by_id)
+        if old_copy is None:
+            continue
+        location = old_copy.get("location") or {}
+        if location.get("reason") == "ordered":
+            continue
+        folded[str(record.get("item_id"))] = {
+            "record": record,
+            "old_copy": old_copy,
+            "unit_key": key,
+        }
+    return folded
+
+
 def _plan_context(db, user, setup, view, extra_page_marks=None):
     rules = rules_of(setup)
     copies = without_job_scanned_copies(load_owned_copies(
@@ -274,6 +342,14 @@ def _plan_context(db, user, setup, view, extra_page_marks=None):
             int(page) for page in (binder.get("pages") or {})
             if binder.get("pages", {}).get(page) is not None
         }
+    folded_swaps = folded_swap_records(view.get("verdicts") or {}, copies_by_id)
+    folded_by_unit = defaultdict(list)
+    replaced_copy_ids = set()
+    for entry in folded_swaps.values():
+        folded_by_unit[entry["unit_key"]].append(
+            (entry["record"], entry["old_copy"])
+        )
+        replaced_copy_ids.add(str(entry["old_copy"].get("copy_id")))
     return {
         "copies": copies,
         "copies_by_id": copies_by_id,
@@ -286,6 +362,9 @@ def _plan_context(db, user, setup, view, extra_page_marks=None):
         "setup": setup,
         "box_id": setup.get("boxBinderId"),
         "hold_id": setup.get("holdBinderId"),
+        "folded_swaps": folded_swaps,
+        "folded_swaps_by_unit": dict(folded_by_unit),
+        "replaced_copy_ids": replaced_copy_ids,
     }
 
 
@@ -321,8 +400,14 @@ def _select_relatives(context, line_id, lang, new_member_keys, line):
         order[str(entry[0])] = index
     for index, key in enumerate(line.get("optional", []) if line else []):
         order.setdefault(str(key), len(order) + index)
+    replaced_copy_ids = context.get("replaced_copy_ids") or ()
     by_member = defaultdict(list)
     for copy_item in copies:
+        if str(copy_item.get("copy_id")) in replaced_copy_ids:
+            continue
+        location = copy_item.get("location") or {}
+        if location.get("reason") == "ordered":
+            continue
         facts = facts_by_copy.get(copy_item["copy_id"])
         if facts is None or facts.line_id is None:
             continue
@@ -492,7 +577,10 @@ def _place_choice_for_unit(records, choices):
 def _member_has_kept(context, line_id, lang, member_key):
     if not line_id or not member_key:
         return False
+    replaced_copy_ids = context.get("replaced_copy_ids") or ()
     for copy_item in context["copies"]:
+        if str(copy_item.get("copy_id")) in replaced_copy_ids:
+            continue
         facts = context["facts_by_copy"].get(copy_item.get("copy_id"))
         if facts is None or facts.line_id is None:
             continue
@@ -749,6 +837,39 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
         for record in repeat_records:
             tasks.extend(_second_version_tasks(record, unit_key_value, context, world_state))
         return tasks
+    # A swapped old copy still sits in its pocket until the swap tick, but the
+    # family may take that pocket for the incoming copy.
+    folded_for_unit = (context.get("folded_swaps_by_unit") or {}).get(str(unit_key_value)) or []
+    swapped_pockets = set()
+    for _swap_record, old_copy in folded_for_unit:
+        location = old_copy.get("location") or {}
+        if location.get("kind") != "pocket":
+            continue
+        try:
+            swapped_pockets.add((
+                int(location["binder_id"]),
+                int(location["page"]),
+                int(location["slot"]),
+            ))
+        except (KeyError, TypeError, ValueError):
+            continue
+    removed_placements = []
+    if swapped_pockets:
+        kept_placements = []
+        for placement in world_state.get("placements", []):
+            try:
+                key = (
+                    int(placement.get("binder_id")),
+                    int(placement.get("page")),
+                    int(placement.get("slot")),
+                )
+            except (TypeError, ValueError):
+                key = None
+            if key in swapped_pockets:
+                removed_placements.append(placement)
+            else:
+                kept_placements.append(placement)
+        world_state["placements"] = kept_placements
     results = find_places(world_state, [unit])
     result = results.get(unit["id"]) or {
         "place": None, "full": True, "blocked_by": None, "spare": None,
@@ -779,11 +900,22 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
             else _place_choice_for_unit(records, context["choices"])
         )
         boxed_reason = "declined" if decision == "declined" and spare else "full"
+    folded_swaps = context.get("folded_swaps") or {}
     if boxed_reason:
-        return [
-            _box_task(record, unit_key_value, boxed_reason, context["setup"])
-            for record in records
-        ]
+        if removed_placements:
+            world_state.setdefault("placements", []).extend(removed_placements)
+        boxed_tasks = []
+        for record in records:
+            if str(record.get("item_id")) in folded_swaps:
+                boxed_tasks.extend(_swap_task(
+                    record, context, world_state,
+                    unit_key_override=unit_key_value,
+                ))
+            else:
+                boxed_tasks.append(
+                    _box_task(record, unit_key_value, boxed_reason, context["setup"])
+                )
+        return boxed_tasks
 
     shape = _unit_shape(place)
     member_slots = {
@@ -829,8 +961,15 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
         slot = rec_member_slots.get(member_key)
         if slot is None and rec_slots:
             slot = next((entry for entry in rec_slots if entry not in new_slot_for_member.values()), rec_slots[0])
+        folded_entry = folded_swaps.get(str(record.get("item_id")))
         if slot is None:
-            tasks.append(_box_task(record, unit_key_value, "full", context["setup"]))
+            if folded_entry is not None:
+                tasks.extend(_swap_task(
+                    record, context, world_state,
+                    unit_key_override=unit_key_value,
+                ))
+            else:
+                tasks.append(_box_task(record, unit_key_value, "full", context["setup"]))
             continue
         new_slot_for_member[member_key] = slot
         if extra_place is not None:
@@ -853,6 +992,32 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
                 "page": int(rec_place["page"]),
                 "shape": 1,
             }
+        if folded_entry is not None:
+            old_copy = folded_entry["old_copy"]
+            tasks.append({
+                "id": f"swap:{record['item_id']}",
+                "unit_key": unit_key_value,
+                "kind": "swap",
+                "item_id": record["item_id"],
+                "card_id": record.get("card_id"),
+                "card": _card_snapshot(record),
+                "copy": _copy_snapshot(old_copy),
+                "from": copy.deepcopy(old_copy.get("location") or {"kind": "none"}),
+                "old_to": {"kind": "hold", "binder_id": context["hold_id"]},
+                "to": {
+                    "kind": "pocket",
+                    "binder_id": rec_place["binder_id"],
+                    "page": rec_place["page"],
+                    "slot": slot,
+                },
+                "section": task_section,
+                "shape": 1 if extra_place is not None else shape,
+                "reason": None,
+                "member_key": task_member_key,
+                "unit": task_meta,
+                "make_wishes": bool(task_meta.get("is_family")),
+            })
+            continue
         tasks.append({
             "id": f"put:{record['item_id']}",
             "unit_key": unit_key_value,
@@ -974,9 +1139,22 @@ def _unit_tasks_plain(records, unit_key_value, context, world_state):
 
 def _unit_tasks(records, unit_key_value, context, world_state):
     """Ordered rules first (one card per pocket), then ordinary unit tasks."""
+    records = list(records)
+    seen_ids = {str(record.get("item_id")) for record in records}
+    folded = (context.get("folded_swaps_by_unit") or {}).get(str(unit_key_value)) or []
+    folded_ids = set()
+    for swap_record, _old_copy in folded:
+        item_key = str(swap_record.get("item_id"))
+        folded_ids.add(item_key)
+        if item_key not in seen_ids:
+            records.append(swap_record)
+            seen_ids.add(item_key)
     ordered_tasks = []
     remaining = []
     for record in records:
+        if str(record.get("item_id")) in folded_ids:
+            remaining.append(record)
+            continue
         card = _ordered_record_card(record)
         action = _ordered_action(record, context)
         status = ordered_card_target(world_state, card, action=action)
@@ -1176,7 +1354,8 @@ def order_plan_tasks(tasks):
     placed_at = defaultdict(list)
     moved_by_copy = defaultdict(list)
     for task in remaining:
-        if task.get("kind") != "move":
+        kind = task.get("kind")
+        if kind not in {"move", "swap"}:
             continue
         source = task.get("from") or {}
         key = _pocket_key(source)
@@ -1185,6 +1364,8 @@ def order_plan_tasks(tasks):
         destination_key = _pocket_key(task.get("to"))
         if destination_key is not None:
             placed_at[destination_key].append(task.get("id"))
+        if kind != "move":
+            continue
         copy_id = _task_copy_id(task)
         if copy_id:
             moved_by_copy[str(copy_id)].append(task.get("id"))
@@ -1335,8 +1516,13 @@ def build_plan(db, user, setup, view, only_unit_key=None, existing_plan=None, ex
         records = sorted(records, key=lambda record: (record.get("position") or 0, str(record.get("item_id"))))
         tasks.extend(_unit_tasks(records, unit_key_value, context, world_state))
 
+    built_unit_keys = {str(key) for key in units}
+    folded_swaps = context.get("folded_swaps") or {}
     swap_records = sorted(swap_records, key=lambda record: (record.get("position") or 0, str(record.get("item_id"))))
     for record in swap_records:
+        folded = folded_swaps.get(str(record.get("item_id")))
+        if folded is not None and str(folded.get("unit_key")) in built_unit_keys:
+            continue
         key = only_unit_key if (only_unit_key and only_unit_key.startswith("swap:")) else None
         tasks.extend(_swap_task(record, context, world_state, unit_key_override=key))
 
@@ -1438,9 +1624,12 @@ def replan_unit(db, user, setup, view, plan, unit_key):
         str(_task_copy_id(task)): task for task in new_tasks
         if task.get("kind") == "move" and _task_copy_id(task)
     }
+    new_task_ids = {str(task.get("id")) for task in new_tasks}
     linked_copy_ids = old_move_copies | new_move_copies
     final_other = []
     for task in other_tasks:
+        if str(task.get("id")) in new_task_ids:
+            continue
         if task.get("kind") != "swap" or str(_task_copy_id(task)) not in linked_copy_ids:
             final_other.append(task)
             continue
@@ -1498,6 +1687,21 @@ def rebuild_plan_after_answers(db, user, setup, view, plan, ticks, changed_item_
         if str(task.get("id")) in ticked_ids
         or (task.get("unit_key") and str(task.get("unit_key")) in protected_units)
     ]
+    # A frozen plan made before family swaps were folded keeps its linked swap
+    # task next to a kept family move of the same old copy.
+    kept_task_ids = {str(task.get("id")) for task in kept_tasks}
+    kept_move_copies = {
+        str(_task_copy_id(task)) for task in kept_tasks
+        if task.get("kind") == "move" and _task_copy_id(task)
+    }
+    if kept_move_copies:
+        for task in old_tasks:
+            if str(task.get("id")) in kept_task_ids or task.get("kind") != "swap":
+                continue
+            copy_id = _task_copy_id(task)
+            if copy_id and str(copy_id) in kept_move_copies:
+                kept_tasks.append(task)
+                kept_task_ids.add(str(task.get("id")))
 
     plan_view = copy.deepcopy(view)
     verdicts = plan_view.get("verdicts")
@@ -1534,11 +1738,15 @@ def rebuild_plan_after_answers(db, user, setup, view, plan, ticks, changed_item_
             key=lambda record: (record.get("position") or 0, str(record.get("item_id"))),
         )
         new_tasks.extend(_unit_tasks(records, unit_key_value, context, world_state))
+    folded_swaps = context.get("folded_swaps") or {}
     swap_records = sorted(
         _swap_records(plan_view),
         key=lambda record: (record.get("position") or 0, str(record.get("item_id"))),
     )
     for record in swap_records:
+        folded = folded_swaps.get(str(record.get("item_id")))
+        if folded is not None and str(folded.get("unit_key")) in {str(key) for key in units}:
+            continue
         new_tasks.extend(_swap_task(record, context, world_state))
 
     new_tasks = order_plan_tasks(new_tasks)
@@ -1713,6 +1921,13 @@ def annotate_plan(db, user, setup, plan, job_id=None, ticks=None):
         if task.get("kind") == "swap":
             source = task.get("from") or {}
             to = task.get("to") or {}
+            if source.get("kind") == "pocket":
+                try:
+                    freeing_slots.add((
+                        int(source["binder_id"]), int(source["page"]), int(source["slot"]),
+                    ))
+                except (KeyError, TypeError, ValueError):
+                    pass
             if source.get("kind") == "pocket" and to.get("kind") == "pocket":
                 try:
                     if (

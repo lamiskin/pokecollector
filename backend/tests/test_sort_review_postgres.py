@@ -370,8 +370,8 @@ class SortReviewPostgresTests(unittest.TestCase):
         job, items, view = self._begin_file_plan([new])
         self._tick_all(job, view)
 
-    # 6b: swap of a copy a move relocates targets the moved pocket after it
-    def test_swap_repointed_to_moved_pocket_and_ordered_after_move(self):
+    # 6b: a family swap places the new copy in the family pocket without a move first
+    def test_family_swap_places_new_copy_without_a_move_first(self):
         old = self._card("Charizard", 6, rarity="Common")
         self._own(old, self.red, 1, 2, variant="Normal")
         charmeleon = self._card("Charmeleon", 5)
@@ -380,16 +380,16 @@ class SortReviewPostgresTests(unittest.TestCase):
         tasks = plan_view["plan"]["tasks"]
         move_tasks = [task for task in tasks if task["kind"] == "move"]
         swap_tasks = [task for task in tasks if task["kind"] == "swap"]
-        self.assertTrue(swap_tasks, tasks)
-        self.assertTrue(move_tasks, tasks)
-        for swap in swap_tasks:
-            move = next(
-                (m for m in move_tasks if m["copy"]["copy_id"] == swap["copy"]["copy_id"]),
-                None,
-            )
-            self.assertIsNotNone(move, (move_tasks, swap_tasks))
-            self.assertEqual(swap["from"], move["to"])
-            self.assertLess(tasks.index(move), tasks.index(swap))
+        put_tasks = [task for task in tasks if task["kind"] == "put"]
+        self.assertFalse(move_tasks, tasks)
+        self.assertEqual(len(swap_tasks), 1, tasks)
+        self.assertEqual(len(put_tasks), 1, tasks)
+        swap = swap_tasks[0]
+        self.assertEqual(swap["from"]["kind"], "pocket")
+        self.assertEqual(swap["from"]["slot"], 2)
+        self.assertEqual(swap["to"]["kind"], "pocket")
+        self.assertEqual(swap["unit_key"], put_tasks[0]["unit_key"])
+        self.assertNotEqual(swap["to"], put_tasks[0]["to"])
         self._tick_all(job, plan_view)
 
     # 7/14: spare page excludes hold/box and is offered once

@@ -42,6 +42,7 @@ from services.sort_moves import SortMoveError, apply_tick
 from services.sort_plan import (
     annotate_plan,
     build_plan,
+    folded_swap_records,
     mark_spare_pages,
     ordered_upgrade_item_ids,
     rebuild_plan_after_answers,
@@ -1776,6 +1777,35 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
     for question in colour_questions.values():
         questions.append(question)
 
+    copies_by_id = {copy_item.get("copy_id"): copy_item for copy_item in copies_all}
+    folded_swaps = folded_swap_records(verdicts, copies_by_id)
+    folded_by_unit = {}
+    for entry in folded_swaps.values():
+        record = entry["record"]
+        unit_key_value = str(entry["unit_key"])
+        folded_by_unit.setdefault(unit_key_value, []).append(record)
+        lang = record.get("lang") or "en"
+        line = evolution_lines_by_id().get(str(record.get("line_id")))
+        unit = units.get(unit_key_value)
+        if unit is None:
+            unit = units[unit_key_value] = {
+                "id": unit_key_value,
+                "position": record.get("position") or 0,
+                "section": record.get("section"),
+                "lang": lang,
+                "line": line,
+                "line_id": str(record.get("line_id")),
+                "cards": [],
+                "wanted": [],
+            }
+        unit["cards"].append({
+            "id": record.get("card_id"),
+            "name": record.get("name"),
+            "member_key": record.get("member_key"),
+            "is_new": True,
+            "location": None,
+        })
+
     if ordered_b4_rows and any(row["chosen"] is None for row in ordered_b4_rows):
         questions.append({
             "id": "ordered_slot",
@@ -1821,6 +1851,11 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             for record in unit_records_for_key
             if record.get("member_key") is not None
         }
+        new_keys.update(
+            str(record.get("member_key"))
+            for record in folded_by_unit.get(unit_key_value, [])
+            if record.get("member_key") is not None
+        )
         if len(new_keys) > 1:
             return False
         lang = unit.get("lang") or "en"
