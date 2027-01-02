@@ -75,7 +75,7 @@ Rules:
 | 15 | Non-blocking own-photo upload on scan add | `fork-only` | `fork-v1.67.1-10` |
 | 16 | Loose-copy removal, binder collection delete and duplicate locations | `fork-only` | `fork-v1.67.1-11` |
 | 17 | Same-origin Advanced Holo publisher in fork builds | `fork-only` | `fork-v1.67.1-12` |
-| 18 | Sort new cards guided filing | `fork-only` | `fork-v1.67.1-13`, changes to `fork-v1.67.1-19` |
+| 18 | Sort new cards guided filing | `fork-only` | `fork-v1.67.1-13`, changes to `fork-v1.67.1-20` |
 | 19 | Shift-click range selection | `upstream-candidate` | `fork-v1.67.1-15` |
 | 20 | Binder picker bulk add in one request | `fork-only` | `fork-v1.67.1-15` |
 
@@ -624,6 +624,11 @@ Rules:
   question; thumbnails open full screen; question and binder order is fixed.
   Place previews come from the same planner as the tick tasks, covered by
   `test_sort_invariants.py` and `test_sort_rules_contract.py`.
+- **Sort checks (fork-v1.67.1-20):** a scan-order check step with rescan of a
+  missed card, pile checklists, neighbouring-spread peek, answer changes after
+  the list is made, choice between competing new copies and ordered-section
+  swap offers. Live scan's detector sharpness floor is raised so a blank,
+  textured table is not captured.
 
 ### 17. Same-origin Advanced Holo publisher in fork builds
 
