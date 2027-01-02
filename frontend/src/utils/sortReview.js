@@ -570,7 +570,7 @@ export function reviewQuestions(view) {
         ? question.sections
         : (Array.isArray(view.sections) && view.sections.length ? view.sections : SORT_SECTIONS)
       push(baseQuestion({
-        key: `${type}:${question.id || anchorId}`,
+        key: question.id || `${type}:${anchorId}`,
         type,
         itemId: Number(anchorId),
         itemIds: itemIds.length ? itemIds : [Number(anchorId)],
@@ -598,7 +598,7 @@ export function reviewQuestions(view) {
         .map(id => asObject(choices[String(id)]).accept_spare)
         .find(value => typeof value === 'boolean')
       push(baseQuestion({
-        key: `spare:${question.id || anchorId}`,
+        key: question.id || `spare:${anchorId}`,
         type: 'spare',
         itemId: Number(anchorId),
         itemIds: itemIds.length ? itemIds : [Number(anchorId)],
@@ -672,6 +672,51 @@ export function reviewQuestions(view) {
       skipped,
       answerValue: special,
     }))
+  }
+
+  // Explicit section/spare answers stay changeable after the backend removes
+  // their question (they are not asked again next time).
+  for (const record of reviewVerdicts(view)) {
+    const itemId = asId(record.item_id)
+    if (itemId == null) continue
+    const item = itemsById.get(itemId)
+    if (!item || itemDismissed(item)) continue
+    const choice = asObject(choices[String(itemId)])
+    if (choice.skipped === true) continue
+    if (typeof choice.section === 'string' && choice.section
+      && !seen.has(`section:${itemId}`)) {
+      push(baseQuestion({
+        key: `section:${itemId}`,
+        type: 'trainer_kind',
+        itemId,
+        item,
+        record,
+        question: null,
+        choice,
+        answered: true,
+        answerValue: choice.section,
+        name: record.name || itemMatches(item)[0]?.name || '',
+        sections: Array.isArray(view.sections) && view.sections.length
+          ? view.sections
+          : SORT_SECTIONS,
+      }))
+    }
+    if (typeof choice.accept_spare === 'boolean' && !seen.has(`spare:${itemId}`)) {
+      push(baseQuestion({
+        key: `spare:${itemId}`,
+        type: 'spare',
+        itemId,
+        itemIds: [itemId],
+        item,
+        record,
+        question: null,
+        choice,
+        answered: true,
+        answerValue: choice.accept_spare,
+        spare: null,
+        section: record.section || null,
+      }))
+    }
   }
 
   // Decision questions for automatically decided cards with copies (so their

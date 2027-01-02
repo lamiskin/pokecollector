@@ -287,6 +287,30 @@ describe('sort review model', () => {
     expect(summary.find(group => group.key === 'hold:3').count).toBe(2)
   })
 
+  it('keeps explicit section and spare answers changeable after their question is gone', () => {
+    const view = {
+      items: [item(1, 0, { resolved: true }), item(2, 1, { resolved: true })],
+      choices: {
+        1: { section: 'water' },
+        2: { accept_spare: true },
+      },
+      verdicts: {
+        1: record(1, 0, { verdict: 'new', place: { binder_id: 4, page: 1, slots: [1] } }),
+        2: record(2, 1, { verdict: 'new', place: { binder_id: 4, page: 2, slots: [1] } }),
+      },
+      questions: [],
+      sections: ['fire', 'water'],
+      holos: [],
+      places: {},
+    }
+    const questions = reviewQuestions(view)
+    expect(questions.map(entry => entry.key).sort()).toEqual(['section:1', 'spare:2'])
+    expect(questions.every(entry => entry.answered)).toBe(true)
+    expect(questions.find(entry => entry.key === 'section:1').answerValue).toBe('water')
+    expect(questions.find(entry => entry.key === 'spare:2').answerValue).toBe(true)
+    expect(reviewQuestionStats(view)).toEqual({ total: 2, answered: 2, skipped: 0, unanswered: 0 })
+  })
+
   it('opens old saved stages and frozen plans sensibly', () => {
     const base = { items: [item(1, 0)], choices: {}, verdicts: {}, questions: [] }
     expect(initialReviewStep({ ...base, items: [{ id: 1, status: 'processing' }] })).toBe('scan')
