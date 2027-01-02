@@ -9,7 +9,7 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useScanItemPhoto } from '../../src/hooks/useScanItemPhoto'
 
-window.__photoApi = { requests: [], revoked: [], created: [], crops: {} }
+window.__photoApi = { requests: [], cropRequests: [], revoked: [], created: [], crops: {} }
 const revokeObjectURL = URL.revokeObjectURL.bind(URL)
 URL.revokeObjectURL = url => {
   window.__photoApi.revoked.push(url)
@@ -36,7 +36,7 @@ function Harness() {
   window.__photo = photo
   window.__setItem = setItemId
 
-  const signature = [itemId, photo.status, photo.source, photo.cutOff, photo.originalStatus, photo.originalUrl].join('|')
+  const signature = [itemId, photo.status, photo.source, photo.cutOff, photo.originalStatus, photo.originalUrl, photo.fullStatus, photo.fullUrl].join('|')
   if (signature !== lastSignature) {
     lastSignature = signature
     window.__log.push({
@@ -45,6 +45,8 @@ function Harness() {
       source: photo.source,
       originalStatus: photo.originalStatus,
       originalUrl: photo.originalUrl,
+      fullStatus: photo.fullStatus,
+      fullUrl: photo.fullUrl,
     })
   }
 
@@ -58,6 +60,8 @@ function Harness() {
       data-original-status={photo.originalStatus}
       data-original-url={photo.originalUrl ?? ''}
       data-original-visible={photo.originalUrl ? 'yes' : 'no'}
+      data-full-status={photo.fullStatus}
+      data-full-url={photo.fullUrl ?? ''}
     />
   )
 }

@@ -11,7 +11,7 @@ import ScanMissedCardAction from '../components/ScanMissedCardAction'
 import AnsweredSummary from '../components/sort/AnsweredSummary'
 import SortCardMatch from '../components/sort/SortCardMatch'
 import SortSpreadBoard from '../components/sort/SortSpreadBoard'
-import { CatalogueArtwork, CopyArtwork, NewCardArtwork, SortThumbnail } from '../components/SortArtwork'
+import { CatalogueArtwork, CopyArtwork, NewCardArtwork, SortThumbnail, useCatalogueArt } from '../components/SortArtwork'
 import {
   beginSortJob,
   closeSortJob,
@@ -283,6 +283,7 @@ function PhotoThumb({ jobId, item, label, className = 'h-24 w-[74px]' }) {
           title={label}
           onClick={event => {
             event.stopPropagation()
+            photo.loadFull?.()
             setZoom(true)
           }}
           className={`grid ${className} flex-shrink-0 cursor-zoom-in place-items-center overflow-hidden rounded-xl border border-border bg-bg-primary/60`}
@@ -299,7 +300,67 @@ function PhotoThumb({ jobId, item, label, className = 'h-24 w-[74px]' }) {
         </div>
       )}
       {zoom && ready ? (
-        <ImageZoomOverlay src={photo.url} alt={label} onClose={() => setZoom(false)} />
+        <ImageZoomOverlay src={photo.fullUrl || photo.url} alt={label} onClose={() => setZoom(false)} />
+      ) : null}
+    </>
+  )
+}
+
+function PileCatalogueArtwork({ jobId, item, record, name, zoomLabel }) {
+  const catalogue = useCatalogueArt(record, 'small')
+  const [failedCatalogueSrc, setFailedCatalogueSrc] = useState(null)
+  const [zoom, setZoom] = useState(false)
+  const catalogueFailed = Boolean(catalogue.failed)
+    || Boolean(catalogue.src && failedCatalogueSrc === catalogue.src)
+  const catalogueUsable = Boolean(catalogue.url) && !catalogueFailed
+  // Only fetch the scan photo when the catalogue art is missing or failed, so
+  // a pile row with artwork never pulls the scan beside it.
+  const needsPhoto = !catalogueUsable && Boolean(item)
+  const photo = useScanItemPhoto(jobId, needsPhoto ? item : null)
+  const photoReady = needsPhoto && photo.status === 'ready' && photo.url
+  const showPhoto = !catalogueUsable && Boolean(photoReady)
+  const showCatalogue = catalogueUsable && Boolean(catalogue.src)
+  const loading = (catalogueUsable && !catalogue.src) || (needsPhoto && photo.status === 'loading')
+  const src = showPhoto ? photo.url : (showCatalogue ? catalogue.src : null)
+  const zoomSrc = showPhoto ? (photo.fullUrl || photo.url) : src
+  const artwork = showPhoto ? 'photo' : showCatalogue ? 'catalogue' : 'none'
+  const frameClass = 'relative block aspect-[2.5/3.5] w-full overflow-hidden rounded-md border border-white/10 bg-bg-primary/60'
+  const content = src ? (
+    <img
+      src={src}
+      alt={name || ''}
+      className="h-full w-full object-contain"
+      draggable={false}
+      onError={() => { if (showCatalogue) setFailedCatalogueSrc(src) }}
+    />
+  ) : loading ? (
+    <span className="unified-card-skeleton absolute inset-0 block" aria-hidden="true" />
+  ) : (
+    <Camera size={14} className="absolute inset-0 m-auto text-text-muted" aria-hidden="true" />
+  )
+  return (
+    <>
+      {zoomSrc ? (
+        <button
+          type="button"
+          data-pile-artwork={artwork}
+          aria-label={`${zoomLabel} — ${name || ''}`}
+          onClick={event => {
+            event.stopPropagation()
+            if (showPhoto) photo.loadFull?.()
+            setZoom(true)
+          }}
+          className={`${frameClass} cursor-zoom-in`}
+        >
+          {content}
+        </button>
+      ) : (
+        <span data-pile-artwork={artwork} className={frameClass}>
+          {content}
+        </span>
+      )}
+      {zoom && zoomSrc ? (
+        <ImageZoomOverlay src={zoomSrc} alt={name || ''} onClose={() => setZoom(false)} />
       ) : null}
     </>
   )
@@ -2329,29 +2390,34 @@ function SortGuideInner() {
                         >
                           {checked ? <Check size={14} /> : null}
                         </span>
-                        {item ? (
-                          <PhotoThumb
+                        <span className="w-10 flex-shrink-0">
+                          <PileCatalogueArtwork
                             jobId={jobId}
                             item={item}
-                            label={fill(t('sortCards.guide.photoNumber'), { number: photoNumber })}
-                            className="h-16 w-11"
-                          />
-                        ) : null}
-                        <span className="w-10 flex-shrink-0">
-                          <CatalogueArtwork
                             record={entry.record}
-                            size="small"
-                            zoomable
+                            name={name}
                             zoomLabel={t('card.zoomImage')}
                           />
                         </span>
                         <span className="min-w-0 flex-1 space-y-0.5">
-                          <span className="block break-words text-sm font-semibold text-text-primary">
-                            {name}
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="block break-words text-sm font-semibold text-text-primary">
+                              {name}
+                            </span>
+                            {entry.duplicate ? (
+                              <span
+                                data-pile-duplicate="true"
+                                className="rounded-full border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-amber-200"
+                              >
+                                {t('sortCards.guide.pilesDuplicate')}
+                              </span>
+                            ) : null}
                           </span>
                           <span className="block text-[11px] text-text-muted">
                             {fill(t('sortCards.guide.photoNumber'), { number: photoNumber })}
-                            {entry.staying ? ` · ${t('sortCards.guide.pilesStaying')}` : ''}
+                            {entry.duplicate
+                              ? (entry.cardMeta ? ` · ${entry.cardMeta}` : '')
+                              : (entry.staying ? ` · ${t('sortCards.guide.pilesStaying')}` : '')}
                           </span>
                         </span>
                       </button>

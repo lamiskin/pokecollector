@@ -35,6 +35,8 @@ const readState = () => {
     cutOff: node.dataset.cutOff,
     originalStatus: node.dataset.originalStatus,
     originalUrl: node.dataset.originalUrl,
+    fullStatus: node.dataset.fullStatus,
+    fullUrl: node.dataset.fullUrl,
   }
 }
 
@@ -80,6 +82,23 @@ try {
   check('no original is fetched for a thumbnail', (await page.evaluate(() => window.__photoApi.requests.length)) === 0,
     'a request was made before it was asked for')
   check('the original starts idle', start.originalStatus === 'idle', start.originalStatus)
+  check('the thumbnail asks for the small crop',
+    await page.evaluate(() => window.__photoApi.cropRequests[0]?.size === 'thumb'),
+    JSON.stringify(await page.evaluate(() => window.__photoApi.cropRequests)))
+  check('the full crop starts idle', start.fullStatus === 'idle' && start.fullUrl === '',
+    JSON.stringify(start))
+
+  // ── Ask for the full crop: one request, then reused ─────────────────────
+  await page.evaluate(() => window.__photo.loadFull())
+  await waitItem(1, "d.fullStatus === 'ready'")
+  const full = await page.evaluate(readState)
+  check('the full crop loads on demand at full size',
+    full.fullStatus === 'ready' && full.fullUrl !== ''
+      && await page.evaluate(() => window.__photoApi.cropRequests.some(request => request.stem === 'stem-1' && request.size === 'full')),
+    JSON.stringify(await page.evaluate(() => window.__photoApi.cropRequests)))
+  await page.evaluate(() => window.__photo.loadFull())
+  const fullRequests = await page.evaluate(() => window.__photoApi.cropRequests.filter(request => request.stem === 'stem-1' && request.size === 'full').length)
+  check('asking again reuses the loaded full crop', fullRequests === 1, String(fullRequests))
 
   // ── Ask for the original, but leave the request pending ─────────────────
   await page.evaluate(() => window.__photo.loadOriginal())

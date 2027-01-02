@@ -93,6 +93,7 @@ async function installScanReviewApi(page, { failAtomic = false, cropHeaders = nu
   if (cropHeaders) for (const item of items) if (item.has_image) item.imageStem = `stem-${item.id}`
   const resolvedCards = []
   const addedPayloads = []
+  const cropRequests = []
 
   const job = () => ({
     id: 7,
@@ -119,6 +120,12 @@ async function installScanReviewApi(page, { failAtomic = false, cropHeaders = nu
     // The Live scan crop route, only when a test asks for it: its headers say
     // which picture review shows and whether the photo cut the card.
     if (cropHeaders && /^\/api\/live-scan\/proposals\/[^/]+\/crop$/.test(path)) {
+      const url = new URL(request.url())
+      cropRequests.push({
+        stem: path.split('/')[4],
+        size: url.searchParams.get('size') || 'full',
+        tone: url.searchParams.get('tone') || 'photo',
+      })
       return route.fulfill({ body: pixel, contentType: 'image/jpeg', headers: cropHeaders })
     }
     if (path === '/api/auth/mode') return route.fulfill({ json: { multi_user: true, locked: false } })
@@ -188,7 +195,7 @@ async function installScanReviewApi(page, { failAtomic = false, cropHeaders = nu
     return route.fulfill({ json: {} })
   })
 
-  return { items, resolvedCards, addedPayloads }
+  return { items, resolvedCards, addedPayloads, cropRequests }
 }
 
 test('linked review is accessible, advances through a batch, and keeps resolved rows read-only', async ({ page }, testInfo) => {
@@ -552,7 +559,8 @@ test('a card the photo cut off is flagged on the thumbnail and in the comparison
   const dialog = await openFirstCompare(page, testInfo)
   const note = dialog.getByRole('note').filter({ hasText: hint })
   await expect(note).toBeVisible()
-  // The edge is not clear, so the comparison shows the upload, not the crop.
+  // The card runs off the photo, so the comparison shows the upload, not the
+  // crop, even though the edge rule alone would also reject it.
   await expect(dialog.getByAltText('Your photo').first()).toBeVisible()
 })
 
@@ -565,4 +573,43 @@ test('a complete card carries no cut-off flag', async ({ page }, testInfo) => {
   await expect(dialog.getByAltText('Processed crop').first()).toBeVisible()
   await expect(page.getByText('Cut off', { exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('note')).toHaveCount(0)
+})
+
+test('a complete card flush with the photo edge still shows the crop', async ({ page }, testInfo) => {
+  await installScanReviewApi(page, {
+    cropHeaders: { 'X-Crop-Source': 'collectorvision', 'X-Crop-Edge': 'flush', 'X-Crop-Cut-Off': '0' },
+  })
+  await page.goto('/scans/7')
+  const dialog = await openFirstCompare(page, testInfo)
+  await expect(dialog.getByAltText('Processed crop').first()).toBeVisible()
+  await expect(page.getByText('Cut off', { exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('note')).toHaveCount(0)
+})
+
+test('list thumbnails ask for the small crop and the comparison loads full size while showing the thumbnail', async ({ page }, testInfo) => {
+  const cropHeaders = { 'X-Crop-Source': 'collectorvision', 'X-Crop-Edge': 'clear', 'X-Crop-Cut-Off': '0' }
+  await installScanReviewApi(page, { cropHeaders })
+  const sizes = []
+  let releaseFull
+  const fullHeld = new Promise(resolve => { releaseFull = resolve })
+  await page.route(/\/api\/live-scan\/proposals\/[^/]+\/crop(\?|$)/, async route => {
+    const url = new URL(route.request().url())
+    const size = url.searchParams.get('size') || 'full'
+    sizes.push(size)
+    if (size === 'full') await fullHeld
+    await route.fulfill({ body: pixel, contentType: 'image/jpeg', headers: cropHeaders })
+  })
+  try {
+    await page.goto('/scans/7')
+    await expect.poll(() => sizes.filter(size => size === 'thumb').length).toBeGreaterThanOrEqual(2)
+    expect(sizes.every(size => size === 'thumb')).toBe(true)
+    const dialog = await openFirstCompare(page, testInfo)
+    await expect.poll(() => sizes.filter(size => size === 'full').length).toBeGreaterThanOrEqual(1)
+    // The thumbnail is already on screen while the full-size crop is held.
+    await expect(dialog.getByAltText('Processed crop').first()).toBeVisible()
+    releaseFull()
+    await expect(dialog.getByAltText('Processed crop').first()).toBeVisible()
+  } finally {
+    releaseFull()
+  }
 })

@@ -17,7 +17,7 @@ import {
   SCAN_PHOTO_VIEW_CROP,
   SCAN_PHOTO_VIEW_ORIGINAL,
   cropCutOffFromHeaders,
-  cropEdgeIsClear,
+  cropEdgeIsMeasured,
   cropSourceFromHeader,
   cropSourceFromHeaders,
   cycleScanPhotoPanel,
@@ -69,27 +69,41 @@ equal('the source is matched case-insensitively', cropSourceFromHeaders({ source
 equal('an upper-case clear edge is accepted', cropSourceFromHeaders({ source: 'collectorvision', edge: 'CLEAR', identified: '1', score: '0.9' }), SCAN_PHOTO_COLLECTORVISION)
 equal('edge whitespace is ignored', cropSourceFromHeaders({ source: 'collectorvision', edge: ' clear ', identified: '1', score: '0.9' }), SCAN_PHOTO_COLLECTORVISION)
 
+// ── A flush edge is still a complete card unless cut off ────────────────
+// A card 1.5% from the photo's edge reported `flush` and review fell back to
+// the raw upload even though the card was whole. Only the stricter cut-off
+// verdict (`X-Crop-Cut-Off: 1`) sends review back to the upload now.
+equal('a flush edge shows the crop', cropSourceFromHeaders({ source: 'collectorvision', edge: 'flush', cutOff: '0', identified: '1', score: '0.75' }), SCAN_PHOTO_COLLECTORVISION)
+equal('a flush edge shows the crop even with a high score', cropSourceFromHeaders({ source: 'collectorvision', edge: 'flush', cutOff: '0', identified: '1', score: '0.99' }), SCAN_PHOTO_COLLECTORVISION)
+equal('a flush edge shows the crop with a low score too', cropSourceFromHeaders({ source: 'collectorvision', edge: 'flush', cutOff: '0', identified: '1', score: '0.30' }), SCAN_PHOTO_COLLECTORVISION)
+equal('a flush edge with no cut-off header shows the crop', cropSourceFromHeaders({ source: 'collectorvision', edge: 'flush', identified: '1', score: '0.99' }), SCAN_PHOTO_COLLECTORVISION)
+equal('a clean edge shows the crop', cropSourceFromHeaders({ source: 'collectorvision', edge: 'clear', cutOff: '0' }), SCAN_PHOTO_COLLECTORVISION)
+
 // ── A cut card still keeps the raw upload ───────────────────────────────
 // The observed defect: the crop's bottom edge was card content, so the
-// collector saw a cut card. A flush edge must reject the crop no matter how
-// sure the identification is.
-equal('a flush edge is rejected', cropSourceFromHeaders({ source: 'collectorvision', edge: 'flush', identified: '1', score: '0.75' }), SCAN_PHOTO_PHONE)
-equal('a flush edge is rejected even with a high score', cropSourceFromHeaders({ source: 'collectorvision', edge: 'flush', identified: '1', score: '0.99' }), SCAN_PHOTO_PHONE)
-equal('a flush edge is rejected with a low score too', cropSourceFromHeaders({ source: 'collectorvision', edge: 'flush', identified: '1', score: '0.30' }), SCAN_PHOTO_PHONE)
+// collector saw a cut card. `X-Crop-Cut-Off: 1` must reject the crop no
+// matter how sure the identification is, or what `flush`/`clear` says.
+equal('a cut-off crop is rejected', cropSourceFromHeaders({ source: 'collectorvision', edge: 'clear', cutOff: '1', identified: '1', score: '0.75' }), SCAN_PHOTO_PHONE)
+equal('a cut-off crop is rejected even with a high score', cropSourceFromHeaders({ source: 'collectorvision', edge: 'flush', cutOff: '1', identified: '1', score: '0.99' }), SCAN_PHOTO_PHONE)
+equal('a cut-off crop is rejected with a low score too', cropSourceFromHeaders({ source: 'collectorvision', edge: 'flush', cutOff: '1', identified: '1', score: '0.30' }), SCAN_PHOTO_PHONE)
 equal('a missing edge is rejected', cropSourceFromHeaders({ source: 'collectorvision', identified: '1', score: '0.99' }), SCAN_PHOTO_PHONE)
 equal('an empty edge is rejected', cropSourceFromHeaders({ source: 'collectorvision', edge: '', identified: '1', score: '0.99' }), SCAN_PHOTO_PHONE)
 equal('an unknown edge value is rejected', cropSourceFromHeaders({ source: 'collectorvision', edge: 'touching', identified: '1', score: '0.99' }), SCAN_PHOTO_PHONE)
-// `unknown` is the server saying it had no quad to measure, so clearance was
-// not verified. It is not a weaker `clear`: the crop must not be shown.
+// `unknown` is the server saying it had no quad to measure, so clearance and
+// cut-off were not verified. It is not a weaker `clear`: the crop must not be
+// shown even when a cut-off header is absent or zero.
 equal('an unknown edge constant is distinct from flush', SCAN_PHOTO_EDGE_UNKNOWN === SCAN_PHOTO_EDGE_FLUSH, false)
 equal('an unknown edge keeps the upload', cropSourceFromHeaders({ source: 'collectorvision', edge: 'unknown', identified: '1', score: '0.99' }), SCAN_PHOTO_PHONE)
+equal('an unknown edge keeps the upload even with cut-off zero', cropSourceFromHeaders({ source: 'collectorvision', edge: 'unknown', cutOff: '0' }), SCAN_PHOTO_PHONE)
 equal('an unknown edge is rejected even with no identification', cropSourceFromHeaders({ source: 'collectorvision', edge: 'unknown', identified: '0', score: '0.99' }), SCAN_PHOTO_PHONE)
 equal('an upper-case unknown edge keeps the upload', cropSourceFromHeaders({ source: 'collectorvision', edge: 'UNKNOWN' }), SCAN_PHOTO_PHONE)
-equal('only clear passes the edge check, not unknown', cropEdgeIsClear(SCAN_PHOTO_EDGE_UNKNOWN), false)
+equal('only a measured edge passes, not unknown', cropEdgeIsMeasured(SCAN_PHOTO_EDGE_UNKNOWN), false)
 equal('a null edge is rejected', cropSourceFromHeaders({ source: 'collectorvision', edge: null, identified: '1', score: '0.99' }), SCAN_PHOTO_PHONE)
-equal('only the exact clear value passes the edge check', cropEdgeIsClear('clear'), true)
-equal('a near-miss edge value fails the edge check', cropEdgeIsClear('clear-ish'), false)
-equal('a missing edge fails the edge check', cropEdgeIsClear(undefined), false)
+equal('the exact clear value is a measured edge', cropEdgeIsMeasured('clear'), true)
+equal('the exact flush value is a measured edge', cropEdgeIsMeasured('flush'), true)
+equal('a near-miss edge value fails the edge check', cropEdgeIsMeasured('clear-ish'), false)
+equal('a missing edge fails the edge check', cropEdgeIsMeasured(undefined), false)
+equal('an unknown edge fails the edge check', cropEdgeIsMeasured('unknown'), false)
 
 // ── A non-CollectorVision source falls back regardless of score ──────────
 equal('a phone source is rejected regardless of score', cropSourceFromHeaders({ source: 'phone', edge: 'clear', identified: '1', score: '0.99' }), SCAN_PHOTO_PHONE)

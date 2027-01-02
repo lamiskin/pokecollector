@@ -3,6 +3,23 @@
 import { binderOrderRank, compareReverseScan, scanPositionOf } from './sortOrder.js'
 
 const STAYING_VERDICTS = new Set(['keep', 'same', 'stay'])
+const DUPLICATE_REASONS = new Set(['duplicate', 'duplicate_owned', 'duplicate_other'])
+
+function entryCardMeta(record, task) {
+  const card = record && typeof record === 'object' ? record : {}
+  const taskCard = task?.card && typeof task.card === 'object' ? task.card : {}
+  const set = card.set_id || card.set || card.set_abbreviation
+    || taskCard.set_id || taskCard.set || taskCard.set_abbreviation
+    || task?.set_id || task?.set || ''
+  const number = card.number ?? taskCard.number ?? task?.number ?? ''
+  return [set, number].filter(value => value != null && String(value).trim() !== '').join(' · ')
+}
+
+function isDuplicateRecord(record, task = null) {
+  return DUPLICATE_REASONS.has(record?.reason)
+    || DUPLICATE_REASONS.has(task?.reason)
+    || record?.question === 'duplicate'
+}
 
 function destinationForTask(task, { bindersById, holdId, holdName, boxId, boxName }) {
   const to = task?.to && typeof task.to === 'object' ? task.to : {}
@@ -108,6 +125,8 @@ export function buildSortPiles({
       record: record || { card_id: task.card_id, name: task.name },
       itemPosition: item?.position ?? record?.position ?? null,
       taskId: String(task.id),
+      duplicate: isDuplicateRecord(record, task),
+      cardMeta: entryCardMeta(record || task.card, task),
     })
   }
 
@@ -133,6 +152,8 @@ export function buildSortPiles({
       record,
       itemPosition: item?.position ?? record?.position ?? null,
       staying: true,
+      duplicate: isDuplicateRecord(record),
+      cardMeta: entryCardMeta(record, null),
     })
   }
 

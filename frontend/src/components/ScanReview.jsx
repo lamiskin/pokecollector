@@ -242,6 +242,7 @@ export function CardZoomModal({
   card, photoUrl, photoSource = null, photoStatus = null, photoCutOff = false, onClose, t, matches, index = 0, onIndex, onAccept, onQuickAdd, quickAddPending = false,
   quickAddVariant = getDefaultVariant(card), quickAddCondition = 'NM', quickAddChosen = false, quickAddLoading = false,
   photoOriginalUrl = null, photoOriginalStatus = 'idle', onLoadOriginal = null,
+  photoFullUrl = null, photoFullStatus = 'idle', onLoadFull = null,
   jobId, itemId, itemPosition = null, nameEn, footer, undoBar = null, busy = false,
   // Only the decision surfaces (the matched comparison and the no-match
   // review) opt in. The photo-only zoom opened from a thumbnail uses the same
@@ -655,21 +656,22 @@ export function CardZoomModal({
     ? `${card.image}${card.image.includes('?') ? '&' : '?'}retry=${retryAttempt}`
     : card?.image)
 
-  // The original is fetched as soon as the comparison opens, not on the first
-  // toggle: the reviewer must be able to reach the upload without waiting for
-  // the crop request to settle, and a crop that looks wrong is the moment they
-  // want it. This fires only when the default picture is a processed crop —
-  // when it is already the upload there is nothing to prefetch — and only for
-  // the comparison, never for the queue's thumbnails.
+  // The original and the full-size crop are fetched as soon as the comparison
+  // opens, not on the first toggle: thumbnails and list rows use the small
+  // crop, while zooming must show the full one, with the thumbnail standing in
+  // until it lands. The original waits until the crop arrives because until
+  // then the source is unknown and it may turn out to be the upload itself;
+  // both only fire for the comparison, never for the queue's thumbnails.
   useEffect(() => {
-    // Waits for the default picture: until it lands the source is unknown, and
-    // it may turn out to be the upload itself.
     if (!photoUrl || photoSource === SCAN_PHOTO_PHONE) return
     onLoadOriginal?.()
-  }, [photoItemKey, photoUrl, photoSource, onLoadOriginal])
+    onLoadFull?.()
+  }, [photoItemKey, photoUrl, photoSource, onLoadOriginal, onLoadFull])
 
-  // The shown picture is the crop unless the reviewer asked for the upload.
-  const shownPhotoUrl = hasCrop && showingOriginal ? photoOriginalUrl : photoUrl
+  // The shown picture is the full crop unless the reviewer asked for the raw
+  // upload; the list's thumbnail stands in while the full crop loads.
+  const cropPhotoUrl = hasCrop ? (photoFullUrl || photoUrl) : photoUrl
+  const shownPhotoUrl = hasCrop && showingOriginal ? photoOriginalUrl : cropPhotoUrl
   const photoPresent = hasPhoto
 
   // Our own photo gets the same treatment as the candidate above: until its
@@ -1546,9 +1548,12 @@ export function ScanItemPanel({
   // Lens; that download is never automatic, so the label and filename must say
   // which picture it is. `view` comes from the thumbnail's buttons, which offer
   // the upload only once the comparison has actually loaded it.
-  const searchByPhoto = (view = scanPhotoShownView(photo.source)) => {
+  const searchByPhoto = async (view = scanPhotoShownView(photo.source)) => {
     const useOriginal = view === SCAN_PHOTO_VIEW_ORIGINAL && photo.originalUrl
-    const url = useOriginal ? photo.originalUrl : photo.url
+    let url = useOriginal ? photo.originalUrl : photo.url
+    if (!useOriginal && photo.source === SCAN_PHOTO_COLLECTORVISION) {
+      url = await photo.loadFull() || photo.fullUrl || photo.url
+    }
     if (!url) return
     const shownView = useOriginal ? SCAN_PHOTO_VIEW_ORIGINAL : scanPhotoShownView(photo.source)
     const filename = scanPhotoDownloadName(item.position, shownView)
@@ -1608,6 +1613,8 @@ export function ScanItemPanel({
           photoCutOff={photo.cutOff}
           photoOriginalUrl={photo.originalUrl} photoOriginalStatus={photo.originalStatus}
           onLoadOriginal={photo.loadOriginal}
+          photoFullUrl={photo.fullUrl} photoFullStatus={photo.fullStatus}
+          onLoadFull={photo.loadFull}
           jobId={jobId} itemId={item.id}
           onClose={() => {
             setPhotoExpanded(false)
