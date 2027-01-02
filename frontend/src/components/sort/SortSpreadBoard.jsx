@@ -851,7 +851,7 @@ export default function SortSpreadBoard({
           aria-label={fill(t('sortCards.spread.peekDialogLabel'), { spread: label })}
           data-spread-peek-dialog="true"
           onClick={event => event.stopPropagation()}
-          className="flex max-h-[92dvh] w-full max-w-3xl flex-col gap-3 overflow-y-auto rounded-2xl border border-border bg-bg-primary p-3 shadow-2xl"
+          className="flex max-h-[92dvh] w-full max-w-3xl flex-col gap-3 overflow-y-auto rounded-2xl border border-border bg-bg-card p-3 shadow-2xl"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="min-w-0 text-base font-black text-text-primary">{label}</h3>

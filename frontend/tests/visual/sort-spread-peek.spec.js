@@ -210,6 +210,8 @@ test('spread tick page peeks at same-binder neighbours read-only and reflects ti
   await dialog.locator('[data-peek-step="next"]').click()
   await expect(dialog).toContainText('Red Binder, pages 5–6')
   await expect(dialog.locator('[data-peek-step="next"]')).toBeDisabled()
+  // The dialog must hide the page behind it.
+  await expect(page.locator('[data-spread-peek-dialog]')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await page.screenshot({ path: `${SHOTS}/${project}-spread-peek-dialog.png`, fullPage: true })
   await dialog.locator('[data-peek-back="true"]').click()
   await expect(page.locator('[data-spread-peek-dialog="true"]')).toHaveCount(0)
