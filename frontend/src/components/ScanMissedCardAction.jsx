@@ -59,9 +59,13 @@ export default function ScanMissedCardAction({
       await onUploaded?.(result)
     } catch (uploadError) {
       const detail = uploadError?.response?.data?.detail
-      setError(typeof detail === 'string' && detail
-        ? detail
-        : getApiErrorMessage(uploadError, t('scanner.scanMissedCardFailed')))
+      if (detail && typeof detail === 'object' && detail.code === 'sort_plan_frozen') {
+        setError(t('scanner.scanMissedCardFrozen'))
+      } else {
+        setError(typeof detail === 'string' && detail
+          ? detail
+          : getApiErrorMessage(uploadError, t('scanner.scanMissedCardFailed')))
+      }
     } finally {
       setUploading(false)
     }

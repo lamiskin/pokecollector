@@ -42,6 +42,7 @@ export const getSortJob = jobId => api.get(`/sort/jobs/${jobId}`).then(r => r.da
 export const putSortChoices = (jobId, rev, choices) => api.put(`/sort/jobs/${jobId}/choices`, { rev, choices }).then(r => r.data)
 export const createSortPlan = (jobId, unitKey = null) => api.post(`/sort/jobs/${jobId}/plan`, unitKey ? { unit_key: unitKey } : {}).then(r => r.data)
 export const postSortTick = (jobId, taskId, on, rev) => api.post(`/sort/jobs/${jobId}/ticks`, { task_id: taskId, on, rev }).then(r => r.data)
+export const postSortTicks = (jobId, taskIds, on, rev) => api.post(`/sort/jobs/${jobId}/ticks/bulk`, { task_ids: taskIds, on, rev }).then(r => r.data)
 export const closeSortJob = (jobId, stopped = false) => api.post(`/sort/jobs/${jobId}/close`, stopped ? { stopped: true } : undefined).then(r => r.data)
 export const getOrganise = () => api.get('/sort/organise').then(r => r.data)
 export const previewOrganise = body => api.post('/sort/organise/preview', body).then(r => r.data)

@@ -397,6 +397,28 @@ export function planSpreadTicks(spread, ticks = [], tasksById = new Map()) {
  * the task and the current rev and resolves with { rev, ticks }; its first
  * failure stops the sequence and is returned for the caller to show.
  */
+/**
+ * The order to untick a spread's ticked tasks: latest ticks first, and plan
+ * order reversed when ticks share a timestamp, so dependants go before the
+ * card they waited for.
+ */
+export function spreadUntickTaskIds(spread, ticks = {}) {
+  const set = tickSet(ticks)
+  const map = ticks && typeof ticks === 'object' && !(ticks instanceof Set) && !Array.isArray(ticks)
+    ? ticks
+    : {}
+  const indexed = (Array.isArray(spread?.tasks) ? spread.tasks : [])
+    .filter(task => task && set.has(String(task.id)))
+    .map((task, index) => ({ task, index }))
+  indexed.sort((left, right) => {
+    const leftAt = String(map[String(left.task.id)]?.at || '')
+    const rightAt = String(map[String(right.task.id)]?.at || '')
+    if (leftAt !== rightAt) return rightAt.localeCompare(leftAt)
+    return right.index - left.index
+  })
+  return indexed.map(entry => String(entry.task.id))
+}
+
 export async function runSpreadFill({ spread, ticks, tasksById, rev, sendTick }) {
   const plan = planSpreadTicks(spread, ticks, tasksById)
   let currentTicks = ticks instanceof Set ? new Set(ticks) : tickSet(ticks)

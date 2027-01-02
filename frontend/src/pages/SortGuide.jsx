@@ -9,6 +9,7 @@ import FindCardDialog from '../components/FindCardDialog'
 import ImageZoomOverlay from '../components/ImageZoomOverlay'
 import ScanMissedCardAction from '../components/ScanMissedCardAction'
 import AnsweredSummary from '../components/sort/AnsweredSummary'
+import SortAnswersScreen from '../components/sort/SortAnswersScreen'
 import SortCardMatch from '../components/sort/SortCardMatch'
 import SortSpreadBoard from '../components/sort/SortSpreadBoard'
 import { CatalogueArtwork, CopyArtwork, NewCardArtwork, SortThumbnail, useCatalogueArt } from '../components/SortArtwork'
@@ -21,6 +22,7 @@ import {
   getSortJob,
   getSortSetup,
   postSortTick,
+  postSortTicks,
   putSortChoices,
   reopenScanJobItem,
   resolveAndAddScanJobItem,
@@ -59,7 +61,8 @@ import {
   SORT_STAGE_TOTAL,
 } from '../utils/sortCards'
 import { tickSet } from '../utils/sortOrganise'
-import { adaptGuideTasks, runSpreadFill } from '../utils/sortSpreads'
+import { adaptGuideTasks, planSpreadTicks, spreadUntickTaskIds } from '../utils/sortSpreads'
+import { formatSortAnswerErrorInfo, sortAnswerErrorInfo } from '../utils/sortAnswers'
 import {
   sortByIdReverseScan,
   sortItemsReverseScan,
@@ -434,6 +437,7 @@ function SortGuideInner() {
   const [planEditMode, setPlanEditMode] = useState(false)
   const [checkedPiles, setCheckedPiles] = useState(() => new Set())
   const [findCardItem, setFindCardItem] = useState(null)
+  const [answersOpen, setAnswersOpen] = useState(false)
 
   useEffect(() => {
     if (!validJobId) {
@@ -528,6 +532,41 @@ function SortGuideInner() {
     if (view && stage === null) setStage(initialSortStage(view, requestedStage))
   }, [view, stage, requestedStage])
 
+  function answerItemName(itemId) {
+    if (itemId === null || itemId === undefined) return ''
+    const entries = Array.isArray(view?.answers) ? view.answers : []
+    const entry = entries.find(row => Number(row?.item_id) === Number(itemId))
+    if (entry?.name) return entry.name
+    const record = view?.verdicts && typeof view.verdicts === 'object'
+      ? view.verdicts[String(itemId)] : null
+    if (record?.name) return record.name
+    const item = (Array.isArray(view?.items) ? view.items : [])
+      .find(row => Number(row?.id) === Number(itemId))
+    return item?.matches?.[0]?.name || ''
+  }
+
+  async function saveAnswerChoices(choices) {
+    if (!view || saving) return { ok: false, busy: true }
+    setSaving(true)
+    try {
+      const updated = await putSortChoices(jobId, view.rev, choices)
+      queryClient.setQueryData(['sort-job', jobId], updated)
+      return { ok: true, updated }
+    } catch (error) {
+      if (error?.response?.status === 409
+        && error?.response?.data?.detail?.code === 'stale_rev') {
+        try {
+          await viewQuery.refetch()
+        } catch {
+          // Keep the plain refusal visible even if the refresh also fails.
+        }
+      }
+      return { ok: false, error }
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function submitChoices(choices, nextStageValue = null) {
     if (!view || saving) return null
     setSaving(true)
@@ -540,7 +579,9 @@ function SortGuideInner() {
       if (error?.response?.status === 409 && error?.response?.data?.detail?.code === 'stale_rev') {
         await viewQuery.refetch()
       }
-      toast.error(getApiErrorMessage(error, t('sortCards.guide.answerFailed')))
+      const rawInfo = sortAnswerErrorInfo(error)
+      const info = sortAnswerErrorInfo(error, { itemName: answerItemName(rawInfo.itemId) })
+      toast.error(formatSortAnswerErrorInfo(info, t) || t('sortCards.guide.answerFailed'))
       return null
     } finally {
       setSaving(false)
@@ -606,9 +647,44 @@ function SortGuideInner() {
     })
   }
 
-  function goStage(next) {
-    setPlanEditMode(previous => (next === 'place' ? previous : false))
+  function goStage(next, { keepEditMode = false } = {}) {
+    setPlanEditMode(previous => ((next === 'place' || keepEditMode) ? previous : false))
     void submitChoices({ _stage: next }, next)
+  }
+
+  function openQuestionStage(next, itemId = null) {
+    setAnswersOpen(false)
+    if (!next) return
+    if (view?.plan && typeof view.plan === 'object' && !['list', 'check', 'piles'].includes(next)) {
+      setPlanEditMode(true)
+      goStage(next, { keepEditMode: true })
+    } else {
+      goStage(next)
+    }
+    if (itemId != null) {
+      window.setTimeout(() => {
+        const article = Array.from(document.querySelectorAll('[data-scan-check], [data-sort-item], article'))
+          .find(node => node.textContent?.includes(answerItemName(itemId)))
+        article?.scrollIntoView?.({ block: 'center' })
+      }, 0)
+    }
+  }
+
+  function afterBlockerMessage(blocker) {
+    if (!blocker) return ''
+    const to = blocker.to && typeof blocker.to === 'object' ? blocker.to : {}
+    const location = to.kind === 'pocket' && to.binder_id != null && to.page != null
+      ? formatSortPocket(
+        t,
+        binderName(t, bindersById, to.binder_id),
+        to.page,
+        to.slot,
+      )
+      : formatSortLocation(t, to, { bindersById })
+    return fill(t('sortCards.spread.afterAt'), {
+      name: blocker.name || blocker.card?.name || t('sortCards.guide.newCard'),
+      location,
+    })
   }
 
   function persistCheckedPiles(next) {
@@ -811,13 +887,10 @@ function SortGuideInner() {
     }
   }
 
-  async function fillSpread(spread) {
-    if (bulkTicking || ticking || closing || saving || filing || !view || view.status === 'closed') {
-      return { ok: false }
-    }
-    const planTasks = Array.isArray(view.plan?.tasks) ? view.plan.tasks : []
-    const plan = view.plan && typeof view.plan === 'object' ? view.plan : {}
-    const itemList = Array.isArray(view.items) ? view.items : []
+  function normalisedPlanTasks() {
+    const planTasks = Array.isArray(view?.plan?.tasks) ? view.plan.tasks : []
+    const plan = view?.plan && typeof view.plan === 'object' ? view.plan : {}
+    const itemList = Array.isArray(view?.items) ? view.items : []
     const itemsMap = new Map(itemList.map(item => [item.id, item]))
     const holdId = plan.holdBinderId ?? setup.holdBinderId
     const boxId = plan.boxBinderId ?? setup.boxBinderId
@@ -831,58 +904,100 @@ function SortGuideInner() {
       boxId,
       boxName: planBoxName || boxName,
     })
-    const byId = new Map(normalized.map(task => [String(task.id), task]))
-    const currentTicks = tickSet(view.ticks || {})
+    return new Map(normalized.map(task => [String(task.id), task]))
+  }
+
+  function bulkTickFailureMessage(error, { on, tasksById }) {
+    const status = error?.response?.status
+    const detail = error?.response?.data?.detail
+    const code = detail && typeof detail === 'object' ? detail.code : null
+    if (status === 409 && code === 'stale_rev') {
+      return { taskId: '', message: tRef.current('sortCards.plan.staleReloaded') }
+    }
+    const taskId = detail && typeof detail === 'object' && detail.task_id != null
+      ? String(detail.task_id)
+      : ''
+    const serverMessage = typeof detail === 'string'
+      ? detail
+      : (detail && typeof detail === 'object' ? detail.message : '')
+    const generic = tRef.current(on ? 'sortCards.plan.tickFailed' : 'sortCards.plan.untickFailed')
+    if (taskId) {
+      const task = tasksById?.get(taskId)
+      const name = task?.name || tRef.current('sortCards.guide.newCard')
+      return {
+        taskId,
+        message: fill(tRef.current(on
+          ? 'sortCards.plan.bulkFailedCard'
+          : 'sortCards.plan.bulkUntickFailedCard'), {
+          name,
+          message: serverMessage || generic,
+        }),
+      }
+    }
+    return { taskId: '', message: serverMessage || getApiErrorMessage(error, generic) }
+  }
+
+  async function bulkTick(taskIds, on, tasksById) {
+    if (bulkTicking || ticking || closing || saving || filing || !view || view.status === 'closed') {
+      return { ok: false, ticks: tickSet(view?.ticks || {}) }
+    }
+    if (taskIds.length === 0) return { ok: true, ticks: tickSet(view.ticks || {}) }
     setBulkTicking(true)
     setTickError('')
     setRowErrors(previous => {
       const next = { ...previous }
-      for (const task of spread.tasks) delete next[String(task.id)]
+      for (const taskId of taskIds) delete next[String(taskId)]
       return next
     })
-    let result
     try {
-      result = await runSpreadFill({
-        spread,
-        ticks: currentTicks,
-        tasksById: byId,
-        rev: view.rev,
-        sendTick: async (task, revValue) => {
-          const updated = await postSortTick(jobId, String(task.id), true, revValue)
-          queryClient.setQueryData(['sort-job', jobId], updated)
-          invalidateBinderState(queryClient)
-          return {
-            rev: Number(updated.rev),
-            ticks: tickSet(updated.ticks || {}),
-          }
-        },
-      })
+      const updated = await postSortTicks(jobId, taskIds.map(String), on, view.rev)
+      queryClient.setQueryData(['sort-job', jobId], updated)
+      invalidateBinderState(queryClient)
+      return { ok: true, ticks: tickSet(updated.ticks || {}) }
     } catch (error) {
-      result = { ok: false, error, failed: null, ticks: currentTicks }
-    } finally {
-      setBulkTicking(false)
-    }
-    if (result.ok) return { ok: true, ticks: result.ticks }
-    if (result.blocked) return { ok: false, ticks: result.ticks }
-    if (result.error) {
-      const error = result.error
-      const failedId = result.failed?.id != null ? String(result.failed.id) : ''
-      const message = getApiErrorMessage(error, tRef.current('sortCards.plan.tickFailed'))
-      if (failedId) {
-        setTickError('')
-        setRowErrors(previous => ({ ...previous, [failedId]: message }))
-      } else {
-        setTickError(message)
+      const failure = bulkTickFailureMessage(error, { on, tasksById })
+      setTickError(failure.message)
+      if (failure.taskId) {
+        setRowErrors(previous => ({ ...previous, [failure.taskId]: failure.message }))
       }
-      if (error?.response?.status === 409 && error?.response?.data?.detail?.code === 'stale_rev') {
+      const code = error?.response?.data?.detail?.code
+      if (error?.response?.status === 409 && code === 'stale_rev') {
         try {
           await viewQuery.refetch()
         } catch {
-          // Keep the error visible even if reloading also fails.
+          // Keep the plain message visible even if reloading also fails.
         }
       }
+      return { ok: false, ticks: tickSet(view.ticks || {}) }
+    } finally {
+      setBulkTicking(false)
     }
-    return { ok: false, ticks: result.ticks }
+  }
+
+  async function fillSpread(spread) {
+    if (bulkTicking || ticking || closing || saving || filing || !view || view.status === 'closed') {
+      return { ok: false }
+    }
+    const byId = normalisedPlanTasks()
+    const currentTicks = tickSet(view.ticks || {})
+    const plan = planSpreadTicks(spread, currentTicks, byId)
+    if (plan.blocked.length > 0) {
+      const first = plan.blocked[0]
+      setTickError(afterBlockerMessage(first.blocker))
+      return { ok: false, ticks: currentTicks }
+    }
+    const taskIds = plan.ordered.map(task => String(task.id))
+    const result = await bulkTick(taskIds, true, byId)
+    return { ok: result.ok, ticks: result.ticks }
+  }
+
+  async function untickSpread(spread) {
+    if (bulkTicking || ticking || closing || saving || filing || !view || view.status === 'closed') {
+      return
+    }
+    const taskIds = spreadUntickTaskIds(spread, view.ticks || {})
+    if (taskIds.length === 0) return
+    await bulkTick(taskIds, false, normalisedPlanTasks())
   }
 
   async function finishSort() {
@@ -1072,6 +1187,7 @@ function SortGuideInner() {
     ? 'list'
     : rawStage
   const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
+  const answers = Array.isArray(view.answers) ? view.answers : []
   const itemsById = new Map(items.map(entry => [entry.id, entry]))
   const placeResults = view.places && typeof view.places === 'object' ? view.places : {}
   const boxName = binderName(t, bindersById, setup.boxBinderId)
@@ -1112,11 +1228,21 @@ function SortGuideInner() {
   const orderedPlaceCards = sortVerdictsReverseScan(placeCards, itemsById)
 
   const backToSort = (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Link to="/sort" className="btn-ghost min-h-11 px-3 text-xs">
         <ArrowLeft size={15} aria-hidden />
         {t('sortCards.guide.backToSort')}
       </Link>
+      {answers.length > 0 && currentStage !== 'list' ? (
+        <button
+          type="button"
+          data-your-answers="true"
+          onClick={() => setAnswersOpen(true)}
+          className="btn-secondary min-h-11 px-3 text-xs"
+        >
+          {t('sortCards.guide.yourAnswers')}
+        </button>
+      ) : null}
       {view.status !== 'closed' ? (
         <button
           type="button"
@@ -1151,6 +1277,22 @@ function SortGuideInner() {
           </div>
         </div>
       </div>
+    )
+  }
+
+  if (answersOpen) {
+    return (
+      <SortAnswersScreen
+        view={view}
+        bindersById={bindersById}
+        holdName={holdName}
+        boxName={boxName}
+        placeTextFor={entry => placeText(t, bindersById, entry, placeContext)}
+        saving={saving}
+        onSaveChoices={saveAnswerChoices}
+        onBack={() => setAnswersOpen(false)}
+        onOpenStage={openQuestionStage}
+      />
     )
   }
 
@@ -2601,13 +2743,10 @@ function SortGuideInner() {
               type="button"
               data-change-answers="true"
               disabled={busy || Boolean(replanning)}
-              onClick={() => {
-                setPlanEditMode(true)
-                void goStage('place')
-              }}
+              onClick={() => setAnswersOpen(true)}
               className="btn-secondary min-h-11 px-3 text-xs disabled:opacity-50"
             >
-              {t('sortCards.plan.changeAnswers')}
+              {t('sortCards.guide.yourAnswers')}
             </button>
           </div>
         ) : null}
@@ -2629,6 +2768,7 @@ function SortGuideInner() {
           boxName={planBoxName || boxName}
           onToggleTask={task => void toggleTick(task.raw || task)}
           onFillSpread={fillSpread}
+          onUntickSpread={spread => void untickSpread(spread)}
           onReplan={task => void findAnotherPlace(task.raw || task)}
           replanning={replanning}
           changedMessage={t('sortCards.plan.changed')}

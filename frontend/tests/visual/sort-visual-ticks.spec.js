@@ -477,6 +477,20 @@ test('sort guide visual spread board, box check, reload and screenshots', async 
       rev += 1
       return json(buildView())
     }
+    if (path === '/api/sort/jobs/42/ticks/bulk' && method === 'POST') {
+      const body = request.postDataJSON()
+      if (body.rev !== rev) return json({ detail: { code: 'stale_rev', rev, message: 'The sort changed.' } }, 409)
+      for (const taskId of body.task_ids || []) {
+        if (body.on) ticks = { ...ticks, [taskId]: { task_id: taskId, on: true } }
+        else {
+          const next = { ...ticks }
+          delete next[taskId]
+          ticks = next
+        }
+      }
+      rev += 1
+      return json(buildView())
+    }
     return json([])
   })
 

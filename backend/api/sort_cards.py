@@ -890,6 +890,9 @@ def _sort_answers(items, verdicts, choices, questions, plan, ticks) -> list[dict
             "unit_key": record.get("unit_key") if record else None,
             "ordered": copy.deepcopy(ordered) if ordered else None,
             "ordered_action": ordered_action,
+            "ordered_after_available": (
+                record.get("ordered_after_available") if record else None
+            ),
             "place": copy.deepcopy(record.get("place") if record else None),
             "box_reason": record.get("box_reason") if record else None,
             "box_binder_id": record.get("box_binder_id") if record else None,
@@ -1962,6 +1965,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                                 "page": preview["page"],
                                 "slot": preview["slot"],
                             }
+                    record["ordered_after_available"] = after_preview is not None
                     ordered_b4_rows.append({
                         "item_id": item_id,
                         "card_id": card.id,

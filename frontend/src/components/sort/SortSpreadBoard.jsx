@@ -168,6 +168,7 @@ export default function SortSpreadBoard({
   boxName = '',
   onToggleTask,
   onFillSpread,
+  onUntickSpread = null,
   onReplan = null,
   replanning = null,
   changedMessage = '',
@@ -357,6 +358,23 @@ export default function SortSpreadBoard({
     })
   }
 
+  function afterBlockerText(blocker) {
+    if (!blocker) return ''
+    const to = blocker.to && typeof blocker.to === 'object' ? blocker.to : {}
+    const location = to.kind === 'pocket' && to.binder_id != null && to.page != null
+      ? formatSortPocket(
+        t,
+        binderNameFor(to.binder_id, bindersById, to.binder_name || ''),
+        to.page,
+        to.slot,
+      )
+      : destinationText(t, to, bindersById, { holdName, boxName })
+    return fill(t('sortCards.spread.afterAt'), {
+      name: blocker.name || blocker.card?.name || t('sortCards.guide.newCard'),
+      location,
+    })
+  }
+
   function taskRow({
     task,
     number = null,
@@ -447,9 +465,7 @@ export default function SortSpreadBoard({
               ) : null}
               {blocker ? (
                 <span className="block break-words text-[11px] font-semibold text-yellow">
-                  {fill(t('sortCards.spread.after'), {
-                    name: blocker.name || t('sortCards.guide.newCard'),
-                  })}
+                  {afterBlockerText(blocker)}
                 </span>
               ) : null}
             </span>
@@ -517,9 +533,10 @@ export default function SortSpreadBoard({
         page,
         slot,
       )
+      const blockerLabel = blocker ? ` — ${afterBlockerText(blocker)}` : ''
       const label = ticked
         ? fill(t('sortCards.spread.pocketTargetDone'), { location: pocketLocation, name: cardName })
-        : fill(t('sortCards.spread.pocketTarget'), { location: pocketLocation, name: cardName })
+        : `${fill(t('sortCards.spread.pocketTarget'), { location: pocketLocation, name: cardName })}${blockerLabel}`
       return (
         <div
           key={pocketKey}
@@ -921,12 +938,25 @@ export default function SortSpreadBoard({
           <h2 ref={headingRef} data-spread-heading="true" className="text-base font-black tracking-[0.02em] text-text-primary">
             {spreadHeading(spread)}
           </h2>
-          <span className="text-xs font-semibold text-text-muted">
-            {fill(t('sortCards.spread.spreadProgress'), {
-              done: spreadState.done,
-              total: spreadState.total,
-            })}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {spreadState.done > 0 && onUntickSpread ? (
+              <button
+                type="button"
+                data-untick-spread="true"
+                disabled={interactionsDisabled}
+                onClick={() => onUntickSpread(spread)}
+                className="btn-ghost min-h-11 px-2 text-[11px] disabled:opacity-50"
+              >
+                {t('sortCards.spread.untickAll')}
+              </button>
+            ) : null}
+            <span className="text-xs font-semibold text-text-muted">
+              {fill(t('sortCards.spread.spreadProgress'), {
+                done: spreadState.done,
+                total: spreadState.total,
+              })}
+            </span>
+          </div>
         </div>
 
         {renderPeekStrip(spread)}

@@ -480,6 +480,31 @@ class SortSweepFixTests(inv.SortInvariantCases):
         self.assertEqual(edited["variant_choice"], "Reverse Holo")
         self.assertEqual(edited["choice"]["variant"], "Reverse Holo")
 
+    def test_answers_report_whether_after_the_ordered_pages_is_available(self):
+        ordered = self.add_binder("Ordered", pages=3, sections={
+            "1": "ordered", "2": "ordered", "3": "fire",
+            "_ordered": {"dex": [1, 10], "label": "Kanto"},
+        })
+        occupant = self.add_card("Ordered Occupant", types=["Fire"], dex_ids=[4])
+        self.place_owned(occupant, ordered, page=1, slot=4)
+        card = self.add_card("Charmander", types=["Fire"], dex_ids=[4])
+        job, items = self.make_job([card])
+        key = str(items[0].id)
+        view = self.begin(job)
+        row = next(
+            row for question in view["questions"]
+            if question.get("type") == "ordered_slot"
+            for row in question.get("rows") or []
+            if row.get("item_id") == items[0].id
+        )
+        entry = next(entry for entry in view["answers"] if entry["item_id"] == items[0].id)
+        self.assertEqual(entry["ordered_after_available"], row["after"] is not None)
+        self.assertTrue(entry["ordered_after_available"])
+        changed = self.choose(job, view, {key: {"ordered_action": "hold"}})
+        held = next(entry for entry in changed["answers"] if entry["item_id"] == items[0].id)
+        self.assertEqual(held["ordered_action"], "hold")
+        self.assertTrue(held["ordered_after_available"])
+
     # ── slow ticks on a frozen plan ──────────────────────────────────────
 
     def test_frozen_tick_does_not_recompute_the_preview_plan(self):
