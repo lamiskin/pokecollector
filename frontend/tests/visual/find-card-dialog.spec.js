@@ -49,7 +49,11 @@ function gumshoos(overrides = {}) {
   }
 }
 
-async function install(page, { candidatesStatus = 200, setsGate = null } = {}) {
+async function install(page, {
+  candidatesStatus = 200,
+  candidatesDetail = 'nope',
+  setsGate = null,
+} = {}) {
   await page.addInitScript(user => {
     localStorage.setItem('token', 'find-card-token')
     localStorage.setItem('user', JSON.stringify(user))
@@ -96,7 +100,7 @@ async function install(page, { candidatesStatus = 200, setsGate = null } = {}) {
     }
     if (path.endsWith('/items/1532/candidates') && request.method() === 'POST') {
       state.candidates.push(request.postDataJSON())
-      if (candidatesStatus !== 200) return route.fulfill({ status: candidatesStatus, json: { detail: 'nope' } })
+      if (candidatesStatus !== 200) return route.fulfill({ status: candidatesStatus, json: { detail: candidatesDetail } })
       const picked = request.postDataJSON().card_id
       const found = Object.values(CATALOGUE).flat().find(entry => entry.id === picked)
       state.item = gumshoos({ matches: [...state.item.matches, { ...found, _source: 'reviewer' }] })
@@ -187,11 +191,11 @@ test.describe('find the card', () => {
     expect(state.lookups.at(-1)).toEqual({ setId: 'sm1', number: '110', lang: 'en' })
   })
 
-  test('a failed lookup says the action failed', async ({ page }) => {
+  test('a failed lookup says why', async ({ page }) => {
     await install(page)
     const dialog = await openDialog(page)
     await dialog.locator('input[inputmode="text"]').fill('999')
-    await expect(dialog.getByText('The scan action failed.')).toBeVisible()
+    await expect(dialog.getByText('lookup failed')).toBeVisible()
   })
 
   test('a failed pick keeps the dialog open and lets the reviewer try again', async ({ page }) => {
@@ -199,9 +203,20 @@ test.describe('find the card', () => {
     const dialog = await openDialog(page)
     await dialog.locator('input[inputmode="text"]').fill('177')
     await dialog.getByRole('button', { name: 'Use this card' }).click()
-    await expect(dialog.getByText('The scan action failed.')).toBeVisible()
+    await expect(dialog.getByText('nope')).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Use this card' })).toBeEnabled()
     expect(state.candidates).toHaveLength(1)
     await expect(dialog.getByText('Pick the set and type the number printed on the card')).toBeVisible()
+  })
+
+  test('a failed pick shows the server reason', async ({ page }) => {
+    await install(page, {
+      candidatesStatus: 409,
+      candidatesDetail: 'This scan is still being processed.',
+    })
+    const dialog = await openDialog(page)
+    await dialog.locator('input[inputmode="text"]').fill('177')
+    await dialog.getByRole('button', { name: 'Use this card' }).click()
+    await expect(dialog.getByText('This scan is still being processed.')).toBeVisible()
   })
 })

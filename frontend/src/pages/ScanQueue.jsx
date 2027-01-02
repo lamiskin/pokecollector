@@ -2398,6 +2398,10 @@ function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
                       className="btn-secondary justify-center disabled:cursor-default disabled:opacity-60">
                       <RefreshCw size={14} /> {reviewItem.batch_mode ? t('scanner.retryIndividually') : t('common.retry')}
                     </button>
+                    <button type="button" onClick={() => setFindCardItem(reviewItem)} disabled={actionBusy}
+                      className="btn-secondary justify-center disabled:cursor-default disabled:opacity-60">
+                      <Search size={14} aria-hidden /> {t('scanner.findCard')}
+                    </button>
                   </>
                 )}
                 <button type="button" onClick={() => dismiss(reviewItem, true)} disabled={actionBusy}
