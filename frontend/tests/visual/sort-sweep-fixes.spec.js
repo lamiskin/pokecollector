@@ -169,6 +169,7 @@ async function mountGuide(page, {
     const layoutMatch = path.match(/^\/api\/binders\/(\d+)\/layout$/)
     if (layoutMatch && method === 'GET') return json(getLayout(Number(layoutMatch[1])))
     if (path === `/api/sort/jobs/${jobId}/begin` && method === 'POST') return json(getView())
+    if (path === `/api/sort/jobs/${jobId}/plan` && method === 'POST') return json(getView())
     if (path === `/api/sort/jobs/${jobId}` && method === 'GET') return json(getView())
     if (path === `/api/sort/jobs/${jobId}/choices` && method === 'PUT') {
       const body = request.postDataJSON() || {}
@@ -200,7 +201,7 @@ async function mountGuide(page, {
   })
 }
 
-test('held ordered cards appear in the piles, tick list and check staying list', async ({ page }, testInfo) => {
+test('held ordered cards appear in the piles and staying list', async ({ page }, testInfo) => {
   const project = testInfo.project.name
   const choices = { _stage: 'piles' }
   const held = sortRecord(301, 0, 'Held Card', {
@@ -225,33 +226,37 @@ test('held ordered cards appear in the piles, tick list and check staying list',
     },
   })
   await page.goto('/sort/81')
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
   const holdPile = page.locator('[data-pile-destination="hold:3"]')
   await expect(holdPile).toBeVisible()
   await expect(holdPile).toContainText('Hold Binder')
   await expect(holdPile.locator('[data-pile-item="301"]')).toContainText('Held Card')
   await page.screenshot({ path: `${SHOTS}/${project}-held-piles.png`, fullPage: true })
 
-  await page.getByRole('button', { name: 'Skip this step' }).click()
+  await page.getByRole('button', { name: 'Skip checklist' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   await expect(page.getByText('Staying where they are')).toBeVisible()
   await expect(page.getByText('Held Card')).toBeVisible()
 
   await page.getByRole('button', { name: 'Back', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
-  await expect(page.getByText('Staying in Hold Binder')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
+  await expect(page.getByText('Staying in Hold Binder')).toHaveCount(0)
   await expect(page.getByText('Waiting for a place')).toHaveCount(0)
-  await expect(page.getByText('Held Card')).toBeVisible()
+  await expect(page.locator('[data-pile-item="301"]')).toContainText('Held Card')
   await page.screenshot({ path: `${SHOTS}/${project}-held-check.png`, fullPage: true })
 })
 
-test('check says what blocks it and links to the question', async ({ page }, testInfo) => {
+test('unanswered questions warn before making piles and Go to them selects the question', async ({ page }, testInfo) => {
   const project = testInfo.project.name
   const choices = { _stage: 'check' }
+  const writes = []
   const question = {
     id: 'duplicate:401', type: 'duplicate', item_id: 401, item_ids: [401, 402],
     blocking: true,
-    options: [{ item_id: 401, variant: 'Normal', condition: 'NM' }, { item_id: 402, variant: 'Normal', condition: 'NM' }],
+    options: [
+      { item_id: 401, variant: 'Normal', condition: 'NM', name: 'Twin Card', set_id: 'ME05', number: '001' },
+      { item_id: 402, variant: 'Normal', condition: 'NM', name: 'Twin Card', set_id: 'SV10', number: '042' },
+    ],
   }
   const getView = () => ({
     job_id: 82, status: 'open', rev: 1,
@@ -263,24 +268,40 @@ test('check says what blocks it and links to the question', async ({ page }, tes
     },
     questions: [question],
     places: {},
-    plan: null,
+    plan: choices._stage === 'piles'
+      ? { v: 1, frozen_at: 'fixed', holdBinderId: 3, boxBinderId: 5, tasks: [] }
+      : null,
     ticks: {},
   })
   await mountGuide(page, {
     jobId: 82,
     getView,
     applyChoices: body => {
+      writes.push(body.choices)
       Object.assign(choices, body.choices || {})
     },
   })
   await page.goto('/sort/82')
-  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Put them away' })).toBeDisabled()
-  await expect(page.getByText('Answer the questions on Choose before putting cards away.')).toBeVisible()
-  await page.screenshot({ path: `${SHOTS}/${project}-check-blocked.png`, fullPage: true })
-  await page.getByRole('button', { name: 'Go to Choose' }).click()
-  await expect(choices._stage).toBe('choose')
-  await expect(page.getByRole('heading', { name: 'Which new one goes in?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Question 1 of 1' })).toBeVisible()
+  await page.getByRole('button', { name: 'Make piles, skip 1 question' }).click()
+  const warning = page.locator('[data-review-warning="true"]')
+  await expect(warning).toBeVisible()
+  await expect(warning).toContainText('1 question was not answered and not skipped')
+  await page.screenshot({ path: `${SHOTS}/${project}-unanswered-warning.png`, fullPage: true })
+  await warning.locator('[data-review-go-to-them="true"]').click()
+  await expect(warning).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Question 1 of 1' })).toBeVisible()
+  expect(writes).toEqual([])
+
+  await page.getByRole('button', { name: 'Make piles, skip 1 question' }).click()
+  await page.locator('[data-review-continue-anyway="true"]').click()
+  await expect(page.locator('[data-review-warning="true"]')).toHaveCount(0)
+  await expect.poll(() => writes.find(body => body?.['401']?.skipped === true)).toBeTruthy()
+  expect(writes.find(body => body?.['401']?.skipped === true)).toEqual({
+    401: { skipped: true, skipped_question: 'duplicate' },
+    402: { skipped: true, skipped_question: 'duplicate' },
+  })
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
 })
 
 test('moving to the next spread scrolls its heading into view', async ({ page }, testInfo) => {
@@ -354,7 +375,7 @@ test('pile ticks clear when a card moves to another pile and keep for cards that
     },
   })
   await page.goto('/sort/84')
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
   await page.locator('[data-pile-item="321"] button[aria-pressed]').first().click()
   await page.locator('[data-pile-item="323"] button[aria-pressed]').first().click()
   await expect(page.locator('[data-pile-item="321"]')).toHaveAttribute('data-pile-checked', 'true')
@@ -366,13 +387,13 @@ test('pile ticks clear when a card moves to another pile and keep for cards that
     originalTasks[2],
   ]
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
   await expect(page.locator('[data-pile-item="321"]')).toHaveAttribute('data-pile-checked', 'false')
   await expect(page.locator('[data-pile-item="323"]')).toHaveAttribute('data-pile-checked', 'true')
   await expect(page.locator('[data-piles-summary="true"]')).toContainText('1 checked')
 })
 
-test('check counts filed cards and opens the piles', async ({ page }, testInfo) => {
+test('an old saved check stage opens the piles step', async ({ page }, testInfo) => {
   const project = testInfo.project.name
   const choices = { _stage: 'check' }
   const getView = () => ({
@@ -401,16 +422,14 @@ test('check counts filed cards and opens the piles', async ({ page }, testInfo) 
     },
   })
   await page.goto('/sort/85')
-  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
-  await expect(page.getByText('All 2 go into Hold Binder first. Each card moves when you tick it.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open the piles' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open the tick list' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
+  await expect(page.locator('[data-sort-step="piles"]')).toHaveAttribute('aria-current', 'step')
+  await page.getByRole('button', { name: 'Skip checklist' }).click()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/${project}-check-count.png`, fullPage: true })
-  await page.getByRole('button', { name: 'Open the piles' }).click()
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
 })
 
-test('choose subtitle names all cards that have copies', async ({ page }, testInfo) => {
+test('review lists every card with copies as its own question', async ({ page }, testInfo) => {
   const project = testInfo.project.name
   const choices = { _stage: 'choose' }
   const copyFor = (id, slot) => ({
@@ -426,15 +445,24 @@ test('choose subtitle names all cards that have copies', async ({ page }, testIn
     choices: { ...choices },
     items: [sortItem(341, 0, 'Card One'), sortItem(342, 1, 'Card Two')],
     verdicts: {
-      341: sortRecord(341, 0, 'Card One', { verdict: 'ask', copies: [copyFor(341, 1)] }),
-      342: sortRecord(342, 1, 'Card Two', { verdict: 'ask', copies: [copyFor(342, 2)] }),
+      341: sortRecord(341, 0, 'Card One', { verdict: 'ask', question: 'compare', copies: [copyFor(341, 1)] }),
+      342: sortRecord(342, 1, 'Card Two', { verdict: 'ask', question: 'compare', copies: [copyFor(342, 2)] }),
     },
-    questions: [], places: {}, plan: null, ticks: {},
+    questions: [
+      { id: 'compare:341', type: 'compare', item_id: 341, copy_id: 'copy:341' },
+      { id: 'compare:342', type: 'compare', item_id: 342, copy_id: 'copy:342' },
+    ],
+    places: {}, plan: null, ticks: {},
   })
   await mountGuide(page, { jobId: 86, getView })
   await page.goto('/sort/86')
-  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
-  await expect(page.getByText('Which copies come out for these 2 cards?')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Question 1 of 2' })).toBeVisible()
+  // Top of the stack first.
+  await expect(page.locator('[data-review-copy="copy:342"]')).toBeVisible()
+  await page.locator('[data-review-question-dot="compare:341"]').click()
+  await expect(page.locator('[data-review-copy="copy:341"]')).toBeVisible()
+  await expect(page.locator('[data-review-row="341"]')).toBeVisible()
+  await expect(page.locator('[data-review-row="342"]')).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/${project}-choose-subtitle.png`, fullPage: true })
 })
 
@@ -455,6 +483,7 @@ test('the floating Poke Ball does not cover phone controls in the sort guide', a
     await expect(fab).toBeVisible()
   }
 })
+
 
 test('pile checklist rows never nest buttons, check the whole pile and still zoom', async ({ page }, testInfo) => {
   const project = testInfo.project.name
@@ -480,7 +509,7 @@ test('pile checklist rows never nest buttons, check the whole pile and still zoo
     },
   })
   await page.goto('/sort/88')
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
   const group = page.locator('[data-pile-destination="binder:4"]')
   await expect(group.locator('[data-pile-artwork="catalogue"]').first()).toBeVisible()
   await expect(page.locator('button button')).toHaveCount(0)
@@ -592,118 +621,75 @@ test('the whole pocket ticks and zoom sits in the row below', async ({ page }, t
   await expect(page.locator('[data-sort-task="put:381"] button[aria-pressed]')).toHaveAttribute('aria-pressed', 'true')
 })
 
-test('Your answers reaches answered finish and section before the list and returns', async ({ page }, testInfo) => {
+test('review shows answered finish and section questions and changes them', async ({ page }, testInfo) => {
   const project = testInfo.project.name
   const choices = { _stage: 'scan_check' }
   let rev = 1
   const writes = []
-  const baseAnswer = (id, position, name, extra = {}) => ({
-    item_id: id, position, status: 'done', name,
-    card_id: `card-${id}_en`, tcg_card_id: `card-${id}`,
-    verdict: 'new', reason: null, question: null, question_id: null,
-    section: 'fire', variant: 'Normal', condition: 'NM', unit_key: `card:card-${id}_en`,
-    ordered: null, ordered_action: null, ordered_after_available: null, place: null,
-    box_reason: null, box_binder_id: null, staying: false,
-    task_id: null, task_ids: [], ticked: false, locked: false, editable: true,
-    choice: {}, variant_choice: null, condition_choice: null, section_choice: null,
-    decision: null, copy_id: null, duplicate_winner: null,
-    accept_spare: null, special: null,
-    ...extra,
-  })
-  const answers = [
-    baseAnswer(411, 0, 'Finish Friend', {
-      verdict: 'ask', question: 'finish', question_id: 'finish:411',
-    }),
-    baseAnswer(412, 1, 'Section Pal'),
-    baseAnswer(413, 2, 'Locked Copy', {
-      verdict: 'swap', decision: 'swap', copy_id: 'copy:413',
-      ticked: true, locked: true, editable: false,
-      task_id: 'put:413', task_ids: ['put:413'],
-    }),
-  ]
   const getView = () => ({
     job_id: 91, status: 'open', rev,
     choices: { ...choices },
     items: [
       sortItem(411, 0, 'Finish Friend'),
       sortItem(412, 1, 'Section Pal'),
-      sortItem(413, 2, 'Locked Copy'),
     ],
     verdicts: {
       411: sortRecord(411, 0, 'Finish Friend', { verdict: 'ask', question: 'finish' }),
-      412: sortRecord(412, 1, 'Section Pal'),
-      413: sortRecord(413, 2, 'Locked Copy', { verdict: 'swap', copies: [] }),
+      412: sortRecord(412, 1, 'Section Pal', { verdict: 'ask', question: 'trainer_kind', section: null }),
     },
-    questions: [], places: {}, plan: null,
-    ticks: { 'put:413': { task_id: 'put:413', on: true, at: '2026-12-30T08:00:00' } },
+    questions: [
+      {
+        id: 'finish:411', type: 'finish', item_id: 411,
+        options: [
+          { variant: 'Normal', verdict: 'same' },
+          { variant: 'Reverse Holo', verdict: 'swap' },
+        ],
+      },
+      { id: 'section:412', type: 'trainer_kind', item_id: 412, name: 'Section Pal' },
+    ],
+    places: {}, plan: null,
+    ticks: {},
     sections: ['fire', 'water'],
     holos: [],
-    answers,
   })
   await mountGuide(page, {
     jobId: 91,
     getView,
     applyChoices: body => {
       writes.push(body)
-      Object.assign(choices, body.choices || {})
+      for (const [key, value] of Object.entries(body.choices || {})) {
+        if (value === null) delete choices[key]
+        else choices[key] = { ...(choices[key] || {}), ...value }
+      }
       rev += 1
     },
   })
   await page.goto('/sort/91')
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await page.locator('[data-your-answers="true"]').click()
-  await expect(page.getByRole('heading', { name: 'Your answers' })).toBeVisible()
-
-  const lookGroup = page.locator('[data-answer-group="look"]')
-  await expect(lookGroup.locator('[data-answer-item="411"]')).toContainText('Finish Friend')
-  const restGroup = page.locator('[data-answer-group="rest"]')
-  await expect(restGroup.locator('[data-answer-item]').nth(0)).toHaveAttribute('data-answer-item', '412')
-  await expect(restGroup.locator('[data-answer-item]').nth(1)).toHaveAttribute('data-answer-item', '413')
-
-  const locked = page.locator('[data-answer-item="413"]')
-  await expect(locked).toHaveAttribute('data-answer-editable', 'false')
-  await expect(locked.locator('[data-answer-why-locked="true"]')).toHaveText(
-    'This card is ticked in the list. Untick it there to change this answer.',
-  )
-  await expect(locked.locator('[data-answer-toggle="true"]')).toHaveCount(0)
-
-  const finishItem = page.locator('[data-answer-item="411"]')
-  await finishItem.locator('[data-answer-toggle="true"]').click()
-  await expect(finishItem.locator('[data-answer-control="variant"]')).toBeVisible()
-  await finishItem.getByRole('button', { name: 'Reverse', exact: true }).click()
-  await expect.poll(() => writes.at(-1)).toEqual({
-    rev: 1, choices: { 411: { variant: 'Reverse Holo' } },
-  })
-
-  const sectionItem = page.locator('[data-answer-item="412"]')
-  await sectionItem.locator('[data-answer-toggle="true"]').click()
-  await expect(page.locator('[data-answer-item]').filter({ hasText: /\{\w+\}/ })).toHaveCount(0)
-  await sectionItem.getByRole('button', { name: 'Water', exact: true }).click()
-  await expect.poll(() => writes.at(-1)).toEqual({
-    rev: 2, choices: { 412: { section: 'water' } },
-  })
+  // Top of the stack first: Section Pal's question opens.
+  await expect(page.getByRole('heading', { name: 'Question 1 of 2' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Which section is Section Pal?' })).toBeVisible()
+  await page.locator('[data-review-option="water"]').click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].choices[412].section).toBe('water')
+  await expect(page.getByRole('heading', { name: 'Which finish?' })).toBeVisible()
+  await page.locator('[data-review-option="Reverse Holo"]').click()
+  await expect.poll(() => writes.length).toBe(2)
+  expect(writes[1].choices[411].variant).toBe('Reverse Holo')
+  await expect(page.locator('[data-review-all-answered="true"]')).toContainText('All 2 questions answered')
+  await expect(page.locator('[data-review-row="411"]')).toContainText('Reverse')
+  await expect(page.locator('[data-review-row="412"]')).toContainText('Water')
+  // Wait for the mock to regenerate the answered view before changing again.
+  await page.locator('[data-review-row="411"] [data-review-change-answer]').click()
+  await expect(page.getByRole('heading', { name: 'Which finish?' })).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/${project}-your-answers.png`, fullPage: true })
-
-  await page.locator('[data-answers-back="true"]').click()
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
+  await page.locator('[data-review-done="true"]').click()
+  await expect(page.locator('[data-review-all-answered="true"]')).toBeVisible()
 })
 
-test('Your answers changes from the list, explains server refusals and moves to the question', async ({ page }) => {
+test('review explains server refusals when an answer cannot be saved', async ({ page }, testInfo) => {
   const choices = { _stage: 'list' }
   const writes = []
   let calls = 0
-  const answers = [{
-    item_id: 421, position: 0, status: 'done', name: 'Error Card',
-    card_id: 'card-421_en', tcg_card_id: 'card-421',
-    verdict: 'new', reason: null, question: null, question_id: null,
-    section: 'fire', variant: 'Normal', condition: 'NM', unit_key: 'card:card-421_en',
-    ordered: null, ordered_action: null, ordered_after_available: null, place: null,
-    box_reason: null, box_binder_id: null, staying: false,
-    task_id: 'put:421', task_ids: ['put:421'], ticked: false, locked: false, editable: true,
-    choice: {}, variant_choice: null, condition_choice: null, section_choice: null,
-    decision: null, copy_id: null, duplicate_winner: null,
-    accept_spare: null, special: null,
-  }]
   const task = pocketTask('put:421', 421, 'Error Card', {
     kind: 'pocket', binder_id: 4, page: 1, slot: 1,
   })
@@ -711,32 +697,26 @@ test('Your answers changes from the list, explains server refusals and moves to 
     job_id: 94, status: 'open', rev: 1,
     choices: { ...choices },
     items: [sortItem(421, 0, 'Error Card')],
-    verdicts: { 421: sortRecord(421, 0, 'Error Card', { place: { binder_id: 4, page: 1, slots: [1], moves: [] } }) },
+    verdicts: {
+      421: sortRecord(421, 0, 'Error Card', { verdict: 'new', place: { binder_id: 4, page: 1, slots: [1], moves: [] } }),
+    },
     questions: [], places: {},
     plan: { v: 1, frozen_at: 'fixed', holdBinderId: 3, boxBinderId: 5, tasks: [task] },
     ticks: {},
     sections: ['fire'],
-    holos: [{ item_id: 421, special: null }],
-    answers,
+    holos: [],
   })
   await mountGuide(page, {
     jobId: 94,
     getView,
     respondChoices: body => {
+      if (body.choices && Object.prototype.hasOwnProperty.call(body.choices, '_stage')) return null
       writes.push(body)
       calls += 1
       if (calls === 1) {
         return {
-          status: 409,
-          body: {
-            detail: {
-              code: 'sort_answer_needs_question',
-              message: 'needs an answer',
-              item_id: 421,
-              question_ids: ['holo:421'],
-              question_types: ['holo'],
-            },
-          },
+          status: 422,
+          body: { detail: 'The finish cannot be changed for this card.' },
         }
       }
       if (calls === 2) {
@@ -745,50 +725,34 @@ test('Your answers changes from the list, explains server refusals and moves to 
       if (calls === 3) {
         return { status: 409, body: { detail: { code: 'stale_rev', rev: 2, message: 'raw' } } }
       }
-      if (calls === 4) {
-        return {
-          status: 409,
-          body: {
-            detail: {
-              code: 'sort_answer_filed',
-              message: 'This scan is already in your collection.',
-            },
+      return {
+        status: 409,
+        body: {
+          detail: {
+            code: 'sort_answer_filed',
+            message: 'This scan is already in your collection.',
           },
-        }
+        },
       }
-      return null
     },
   })
   await page.goto('/sort/94')
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   await page.locator('[data-change-answers="true"]').click()
-  await expect(page.getByRole('heading', { name: 'Your answers' })).toBeVisible()
-
-  const item = page.locator('[data-answer-item="421"]')
-  await item.locator('[data-answer-toggle="true"]').click()
-  await item.getByRole('button', { name: 'Reverse', exact: true }).click()
-  const needsQuestion = page.locator('[data-answer-error="sort_answer_needs_question"]')
-  await expect(needsQuestion).toBeVisible()
-  await expect(needsQuestion).toContainText('whether the holo is special')
-  await expect(item.locator('[data-answer-control="special"] button').first()).toBeFocused()
-
-  await item.getByRole('button', { name: 'Not special', exact: true }).click()
-  await expect(page.locator('[data-answer-error="sort_answer_ticked"]')).toContainText(
-    'That card is ticked, so its answer cannot be changed.',
-  )
-
-  await item.getByRole('button', { name: 'LP', exact: true }).click()
-  await expect(page.locator('[data-answer-error="stale_rev"]')).toContainText(
-    'The sort changed while you were editing.',
-  )
-
-  await item.getByRole('button', { name: 'MP', exact: true }).click()
-  await expect(page.locator('[data-answer-error="sort_answer_filed"]')).toContainText(
-    'This scan is already in your collection.',
-  )
+  await expect(page.locator('[data-sort-review="true"]')).toBeVisible()
+  const row = page.locator('[data-review-row="421"]')
+  await row.locator('[data-review-row-actions="421"]').click()
+  const finishCycle = row.locator('[data-review-finish="421"]')
+  await expect(finishCycle).toBeVisible()
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await finishCycle.click()
+    await page.waitForTimeout(60)
+  }
+  await expect(page.getByText('That card is ticked, so its answer cannot be changed. Untick it in the list first.').first()).toBeVisible()
+  await expect(page.getByText('This scan is already in your collection.').first()).toBeVisible()
+  await expect(page.getByText('The finish cannot be changed for this card.').first()).toBeVisible()
   expect(writes.length).toBe(4)
-
-  await page.locator('[data-answers-back="true"]').click()
+  await page.locator('[data-sort-step="put_away"]').click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
 })
 

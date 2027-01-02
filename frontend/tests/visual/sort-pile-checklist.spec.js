@@ -76,8 +76,8 @@ const VERDICTS = {
   202: record(202, 2, 'Pikachu', { verdict: 'stay', reason: 'duplicate', set_id: 'ME05', number: '002' }),
   203: record(203, 1, 'Pikachu', { verdict: 'stay', reason: 'duplicate_other', set_id: 'SV10', number: '042' }),
   204: record(204, 0, 'Kept Card', { verdict: 'keep', reason: null, set_id: 'SV10', number: '099' }),
-  205: record(205, 4, 'Placed Card', { verdict: 'new' }),
-  206: record(206, 5, 'No Art Card', { verdict: 'new', card_id: null, images_small: null, images_large: null }),
+  205: record(205, 4, 'Placed Card', { verdict: 'new', wanted: true }),
+  206: record(206, 5, 'No Art Card', { verdict: 'new', card_id: null, images_small: null, images_large: null, wishlisted: true }),
   207: record(207, 6, 'Broken Art Card', {
     verdict: 'new',
     card_id: 'card-broken_en',
@@ -175,17 +175,20 @@ test('pile checklist uses catalogue art, falls back to the scan photo, and tags 
   })
 
   await page.goto('/sort/162')
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
+  await expect(page.locator('[data-sort-step="piles"]')).toHaveAttribute('aria-current', 'step')
 
   // A row with catalogue art shows that art and never fetches the scan photo.
   const placed = page.locator('[data-pile-item="205"]')
   await expect(placed.locator('[data-pile-artwork="catalogue"]')).toBeVisible()
   await expect(placed.locator('img')).toHaveCount(1)
+  await expect(placed.locator('[data-pile-wanted="true"]')).toContainText('Wanted')
   expect(scanImageRequests).not.toContain(205)
 
   // Missing catalogue art falls back to the scan photo, still as one picture.
   const noArt = page.locator('[data-pile-item="206"]')
   await expect(noArt.locator('[data-pile-artwork="photo"]')).toBeVisible()
+  await expect(noArt.locator('[data-pile-wishlisted="true"]')).toContainText('On your wishlist')
   await expect(noArt.locator('img')).toHaveCount(1)
   await expect.poll(() => scanImageRequests).toContain(206)
 

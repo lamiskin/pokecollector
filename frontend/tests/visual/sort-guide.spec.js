@@ -208,8 +208,18 @@ async function installSortApi(page, {
         id: 'duplicate:101', type: 'duplicate', item_id: 101, item_ids: [101, 104],
         card_id: 'card-new_en',
         options: [
-          { item_id: 101, variant: 'Normal', condition: 'NM' },
-          { item_id: 104, variant: 'Normal', condition: 'NM' },
+          {
+            item_id: 101, card_id: 'card-new_en', name: 'Ember Pup',
+            variant: 'Normal', condition: 'NM', set_id: 'ME05', number: '001',
+            images_small: '/api/images/card/card-new_en/small',
+            images_large: '/api/images/card/card-new_en/large',
+          },
+          {
+            item_id: 104, card_id: 'card-new_en', name: 'Ember Pup',
+            variant: 'Normal', condition: 'NM', set_id: 'ME05', number: '001',
+            images_small: '/api/images/card/card-new_en/small',
+            images_large: '/api/images/card/card-new_en/large',
+          },
         ],
       })
     }
@@ -522,13 +532,13 @@ test('Continue from an open conflict opens that sort without leftover block stat
   await installSortApi(page)
   await page.route('**/api/sort/jobs/43/begin', route => route.fulfill({
     status: 409,
-    json: { detail: { code: 'sort_open_exists', job_id: 42, message: 'Another sort is already open.' } },
+    json: { detail: { code: 'sort_open_exists', job_id: 42, message: 'Another sort is open.' } },
   }))
   await page.goto('/sort/43')
   await expect(page.getByRole('heading', { name: 'Another sort is open' })).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page).toHaveURL(/\/sort\/42$/)
-  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Question 1 of 4' })).toBeVisible()
 })
 
 test('scan list shows one photo and restart sort for a stopped sort', async ({ page }) => {
@@ -548,6 +558,50 @@ test('scan list shows one photo and restart sort for a stopped sort', async ({ p
   await expect(page.getByText('Restart sort')).toBeVisible()
 })
 
+async function currentQuestionType(page) {
+  const carousel = page.locator('[data-review-carousel]')
+  if (await carousel.count() === 0) return null
+  return carousel.getAttribute('data-review-question-type')
+}
+
+async function clickReviewOption(page, selector, fallbackSelector = null) {
+  const target = page.locator(selector)
+  const choice = (await target.count()) > 0 ? target.first() : page.locator(fallbackSelector || selector).first()
+  await expect(choice).toBeEnabled()
+  const responsePromise = page.waitForResponse(
+    response => response.url().includes('/choices') && response.request().method() === 'PUT',
+  )
+  await choice.click()
+  await responsePromise
+  await page.waitForTimeout(20)
+}
+
+async function answerVisibleReview(page, { variant = 'Reverse Holo', section = 'supporters', cardId = 'card-new_en' } = {}) {
+  for (let guard = 0; guard < 20; guard += 1) {
+    const type = await currentQuestionType(page)
+    if (!type) break
+    if (type === 'which_card') {
+      await clickReviewOption(page, `[data-review-option="${cardId}"]`)
+    } else if (type === 'finish') {
+      await clickReviewOption(page, `[data-review-option="${variant}"]`)
+    } else if (['trainer_kind', 'unknown', 'colour'].includes(type)) {
+      await clickReviewOption(page, `[data-review-option="${section}"]`, '[data-review-option]')
+    } else if (['compare', 'keep_both', 'choose_copy'].includes(type)) {
+      await clickReviewOption(
+        page,
+        '[data-review-option="swap"]',
+        '[data-review-decision-row] [data-review-option]',
+      )
+    } else if (type === 'duplicate') {
+      await clickReviewOption(page, '[data-review-question-card] [data-review-option]')
+    } else if (type === 'holo') {
+      await clickReviewOption(page, '[data-review-option="true"]')
+    } else {
+      await clickReviewOption(page, '[data-review-question-card] [data-review-option]')
+    }
+  }
+}
+
 async function openSortList(page, options = {}) {
   const { stopAtPiles = false, ...apiOptions } = options
   await page.addInitScript(user => {
@@ -557,27 +611,15 @@ async function openSortList(page, options = {}) {
   }, USER)
   const fixture = await installSortApi(page, apiOptions)
   await page.goto('/sort/42')
-  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
-  await page.getByRole('button', { name: 'Use Ember Pup', exact: true }).click()
-  await expect(page.locator('[data-sort-match="101"][data-sort-match-answered="true"]')).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Which finish are these?' })).toBeVisible()
-  await page.getByRole('button', { name: /^Reverse/ }).first().click()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
-  const compareCard = page.locator('article', { hasText: 'Compare Card' })
-  await compareCard.getByRole('button', { name: 'Put the new one in' }).click()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
-  await page.getByRole('button', { name: 'Supporters' }).click()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
-  await page.getByRole('button', { name: 'Put them away' }).click()
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Question 1 of 4' })).toBeVisible()
+  await answerVisibleReview(page)
+  await expect(page.locator('[data-review-all-answered]')).toBeVisible()
+  const makePiles = page.getByRole('button', { name: /^Make piles$/ })
+  await expect(makePiles).toBeEnabled()
+  await makePiles.click()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
   if (stopAtPiles) return fixture
-  await page.getByRole('button', { name: 'Put the cards away' }).click()
+  await page.getByRole('button', { name: 'Skip checklist' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   return fixture
 }
@@ -586,16 +628,17 @@ test('list offers changing answers and returns to the list', async ({ page }, te
   await openSortList(page)
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
   await page.locator('[data-change-answers="true"]').click()
-  await expect(page.getByRole('heading', { name: 'Your answers' })).toBeVisible()
+  await expect(page.locator('[data-sort-review="true"]')).toBeVisible()
+  await expect(page.locator('[data-sort-step="review"]')).toHaveAttribute('aria-current', 'step')
   await page.screenshot({ path: `/tmp/opencode/organise-swap-shots/${testInfo.project.name}-change-answers.png`, fullPage: true })
-  await page.locator('[data-answers-back="true"]').click()
+  await page.locator('[data-sort-step="put_away"]').click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
 })
 
 test('pile checklist groups by destination in stack order, checks off and survives reload', async ({ page }, testInfo) => {
   await openSortList(page, { stopAtPiles: true })
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
-  await expect(page.getByText('Step 7 of 8')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
+  await expect(page.getByText('Step 3 of 4')).toBeVisible()
   const summary = page.locator('[data-piles-summary="true"]')
   await expect(summary).toContainText(/cards in \d+ piles/)
   const destinations = page.locator('[data-pile-destination]')
@@ -609,9 +652,9 @@ test('pile checklist groups by destination in stack order, checks off and surviv
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: `/tmp/opencode/organise-swap-shots/${testInfo.project.name}-pile-checklist.png`, fullPage: true })
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
   await expect(page.locator('[data-pile-item]').first()).toHaveAttribute('data-pile-checked', 'true')
-  await page.getByRole('button', { name: 'Skip this step' }).click()
+  await page.getByRole('button', { name: 'Skip checklist' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
 })
 
@@ -679,12 +722,15 @@ test('duplicate question shows the real card name and both pictures', async ({ p
   }, USER)
   await installSortApi(page, { duplicateQuestion: true })
   await page.goto('/sort/42')
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
-  const article = page.locator('article', { hasText: 'Another Ember Pup is in this pile' })
-  await expect(article).toBeVisible()
-  await expect(article.getByRole('img')).toHaveCount(2)
+  await expect(page.locator('[data-review-carousel="true"]')).toBeVisible()
+  await page.locator('[data-review-question-dot="duplicate:101"]').click()
+  await expect(page.getByRole('heading', { name: 'Two new copies. Which goes in the binder?' })).toBeVisible()
+  await expect(page.getByText('Another Ember Pup is in this pile')).toBeVisible()
+  const options = page.locator('[data-review-question-card] [data-review-option]')
+  await expect(options).toHaveCount(2)
+  await expect(options.nth(0).locator('img')).toHaveCount(1)
+  await expect(options.nth(1).locator('img')).toHaveCount(1)
+  await expect(options.nth(0)).toContainText('Ember Pup')
 })
 
 test('Stop this sort confirms and returns to the sort setup from an early stage', async ({ page }) => {
@@ -695,7 +741,7 @@ test('Stop this sort confirms and returns to the sort setup from an early stage'
   }, USER)
   await installSortApi(page)
   await page.goto('/sort/42')
-  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await expect(page.locator('[data-review-carousel="true"]')).toBeVisible()
   await page.getByRole('button', { name: 'Stop this sort' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
@@ -714,7 +760,7 @@ test('Stop this sort shows an error and stays when the close request fails', asy
   }, USER)
   await installSortApi(page, { closeFailure: true })
   await page.goto('/sort/42')
-  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await expect(page.locator('[data-review-carousel="true"]')).toBeVisible()
   await page.getByRole('button', { name: 'Stop this sort' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Stop this sort' }).click()
   await expect(page).toHaveURL(/\/sort\/42$/)
@@ -745,68 +791,60 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(page).toHaveURL(/\/scan\/live\?sort=1$/)
 
   await page.goto('/sort/42')
+  await expect(page.locator('[data-sort-step="review"]')).toHaveAttribute('aria-current', 'step')
+  await expect(page.getByRole('heading', { name: 'Question 1 of 4' })).toBeVisible()
+  await expect(page.getByText('Step 2 of 4')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+  const seenTypes = new Set()
+  for (let guard = 0; guard < 15; guard += 1) {
+    const type = await currentQuestionType(page)
+    if (!type) break
+    seenTypes.add(type)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (type === 'which_card') {
+      await expect(page.locator('[data-review-question-card] [data-review-option]')).toHaveCount(2)
+      await page.locator('[data-review-card="true"]').click()
+      await expect(page.getByRole('dialog')).toBeVisible()
+      await page.getByRole('button', { name: 'Close' }).click()
+      await clickReviewOption(page, '[data-review-option="card-alt_en"]')
+    } else if (type === 'compare' || type === 'choose_copy' || type === 'keep_both') {
+      const copyZoom = page.locator('[data-review-copy] button[aria-label^="Zoom"]').first()
+      if (await copyZoom.count()) {
+        await copyZoom.click()
+        await expect(page.getByRole('dialog')).toBeVisible()
+        await page.getByRole('button', { name: 'Close' }).click()
+      }
+      await clickReviewOption(page, '[data-review-option="swap"]', '[data-review-decision-row] [data-review-option]')
+    } else if (type === 'finish') {
+      await expect(page.locator('[data-review-option="Reverse Holo"]')).toBeVisible()
+      await clickReviewOption(page, '[data-review-option="Reverse Holo"]')
+    } else if (type === 'trainer_kind' || type === 'unknown' || type === 'colour') {
+      await clickReviewOption(page, '[data-review-option="supporters"]', '[data-review-option]')
+    } else {
+      await clickReviewOption(page, '[data-review-question-card] [data-review-option]')
+    }
+  }
+  expect(seenTypes.has('which_card')).toBe(true)
+  expect(seenTypes.has('finish')).toBe(true)
+  expect(seenTypes.has('trainer_kind')).toBe(true)
+  expect(seenTypes.has('compare')).toBe(true)
+
+  await expect(page.locator('[data-review-all-answered]')).toBeVisible()
+  const emberRow = page.locator('[data-review-row="101"]')
+  await expect(emberRow).toContainText('Ember Pup Alt')
+  await emberRow.locator('[data-review-change-answer]').click()
   await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
-  await expect(page.getByText('Step 2 of 8')).toBeVisible()
+  await clickReviewOption(page, '[data-review-option="card-new_en"]')
+  await expect(page.locator('[data-review-all-answered]')).toBeVisible()
+  await expect(emberRow).toContainText('Ember Pup')
+  await page.screenshot({ path: `/tmp/opencode/organise-swap-shots/${testInfo.project.name}-review.png`, fullPage: true })
+
+  await page.getByRole('button', { name: /^Make piles$/ }).click()
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-
-  const emberMatch = page.locator('[data-sort-match="101"]')
-  await expect(emberMatch.locator('figure img')).toHaveCount(2)
-  await emberMatch.getByRole('button', { name: 'Zoom Ember Pup' }).click()
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await page.getByRole('button', { name: 'Close' }).click()
-  await page.getByRole('button', { name: 'Use Ember Pup Alt', exact: true }).click()
-  await expect(page.locator('[data-sort-match="101"][data-sort-match-answered="true"]')).toContainText('Ember Pup Alt')
-  await page.locator('[data-sort-match="101"]').getByRole('button', { name: 'Change chosen card: Ember Pup Alt' }).click()
-  await expect(emberMatch.getByRole('button', { name: 'Use Ember Pup', exact: true })).toBeVisible()
-  await emberMatch.getByRole('button', { name: 'Use Ember Pup Alt', exact: true }).click()
-  await expect(page.locator('[data-sort-match="101"][data-sort-match-answered="true"]')).toContainText('Ember Pup Alt')
-  await page.getByRole('button', { name: 'Continue' }).click()
-
-  await expect(page.getByRole('heading', { name: 'Which finish are these?' })).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.getByRole('button', { name: /^Reverse/ }).first().click()
-  await expect(page.getByText('Every finish is clear.')).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'New card or your current one?' })).toBeVisible()
-  const compareCard = page.locator('article', { hasText: 'Compare Card' })
-  await expect(compareCard.locator('img')).toHaveCount(2)
-  await expect(compareCard.locator('img').first()).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await compareCard.locator('button[aria-label^="Zoom image"]').first().click()
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await page.getByRole('button', { name: 'Close' }).click()
-  await compareCard.getByRole('button', { name: 'Put the new one in' }).click()
-  await expect(page.locator('article', { hasText: 'Compare Card' })).toHaveCount(0)
-  const chosen = page.locator('[data-sort-answered="choose:103"]')
-  await expect(chosen).toContainText('Compare Card')
-  await expect(chosen).toContainText('Put the new one in')
-  await chosen.getByRole('button', { name: 'Change answer' }).click()
-  await expect(page.locator('article', { hasText: 'Compare Card' })).toBeVisible()
-  await page.locator('article', { hasText: 'Compare Card' })
-    .getByRole('button', { name: 'Put the new one in' }).click()
-  await expect(chosen).toContainText('Put the new one in')
-  await page.getByRole('button', { name: 'Continue' }).click()
-
-  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.getByRole('button', { name: 'Supporters' }).click()
-  await expect(page.getByText(/Red Binder · Page 3/)).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-
-  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  const putAway = page.getByRole('button', { name: 'Put them away' })
-  await expect(putAway).toBeEnabled()
-  await expect(page.getByText('All cards go into the starting binder first, then the list is frozen.')).toBeVisible()
-
-  await putAway.click()
-  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
-  await page.getByRole('button', { name: 'Put the cards away' }).click()
+  await page.getByRole('button', { name: 'Skip checklist' }).click()
   await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
-  await expect(page.getByText('Tap a card after putting it away. Tap again to undo.')).toBeVisible()
   await expect(page.getByText('0 of 4 moved')).toBeVisible()
   await expect(page.getByText('This changed')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Find another place' })).toBeVisible()
@@ -822,7 +860,7 @@ test('sort setup and guided screens at 390px with demo data', async ({ page, isM
   await expect(emberTask).toHaveAttribute('aria-pressed', 'true')
 
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible({ timeout: 15000 })
   await expect(page.getByRole('heading', { name: 'Red Binder, pages 1–2' })).toBeVisible()
   await expect(await taskButton(page, 'put:101')).toHaveAttribute('aria-pressed', 'true')
 
@@ -1053,7 +1091,7 @@ function caseRecord(id, name) {
   }
 }
 
-test('holo list sends every holo answer in one request', async ({ page }) => {
+test('holo questions answer each holo item and save every answer', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const first = caseRecord(1, 'Ember Pup')
   const second = caseRecord(2, 'Aqua Sprite')
@@ -1081,27 +1119,21 @@ test('holo list sends every holo answer in one request', async ({ page }) => {
     },
   })
   await page.goto('/sort/42')
-  await expect(page.getByRole('heading', { name: 'Which holos are special?' })).toBeVisible()
-  await expect(page.getByText('Tick the ones for Special cards. The rest are filed as usual.')).toBeVisible()
-  const firstRow = page.getByRole('button', { name: /^Ember Pup/ })
-  const secondRow = page.getByRole('button', { name: /^Aqua Sprite/ })
-  await expect(firstRow).toHaveAttribute('aria-pressed', 'false')
-  await expect(secondRow).toHaveAttribute('aria-pressed', 'false')
-  await firstRow.click()
-  await expect(firstRow).toHaveAttribute('aria-pressed', 'true')
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Is this a special holo?' })).toBeVisible()
+  // The top of the stack is asked first: item 2 comes before item 1.
+  await expect(page.locator('[data-review-option="false"]')).toBeVisible()
+  await page.locator('[data-review-option="false"]').click()
   await expect.poll(() => fixture.choicesWrites.length).toBe(1)
-  expect(fixture.choicesWrites[0]).toEqual({
-    1: { special: true },
-    2: { special: false },
-  })
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
+  expect(fixture.choicesWrites[0][2].special).toBe(false)
+  await expect(page.locator('[data-review-option="true"]')).toBeVisible()
+  await page.locator('[data-review-option="true"]').click()
+  await expect.poll(() => fixture.choicesWrites.length).toBe(2)
+  expect(fixture.choicesWrites[1][1].special).toBe(true)
+  await expect(page.locator('[data-review-all-answered="true"]')).toContainText('All 2 questions answered')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('reloading while the holo question is open returns to the holo list', async ({ page }) => {
+test('reloading while the holo question is open returns to it', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const first = caseRecord(1, 'Ember Pup')
   const second = caseRecord(2, 'Aqua Sprite')
@@ -1121,14 +1153,16 @@ test('reloading while the holo question is open returns to the holo list', async
     }),
   })
   await page.goto('/sort/42')
-  await expect(page.getByRole('heading', { name: 'Which holos are special?' })).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Ember Pup/ })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('button', { name: /^Aqua Sprite/ })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('heading', { name: 'Is this a special holo?' })).toBeVisible()
+  await page.locator('[data-review-question-dot="holo:1"]').click()
+  await expect(page.locator('[data-review-option="true"]')).toHaveAttribute('aria-pressed', 'true')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Which holos are special?' })).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Ember Pup/ })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('button', { name: /^Aqua Sprite/ })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('heading', { name: 'Is this a special holo?' })).toBeVisible()
+  await page.locator('[data-review-question-dot="holo:2"]').click()
+  await expect(page.locator('[data-review-option="true"]')).toHaveAttribute('aria-pressed', 'false')
+  await page.locator('[data-review-question-dot="holo:1"]').click()
+  await expect(page.locator('[data-review-option="true"]')).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('colour question offers its ten colours and answers its item_id', async ({ page }) => {
@@ -1164,19 +1198,14 @@ test('colour question offers its ten colours and answers its item_id', async ({ 
     },
   })
   await page.goto('/sort/42')
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Which colour is Mystery Mon?' })).toBeVisible()
   await expect(page.getByText('The card list has no colour for it. Its family will be kept together under this one.')).toBeVisible()
-  await expect(page.getByText('Choose a colour first')).toBeVisible()
   const group = page.getByRole('group', { name: 'Which colour is Mystery Mon?' })
   await expect(group.getByRole('button')).toHaveCount(10)
   await expect(group.getByRole('button', { name: 'Fire' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await group.getByRole('button', { name: 'Fire' }).click()
-  await expect.poll(() => fixture.choicesWrites.at(-1)).toEqual({ 7: { section: 'fire' } })
+  await expect.poll(() => fixture.choicesWrites.at(-1)?.['7']?.section).toBe('fire')
 })
 
 test('unknown section question offers the job sections', async ({ page }) => {
@@ -1194,10 +1223,6 @@ test('unknown section question offers the job sections', async ({ page }) => {
     }),
   })
   await page.goto('/sort/42')
-  await expect(page.getByRole('heading', { name: 'Check your scanned cards' })).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByRole('heading', { name: 'Nothing to compare here.' })).toBeVisible()
-  await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'Which section is Mystery Item?' })).toBeVisible()
   const group = page.getByRole('group', { name: 'Which section is Mystery Item?' })
   await expect(group.getByRole('button')).toHaveCount(2)

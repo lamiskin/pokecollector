@@ -30,9 +30,25 @@ const INITIAL_ITEMS = [
 
 function installNoMatchPage(page) {
   let rev = 1
+  let choices = { _stage: 'which_card' }
   let items = INITIAL_ITEMS.map(item => ({ ...item }))
   const resolveWrites = []
   const reopenWrites = []
+  const choiceWrites = []
+
+  const buildView = () => ({
+    job_id: 155, status: 'open', rev,
+    choices: { ...choices },
+    items: items.map(item => ({ ...item })),
+    verdicts: {},
+    questions: [],
+    places: {},
+    plan: choices._stage === 'piles'
+      ? { v: 1, frozen_at: 'fixed', holdBinderId: 3, boxBinderId: 5, tasks: [] }
+      : null,
+    ticks: {},
+    holos: [],
+  })
 
   async function mount(page) {
     await page.addInitScript(user => {
@@ -104,103 +120,109 @@ function installNoMatchPage(page) {
         return json({ holdBinderId: 3, boxBinderId: 5, variant: 'Normal', condition: 'NM', room: 4 })
       }
       if (path === '/api/sort/jobs') return json({ jobs: [] })
-      if (path === '/api/sort/jobs/155' && method === 'GET') {
-        return json({
-          job_id: 155, status: 'open', rev,
-          choices: { _stage: 'which_card' },
-          items: items.map(item => ({ ...item })),
-          verdicts: {},
-          questions: [],
-          places: {},
-          plan: null,
-          ticks: {},
-        })
-      }
-      if (path === '/api/sort/jobs/155/begin' && method === 'POST') {
-        return json({
-          job_id: 155, status: 'open', rev,
-          choices: { _stage: 'which_card' },
-          items: items.map(item => ({ ...item })),
-          verdicts: {},
-          questions: [],
-          places: {},
-          plan: null,
-          ticks: {},
-        })
+      if (path === '/api/sort/jobs/155' && method === 'GET') return json(buildView())
+      if (path === '/api/sort/jobs/155/begin' && method === 'POST') return json(buildView())
+      if (path === '/api/sort/jobs/155/choices' && method === 'PUT') {
+        const body = request.postDataJSON() || {}
+        choiceWrites.push(body.choices)
+        for (const [key, value] of Object.entries(body.choices || {})) {
+          if (value === null) delete choices[key]
+          else choices[key] = { ...(choices[key] || {}), ...value }
+        }
+        rev += 1
+        return json(buildView())
       }
       return json([])
     })
   }
 
-  return { mount, resolveWrites, reopenWrites }
+  return { mount, resolveWrites, reopenWrites, choiceWrites }
 }
 
-test('photos with no candidates show the scan, context, zoom and bulk skip to skipped thumbnails', async ({ page, isMobile }, testInfo) => {
+test('photos with no candidates show the scan, context, zoom and skip to put-back rows', async ({ page, isMobile }, testInfo) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 900 })
   const project = testInfo.project.name
   const fixture = installNoMatchPage(page)
   await fixture.mount(page)
   await page.goto('/sort/155')
-  await expect(page.getByRole('heading', { name: 'Which card is this?' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Question 1 of 3' })).toBeVisible()
+  await expect(page.locator('[data-review-question-type="empty"]')).toBeVisible()
 
-  const first = page.locator('[data-sort-match="601"]')
-  await expect(first).toBeVisible()
-  await expect(first).toContainText('Photo 1')
-  await expect(first).toContainText('Seen Name')
-  await expect(first).toContainText('SV1 · #12')
-  await expect(first.locator('figure img')).toHaveCount(1)
-  await expect(first.locator('[data-no-candidates="true"]')).toContainText('No card candidates match this photo')
-  // Zero-match photos have no candidate artwork, so the scan opens zoom alone.
-  await first.getByRole('button', { name: 'Expand photo' }).click()
+  // Questions follow stack order: the last scanned photo is asked first.
+  await page.locator('[data-review-question-dot="empty:601"]').click()
+  await expect(page.getByRole('heading', { name: 'Is there a card in this photo?' })).toBeVisible()
+  await expect(page.getByText('Seen Name · SV1 · #12')).toBeVisible()
+  const photoButton = page.locator('[data-review-photo="true"]')
+  await expect(photoButton.locator('img')).toHaveCount(1)
+  await expect(page.locator('[data-review-card="true"]')).toBeDisabled()
+  // Zero-match photos have no candidate artwork, so the zoom shows the scan alone.
+  await photoButton.click()
   const zoomDialog = page.getByRole('dialog')
   await expect(zoomDialog).toBeVisible()
   await expect(zoomDialog.locator('img')).toHaveCount(1)
-  await expect(zoomDialog.locator('[data-sort-match]')).toHaveCount(0)
-  await page.screenshot({ path: `${SHOTS}/${project}-no-match-zoom.png`, fullPage: true })
-  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-
-  const second = page.locator('[data-sort-match="602"]')
-  await expect(second.locator('figure img')).toHaveCount(1)
-  const bulkSkip = page.locator('[data-skip-no-suggestions="true"]')
-  await expect(bulkSkip).toHaveText('Skip all photos with no suggestions')
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true)
   await page.screenshot({ path: `${SHOTS}/${project}-no-match-open.png`, fullPage: true })
 
-  // Photos stay visible until the bulk action is pressed, then skip one by one.
-  await bulkSkip.click()
+  // Explicitly skipping each empty scan leaves it out and advances to the next.
+  await page.locator('[data-review-skip="true"]').click()
+  await expect.poll(() => fixture.resolveWrites.map(entry => entry.id).sort()).toEqual([601])
+  await page.locator('[data-review-skip="true"]').click()
+  await expect.poll(() => fixture.resolveWrites.map(entry => entry.id).sort()).toEqual([601, 603])
+  await page.locator('[data-review-skip="true"]').click()
   await expect.poll(() => fixture.resolveWrites.map(entry => entry.id).sort()).toEqual([601, 602, 603])
-  await expect(page.locator('[data-sort-match]')).toHaveCount(0)
-  await expect(bulkSkip).toHaveCount(0)
-  const skipped = page.locator('[data-sort-skipped]')
-  await expect(skipped).toHaveCount(3)
-  await expect(skipped.first().locator('button[aria-label^="Zoom"]')).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Skipped photos' })).toBeVisible()
+  await expect(page.locator('[data-review-question-type]')).toHaveCount(0)
+  await expect(page.locator('[data-review-all-answered]')).toBeVisible()
+  await expect(page.locator('[data-review-row-dismissed="true"]')).toHaveCount(3)
+  await expect(page.locator('[data-review-row="601"]')).toContainText('Removed from this sort')
+  await expect(page.locator('[data-review-row="601"]')).toContainText('Seen Name')
+  await expect(page.locator('[data-review-row="601"]').locator('button[aria-label^="Enlarge photo"]')).toBeVisible()
+  expect(fixture.choiceWrites.flatMap(entry => Object.entries(entry || {}))
+    .filter(([, value]) => value?.skipped === true).length).toBeGreaterThanOrEqual(3)
   await page.screenshot({ path: `${SHOTS}/${project}-no-match-skipped.png`, fullPage: true })
 
-  // Skipping is reversible per photo.
-  const skippedFirst = page.locator('[data-sort-skipped="601"]')
-  await skippedFirst.getByRole('button', { name: 'Show again' }).click()
+  // Skipping is reversible per photo and clears the saved skip.
+  const skippedFirst = page.locator('[data-review-row="601"]')
+  await skippedFirst.locator('[data-review-put-back="601"]').click()
   await expect.poll(() => fixture.reopenWrites).toEqual([601])
-  await expect(page.locator('[data-sort-match="601"]')).toBeVisible()
-  await expect(page.locator('[data-sort-skipped="601"]')).toHaveCount(0)
-  await expect(page.locator('[data-sort-skipped]')).toHaveCount(2)
+  await expect(page.locator('[data-review-row="601"]')).toHaveAttribute('data-review-row-dismissed', 'false')
+  await expect.poll(() => fixture.choiceWrites.some(entry => entry?.['601']?.skipped === null)).toBe(true)
+  await expect(page.locator('[data-review-question-type="empty"]')).toBeVisible()
 })
 
-test('one photo with no suggestions shows its photo without the bulk skip action', async ({ page }, testInfo) => {
+test('explicitly skipped questions move to piles without the warning and persist on reload', async ({ page }, testInfo) => {
   const project = testInfo.project.name
   const fixture = installNoMatchPage(page)
-  // Single no-match photo: reuse the same fixture and only mount items after.
   await fixture.mount(page)
   await page.goto('/sort/155')
-  await expect(page.locator('[data-sort-match="601"]').locator('figure img')).toHaveCount(1)
-  // Bulk skip is for 2+ unanswered no-suggestion photos; collapse to one by skipping two.
-  await page.locator('[data-sort-match="602"]').getByRole('button', { name: 'Skip this photo' }).click()
-  await expect(page.locator('[data-skip-no-suggestions="true"]')).toBeVisible()
-  await page.locator('[data-sort-match="603"]').getByRole('button', { name: 'Skip this photo' }).click()
-  await expect(page.locator('[data-sort-match]')).toHaveCount(1)
-  await expect(page.locator('[data-skip-no-suggestions="true"]')).toHaveCount(0)
-  await expect(page.locator('[data-sort-skipped]')).toHaveCount(2)
-  await page.locator('[data-sort-match="601"]').scrollIntoViewIfNeeded()
+  for (let skip = 0; skip < 3; skip += 1) {
+    await page.locator('[data-review-skip="true"]').click()
+  }
+  await expect.poll(() => fixture.resolveWrites.length).toBe(3)
+  await expect(page.locator('[data-review-question-type]')).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('[data-review-row-dismissed="true"]')).toHaveCount(3)
+  const makePiles = page.getByRole('button', { name: /^Make piles$/ })
+  await expect(makePiles).toBeVisible()
+  await expect(page.locator('[data-review-all-answered]')).toBeVisible()
+  await makePiles.click()
+  await expect(page.locator('[data-review-warning="true"]')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Make your piles' })).toBeVisible()
+  await page.screenshot({ path: `${SHOTS}/${project}-no-match-piles.png`, fullPage: true })
+})
+
+test('one photo with no suggestions shows its photo without a bulk skip action', async ({ page }, testInfo) => {
+  const project = testInfo.project.name
+  const fixture = installNoMatchPage(page)
+  await fixture.mount(page)
+  await page.goto('/sort/155')
+  await expect(page.locator('[data-skip-no-suggestions]')).toHaveCount(0)
+  // Skip two of three photos; one question remains and still shows its photo.
+  await page.locator('[data-review-skip="true"]').click()
+  await page.locator('[data-review-skip="true"]').click()
+  await expect(page.locator('[data-review-question-type="empty"]')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Question 1 of 1' })).toBeVisible()
+  await expect(page.locator('[data-review-photo="true"]').locator('img')).toHaveCount(1)
   await page.screenshot({ path: `${SHOTS}/${project}-no-match-single.png`, fullPage: true })
 })
