@@ -35,6 +35,7 @@ class SortRules:
     holo: bool = False
     character: bool = False
     regional: bool = False
+    whole_families: bool = False
 
     def __post_init__(self):
         kinds = frozenset(
@@ -51,6 +52,7 @@ class SortRules:
         object.__setattr__(self, "holo", holo)
         object.__setattr__(self, "character", bool(self.character))
         object.__setattr__(self, "regional", bool(self.regional))
+        object.__setattr__(self, "whole_families", bool(self.whole_families))
 
 
 DEFAULT_RULES = SortRules()
@@ -77,6 +79,7 @@ def normalize_options(raw) -> dict:
         },
         "character": _boolean(source.get("character"), False),
         "regional": _boolean(source.get("regional"), False),
+        "wholeFamilies": _boolean(source.get("wholeFamilies"), False),
     }
 
 
@@ -91,6 +94,7 @@ def rules_from_options(options) -> SortRules:
             holo=False,
             character=normalized["character"],
             regional=normalized["regional"],
+            whole_families=normalized["wholeFamilies"],
         )
     return SortRules(
         special_on=True,
@@ -100,6 +104,7 @@ def rules_from_options(options) -> SortRules:
         holo=special["holo"],
         character=normalized["character"],
         regional=normalized["regional"],
+        whole_families=normalized["wholeFamilies"],
     )
 
 
@@ -111,6 +116,7 @@ def rules_to_state(rules: SortRules) -> dict:
         "holo": bool(rules.holo),
         "character": bool(rules.character),
         "regional": bool(rules.regional),
+        "whole_families": bool(rules.whole_families),
     }
 
 
@@ -123,11 +129,12 @@ def rules_from_state(raw) -> SortRules:
     holo = raw.get("holo")
     character = raw.get("character")
     regional = raw.get("regional", False)
+    whole_families = raw.get("whole_families", False)
     if not isinstance(special_on, bool):
         return DEFAULT_RULES
     if not isinstance(holo, bool) or not isinstance(character, bool):
         return DEFAULT_RULES
-    if not isinstance(regional, bool):
+    if not isinstance(regional, bool) or not isinstance(whole_families, bool):
         return DEFAULT_RULES
     if isinstance(kinds, str) or not isinstance(kinds, (list, tuple)):
         return DEFAULT_RULES
@@ -139,6 +146,7 @@ def rules_from_state(raw) -> SortRules:
         holo=holo,
         character=character,
         regional=regional,
+        whole_families=whole_families,
     )
 
 

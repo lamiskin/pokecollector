@@ -17,6 +17,9 @@ from sqlalchemy import String, cast, func, or_
 
 from models import Binder, BinderCard, BinderPlacement, BinderWish, Card, CollectionItem, ScanJobItem
 from services.binder_allocations import collection_binder_allocation_counts, stored_binder_quantity
+from services.binder_places import (
+    ORDERED_MARK, line_outside_ordered, normalize_ordered,
+)
 from services.card_sections import (
     card_facts,
     evolution_lines_by_id,
@@ -28,6 +31,7 @@ from services.card_sections import (
 from services.binder_wishes import wish_payloads
 from services.display_language import get_tcgdex_display_language
 from services.sort_rules import DEFAULT_RULES, effective_mark, rules_of
+from services.sort_wanted import wish_matches_task_card
 
 
 class SortMoveError(Exception):
@@ -527,6 +531,43 @@ def _special_pages_for_user(db, user_id: int, rules=DEFAULT_RULES) -> set[tuple[
     return pages
 
 
+def _ordered_context_for_user(db, user_id: int):
+    """(ordered page keys, ordered dex ranges) across the owner's binders."""
+    binders = (
+        db.query(Binder)
+        .filter(
+            Binder.user_id == user_id,
+            or_(Binder.binder_type == "collection", Binder.binder_type.is_(None)),
+        )
+        .order_by(Binder.id)
+        .all()
+    )
+    pages = set()
+    ranges = []
+    for binder in binders:
+        marks = binder.page_sections if isinstance(binder.page_sections, dict) else {}
+        for raw_page, mark in marks.items():
+            if mark != ORDERED_MARK:
+                continue
+            try:
+                pages.add((int(binder.id), int(raw_page)))
+            except (TypeError, ValueError):
+                continue
+        info = normalize_ordered(marks, int(binder.layout_pages or 0))
+        if info is not None:
+            low, high = int(info["dex"][0]), int(info["dex"][1])
+            if (low, high) not in ranges:
+                ranges.append((low, high))
+    return pages, ranges
+
+
+def _whole_family_qualifies(line_id, ranges) -> bool:
+    if not ranges or line_id is None:
+        return False
+    line = evolution_lines_by_id().get(str(line_id))
+    return line_outside_ordered(line, ranges)
+
+
 def _owned_member_keys(
     db, user_id: int, line_id, rules=DEFAULT_RULES, special_pages=None,
 ) -> set[str]:
@@ -539,7 +580,14 @@ def _owned_member_keys(
     if special_pages is None:
         special_pages = _special_pages_for_user(db, user_id, rules)
     special_counts = defaultdict(int)
-    if special_pages and rows:
+    ordered_counts = defaultdict(int)
+    whole_family = False
+    if getattr(rules, "whole_families", False):
+        ordered_pages, ranges = _ordered_context_for_user(db, user_id)
+        whole_family = _whole_family_qualifies(line_id, ranges)
+    else:
+        ordered_pages = set()
+    if (special_pages or ordered_pages) and rows:
         item_ids = [int(row[1]) for row in rows]
         placements = (
             db.query(BinderCard.collection_item_id, BinderPlacement.binder_id, BinderPlacement.page)
@@ -554,10 +602,17 @@ def _owned_member_keys(
                 continue
             if key in special_pages:
                 special_counts[int(collection_item_id)] += 1
+            if whole_family and key in ordered_pages:
+                ordered_counts[int(collection_item_id)] += 1
     keys = set()
     for card, collection_item_id, quantity in rows:
-        if int(quantity or 0) > 0 and special_counts.get(int(collection_item_id), 0) >= int(quantity):
-            continue
+        quantity = int(quantity or 0)
+        item_id = int(collection_item_id)
+        if quantity > 0:
+            if special_counts.get(item_id, 0) >= quantity:
+                continue
+            if whole_family and special_counts.get(item_id, 0) + ordered_counts.get(item_id, 0) >= quantity:
+                continue
         facts = card_facts(card, rules)
         if facts.line_id is not None and str(facts.line_id) == str(line_id) and facts.member_key is not None:
             keys.add(str(facts.member_key))
@@ -886,6 +941,11 @@ def planned_wishes_for_tasks(db, user_id: int, tasks, rules=DEFAULT_RULES) -> No
     )
     item_ids = [int(row[1]) for row in item_rows]
     item_special_counts = defaultdict(int)
+    item_ordered_counts = defaultdict(int)
+    ordered_pages = set()
+    ordered_ranges = []
+    if getattr(rules, "whole_families", False):
+        ordered_pages, ordered_ranges = _ordered_context_for_user(db, user_id)
     if item_ids:
         placement_rows = (
             db.query(BinderCard.collection_item_id, BinderPlacement.binder_id, BinderPlacement.page)
@@ -897,29 +957,41 @@ def planned_wishes_for_tasks(db, user_id: int, tasks, rules=DEFAULT_RULES) -> No
             key = (int(binder_id), int(page))
             if key in special_pages:
                 item_special_counts[int(collection_item_id)] += 1
+            if ordered_pages and key in ordered_pages:
+                item_ordered_counts[int(collection_item_id)] += 1
+    def item_available(item):
+        return item["special"] + item.get("ordered", 0) < item["quantity"]
+
     for card, collection_item_id, quantity, variant, condition, lang in item_rows:
         facts = card_facts(card, rules)
         if facts.line_id is None or facts.member_key is None:
             continue
         item_id = int(collection_item_id)
+        ordered_count = (
+            item_ordered_counts.get(item_id, 0)
+            if _whole_family_qualifies(facts.line_id, ordered_ranges)
+            else 0
+        )
         item = {
             "key": (str(facts.line_id), str(facts.member_key)),
             "quantity": int(quantity or 0),
             "special": item_special_counts.get(item_id, 0),
+            "ordered": ordered_count,
         }
         items[item_id] = item
         attrs = (str(card.id), variant, condition, lang)
         item_by_attrs.setdefault(attrs, []).append(item_id)
-        if item["special"] < item["quantity"]:
-            owned_counts[item["key"]] = owned_counts.get(item["key"], 0) + 1
+        if not item_available(item):
+            continue
+        owned_counts[item["key"]] = owned_counts.get(item["key"], 0) + 1
 
     def adjust_special(item_id, delta):
         item = items.get(int(item_id)) if item_id is not None else None
         if item is None or not delta:
             return
-        before = item["special"] < item["quantity"]
+        before = item_available(item)
         item["special"] = max(0, item["special"] + delta)
-        after = item["special"] < item["quantity"]
+        after = item_available(item)
         if before != after:
             owned_counts[item["key"]] = max(
                 0, owned_counts.get(item["key"], 0) + (1 if after else -1),
@@ -1371,7 +1443,8 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
     if kind == "put":
         item_id, source = new_item_location()
         target = _target_location(
-            db, task.get("to"), binders_by_id, required_section=task.get("section"),
+            db, task.get("to"), binders_by_id,
+            required_section=None if task.get("wanted") else task.get("section"),
             rules=rules,
         )
         return [{"item_id": item_id, "from": source, "to": target}]
@@ -1389,7 +1462,8 @@ def _tick_instructions(db, user_id, job_id, task, setup, plan, binders_by_id, it
             db, int(item_id), expected_from, binders_by_id, user_id=user_id,
         )
         target = _target_location(
-            db, task.get("to"), binders_by_id, required_section=task.get("section"),
+            db, task.get("to"), binders_by_id,
+            required_section=None if task.get("wanted") else task.get("section"),
             rules=rules,
         )
         return [{"item_id": int(item_id), "from": source, "to": target}]
@@ -1669,7 +1743,13 @@ def apply_tick(db, user_id: int, job_id: int | None, state: dict, setup: dict, t
             target = instruction.get("to") or {}
             if target.get("kind") == "pocket":
                 wish = _live_wish(db, target["binder_id"], target["page"], target["slot"])
-                if wish is not None and not wish_matches_task_member(
+                if task.get("wanted"):
+                    if wish is None or not wish_matches_task_card(db, wish, task, rules):
+                        _conflict(
+                            "wish_conflict",
+                            "That pocket no longer has the wish this card fills. Nothing was changed.",
+                        )
+                elif wish is not None and not wish_matches_task_member(
                     db, wish, task, slot=target.get("slot"), rules=rules,
                 ):
                     _conflict(
