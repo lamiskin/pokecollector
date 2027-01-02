@@ -58,6 +58,11 @@ STRAIGHTEN_MANIFEST_SUFFIX = ".straighten.json"
 # every generation with one glob.
 STRAIGHTEN_ARTIFACT_PREFIX = ".straight-"
 STRAIGHTEN_ARTIFACT_DIGEST_CHARS = 16
+# The review crop cache written by ``api.live_scan_crops``: identity-keyed
+# full/thumbnail JPEGs beside the stored scan and a small metadata sidecar.
+# Content-addressed, so a new rule set writes new names and deletion can remove
+# every generation with one glob.
+CROP_CACHE_PREFIX = ".crop-"
 STRAIGHTEN_MODES = ("off", "shadow", "on")
 STRAIGHTEN_DEFAULT_MODE = "off"
 SCAN_RETENTION_DAYS = 14
@@ -721,6 +726,18 @@ def resolve_scan_path(relative_path: str) -> Path:
     return candidate
 
 
+def crop_cache_paths(image_path: Path) -> list[Path]:
+    """Every review-crop cache file written beside one sanitized scan image.
+
+    The glob spans identities (source bytes, algorithm/config/rule versions),
+    helper versions and stray temp files, so deletion removes every generation.
+    """
+    return sorted(
+        list(image_path.parent.glob(f"{image_path.stem}{CROP_CACHE_PREFIX}*"))
+        + list(image_path.parent.glob(f".{image_path.stem}{CROP_CACHE_PREFIX}*"))
+    )
+
+
 def delete_scan_image(relative_path: str | None) -> None:
     if not relative_path:
         return
@@ -739,6 +756,11 @@ def delete_scan_image(relative_path: str | None) -> None:
             artifact_path.unlink(missing_ok=True)
     except OSError:
         logger.warning("scan straighten files not deleted path=%s", relative_path)
+    try:
+        for cache_path in crop_cache_paths(path):
+            cache_path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("scan crop cache not deleted path=%s", relative_path)
     try:
         path.parent.rmdir()
     except OSError:

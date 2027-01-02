@@ -11,7 +11,7 @@ export default function ScanPhoneFixSheet({
   customCardHandled, busy, retryNow, undoBar = null, label = null, dismissLabel = null,
 }) {
   const photo = useScanItemPhoto(jobId, item)
-  const [zoom, setZoom] = useState(null)
+  const [zoom, setZoom] = useState(false)
   const active = ['pending', 'processing', 'retrying'].includes(item.status)
   const noMatches = item.status === 'done' && !item.matches?.length
   const name = item.recognized?.name || item.recognized?.name_en || t('scanner.summaryUnknownCard')
@@ -24,7 +24,7 @@ export default function ScanPhoneFixSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [photo.url, photo.source])
 
-  useEffect(() => () => setZoom(null), [])
+  useEffect(() => () => setZoom(false), [])
 
   return (
     <>
@@ -49,7 +49,11 @@ export default function ScanPhoneFixSheet({
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
           <button
             type="button"
-            onClick={() => { if (photo.url) setZoom({ src: photo.url, alt: t('scanner.yourPhoto') }) }}
+            onClick={() => {
+              if (!photo.url) return
+              photo.loadFull?.()
+              setZoom(true)
+            }}
             disabled={!photo.url}
             aria-label={t('scanner.phoneZoomImage').replace('{name}', t('scanner.yourPhoto'))}
             className="relative mx-auto block aspect-[2.5/3.5] w-full max-w-[150px] overflow-hidden rounded-xl border border-white/15 bg-black/40 disabled:cursor-default"
@@ -158,11 +162,11 @@ export default function ScanPhoneFixSheet({
         </footer>
       </ScanPhoneSheet>
 
-      {zoom && (
+      {zoom && photo.url && (
         <ImageZoomOverlay
-          src={zoom.src}
-          alt={zoom.alt}
-          onClose={() => setZoom(null)}
+          src={photo.fullUrl || photo.url}
+          alt={t('scanner.yourPhoto')}
+          onClose={() => setZoom(false)}
           zIndexClass="z-[450]"
         />
       )}

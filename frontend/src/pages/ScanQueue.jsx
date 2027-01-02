@@ -105,7 +105,7 @@ import {
   selectScanItemsBySet,
   selectScanRange,
 } from '../utils/scanGroups'
-import { scanPhotoShownView } from '../utils/scanPhotoSource'
+import { SCAN_PHOTO_COLLECTORVISION, scanPhotoShownView } from '../utils/scanPhotoSource'
 import {
   downloadReviewLog,
   isReviewStudyEnabled,
@@ -1076,10 +1076,13 @@ function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
   }
 
   // Reverse image search on the photo behind the full-screen no-match surface.
-  const searchReviewPhoto = item => {
+  const searchReviewPhoto = async item => {
     if (!reviewPhoto.url) return
     reviewLog.search(jobId, item.id, scanPhotoShownView(reviewPhoto.source))
-    searchGoogleByPhoto(reviewPhoto.url, `photo-${item.position + 1}`)
+    const url = reviewPhoto.source === SCAN_PHOTO_COLLECTORVISION
+      ? (await reviewPhoto.loadFull() || reviewPhoto.fullUrl || reviewPhoto.url)
+      : reviewPhoto.url
+    searchGoogleByPhoto(url, `photo-${item.position + 1}`)
     toast(t('scanner.searchByPhotoSaved'), { duration: 6000 })
   }
 
@@ -2306,6 +2309,9 @@ function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
           photoOriginalUrl={reviewPhoto.originalUrl}
           photoOriginalStatus={reviewPhoto.originalStatus}
           onLoadOriginal={reviewPhoto.loadOriginal}
+          photoFullUrl={reviewPhoto.fullUrl}
+          photoFullStatus={reviewPhoto.fullStatus}
+          onLoadFull={reviewPhoto.loadFull}
           jobId={jobId}
           itemId={reviewItem.id}
           itemPosition={reviewItem.position}
@@ -2359,6 +2365,9 @@ function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
           photoOriginalUrl={reviewPhoto.originalUrl}
           photoOriginalStatus={reviewPhoto.originalStatus}
           onLoadOriginal={reviewPhoto.loadOriginal}
+          photoFullUrl={reviewPhoto.fullUrl}
+          photoFullStatus={reviewPhoto.fullStatus}
+          onLoadFull={reviewPhoto.loadFull}
           jobId={jobId}
           itemId={reviewItem.id}
           itemPosition={reviewItem.position}

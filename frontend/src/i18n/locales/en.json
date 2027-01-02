@@ -3353,6 +3353,7 @@
       "pilesSubtitle": "Split the stack into one pile per destination. Optional — nothing here blocks the tick list.",
       "pilesSummary": "{cards} cards in {groups} piles · {checked} checked",
       "pilesStaying": "Stays in the starting binder",
+      "pilesDuplicate": "Duplicate",
       "pilesSkip": "Skip this step",
       "pilesNext": "Put the cards away",
       "pilesEmpty": "No destination piles to check.",
