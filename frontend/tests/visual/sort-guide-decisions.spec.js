@@ -301,6 +301,9 @@ test('decision buttons stay on one row in order and ordered upgrade wording matc
     has: page.getByRole('heading', { name: 'ordered', exact: true }),
   })
   await expect(reopened).toBeVisible()
+  // The name stays readable beside the verdict pill and Collapse on phones.
+  const nameBox = await reopened.getByRole('heading', { name: 'ordered', exact: true }).boundingBox()
+  expect(nameBox.height).toBeLessThan(44)
   await expect(reopened).toContainText('Recommended: Swap it in. Pick another to change it.')
   const reopenedButtons = reopened.locator('[data-decision-row] button')
   await expectDecisionLabels(reopenedButtons, ['Swap it in', 'Keep mine'])

@@ -1426,8 +1426,8 @@ function SortGuideInner() {
             : ''
           return (
             <article key={record.item_id} className="space-y-3 rounded-2xl border border-border bg-bg-card p-4">
-              <div className="flex items-start justify-between gap-2">
-                <h2 className="min-w-0 break-words text-sm font-semibold text-text-primary">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h2 className="min-w-[8rem] flex-1 break-words text-sm font-semibold text-text-primary">
                   {record.name}
                 </h2>
                 <div className="flex flex-shrink-0 items-center gap-1">
