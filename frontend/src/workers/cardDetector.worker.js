@@ -24,7 +24,17 @@ export function createSerialQueue() {
 }
 
 const DETECTOR_SIZE = 384
-const MIN_SHARPNESS = 0.02
+// Minimum SimCC mean-peak "sharpness" for a card to count as present.
+//
+// The model's README suggests 0.02, but measured against real Live scan frames
+// that floor admits textured backgrounds: an empty striped cloth mat (with its
+// blue edging) produces a full-frame false quad at 0.016-0.024 (live captures
+// measured 0.020-0.023), barely over 0.02, which then verifies against itself
+// and gets captured. Real cards measure 0.035-0.070 on stored captures and
+// 0.040-0.070 on full witness frames (median ~0.06); a motion-blurred card
+// measures ~0.022. 0.03 sits in the gap: it drops the blank mat and the blurred
+// card while keeping every real-card capture in the saved corpus.
+export const MIN_SHARPNESS = 0.03
 // The asyncify build ships inside onnxruntime-web's webgpu bundle; the session
 // is created with the wasm execution provider.
 const RUNTIME_URL = '/detector/vendor/ort.webgpu.min.mjs'
@@ -129,6 +139,28 @@ function isUsableQuad(corners) {
     if (cross < 0) negative += 1
   }
   return !(positive > 0 && negative > 0)
+}
+
+// Decide whether one detector result describes a card. This is the single gate
+// shared by live detection, frozen-frame verification and every capture mode
+// that uses the worker (normal Live scan and sort mode); callers must not
+// re-implement it. Exported so the checks and the corpus evaluation import this
+// exact rule (the worker stays import-free so it can be emitted verbatim).
+export function classifyDetection({
+  corners = null,
+  sharpness = null,
+  minSharpness = MIN_SHARPNESS,
+} = {}) {
+  const quadUsable = isUsableQuad(corners)
+  const sharpEnough = Number.isFinite(sharpness) && sharpness >= minSharpness
+  const usable = quadUsable && sharpEnough
+  // Say which gate failed, so the UI can ask for steadiness instead of pointing
+  // the camera. A finite-but-low score is "soft"; a valid quad with no finite
+  // score is also treated as soft, since the geometry is not the problem.
+  const unusableReason = usable
+    ? null
+    : (quadUsable ? 'soft' : 'no-quad')
+  return { usable, unusableReason }
 }
 
 async function loadRuntime(threads = 1) {
@@ -254,15 +286,10 @@ async function detect(bitmap) {
     runMs: round(main.runMs),
     decodeMs: round(main.decodeMs),
   }
-  const quadUsable = isUsableQuad(main.corners)
-  const sharpEnough = Number.isFinite(main.sharpness) && main.sharpness >= MIN_SHARPNESS
-  const usable = quadUsable && sharpEnough
-  // Say which gate failed, so the UI can ask for steadiness instead of pointing
-  // the camera. A finite-but-low score is "soft"; a valid quad with no finite
-  // score is also treated as soft, since the geometry is not the problem.
-  const unusableReason = usable
-    ? null
-    : (quadUsable ? 'soft' : 'no-quad')
+  const { usable, unusableReason } = classifyDetection({
+    corners: main.corners,
+    sharpness: main.sharpness,
+  })
   return {
     corners: main.corners,
     sharpness: main.sharpness,
