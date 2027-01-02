@@ -43,8 +43,54 @@ describe('sort pile checklists', () => {
     expect(groups[0].entries[0].staying).toBe(true)
     expect(groups[1].entries.map(entry => entry.itemId)).toEqual([104, 103, 101])
     expect(groups[2].entries.map(entry => entry.itemId)).toEqual([102])
+    expect(groups[0].entries[0].duplicate).toBe(true)
+    expect(groups[1].entries.every(entry => entry.duplicate === false)).toBe(true)
     expect(pileEntryCounts(groups)).toEqual({ groups: 3, cards: 5 })
     expect([...checkedPileIds(['101', '999', 103], groups)].sort()).toEqual(['101', '103'])
     expect(buildSortPiles({})).toEqual([])
+  })
+
+  it('tags duplicate stays with set and number and leaves other stays untagged', () => {
+    const pileItems = new Map([
+      [201, { id: 201, position: 3, has_image: true }],
+      [202, { id: 202, position: 2, has_image: true }],
+      [203, { id: 203, position: 1, has_image: true }],
+      [204, { id: 204, position: 0, has_image: true }],
+      [205, { id: 205, position: 4, has_image: true }],
+    ])
+    const verdicts = [
+      { item_id: 201, name: 'Pikachu', verdict: 'same', reason: 'duplicate_owned', set_id: 'ME05', number: '001' },
+      { item_id: 202, name: 'Pikachu', verdict: 'stay', reason: 'duplicate', set_id: 'ME05', number: '002' },
+      { item_id: 203, name: 'Pikachu', verdict: 'stay', reason: 'duplicate_other', set_id: 'SV10', number: '042' },
+      { item_id: 204, name: 'Kept Card', verdict: 'keep', reason: null, set_id: 'SV10', number: '099' },
+    ]
+    const groups = buildSortPiles({
+      tasks: [{
+        id: 'put:205', item_id: 205, kind: 'put',
+        card: { card_id: 'c205', name: 'Placed', images_small: '/img' },
+        to: { kind: 'pocket', binder_id: 7, page: 1, slot: 1 },
+      }],
+      verdicts,
+      itemsById: pileItems,
+      bindersById: binders,
+      holdId: 5,
+      holdName: 'Hold Binder',
+      boxId: 3,
+      boxName: 'Singles Box',
+    })
+    const staying = groups.find(group => group.name === 'Hold Binder').entries
+    const byId = new Map(staying.map(entry => [entry.itemId, entry]))
+    for (const [id, meta] of [[201, 'ME05 · 001'], [202, 'ME05 · 002'], [203, 'SV10 · 042']]) {
+      expect(byId.get(id).duplicate).toBe(true)
+      expect(byId.get(id).cardMeta).toBe(meta)
+      expect(byId.get(id).staying).toBe(true)
+    }
+    // Negative control: a card staying for another reason is not a duplicate.
+    expect(byId.get(204).duplicate).toBe(false)
+    expect(byId.get(204).staying).toBe(true)
+    expect(byId.get(204).cardMeta).toBe('SV10 · 099')
+    const placed = groups.find(group => group.name === 'Black Binder').entries[0]
+    expect(placed.itemId).toBe(205)
+    expect(placed.duplicate).toBe(false)
   })
 })
