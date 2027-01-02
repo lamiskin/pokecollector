@@ -563,6 +563,7 @@ class SortOptionsPatch(BaseModel):
     special: Optional[SortSpecialOptionsPatch] = None
     character: Optional[StrictBool] = None
     regional: Optional[StrictBool] = None
+    wholeFamilies: Optional[StrictBool] = None
 
 
 class BinderResponse(BaseModel):

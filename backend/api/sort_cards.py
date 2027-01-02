@@ -18,8 +18,9 @@ from schemas import (
 )
 from services.binder_allocations import lock_user_card_allocations, stored_binder_quantity
 from services.binder_places import (
-    ORDERED_MARK, _ordered_payload, find_places, load_binder_world,
-    normalize_ordered, ordered_card_target, room_overview, unit_key,
+    ORDERED_MARK, _ordered_payload, find_places, line_outside_ordered,
+    load_binder_world, normalize_ordered, ordered_card_target,
+    ordered_ranges, room_overview, unit_key,
 )
 from services.binder_wishes import CONDITION_ORDER
 from services.card_match import same_name, same_name_key
@@ -45,6 +46,8 @@ from services.sort_copies import (
 )
 from services.sort_moves import SortMoveError, apply_tick
 from services.sort_plan import (
+    _whole_family_line,
+    _whole_family_starts_unit,
     annotate_plan,
     build_plan,
     folded_swap_records,
@@ -70,6 +73,7 @@ from services.sort_setup import (
 from services.sort_state import (
     merge_choice_value, merge_choices, new_sort_state, normalize_sort_state,
 )
+from services.sort_wanted import global_wishlist_accepts, load_global_wishlist
 
 router = APIRouter()
 _TYPE_SECTIONS = frozenset(TYPE_SECTIONS)
@@ -208,6 +212,7 @@ def get_sort_binders(
             "special": saved.get("special"),
             "character": saved.get("character"),
             "regional": saved.get("regional"),
+            "wholeFamilies": saved.get("wholeFamilies"),
         },
     }
 
@@ -334,6 +339,8 @@ def put_sort_setup(
         source["character"] = saved.get("character")
     if "regional" not in source:
         source["regional"] = saved.get("regional")
+    if "wholeFamilies" not in source:
+        source["wholeFamilies"] = saved.get("wholeFamilies")
     setup = normalize_sort_setup(source)
     problem = setup_problem(db, current_user.id, setup)
     if problem is not None:
@@ -356,6 +363,7 @@ def patch_sort_options(
         "special": dict(saved.get("special") or {}),
         "character": bool(saved.get("character")),
         "regional": bool(saved.get("regional")),
+        "wholeFamilies": bool(saved.get("wholeFamilies")),
     }
     if data.special is not None:
         options["special"].update(data.special.model_dump(exclude_none=True))
@@ -363,6 +371,8 @@ def patch_sort_options(
         options["character"] = data.character
     if data.regional is not None:
         options["regional"] = data.regional
+    if data.wholeFamilies is not None:
+        options["wholeFamilies"] = data.wholeFamilies
     return save_sort_options(db, current_user.id, options)
 
 
@@ -753,6 +763,8 @@ def _preview_choices(state: dict, changes: dict) -> dict:
 def _record_is_staying(record) -> bool:
     if not isinstance(record, dict):
         return False
+    if record.get("wanted") is True:
+        return False
     verdict = record.get("verdict")
     if verdict in {"keep", "same", "stay", "missing"}:
         return True
@@ -897,6 +909,8 @@ def _sort_answers(items, verdicts, choices, questions, plan, ticks) -> list[dict
             "box_reason": record.get("box_reason") if record else None,
             "box_binder_id": record.get("box_binder_id") if record else None,
             "staying": _record_is_staying(record),
+            "wanted": bool(record.get("wanted")) if record else False,
+            "wishlisted": bool(record.get("wishlisted")) if record else False,
             "task_id": str(item_tasks[0].get("id")) if item_tasks else None,
             "task_ids": [str(task.get("id")) for task in item_tasks],
             "ticked": ticked,
@@ -1075,6 +1089,7 @@ def _apply_plan_destinations(verdicts: dict, plan: dict | None) -> None:
         record["place"] = None
         record["box_reason"] = None
         record["box_binder_id"] = None
+        record.pop("wanted", None)
         item_key = str(record.get("item_id"))
         candidates = by_item.get(item_key) or []
         task = None
@@ -1085,6 +1100,9 @@ def _apply_plan_destinations(verdicts: dict, plan: dict | None) -> None:
         if task is None:
             continue
         kind = task.get("kind")
+        if task.get("wanted") is True:
+            record["wanted"] = True
+            record.pop("wishlisted", None)
         to = task.get("to") if isinstance(task.get("to"), dict) else {}
         if kind == "box":
             record["box_reason"] = task.get("reason")
@@ -1190,6 +1208,27 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
     )
     special_page_set = special_pages(world, rules)
     facts_by_copy = facts_for_copies(db, copies_all, rules, special_page_set)
+    ordered_range_list = ordered_ranges(world)
+    local_whole_context = {
+        "setup": setup,
+        "world": world,
+        "copies": copies_all,
+        "all_copies": copies_all,
+        "facts_by_copy": facts_by_copy,
+    }
+
+    def whole_family_for_line(line_id):
+        if not rules.whole_families or not line_id:
+            return False
+        line = evolution_lines_by_id().get(str(line_id))
+        return bool(line and line_outside_ordered(line, ordered_range_list))
+
+    def whole_family_for(facts):
+        return whole_family_for_line(getattr(facts, "line_id", None))
+
+    def copy_is_ordered(copy_item):
+        location = copy_item.get("location") if isinstance(copy_item.get("location"), dict) else {}
+        return location.get("reason") == "ordered"
 
     entries = []
     missing_items = []
@@ -1529,6 +1568,11 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             entry_unit_key = unit_key(None, card.lang, card.id)
         owned = copies_for_card(copies_all, card, facts, facts_by_copy)
         owned_summary = [_copy_summary(copy_item) for copy_item in owned]
+        whole_family = whole_family_for(facts)
+        compare_owned = (
+            [copy_item for copy_item in owned if not copy_is_ordered(copy_item)]
+            if whole_family else owned
+        )
         item_id = item.id
 
         if item_id in duplicate_loser_reasons:
@@ -1613,7 +1657,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         if duplicate_variant is None and len(possible_finishes) == 1:
             duplicate_variant = possible_finishes[0]
         exact_copy = (
-            _exact_owned_duplicate(card, duplicate_variant, entry["condition"], owned)
+            _exact_owned_duplicate(card, duplicate_variant, entry["condition"], compare_owned)
             if entry.get("holo_state") != "finish" and duplicate_variant is not None
             else None
         )
@@ -1680,7 +1724,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
             candidate_copy = find_copy(owned, choice_copy_id)
             if candidate_copy is not None and candidate_copy.get("movable") is True:
                 selected_copy = candidate_copy
-        compare_copies = [selected_copy] if selected_copy is not None else owned
+        compare_copies = [selected_copy] if selected_copy is not None else compare_owned
 
         new_facts = _entry_facts(entry)
         holo_finish = entry.get("holo_state") == "finish"
@@ -1995,6 +2039,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                         "line_id": str(facts.line_id),
                         "cards": [],
                         "wanted": [],
+                        "whole_family": whole_family_for(facts),
                     }
                 unit["cards"].append({
                     "id": card.id,
@@ -2016,6 +2061,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                         "member_key": facts.member_key,
                         "cards": [],
                         "wanted": [],
+                        "whole_family": False,
                     }
                 unit["cards"].append({
                     "id": card.id,
@@ -2049,6 +2095,7 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
                 "line_id": str(record.get("line_id")),
                 "cards": [],
                 "wanted": [],
+                "whole_family": whole_family_for_line(record.get("line_id")),
             }
         unit["cards"].append({
             "id": record.get("card_id"),
@@ -2111,8 +2158,15 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         if len(new_keys) > 1:
             return False
         lang = unit.get("lang") or "en"
+        unit_whole = whole_family_for_line(unit.get("line_id"))
+        if unit_whole and _whole_family_starts_unit(
+            local_whole_context, unit.get("line_id"), lang, new_keys,
+        ):
+            return False
         for copy_item in copies_all:
             if copy_item.get("lang") != lang:
+                continue
+            if unit_whole and copy_is_ordered(copy_item):
                 continue
             facts = facts_by_copy.get(copy_item.get("copy_id"))
             if facts is None:
@@ -2213,6 +2267,41 @@ def _sort_view(db: Session, user: User, job: ScanJob, state: dict, setup: dict) 
         extra_page_marks=accepted_spare_marks,
     )
     _apply_plan_destinations(verdicts, preview_plan)
+    wanted_item_keys = {
+        str(record.get("item_id"))
+        for record in verdicts.values()
+        if isinstance(record, dict) and record.get("wanted") is True
+    }
+    if wanted_item_keys:
+        questions[:] = [
+            question for question in questions
+            if not (
+                isinstance(question, dict)
+                and question.get("type") == "spare"
+                and question.get("item_ids")
+                and {str(value) for value in question.get("item_ids")} <= wanted_item_keys
+            )
+        ]
+    global_index = load_global_wishlist(db, user.id)
+    entry_by_item = {entry["item"].id: entry for entry in entries}
+    for record in verdicts.values():
+        if not isinstance(record, dict):
+            continue
+        if record.get("wanted") is True:
+            record.pop("wishlisted", None)
+            continue
+        entry = entry_by_item.get(record.get("item_id"))
+        if entry is None:
+            continue
+        if global_wishlist_accepts(
+            global_index,
+            entry["card"],
+            record.get("variant") or entry.get("variant"),
+            record.get("condition") or entry.get("condition"),
+        ):
+            record["wishlisted"] = True
+        else:
+            record.pop("wishlisted", None)
 
     plan_payload = (
         annotate_plan(

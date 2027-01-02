@@ -115,6 +115,48 @@ def ordered_section(binder: dict) -> dict | None:
     return {"pages": pages, "dex": payload["dex"], "label": payload["label"]}
 
 
+def ordered_ranges(world: dict) -> list[tuple[int, int]]:
+    """Dex ranges of every ordered section in this world, binder id order."""
+    ranges = []
+    for binder in sorted(
+        (item for item in (world.get("binders", []) or []) if isinstance(item, dict)),
+        key=lambda item: int(item.get("id", 0)),
+    ):
+        info = ordered_section(binder)
+        if info is None:
+            continue
+        try:
+            low, high = int(info["dex"][0]), int(info["dex"][1])
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        if (low, high) not in ranges:
+            ranges.append((low, high))
+    return ranges
+
+
+def dex_in_ordered(dex, ranges) -> bool:
+    if isinstance(dex, bool) or not isinstance(dex, int):
+        return False
+    return any(low <= dex <= high for low, high in (ranges or ()))
+
+
+def line_outside_ordered(line: dict | None, ranges) -> bool:
+    """Whether this evolution line has any species outside the ordered ranges."""
+    if not isinstance(line, dict) or not ranges:
+        return False
+    seen = False
+    for member in line.get("members") or []:
+        if not isinstance(member, (list, tuple)) or not member:
+            continue
+        base = str(member[0]).split(":", 1)[0]
+        if not base.isdigit():
+            continue
+        seen = True
+        if not dex_in_ordered(int(base), ranges):
+            return True
+    return False if seen else False
+
+
 def ordered_slot_for_dex(binder: dict, dex):
     """The pocket for one dex number in a binder's ordered section, or None."""
     section = ordered_section(binder)
@@ -352,12 +394,12 @@ def shape_category(shape: int) -> str:
     return COLUMN
 
 
-def pockets_for_line(line: dict, owned=(), new=(), wanted=()) -> list[str]:
+def pockets_for_line(line: dict, owned=(), new=(), wanted=(), *, complete=False) -> list[str]:
     """Member pockets a line reserves, in line order."""
     members = [str(member[0]) for member in line.get("members", [])]
     optional = [str(key) for key in line.get("optional", [])]
     owned_set, new_set, wanted_set = set(owned), set(new), set(wanted)
-    if len(members) <= 3:
+    if complete or len(members) <= 3:
         selected = list(members)
     else:
         selected = [
@@ -528,7 +570,9 @@ def _unit_tasks(unit: dict) -> list[dict]:
             if card.get("is_new") and card.get("member_key") is not None
         }
         wanted = {str(key) for key in (unit.get("wanted") or [])}
-        selected = pockets_for_line(line, owned, new, wanted)
+        selected = pockets_for_line(
+            line, owned, new, wanted, complete=bool(unit.get("whole_family")),
+        )
         if not selected and cards:
             selected = list(dict.fromkeys(
                 str(card["member_key"]) for card in cards
@@ -1074,6 +1118,7 @@ def load_binder_world(
             "box": box_binder_id is not None and int(binder.id) == int(box_binder_id),
             "hold": hold_binder_id is not None and int(binder.id) == int(hold_binder_id),
             "protected": bool(binder.sort_protected),
+            "show_wishes": binder.show_wishes is not False,
             "layout": layout,
             "pages": effective_pages,
             "ordered": normalize_ordered(
@@ -1160,7 +1205,18 @@ def load_binder_world(
             if key in special_page_set:
                 special_owned_counts[int(collection_item_id)] += 1
 
+    whole_ranges = ordered_ranges({"binders": world_binders})
+
+    def whole_family_line(facts):
+        if not rules.whole_families or not facts.line_id:
+            return None
+        line = evolution_lines_by_id().get(str(facts.line_id))
+        if line is None or not line_outside_ordered(line, whole_ranges):
+            return None
+        return line
+
     ordered_items = set()
+    ordered_counts = defaultdict(int)
     for row in placement_rows:
         try:
             binder_id = int(row[2])
@@ -1170,7 +1226,9 @@ def load_binder_world(
         if pages_by_binder.get(binder_id, {}).get(page) != ORDERED_MARK:
             continue
         if row[5] is not None:
-            ordered_items.add(int(row[5]))
+            item_id = int(row[5])
+            ordered_items.add(item_id)
+            ordered_counts[item_id] += 1
 
     owned_rows_marked = []
     family_keys = set()
@@ -1180,18 +1238,27 @@ def load_binder_world(
         if int(quantity or 0) > 0 and special_owned_counts.get(int(item_id), 0) >= int(quantity):
             continue
         facts = card_facts(card, rules)
-        owned_rows_marked.append((card, item_id, facts))
+        line_whole = whole_family_line(facts)
+        fully_ordered = bool(
+            line_whole is not None
+            and int(quantity or 0) > 0
+            and ordered_counts.get(int(item_id), 0) >= int(quantity)
+        )
+        owned_rows_marked.append((card, item_id, quantity, facts, line_whole, fully_ordered))
         if (
             not facts.fossil
             and facts.line_id
             and facts.section in TYPE_SECTIONS
-            and int(item_id) not in ordered_items
+            and (not fully_ordered)
+            and (line_whole is not None or int(item_id) not in ordered_items)
         ):
             family_keys.add((str(facts.line_id), str(card.lang or "")))
 
     owned_by_unit = defaultdict(set)
     owned_lines_by_lang = defaultdict(set)
-    for card, _item_id, facts in owned_rows_marked:
+    for card, _item_id, _quantity, facts, _line_whole, fully_ordered in owned_rows_marked:
+        if fully_ordered:
+            continue
         if facts.fossil and (str(facts.line_id), str(card.lang or "")) not in family_keys:
             facts = CardPlacementFacts("items")
         if facts.line_id and facts.member_key:
@@ -1203,9 +1270,11 @@ def load_binder_world(
             line = evolution_lines_by_id().get(str(facts.line_id))
             if line:
                 owned = owned_by_unit.get((str(facts.line_id), lang), set())
+                complete = whole_family_line(facts) is not None
                 selected = pockets_for_line(
                     line, owned=owned, new=set(),
                     wanted={str(member_key)} if member_key else set(),
+                    complete=complete,
                 )
                 return unit_key(facts.line_id, lang), max(1, len(selected))
         return unit_key(None, lang, card_id), 1
@@ -1271,9 +1340,14 @@ def load_binder_world(
                         owned.update(members)
             else:
                 owned = owned_by_unit.get((str(line["id"]), lang), set())
+            complete = bool(
+                rules.whole_families
+                and line_outside_ordered(line, whole_ranges)
+            )
             selected = pockets_for_line(
                 line, owned=owned, new=set(),
                 wanted={str(member_key)} if member_key else set(),
+                complete=complete,
             )
             shape = max(1, len(selected))
             unit = unit_key(line["id"], lang)
