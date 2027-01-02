@@ -72,11 +72,13 @@ function installScanCheck(page) {
   const choices = { _stage: 'scan_check' }
   const candidateWrites = []
   const stageWrites = []
+  const missedUploads = []
   let items = ITEMS.map(item => ({ ...item }))
+  const localVerdicts = { ...VERDICTS }
 
   function buildView() {
     const verdicts = {}
-    for (const [id, record] of Object.entries(VERDICTS)) {
+    for (const [id, record] of Object.entries(localVerdicts)) {
       const chosen = choices[id]?.card_id
       if (chosen) {
         verdicts[id] = {
@@ -166,6 +168,19 @@ function installScanCheck(page) {
         return json({ holdBinderId: 3, boxBinderId: 5, variant: 'Normal', condition: 'NM', room: 4 })
       }
       if (path === '/api/sort/jobs') return json({ jobs: [] })
+      if (path === '/api/cards/recognize/jobs/160/items' && method === 'POST') {
+        missedUploads.push(request.postData() || '')
+        const added = baseItem(704, 3, [match('card-missed_en', 'Missed Card')], {
+          recognized: { _agreement: { agrees: true, cardId: 'card-missed_en' } },
+        })
+        items = [...items, added]
+        localVerdicts[704] = {
+          item_id: 704, position: 3, card_id: 'card-missed_en', name: 'Missed Card',
+          set_id: 'ME05', number: '010', lang: 'en', rarity: 'Rare', variant: 'Normal',
+          condition: 'NM', verdict: 'new', question: null, copies: [], reason: null,
+        }
+        return json({ appended: [{ id: 704, position: 3 }] })
+      }
       if (path === '/api/sort/jobs/160' && method === 'GET') return json(buildView())
       if (path === '/api/sort/jobs/160/begin' && method === 'POST') {
         return json(buildView())
@@ -183,7 +198,7 @@ function installScanCheck(page) {
     })
   }
 
-  return { mount, candidateWrites, stageWrites }
+  return { mount, candidateWrites, stageWrites, missedUploads }
 }
 
 test('scan check lists photos in scan order, toggles pile order and fixes a card', async ({ page, isMobile }, testInfo) => {
@@ -254,6 +269,22 @@ test('scan check lists photos in scan order, toggles pile order and fixes a card
   // The check never blocks progression.
   const next = page.getByRole('button', { name: 'Continue' })
   await expect(next).toBeEnabled()
+
+  // A missed card is scanned into the same scan job from this step.
+  await page.locator('[data-scan-missed-card="true"]').click()
+  const missedDialog = page.locator('[data-scan-missed-dialog="true"]')
+  await expect(missedDialog).toBeVisible()
+  await page.locator('[data-scan-missed-gallery="true"]').setInputFiles({
+    name: 'missed.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
+  })
+  await missedDialog.getByRole('button', { name: 'Add to this scan' }).click()
+  await expect.poll(() => fixture.missedUploads.length).toBe(1)
+  await expect.poll(() => fixture.missedUploads[0]).toContain('name="files"')
+  await expect(page.locator('[data-scan-check="704"]')).toContainText('Missed Card')
+  await expect(page.locator('[data-scan-check]')).toHaveCount(4)
+  await page.screenshot({ path: `${SHOTS}/${project}-scan-check-rescan.png`, fullPage: true })
 })
 
 test('saved sorts still open at their stage and a finish-complete sort lands on scan check', async ({ page }, testInfo) => {

@@ -1939,6 +1939,48 @@ class SortInvariantCases(unittest.TestCase):
 class SortInvariantsSqliteTests(SortInvariantCases):
     requires_postgres = False
 
+    def test_scan_missed_card_appends_to_same_open_sort_job(self):
+        from unittest.mock import AsyncMock, patch
+        from tests.test_scan_jobs_api import _jpeg_bytes
+
+        card = self.add_card("Appended Card")
+        job, items = self.make_job([card])
+        view = self.begin(job)
+        with patch("api.recognize.get_gemini_key", return_value="secret-key"), \
+                patch("api.scan_jobs.drain_scan_queue", new=AsyncMock(return_value=0)):
+            response = self.client.post(
+                f"/api/cards/recognize/jobs/{job.id}/items",
+                files=[("files", ("missed.jpg", _jpeg_bytes(), "image/jpeg"))],
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        appended = response.json()["appended"]
+        self.assertEqual(len(appended), 1)
+        self.assertEqual(appended[0]["position"], 1)
+
+        # The open sort picks the new photo up from the same job without a state reset.
+        reloaded = self.reload(job)
+        self.assertEqual(reloaded["rev"], view["rev"])
+        by_id = {item["id"]: item for item in reloaded["items"]}
+        new_item = by_id[appended[0]["id"]]
+        self.assertEqual(new_item["status"], "pending")
+        self.assertIsNone(reloaded["verdicts"].get(str(appended[0]["id"])))
+
+        # Once recognised, the new item participates in the sort view and its answers validate.
+        stored = self.db.get(ScanJobItem, appended[0]["id"])
+        stored.status = "done"
+        stored.matches = [{
+            "id": card.id, "tcg_card_id": card.tcg_card_id, "name": card.name,
+        }]
+        stored.recognized = {"_agreement": {"agrees": True, "cardId": card.id}}
+        self.db.commit()
+        recognised = self.reload(job)
+        record = recognised["verdicts"][str(appended[0]["id"])]
+        self.assertEqual(record["card_id"], card.id)
+        chosen = self.choose(job, recognised, {
+            str(appended[0]["id"]): {"card_id": card.id},
+        })
+        self.assertEqual(chosen["verdicts"][str(appended[0]["id"])]["card_id"], card.id)
+
     def test_seeded_sort_guide_invariants(self):
         for seed in range(FAST_SEEDS):
             if seed:

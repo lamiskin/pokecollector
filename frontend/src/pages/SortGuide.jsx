@@ -7,6 +7,7 @@ import toast from 'react-hot-toast'
 import { uploadScanFallbackPhoto } from '../components/CardScanner'
 import FindCardDialog from '../components/FindCardDialog'
 import ImageZoomOverlay from '../components/ImageZoomOverlay'
+import ScanMissedCardAction from '../components/ScanMissedCardAction'
 import AnsweredSummary from '../components/sort/AnsweredSummary'
 import SortCardMatch from '../components/sort/SortCardMatch'
 import SortSpreadBoard from '../components/sort/SortSpreadBoard'
@@ -1353,6 +1354,17 @@ function SortGuideInner() {
               ? t('sortCards.guide.scanCheckPileOrder')
               : t('sortCards.guide.scanCheckScanOrder')}
           </button>
+          {!view.plan ? (
+            <ScanMissedCardAction
+              jobId={jobId}
+              disabled={saving}
+              className="btn-secondary min-h-11 w-full justify-center text-xs disabled:opacity-50"
+              onUploaded={async () => {
+                await queryClient.invalidateQueries({ queryKey: ['sort-job', jobId] })
+                await viewQuery.refetch()
+              }}
+            />
+          ) : null}
         </div>
         {scanRows.length === 0 ? (
           <p className="rounded-2xl border border-border bg-bg-card p-4 text-sm text-text-secondary">

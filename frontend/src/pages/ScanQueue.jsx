@@ -35,6 +35,7 @@ import ScanSummary from '../components/ScanSummary'
 import Modal from '../components/ui/Modal'
 import { useModalFooterHost } from '../components/ui/modalFooterContext'
 import ScanUndoBar from '../components/ScanUndoBar'
+import ScanMissedCardAction from '../components/ScanMissedCardAction'
 import ScanPhoneReview from '../components/ScanPhoneReview'
 import ScanPhoneCompareSheet from '../components/ScanPhoneCompareSheet'
 import ScanPhoneFixSheet from '../components/ScanPhoneFixSheet'
@@ -633,6 +634,33 @@ function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
   // leave the page if nothing is left to review. A failure stops the run and
   // says so; the scans already skipped stay skipped and remain undoable.
   const [skippingOwned, setSkippingOwned] = useState(false)
+  const [skippingNoSuggestions, setSkippingNoSuggestions] = useState(false)
+  const skipNoSuggestions = async targets => {
+    const list = Array.isArray(targets) ? targets : []
+    if (skippingNoSuggestions || !list.length || !beginAction()) return
+    setSkippingNoSuggestions(true)
+    const skippedItems = []
+    try {
+      for (const item of list) {
+        await resolveScanJobItem(jobId, item.id, null, { reviewGroup: 'failed' })
+        recordDecision(item, REVIEW_DECISION.DISMISS)
+        skippedItems.push(item)
+      }
+      if (skippedItems.length) {
+        toast.success(t('scanner.skippedNoSuggestions').replace('{count}', String(skippedItems.length)))
+      }
+    } catch (error) {
+      toast.error(apiErrorDetail(error, t('scanner.actionFailed')))
+    } finally {
+      setSkippingNoSuggestions(false)
+      showDismissUndo(skippedItems)
+      invalidate()
+      const skippedIds = new Set(skippedItems.map(item => item.id))
+      const remaining = (job?.items || []).filter(item => !item.resolved && !skippedIds.has(item.id))
+      endAction()
+      if (remaining.length === 0) finishReview()
+    }
+  }
   const skipOwned = async targets => {
     if (skippingOwned || !beginAction()) return
     setSkippingOwned(true)
@@ -1666,8 +1694,14 @@ function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
           customCardHandled={item => manuallyAdded.has(item.id)}
           retryNow={retryNow}
           onReopen={reopenSingle}
+          jobId={jobId}
+          onPhotosAdded={invalidate}
           onSkipOwned={() => { void skipOwned(groups.owned.map(entry => entry.item)) }}
           skippingOwned={skippingOwned}
+          onSkipNoSuggestions={() => {
+            void skipNoSuggestions(groups.failed.filter(item => !(item.matches?.length)))
+          }}
+          skippingNoSuggestions={skippingNoSuggestions}
           onPhoneOverlayChange={setPhoneOverlayOpen}
         />
         {reviewItem && reviewMatch && !addSelection && !findCardItem && phoneReviewPreview && (
@@ -1752,6 +1786,12 @@ function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
           <ArrowLeft size={16} /> {t('scanner.backToScans')}
         </button>
         <div className="flex items-center gap-2">
+          <ScanMissedCardAction
+            jobId={jobId}
+            busy={actionBusy || photoUploadsBlocking}
+            onUploaded={invalidate}
+            className="btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-sm disabled:opacity-50"
+          />
           <button type="button" onClick={() => setShowSummary(previous => !summaryVisible)}
             className="btn-ghost px-3 py-1.5 text-sm"
             aria-pressed={summaryVisible}>
@@ -2229,11 +2269,27 @@ function JobDetail({ jobId, onObscuredChange, isDesktop = true }) {
         if (!list.length) return null
         const several = [groups.autoApproved, groups.setAside, groups.owned, groups.needsReview, groups.processing, groups.failed, groups.done]
           .filter(group => group.length).length > 1
+        const noSuggestionItems = key === 'failed'
+          ? list.filter(item => !(item.matches?.length))
+          : []
         return (
           <div key={key} className="space-y-3">
-            {several ? (
-              <h2 className="text-sm font-bold text-text-primary">{t(label).replace('{count}', String(list.length))}</h2>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {several ? (
+                <h2 className="mr-auto text-sm font-bold text-text-primary">{t(label).replace('{count}', String(list.length))}</h2>
+              ) : <span className="mr-auto" />}
+              {noSuggestionItems.length >= 2 ? (
+                <button
+                  type="button"
+                  data-skip-no-suggestions="true"
+                  className="btn-ghost-sm"
+                  disabled={skippingNoSuggestions || actionBusy || !grouping.ready}
+                  onClick={() => { void skipNoSuggestions(noSuggestionItems) }}
+                >
+                  {t('scanner.skipAllNoSuggestions')}
+                </button>
+              ) : null}
+            </div>
             {list.map(item => renderScanItem(item))}
           </div>
         )
