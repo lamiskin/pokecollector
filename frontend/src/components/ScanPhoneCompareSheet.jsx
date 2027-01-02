@@ -98,7 +98,10 @@ export default function ScanPhoneCompareSheet({
     hasCrop, hasPhoto, hasCard: true, defaultView: SCAN_PHOTO_VIEW_CROP,
   })
   const showingOriginal = display.view === SCAN_PHOTO_VIEW_ORIGINAL
-  const shownPhotoUrl = hasCrop && showingOriginal ? photo?.originalUrl : photo?.url
+  // The sheet is a compare surface: use the full crop when it has landed,
+  // keeping the list thumbnail on screen until then.
+  const cropPhotoUrl = hasCrop ? (photo?.fullUrl || photo?.url) : photo?.url
+  const shownPhotoUrl = hasCrop && showingOriginal ? photo?.originalUrl : cropPhotoUrl
   const originalLoading = showingOriginal && photo?.originalStatus === 'loading'
   const photoFailed = (showingOriginal && hasCrop && photo?.originalStatus === 'failed')
     || photo?.status === 'failed'
@@ -106,9 +109,21 @@ export default function ScanPhoneCompareSheet({
   const photoReady = Boolean(shownPhotoUrl) && !originalLoading && !photoFailed
 
   useEffect(() => {
-    if (photo?.url && photo.source !== 'phone') photo.loadOriginal?.()
+    if (photo?.url && photo.source !== 'phone') {
+      photo.loadOriginal?.()
+      photo.loadFull?.()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [photoItemKey, photo?.url, photo?.source])
+
+  // If the viewer was opened from the thumbnail before the full crop arrived,
+  // let the full picture replace it in place.
+  useEffect(() => {
+    if (!zoom || !zoom.photo) return
+    if (shownPhotoUrl && zoom.src !== shownPhotoUrl) {
+      setZoom({ ...zoom, src: shownPhotoUrl })
+    }
+  }, [zoom, shownPhotoUrl])
 
   useEffect(() => {
     reviewLog.start(jobId, {
@@ -256,7 +271,7 @@ export default function ScanPhoneCompareSheet({
             <figure className={`flex min-w-0 flex-col items-center ${showPhotoPanel && showCardPanel ? '' : 'w-full max-w-[220px]'}`}>
               <button
                 type="button"
-                onClick={() => { if (shownPhotoUrl) setZoom({ src: shownPhotoUrl, alt: t(display.labelKey) }) }}
+                onClick={() => { if (shownPhotoUrl) setZoom({ src: shownPhotoUrl, alt: t(display.labelKey), photo: true }) }}
                 disabled={!shownPhotoUrl}
                 aria-label={t('scanner.phoneZoomImage').replace('{name}', t(display.labelKey))}
                 className="relative block aspect-[2.5/3.5] w-full overflow-hidden rounded-xl border border-white/10 bg-black/40 disabled:cursor-default"

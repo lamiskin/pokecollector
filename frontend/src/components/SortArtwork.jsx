@@ -34,11 +34,16 @@ export function useNewCardArtSource(jobId, item, record, size = 'large') {
   const photo = useScanItemPhoto(jobId, item)
   const catalogue = useCatalogueArt(record, size)
   const photoLoading = Boolean(item?.has_image) && photo.status === 'loading'
-  const src = photo.status === 'ready' && photo.url
+  const photoReady = photo.status === 'ready' && photo.url
+  const src = photoReady
     ? photo.url
     : (photoLoading ? null : (catalogue.src || (!catalogue.loading ? CARD_BACK : null)))
   return {
     src,
+    // Zoom loads the full-size crop when the picture is the scan photo; a
+    // catalogue fallback defines its own size so it just zooms what is shown.
+    fullSrc: photoReady ? (photo.fullUrl || photo.url) : src,
+    loadFull: photoReady ? photo.loadFull : null,
     alt: record?.name || '',
     loading: photoLoading || catalogue.loading,
   }
@@ -84,8 +89,12 @@ export function ZoomableImage({
   )
 }
 
-function ArtFrame({ src, alt, loading, zoomable = true, zoomLabel = 'Zoom', className = '', onOwnPhoto = false }) {
-  const [zoom, setZoom] = useState(null)
+function ArtFrame({
+  src, alt, loading, zoomable = true, zoomLabel = 'Zoom', className = '', onOwnPhoto = false,
+  zoomSrc = null, onZoom = null,
+}) {
+  const [open, setOpen] = useState(false)
+  const zoomImageSrc = zoomSrc || src
   const image = src ? (
     <img src={src} alt={alt} className="h-full w-full object-contain" draggable={false} />
   ) : loading ? (
@@ -112,7 +121,8 @@ function ArtFrame({ src, alt, loading, zoomable = true, zoomLabel = 'Zoom', clas
           type="button"
           onClick={event => {
             event.stopPropagation()
-            setZoom({ src, alt })
+            onZoom?.()
+            setOpen(true)
           }}
           aria-label={`${zoomLabel} — ${alt}`}
           className={`relative block aspect-[2.5/3.5] w-full overflow-hidden rounded-xl border border-white/10 bg-black/40 ${className}`}
@@ -124,8 +134,8 @@ function ArtFrame({ src, alt, loading, zoomable = true, zoomLabel = 'Zoom', clas
           {content}
         </span>
       )}
-      {zoom ? (
-        <ImageZoomOverlay src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />
+      {open && zoomImageSrc ? (
+        <ImageZoomOverlay src={zoomImageSrc} alt={alt} onClose={() => setOpen(false)} />
       ) : null}
     </>
   )
@@ -135,7 +145,7 @@ function ArtFrame({ src, alt, loading, zoomable = true, zoomLabel = 'Zoom', clas
 export function NewCardArtwork({
   jobId, item, record, size = 'large', zoomable = true, zoomLabel = 'Zoom', className = '',
 }) {
-  const { src, alt, loading } = useNewCardArtSource(jobId, item, record, size)
+  const { src, fullSrc, loadFull, alt, loading } = useNewCardArtSource(jobId, item, record, size)
   return (
     <ArtFrame
       src={src}
@@ -144,6 +154,8 @@ export function NewCardArtwork({
       zoomable={zoomable && Boolean(src)}
       zoomLabel={zoomLabel}
       className={className}
+      zoomSrc={fullSrc}
+      onZoom={loadFull}
     />
   )
 }
@@ -190,11 +202,13 @@ export function SortThumbnail({
 }) {
   const catalogue = useCatalogueArt(record, 'small')
   const photo = useScanItemPhoto(jobId, item || null)
-  const [zoom, setZoom] = useState(null)
+  const [open, setOpen] = useState(false)
   const photoLoading = Boolean(item?.has_image) && photo.status === 'loading'
-  const src = photo.status === 'ready' && photo.url
+  const photoReady = photo.status === 'ready' && photo.url
+  const src = photoReady
     ? photo.url
     : (photoLoading ? null : (catalogue.src || (!catalogue.loading ? CARD_BACK : null)))
+  const zoomSrc = photoReady ? (photo.fullUrl || photo.url) : src
   const alt = record?.name || ''
   const frame = `relative flex h-[52px] w-[44px] min-h-11 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/10 bg-black/40 ${className}`
   const inner = src ? (
@@ -211,7 +225,8 @@ export function SortThumbnail({
         type="button"
         onClick={event => {
           event.stopPropagation()
-          setZoom({ src, alt })
+          if (photoReady) photo.loadFull?.()
+          setOpen(true)
         }}
         aria-label={`${zoomLabel} — ${alt}`}
         title={`${zoomLabel} — ${alt}`}
@@ -219,8 +234,8 @@ export function SortThumbnail({
       >
         {inner}
       </button>
-      {zoom ? (
-        <ImageZoomOverlay src={zoom.src} alt={zoom.alt} onClose={() => setZoom(null)} />
+      {open && zoomSrc ? (
+        <ImageZoomOverlay src={zoomSrc} alt={alt} onClose={() => setOpen(false)} />
       ) : null}
     </>
   )

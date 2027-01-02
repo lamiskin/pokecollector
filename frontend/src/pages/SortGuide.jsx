@@ -283,6 +283,7 @@ function PhotoThumb({ jobId, item, label, className = 'h-24 w-[74px]' }) {
           title={label}
           onClick={event => {
             event.stopPropagation()
+            photo.loadFull?.()
             setZoom(true)
           }}
           className={`grid ${className} flex-shrink-0 cursor-zoom-in place-items-center overflow-hidden rounded-xl border border-border bg-bg-primary/60`}
@@ -299,7 +300,7 @@ function PhotoThumb({ jobId, item, label, className = 'h-24 w-[74px]' }) {
         </div>
       )}
       {zoom && ready ? (
-        <ImageZoomOverlay src={photo.url} alt={label} onClose={() => setZoom(false)} />
+        <ImageZoomOverlay src={photo.fullUrl || photo.url} alt={label} onClose={() => setZoom(false)} />
       ) : null}
     </>
   )

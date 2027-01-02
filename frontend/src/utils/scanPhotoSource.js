@@ -14,9 +14,10 @@ export const SCAN_PHOTO_PHONE = 'phone'
 
 // The crop route's `X-Crop-Edge` values. The server measures the card's own
 // detected quad against the source photo: `clear` means the whole card is
-// inside the photo (a tight crop whose edge is card content still counts),
-// `flush` means the photo cut the card, and `unknown` means the server had no
-// quad to measure, so clearance was not verified.
+// comfortably inside the photo, `flush` means the detected quad is close to
+// the photo's edge (a complete card can be flush and still cropped cleanly),
+// and `unknown` means the server had no quad to measure, so neither clearance
+// nor cut-off was verified.
 export const SCAN_PHOTO_EDGE_CLEAR = 'clear'
 export const SCAN_PHOTO_EDGE_FLUSH = 'flush'
 export const SCAN_PHOTO_EDGE_UNKNOWN = 'unknown'
@@ -31,30 +32,34 @@ export function cropSourceFromHeader(header) {
     : SCAN_PHOTO_PHONE
 }
 
-// Whether `X-Crop-Edge` says the whole card is verified to be inside the photo.
+// Whether `X-Crop-Edge` carries a measured verdict (`clear` or `flush`).
 //
-// Only the exact `clear` value passes. A missing header, `unknown` (the server
-// had no quad to measure, so clearance was not verified), `flush`, or any other
-// value all mean the crop may cut the card, and the raw upload is then the only
-// picture that is always the truth.
-export function cropEdgeIsClear(header) {
-  return String(header ?? '').trim().toLowerCase() === SCAN_PHOTO_EDGE_CLEAR
+// `unknown`, a missing header, or any other value is not a verdict: the server
+// had no measurable quad, so neither clearance nor cut-off was verified and the
+// raw upload is the only picture that is always the truth.
+export function cropEdgeIsMeasured(header) {
+  const value = String(header ?? '').trim().toLowerCase()
+  return value === SCAN_PHOTO_EDGE_CLEAR || value === SCAN_PHOTO_EDGE_FLUSH
 }
 
 // The source review should show by default, from the crop route's headers.
 //
-// `source` is `X-Crop-Source` and `edge` is `X-Crop-Edge`; any extra headers are
-// ignored. A CollectorVision crop replaces the upload only when the card is
-// verified clear of the photo's edge (`clear`); `flush`, `unknown` and a missing
-// edge all keep the raw upload. The identification score deliberately plays no
-// part: the collector compares set and collector numbers while zoomed, and an
-// upright rectified crop is what makes that comparison usable even for a card
-// CollectorVision could not name confidently. The displayed crop is labelled as
-// a processed view and the original is one toggle away, which is that risk's
-// mitigation.
-export function cropSourceFromHeaders({ source, edge } = {}) {
+// `source` is `X-Crop-Source`, `edge` is `X-Crop-Edge` and `cutOff` is
+// `X-Crop-Cut-Off`; any extra headers are ignored. A CollectorVision crop
+// replaces the upload unless the card actually runs off the photo
+// (`X-Crop-Cut-Off: 1`): a complete card whose corner is a percent or two from
+// the photo's edge reports `flush`, and hiding that crop sent review back to
+// the raw upload for no reason. `unknown` and a missing edge still keep the
+// raw upload because neither verdict was measured. The identification score
+// deliberately plays no part: the collector compares set and collector numbers
+// while zoomed, and an upright rectified crop is what makes that comparison
+// usable even for a card CollectorVision could not name confidently. The
+// displayed crop is labelled as a processed view and the original is one
+// toggle away, which is that risk's mitigation.
+export function cropSourceFromHeaders({ source, edge, cutOff } = {}) {
   if (cropSourceFromHeader(source) !== SCAN_PHOTO_COLLECTORVISION) return SCAN_PHOTO_PHONE
-  if (!cropEdgeIsClear(edge)) return SCAN_PHOTO_PHONE
+  if (!cropEdgeIsMeasured(edge)) return SCAN_PHOTO_PHONE
+  if (String(cutOff ?? '').trim() === '1') return SCAN_PHOTO_PHONE
   return SCAN_PHOTO_COLLECTORVISION
 }
 

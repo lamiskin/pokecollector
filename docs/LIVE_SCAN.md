@@ -116,10 +116,20 @@ geometry contract changed, so no version bump is needed.
 
 `backend/api/live_scan_crops.py`, mounted under `/api/live-scan` behind the same
 `LIVE_SCAN_ENABLED` guard. Its one route is
-`GET /api/live-scan/proposals/{stem}/crop?source=auto|phone` (409 on abstention),
-which recomputes the straightened crop of one of the caller's stored scans for
-review's photo. The tray's own thumbnails use `POST /api/live-scan/preview-crop`
-(see **Tray thumbnails** below).
+`GET /api/live-scan/proposals/{stem}/crop?source=auto|phone&tone=photo|catalogue&size=full|thumb`
+(409 on abstention), which computes the straightened crop of one of the caller's
+stored scans for review's photo. `size=thumb` is a small JPEG for lists and
+thumbnails; `size=full` (the default) is the crop used by zoom/compare and the
+photo kept on a card. Both encodings are cached on disk beside the scan under
+a content-addressed name covering the source JPEG bytes, the geometry sidecar,
+the crop source and the algorithm/config/rule versions, so a warm request does
+not rerun CollectorVision and a changed rule or rewritten source writes a new
+entry. The files are removed with the scan by the existing withdrawal, job
+deletion and retention paths. Review shows the CollectorVision crop unless the
+card is cut off (`X-Crop-Cut-Off: 1`) or the edge was unmeasured (`unknown`); a
+complete card merely `flush` with the photo edge still shows the crop, with the
+original one toggle away. The tray's own thumbnails use
+`POST /api/live-scan/preview-crop` (see **Tray thumbnails** below).
 
 ### Ownership
 

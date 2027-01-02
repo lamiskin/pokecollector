@@ -329,6 +329,9 @@ export default function SortCardMatch({
           photoOriginalUrl={photo.originalUrl}
           photoOriginalStatus={photo.originalStatus}
           onLoadOriginal={photo.loadOriginal}
+          photoFullUrl={photo.fullUrl}
+          photoFullStatus={photo.fullStatus}
+          onLoadFull={photo.loadFull}
           jobId={jobId}
           itemId={item.id}
           itemPosition={item.position}

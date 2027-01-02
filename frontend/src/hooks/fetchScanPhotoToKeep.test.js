@@ -19,15 +19,23 @@ describe('fetchScanPhotoToKeep', () => {
     client.fetchScanJobItemImageBlob.mockResolvedValue(upload)
   })
 
-  it('keeps the straightened crop when CollectorVision made it with the card clear of the edge', async () => {
-    client.fetchScanCrop.mockResolvedValue({ blob: crop, source: 'collectorvision', edge: 'clear' })
+  it('keeps the full straightened crop when CollectorVision made it and the card is not cut off', async () => {
+    client.fetchScanCrop.mockResolvedValue({ blob: crop, source: 'collectorvision', edge: 'clear', cutOff: '0' })
     await expect(fetchScanPhotoToKeep(3, item)).resolves.toBe(crop)
-    expect(client.fetchScanCrop).toHaveBeenCalledWith('abc', { tone: 'catalogue' })
+    expect(client.fetchScanCrop).toHaveBeenCalledWith('abc', { tone: 'catalogue', size: 'full' })
     expect(client.fetchScanJobItemImageBlob).not.toHaveBeenCalled()
   })
 
-  it('keeps the upload when the crop may cut the card', async () => {
-    client.fetchScanCrop.mockResolvedValue({ blob: crop, source: 'collectorvision', edge: 'flush' })
+  it('keeps a complete card flush with the photo edge (only cut-off rejects the crop)', async () => {
+    client.fetchScanCrop.mockResolvedValue({ blob: crop, source: 'collectorvision', edge: 'flush', cutOff: '0' })
+    await expect(fetchScanPhotoToKeep(3, item)).resolves.toBe(crop)
+    expect(client.fetchScanJobItemImageBlob).not.toHaveBeenCalled()
+  })
+
+  it('keeps the upload when the crop is cut off or unverified', async () => {
+    client.fetchScanCrop.mockResolvedValue({ blob: crop, source: 'collectorvision', edge: 'flush', cutOff: '1' })
+    await expect(fetchScanPhotoToKeep(3, item)).resolves.toBe(upload)
+    client.fetchScanCrop.mockResolvedValue({ blob: crop, source: 'collectorvision', edge: 'unknown', cutOff: '0' })
     await expect(fetchScanPhotoToKeep(3, item)).resolves.toBe(upload)
   })
 

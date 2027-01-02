@@ -14,13 +14,16 @@ export function fetchScanJobItemImage(jobId, itemId) {
   })
 }
 
-export function fetchScanCrop(stem) {
+export function fetchScanCrop(stem, { size = 'full', tone } = {}) {
+  api().cropRequests = api().cropRequests || []
+  api().cropRequests.push({ stem, size, tone })
   const override = api().crops?.[stem]
   if (override) return Promise.resolve({ blob: new Blob(['crop'], { type: 'image/jpeg' }), ...override })
   return Promise.resolve({
     source: 'collectorvision',
     edge: 'clear',
-    blob: new Blob(['crop'], { type: 'image/jpeg' }),
+    cutOff: '0',
+    blob: new Blob([`crop-${size}`], { type: 'image/jpeg' }),
   })
 }
 

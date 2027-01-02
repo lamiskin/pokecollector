@@ -720,11 +720,15 @@ export const identifyLiveScanCrop = (blob, { lang, cards = false } = {}) => {
 // headers.
 // `tone: 'catalogue'` matches the crop's colour to the card's catalogue image
 // (only when the crop was matched to it): for the photo kept on a card, never
-// for review's comparison.
-export const fetchScanCrop = (stem, { tone } = {}) =>
-  api.get(`/live-scan/proposals/${encodeURIComponent(stem)}/crop`, {
+// for review's comparison. `size` is `'thumb'` for lists/thumbnails or `'full'`
+// for zoom/compare and the saved collection photo; omitting it asks for `full`.
+export const fetchScanCrop = (stem, { tone, size } = {}) => {
+  const params = {}
+  if (tone) params.tone = tone
+  if (size) params.size = size
+  return api.get(`/live-scan/proposals/${encodeURIComponent(stem)}/crop`, {
     responseType: 'blob',
-    ...(tone ? { params: { tone } } : {}),
+    ...(Object.keys(params).length ? { params } : {}),
   })
     .then(r => ({
       blob: r.data,
@@ -735,5 +739,6 @@ export const fetchScanCrop = (stem, { tone } = {}) =>
       tone: String(r.headers?.['x-crop-tone'] || ''),
       cutOff: String(r.headers?.['x-crop-cut-off'] || ''),
     }))
+}
 
 export default api

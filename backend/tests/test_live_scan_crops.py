@@ -114,8 +114,9 @@ class CropCutOffQuadTests(unittest.TestCase):
         self.assertIs(live_scan_crops.crop_cut_off_from_quad(quad), True)
 
     def test_a_card_near_but_inside_the_edge_is_not_cut_off(self):
-        # About 1 % of the card's width from the edge: ``flush`` for review's
-        # crop choice, but a complete card, so no rescan prompt.
+        # About 1 % of the card's width from the edge: the edge verdict is
+        # ``flush`` (diagnostic), but the card is complete, so review shows the
+        # crop and no rescan prompt is raised.
         quad = _quad(0.01, 0.1, 0.8, 0.9)
         self.assertEqual(
             live_scan_crops.crop_edge_state_from_quad(quad), live_scan_crops.EDGE_FLUSH
@@ -135,11 +136,11 @@ class CropCutOffQuadTests(unittest.TestCase):
 
 @unittest.skipUnless(DEPS_AVAILABLE, "Proposal API dependencies are not installed")
 class CropEdgeQuadTests(unittest.TestCase):
-    """The crop-edge rule, measured from the quad against the source frame.
+    """The crop-edge verdict, measured from the quad against the source frame.
 
-    ``flush`` means the photo cut the card, not that the crop is tight: a whole
-    card with a tight margin reads ``clear``, which is the regression that sent
-    review back to the raw photo for complete cards.
+    ``flush`` means the detected quad is close to the photo's edge; review now
+    decides between crop and upload from the stricter cut-off verdict, while
+    ``clear`` still means the whole card is comfortably inside the frame.
     """
 
     def test_a_card_well_inside_the_frame_reads_clear(self):
@@ -178,9 +179,9 @@ class CropEdgeQuadTests(unittest.TestCase):
         )
 
     def test_a_tight_crop_with_background_around_it_reads_clear(self):
-        # Regression for the reported defect: a complete card inset by ~3% of
-        # the frame on every side leaves a thin background margin. The crop is
-        # tight, the card is whole, and the photo did not cut it.
+        # A complete card inset by ~3% of the frame on every side leaves a thin
+        # background margin. The crop is tight, the card is whole, and the photo
+        # did not cut it.
         for inset in (0.02, 0.03, 0.05):
             with self.subTest(inset=inset):
                 self.assertEqual(
@@ -1402,6 +1403,397 @@ class LiveScanProposalTests(unittest.TestCase):
             response = client.get(f"/api/live-scan/proposals/{STEM_A}/crop")
 
         self.assertEqual(response.status_code, 200)
+
+
+@unittest.skipUnless(DEPS_AVAILABLE, "Proposal API dependencies are not installed")
+class CropCacheTests(unittest.TestCase):
+    """The on-disk thumbnail/full cache beside a stored scan."""
+
+    JOB_ID = 600
+
+    def setUp(self):
+        from services import scan_storage
+
+        self.scan_storage = scan_storage
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp_dir.name)
+        self.root = self.base / "scan-uploads"
+        self.root.mkdir()
+        self.user = types.SimpleNamespace(id=11, username="collector")
+
+        self.engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        Session = sessionmaker(bind=self.engine, autoflush=False)
+        self.db = Session()
+        self.addCleanup(self.engine.dispose)
+        self.addCleanup(self.db.close)
+        self._own_job(self.JOB_ID, user_id=11)
+        self._own_job(self.JOB_ID + 1, user_id=12)
+
+        app = FastAPI()
+        app.include_router(router, prefix="/api/live-scan")
+        app.dependency_overrides[get_current_user] = lambda: self.user
+        app.dependency_overrides[get_db] = lambda: self.db
+        self.client = TestClient(app)
+        live_scan_crops._clear_cache()
+        self.addCleanup(live_scan_crops._clear_cache)
+        self.addCleanup(self.temp_dir.cleanup)
+        self.addCleanup(self.client.close)
+
+    def _own_job(self, job_id, user_id=11):
+        self.db.add(
+            ScanJob(
+                id=job_id,
+                user_id=user_id,
+                status="done",
+                expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+            )
+        )
+        self.db.commit()
+
+    def _enabled_env(self, **extra):
+        return patch.dict(
+            os.environ,
+            {
+                "LIVE_SCAN_ENABLED": "true",
+                "SCAN_UPLOAD_DIR": str(self.root),
+                **extra,
+            },
+        )
+
+    def _client_for(self, user):
+        app = FastAPI()
+        app.include_router(router, prefix="/api/live-scan")
+        app.dependency_overrides[get_current_user] = lambda: user
+        app.dependency_overrides[get_db] = lambda: self.db
+        return TestClient(app)
+
+    def _big_proposal(self):
+        size = (720, 900)
+        quad = _normalised_quad(
+            pixels=[(20.0, 20.0), (700.0, 20.0), (700.0, 880.0), (20.0, 880.0)],
+            size=size,
+        )
+        image_path, _ = _write_proposal(
+            self.root, self.JOB_ID, STEM_A, size=size,
+            data=_card_jpeg(size), quad=quad,
+        )
+        return image_path
+
+    def _cv_proposal(self, *, refine=None, quad=None, image_size=(120, 168)):
+        image = Image.open(io.BytesIO(_card_jpeg(image_size))).convert("RGB")
+        return live_scan_crops.cv_crop.ProposalCrop(
+            image=image,
+            width=image.width,
+            height=image.height,
+            identification=live_scan_crops.cv_crop.CvIdentification(
+                id="sv1", name="Charizard", score=0.93
+            ),
+            turned_cw=0,
+            detection="auto",
+            quad=quad,
+            refine=refine,
+        )
+
+    def test_thumb_is_a_small_copy_and_full_is_the_default(self):
+        self._big_proposal()
+        with self._enabled_env(SCAN_CROP_SOURCE="phone"):
+            full = self.client.get(f"/api/live-scan/proposals/{STEM_A}/crop")
+            thumb = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+            explicit_full = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "full"}
+            )
+        self.assertEqual((full.status_code, thumb.status_code, explicit_full.status_code), (200, 200, 200))
+        self.assertEqual(full.content, explicit_full.content)
+        self.assertNotEqual(full.content, thumb.content)
+        with Image.open(io.BytesIO(full.content)) as image:
+            self.assertGreater(max(image.size), live_scan_crops.THUMBNAIL_LONG_EDGE)
+        with Image.open(io.BytesIO(thumb.content)) as image:
+            self.assertEqual(max(image.size), live_scan_crops.THUMBNAIL_LONG_EDGE)
+        self.assertLess(len(thumb.content), len(full.content))
+        # The thumbnail is exactly the production encoder applied to the full crop.
+        self.assertEqual(thumb.content, live_scan_crops._thumbnail_bytes(full.content))
+        # The verdict headers travel with both encodings.
+        self.assertEqual(thumb.headers["x-crop-source"], full.headers["x-crop-source"])
+        self.assertEqual(thumb.headers["x-crop-edge"], full.headers["x-crop-edge"])
+        self.assertEqual(thumb.headers["x-crop-refine"], full.headers["x-crop-refine"])
+        self.assertEqual(thumb.headers["cache-control"], "no-store")
+
+    def test_an_unknown_size_is_rejected(self):
+        self._big_proposal()
+        with self._enabled_env(SCAN_CROP_SOURCE="phone"):
+            response = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "huge"}
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_a_warm_disk_hit_does_not_rerun_collectorvision(self):
+        image_path = self._big_proposal()
+        proposal = self._cv_proposal()
+        env = {"SCAN_CROP_SOURCE": "collectorvision"}
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops.cv_crop,
+            "propose_with_collectorvision",
+            return_value=proposal,
+        ) as propose, patch.object(
+            live_scan_crops.cv_crop, "cv_identity", return_value={}
+        ):
+            first = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(propose.call_count, 1)
+            cache_files = self.scan_storage.crop_cache_paths(image_path)
+            self.assertEqual(len(cache_files), 3, [path.name for path in cache_files])
+            for path in cache_files:
+                self.assertTrue(path.is_file())
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+            # Drop the in-process cache too: the hit has to come from disk.
+            live_scan_crops._clear_cache()
+            second = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+            full = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "full"}
+            )
+
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.content, first.content)
+        self.assertEqual(full.status_code, 200)
+        self.assertNotEqual(full.content, first.content)
+        self.assertEqual(propose.call_count, 1, "a cached crop reran CollectorVision")
+
+    def test_changing_the_source_bytes_invalidates_the_cache(self):
+        image_path = self._big_proposal()
+        env = {"SCAN_CROP_SOURCE": "phone"}
+        real_build = live_scan_crops._build_proposal
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops, "_build_proposal", wraps=real_build
+        ) as builder:
+            first = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+            self.assertEqual(first.status_code, 200)
+            live_scan_crops._clear_cache()
+            self.assertEqual(
+                self.client.get(
+                    f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+                ).status_code,
+                200,
+            )
+            self.assertEqual(builder.call_count, 1)
+
+            # Same path, same geometry, same timestamps, different source
+            # bytes: the content hash, not the mtime, must invalidate the cache.
+            before = image_path.stat()
+            image_path.write_bytes(_marked_card_jpeg((720, 900)))
+            os.utime(image_path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            live_scan_crops._clear_cache()
+            changed = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual(builder.call_count, 2)
+        self.assertNotEqual(changed.content, first.content)
+        # The old identity is ignored, not overwritten, and both generations sit
+        # beside the scan for the existing deletion glob to remove.
+        self.assertGreaterEqual(len(self.scan_storage.crop_cache_paths(image_path)), 6)
+
+    def test_a_new_config_digest_or_cut_off_rule_writes_a_new_cache_identity(self):
+        self._big_proposal()
+        env = {"SCAN_CROP_SOURCE": "phone"}
+        digest = {"value": "digest-a"}
+        real_build = live_scan_crops._build_proposal
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops, "straighten_config_digest",
+            side_effect=lambda: digest["value"],
+        ), patch.object(
+            live_scan_crops, "_build_proposal", wraps=real_build
+        ) as builder:
+            self.client.get(f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"})
+            live_scan_crops._clear_cache()
+            self.client.get(f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"})
+            self.assertEqual(builder.call_count, 1)
+            digest["value"] = "digest-b"
+            live_scan_crops._clear_cache()
+            self.client.get(f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"})
+            self.assertEqual(builder.call_count, 2)
+
+        # The cut-off threshold is part of the rule identity too: changing it
+        # must not serve the old header from disk.
+        quad = _normalised_quad(
+            pixels=[(10.0, 10.0), (238.0, 10.0), (238.0, 290.0), (10.0, 290.0)]
+        )
+        proposal = self._cv_proposal(quad=quad)
+        cv_env = {"SCAN_CROP_SOURCE": "collectorvision"}
+        with self._enabled_env(**cv_env), patch.object(
+            live_scan_crops.cv_crop,
+            "propose_with_collectorvision",
+            return_value=proposal,
+        ) as propose, patch.object(
+            live_scan_crops.cv_crop, "cv_identity", return_value={}
+        ), patch.object(
+            live_scan_crops, "straighten_config_digest", return_value="digest-c"
+        ):
+            first = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.headers["x-crop-edge"], "flush")
+            self.assertEqual(first.headers["x-crop-cut-off"], "0")
+            self.assertEqual(propose.call_count, 1)
+            live_scan_crops._clear_cache()
+            with patch.object(live_scan_crops, "CUT_OFF_EDGE_FRACTION", 0.02):
+                second = self.client.get(
+                    f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+                )
+            self.assertEqual(second.status_code, 200)
+            self.assertEqual(second.headers["x-crop-cut-off"], "1")
+            self.assertEqual(propose.call_count, 2)
+
+    def test_catalogue_tone_reuses_the_cached_full_crop(self):
+        self._big_proposal()
+        self.db.add(
+            ScanJobItem(
+                job_id=self.JOB_ID, user_id=11, position=0, image_stem=STEM_A,
+                byte_size=1, status="done", matches=[{"id": "sv1-1_en"}],
+            )
+        )
+        self.db.commit()
+        proposal = self._cv_proposal(refine="reference")
+        reference = Image.new("RGB", (60, 84), (200, 50, 50))
+        toned = Image.new("RGB", (120, 168), (10, 200, 10))
+        env = {"SCAN_CROP_SOURCE": "collectorvision"}
+        with self._enabled_env(**env), patch.object(
+            live_scan_crops.cv_crop,
+            "propose_with_collectorvision",
+            return_value=proposal,
+        ) as propose, patch.object(
+            live_scan_crops.cv_crop, "cv_identity", return_value={}
+        ), patch.object(
+            live_scan_crops, "_reference_image", return_value=reference
+        ), patch.object(
+            live_scan_crops.card_tone, "match_to_reference", return_value=toned
+        ):
+            photo = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+            self.assertEqual(photo.status_code, 200)
+            self.assertEqual(photo.headers["x-crop-tone"], "photo")
+            self.assertEqual(propose.call_count, 1)
+            live_scan_crops._clear_cache()
+            catalogue = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop",
+                params={"size": "full", "tone": "catalogue"},
+            )
+
+        self.assertEqual(catalogue.status_code, 200)
+        self.assertEqual(catalogue.headers["x-crop-tone"], "catalogue")
+        self.assertEqual(propose.call_count, 1, "catalogue toning reran CollectorVision")
+        with Image.open(io.BytesIO(catalogue.content)) as image:
+            self.assertGreater(image.convert("RGB").getpixel((60, 84))[1], 150)
+
+    def test_concurrent_cold_requests_build_once_and_leak_no_temp_files(self):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        image_path, geometry = _write_proposal(self.root, self.JOB_ID, STEM_A)
+        geometry_path = image_path.with_name(f"{STEM_A}.geometry.json")
+        lookup = live_scan_crops._CropLookup(image_path, geometry_path, geometry, None)
+        real_build = live_scan_crops._build_proposal
+        calls = []
+
+        def slow_build(*args, **kwargs):
+            calls.append(1)
+            time.sleep(0.1)
+            return real_build(*args, **kwargs)
+
+        with patch.object(live_scan_crops, "_build_proposal", side_effect=slow_build), patch.dict(
+            os.environ, {"SCAN_CROP_SOURCE": "phone"}
+        ):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(
+                    lambda _: live_scan_crops._serve_crop(
+                        None, STEM_A, lookup, "phone", "photo", "thumb"
+                    ),
+                    range(4),
+                ))
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual({result.content for result in results}, {results[0].content})
+        self.assertEqual(len(self.scan_storage.crop_cache_paths(image_path)), 3)
+        self.assertEqual(list(self.root.rglob("*.tmp")), [])
+
+    def test_atomic_cache_writes_never_mix_concurrent_payloads(self):
+        import threading
+
+        target = self.base / "cached.bin"
+        payloads = (b"a" * 200_000, b"b" * 200_000)
+        barrier = threading.Barrier(2)
+        errors = []
+        real_replace = os.replace
+
+        def meeting_replace(src, dst):
+            barrier.wait(timeout=5)
+            real_replace(src, dst)
+
+        def writer(payload):
+            try:
+                live_scan_crops._atomic_write_cache_file(target, payload)
+            except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
+                errors.append(exc)
+
+        threads = [threading.Thread(target=writer, args=(payload,)) for payload in payloads]
+        with patch.object(live_scan_crops.os, "replace", side_effect=meeting_replace):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=5)
+        self.assertEqual(errors, [])
+        self.assertIn(target.read_bytes(), payloads)
+        self.assertEqual(list(self.base.glob("*.tmp")), [])
+
+    def test_cached_crops_stay_scoped_to_the_owner(self):
+        _write_proposal(self.root, self.JOB_ID, STEM_A)
+        _write_proposal(self.root, self.JOB_ID + 1, STEM_B)
+        other_client = self._client_for(types.SimpleNamespace(id=12, username="other"))
+        self.addCleanup(other_client.close)
+        with self._enabled_env(SCAN_CROP_SOURCE="phone"):
+            own = self.client.get(f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"})
+            theirs = other_client.get(f"/api/live-scan/proposals/{STEM_B}/crop", params={"size": "thumb"})
+            blocked_a = self.client.get(f"/api/live-scan/proposals/{STEM_B}/crop", params={"size": "thumb"})
+            blocked_b = other_client.get(f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"})
+        self.assertEqual((own.status_code, theirs.status_code), (200, 200))
+        self.assertEqual((blocked_a.status_code, blocked_b.status_code), (404, 404))
+        for response in (blocked_a, blocked_b):
+            self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_crop_cache_files_are_removed_with_the_scan(self):
+        image_path = self._big_proposal()
+        with self._enabled_env(SCAN_CROP_SOURCE="phone"):
+            response = self.client.get(
+                f"/api/live-scan/proposals/{STEM_A}/crop", params={"size": "thumb"}
+            )
+        self.assertEqual(response.status_code, 200)
+        cache_files = self.scan_storage.crop_cache_paths(image_path)
+        self.assertEqual(len(cache_files), 3)
+
+        with self._enabled_env():
+            self.scan_storage.delete_scan_image(f"{self.JOB_ID}/{STEM_A}.jpg")
+
+        self.assertFalse(image_path.exists())
+        for path in cache_files:
+            self.assertFalse(path.exists(), path.name)
+        self.assertEqual(self.scan_storage.crop_cache_paths(image_path), [])
 
 
 if __name__ == "__main__":

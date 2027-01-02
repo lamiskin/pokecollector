@@ -12,13 +12,20 @@ phone's quad, so such a capture still gets a crop, while the phone fallback
 abstains with a 409 that names the missing geometry. The route shares Live
 scan's switch and login dependency.
 
-Read-only: no file is written, no manifest is updated, and generated crops live
-only in the bounded in-process cache below.
+Crops are cached on disk beside the stored scan, under a name hashed from the
+source bytes, the geometry sidecar, the crop source and every algorithm,
+config and rule version, so a changed rule or rewritten source can never be
+served a stale crop and a warm request does not rerun CollectorVision. The full
+JPEG and a small thumbnail are written; review shows the thumbnail and loads
+the full crop only for zoom/compare. The stored scan stays read-only and the
+cache files are removed by the existing withdraw/delete-job/retention paths
+(``services.scan_storage.delete_scan_image`` or the whole job directory).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import hashlib
 import io
@@ -28,6 +35,7 @@ import math
 import os
 import re
 import threading
+import uuid
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -47,6 +55,7 @@ from services import card_tone, cv_crop
 from services.card_artwork import _card_image_url, card_image_cache_key, get_or_fetch_card_image
 from services.rate_limit import limiter
 from services.scan_storage import (
+    CROP_CACHE_PREFIX,
     GEOMETRY_SIDECAR_SUFFIX,
     STRAIGHTEN_JPEG_QUALITY,
 )
@@ -71,13 +80,31 @@ CACHE_LIMIT = 64
 # ``auto`` follows ``SCAN_CROP_SOURCE``; ``phone`` forces the geometry-only
 # path so the review page can show what the fallback would have produced.
 CROP_SOURCES = ("auto", "phone")
+# ``full`` is the straightened crop itself (used by zoom/compare and the photo
+# saved on a collection card); ``thumb`` is a small copy for lists and
+# thumbnails. The route defaults to ``full`` so existing callers keep the exact
+# bytes they asked for.
+CROP_SIZES = ("full", "thumb")
+CROP_CACHE_VERSION = 1
+THUMBNAIL_LONG_EDGE = 360
+THUMBNAIL_JPEG_QUALITY = 82
+# Bump when the thumbnail encoder's size or quality changes; it is part of the
+# cache identity, so old thumbnails are never served under a new rule.
+THUMBNAIL_VERSION = f"thumb1-{THUMBNAIL_LONG_EDGE}-q{THUMBNAIL_JPEG_QUALITY}"
 
-# A crop is only shown in review when the whole card is inside it. That is a
-# property of the source photo, not of the produced crop: a tight-but-complete
-# crop leaves no background at its own edge and is still a whole card, so
-# measuring the output pixels calls good crops ``flush`` and sends review back
-# to the raw photo for no reason. The rule therefore measures the detected quad
-# against the source frame.
+# The edge verdict measured from the detected quad against the source frame.
+# That is a property of the source photo, not of the produced crop: a
+# tight-but-complete crop leaves no background at its own edge and is still a
+# whole card, so measuring the output pixels calls good crops ``flush``. The
+# rule therefore measures the detected quad against the source frame.
+#
+# Review now shows the CollectorVision crop unless the card actually runs off
+# the photo (``X-Crop-Cut-Off: 1``, the stricter ``crop_cut_off_from_quad``
+# verdict): a complete card 1.5% from the photo's edge is ``flush`` by this
+# header but is still shown cropped, with the original one toggle away. The
+# verdict stays on the response as diagnostic metadata and for callers that
+# still consult it; ``unknown`` still keeps the raw upload because clearance
+# (and cut-off) was not verified. See docs/LIVE_SCAN.md.
 #
 # Measurement: take the quad the proposal was built from, in 0..1 of the stored
 # image (CollectorVision's own detected corners, carried on its proposal, for a
@@ -93,8 +120,8 @@ CROP_SOURCES = ("auto", "phone")
 # cannot disagree and no second detection is paid for.
 #
 # ``unknown`` is not a verdict: the proposal carried no measurable quad, so
-# clearance was not verified either way. Review treats it like ``flush`` (keep
-# the raw upload), so it can never present an unverified crop as clear.
+# clearance was not verified either way. Review keeps the raw upload for it,
+# so it can never present an unverified crop as clear.
 #
 # The quad's bounding box is used rather than each side's outward normal: it is
 # the frame actually available on each of the four sides without pairing a
@@ -121,14 +148,14 @@ EDGE_FLUSH_DELTA = 24.0
 EDGE_FLUSH = "flush"
 EDGE_CLEAR = "clear"
 # No measurable source quad, so clearance was not verified. Never ``clear``:
-# review must keep the raw upload rather than show an unverified crop.
+# review keeps the raw upload rather than show an unverified crop.
 EDGE_UNKNOWN = "unknown"
 
 # A card that *touches* the photo's edge, as opposed to one that is merely close
-# to it. ``flush`` errs wide on purpose: it only decides whether review may show
-# the crop, and falling back to the raw upload costs nothing. The cut-off
-# warning asks the collector to rescan, so false alarms would teach them to
-# ignore it. Measured on 468 Dev captures (2026-12-05): ``flush`` flagged 16, 12
+# to it. ``flush`` errs wide on purpose: it is diagnostic metadata now, while
+# review decides between crop and upload from this stricter cut-off verdict.
+# The cut-off warning asks the collector to rescan, so false alarms would teach
+# them to ignore it. Measured on 468 Dev captures (2026-12-05): ``flush`` flagged 16, 12
 # of them complete cards that were just near the edge. A corner within 0.6 % of
 # the photo's side flagged 4, and every one was a card that ran off, or right up
 # to, the photo's edge. CollectorVision detects at roughly 384 px, so 0.6 % is
@@ -179,12 +206,12 @@ class _Proposal:
     # ``None`` when the proposal carried no measurable quad, which makes the
     # clearance ``unknown`` rather than ``clear``.
     detection_quad: list[list[float]] | None = None
-    # ``flush`` when the source photo cuts the card (its detected quad reaches
-    # the frame edge), so review must keep the raw upload; ``clear`` when the
-    # whole card is inside the photo; ``unknown`` when no quad was carried, so
-    # neither was verified. Measured from the carried quad, falling back to the
-    # crop's pixels only on the phone path, where a sidecar quad can be
-    # degenerate.
+    # ``flush`` when the detected quad is within 2% of the photo's edge on any
+    # side; ``clear`` when the whole card is inside the photo; ``unknown`` when
+    # no quad was carried, so neither was verified. Review shows the crop
+    # unless the separate ``X-Crop-Cut-Off`` verdict is ``1`` or this is
+    # ``unknown``. Measured from the carried quad, falling back to the crop's
+    # pixels only on the phone path, where a sidecar quad can be degenerate.
     edge_state: str = EDGE_UNKNOWN
 
 
@@ -215,6 +242,32 @@ def _clear_cache() -> None:
     """Test hook; also the way an operator would drop every cached value."""
     with _cache_lock:
         _cache.clear()
+
+
+# Per-key single-flight locks: concurrent requests for one cold crop wait for
+# the first build instead of each paying CollectorVision's detection cost. The
+# lock table is refcounted so completed keys do not accumulate.
+_key_locks_guard = threading.Lock()
+_key_locks: dict[str, list] = {}
+
+
+@contextlib.contextmanager
+def _key_lock(key: str):
+    with _key_locks_guard:
+        entry = _key_locks.get(key)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _key_locks[key] = entry
+        entry[1] += 1
+        lock = entry[0]
+    try:
+        with lock:
+            yield
+    finally:
+        with _key_locks_guard:
+            entry[1] -= 1
+            if entry[1] == 0 and _key_locks.get(key) is entry:
+                del _key_locks[key]
 
 
 def _upload_root() -> Path:
@@ -337,6 +390,146 @@ def _jpeg_bytes(image: Image.Image) -> bytes:
         progressive=True,
     )
     return output.getvalue()
+
+
+def _thumbnail_bytes(full_jpeg: bytes) -> bytes:
+    """A small JPEG copy of one full crop, for list and review thumbnails."""
+    with Image.open(io.BytesIO(full_jpeg)) as opened:
+        opened.load()
+        rgb = opened.convert("RGB")
+    rgb.thumbnail((THUMBNAIL_LONG_EDGE, THUMBNAIL_LONG_EDGE), Image.Resampling.LANCZOS)
+    output = io.BytesIO()
+    rgb.save(
+        output,
+        format="JPEG",
+        quality=THUMBNAIL_JPEG_QUALITY,
+        optimize=True,
+        progressive=True,
+    )
+    return output.getvalue()
+
+
+def _atomic_write_cache_file(path: Path, data: bytes) -> None:
+    """Publish one cache file atomically under a unique same-directory temp."""
+    temporary_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary_path.open("xb") as handle:
+            handle.write(data)
+            handle.flush()
+        os.replace(temporary_path, path)
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
+def _crop_cache_paths(image_path: Path, digest: str) -> tuple[Path, Path, Path]:
+    base = f"{image_path.stem}{CROP_CACHE_PREFIX}{digest}"
+    return (
+        image_path.with_name(f"{base}.json"),
+        image_path.with_name(f"{base}.jpg"),
+        image_path.with_name(f"{base}.thumb.jpg"),
+    )
+
+
+def _cache_identity(
+    stem: str,
+    image_path: Path,
+    geometry_path: Path | None,
+    source: str,
+    reference_card_id: str | None,
+) -> str:
+    """Hash everything that can change the produced crop.
+
+    The stored JPEG's *bytes* are hashed, not its mtime alone, so replacing a
+    capture under the same timestamp still invalidates the cache. The geometry
+    sidecar's bytes come next (``None`` when absent, distinct from an empty
+    file), then the crop source, both algorithm/config/rule families and the
+    reference card the crop was matched against. Any change writes a new cache
+    name; the old generation is ignored and removed with the scan.
+    """
+    try:
+        source_digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
+    except OSError:
+        raise HTTPException(
+            status_code=409, detail="stored proposal unreadable", headers=NO_STORE
+        )
+    geometry_digest = None
+    if geometry_path is not None:
+        try:
+            geometry_digest = hashlib.sha256(geometry_path.read_bytes()).hexdigest()
+        except OSError:
+            raise HTTPException(
+                status_code=409, detail="stored proposal unreadable", headers=NO_STORE
+            )
+    identity = {
+        "v": CROP_CACHE_VERSION,
+        "stem": stem,
+        "sourceSha256": source_digest,
+        "geometrySha256": geometry_digest,
+        "source": source,
+        "cropSource": cv_crop.crop_source(),
+        "cvAlgorithm": cv_crop.CV_ALGORITHM_VERSION,
+        "straightenVersion": STRAIGHTEN_VERSION,
+        "straightenConfig": straighten_config_digest(),
+        "registerVersion": cv_crop.card_register.REGISTER_VERSION,
+        "refineVersion": cv_crop.card_refine.REFINE_VERSION,
+        "referenceCardId": reference_card_id,
+        "edgeQuadMargin": EDGE_QUAD_MARGIN_FRACTION,
+        "edgeBand": EDGE_BAND_FRACTION,
+        "edgeFlushDelta": EDGE_FLUSH_DELTA,
+        "cutOffFraction": CUT_OFF_EDGE_FRACTION,
+        "thumbnail": THUMBNAIL_VERSION,
+    }
+    body = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def _read_cache_headers(image_path: Path, digest: str) -> dict[str, str] | None:
+    meta_path, _full_path, _thumb_path = _crop_cache_paths(image_path, digest)
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(meta, dict) or meta.get("v") != CROP_CACHE_VERSION:
+        return None
+    headers = meta.get("headers")
+    if not isinstance(headers, dict):
+        return None
+    if not all(isinstance(key, str) and isinstance(value, str) for key, value in headers.items()):
+        return None
+    if not {"X-Crop-Source", "X-Crop-Edge", "X-Crop-Refine"} <= set(headers):
+        return None
+    return dict(headers)
+
+
+def _write_crop_cache(
+    image_path: Path,
+    digest: str,
+    headers: dict[str, str],
+    full: bytes,
+    thumb: bytes,
+) -> None:
+    """Write both encodings then the metadata that publishes them.
+
+    Never raises: the cache is an optimisation and a full disk or read-only
+    directory must not fail the crop route. Concurrent writers are safe because
+    each file is published by an atomic rename of a unique temporary file.
+    """
+    meta_path, full_path, thumb_path = _crop_cache_paths(image_path, digest)
+    try:
+        _atomic_write_cache_file(full_path, full)
+        _atomic_write_cache_file(thumb_path, thumb)
+        body = json.dumps(
+            {"v": CROP_CACHE_VERSION, "headers": headers},
+            sort_keys=True,
+            separators=(",", ":"),
+        ) + "\n"
+        _atomic_write_cache_file(meta_path, body.encode("utf-8"))
+    except Exception:  # noqa: BLE001 - the cache must never fail the route
+        logger.warning("live-scan crop cache not written path=%s", image_path, exc_info=True)
 
 
 def _patch_mean_luma(image: Image.Image, box: tuple[int, int, int, int]) -> float:
@@ -743,6 +936,7 @@ def _proposal_for(
     source: str = "auto",
     reference_card_id: str | None = None,
     load_reference=None,
+    cache_identity: str | None = None,
 ) -> _Proposal:
     try:
         image_mtime_ns = image_path.stat().st_mtime_ns
@@ -763,23 +957,30 @@ def _proposal_for(
     # the phone fallback explicitly, must never serve a cached proposal from
     # the other path. The edge-rule constants are part of it too, so a changed
     # band or threshold reports the new state without waiting for a restart.
-    key = (
-        stem,
-        image_mtime_ns,
-        geometry_mtime_ns,
-        STRAIGHTEN_VERSION,
-        straighten_config_digest(),
-        cv_crop.crop_source(),
-        source,
-        EDGE_QUAD_MARGIN_FRACTION,
-        EDGE_BAND_FRACTION,
-        EDGE_FLUSH_DELTA,
-        # The card the crop is matched against, and the matching rules: a
-        # corrected match or a new rule set makes a new crop.
-        reference_card_id,
-        cv_crop.card_register.REGISTER_VERSION,
-        cv_crop.card_refine.REFINE_VERSION,
-    )
+    # The route passes the disk-cache identity (hashed from source bytes and
+    # every rule version), so an in-process hit can never outlive a rewritten
+    # capture whose timestamp happened to be preserved.
+    if cache_identity is not None:
+        key = ("crop-cache", cache_identity)
+    else:
+        key = (
+            stem,
+            image_mtime_ns,
+            geometry_mtime_ns,
+            STRAIGHTEN_VERSION,
+            straighten_config_digest(),
+            cv_crop.crop_source(),
+            source,
+            EDGE_QUAD_MARGIN_FRACTION,
+            EDGE_BAND_FRACTION,
+            EDGE_FLUSH_DELTA,
+            # The card the crop is matched against, and the matching rules: a
+            # corrected match or a new rule set makes a new crop.
+            reference_card_id,
+            cv_crop.card_register.REGISTER_VERSION,
+            cv_crop.card_refine.REFINE_VERSION,
+            CUT_OFF_EDGE_FRACTION,
+        )
     cached = _cache_get(key)
     if cached is not None:
         return cached
@@ -808,6 +1009,18 @@ def _confidence_headers(proposal: _Proposal) -> dict[str, str]:
     if not math.isfinite(score):
         return {"X-Crop-Identified": "0"}
     return {"X-Crop-Identified": "1", "X-Crop-Score": f"{float(score):.4f}"}
+
+
+def _proposal_headers(proposal: _Proposal) -> dict[str, str]:
+    """The proposal's response headers, without the per-request tone."""
+    return {
+        "X-Crop-Source": proposal.source,
+        "X-Crop-Edge": proposal.edge_state,
+        # How the crop was tightened: reference, edges or none.
+        "X-Crop-Refine": proposal.refine or "none",
+        **_confidence_headers(proposal),
+        **_cut_off_headers(proposal),
+    }
 
 
 def _load_geometry(
@@ -859,6 +1072,12 @@ class _CropLookup:
     card_id: str | None
 
 
+@dataclass(frozen=True)
+class _CropResult:
+    content: bytes
+    headers: dict[str, str]
+
+
 def _crop_lookup(db: Session, user_id: int, stem: str, source: str) -> _CropLookup:
     """Everything a crop needs from the database, then the connection goes back."""
     try:
@@ -872,7 +1091,14 @@ def _crop_lookup(db: Session, user_id: int, stem: str, source: str) -> _CropLook
         db.close()
 
 
-def _crop_work(db: Session, stem: str, lookup: _CropLookup, source: str, tone: str):
+def _crop_work(
+    db: Session,
+    stem: str,
+    lookup: _CropLookup,
+    source: str,
+    tone: str,
+    cache_identity: str | None = None,
+):
     """The crop itself, on a crop thread. The catalogue image, when one is
     needed and not cached, is read on a short-lived connection."""
     reference: list[Image.Image | None] = []
@@ -893,11 +1119,109 @@ def _crop_work(db: Session, stem: str, lookup: _CropLookup, source: str, tone: s
         source=source,
         reference_card_id=lookup.card_id,
         load_reference=load_reference,
+        cache_identity=cache_identity,
     )
     content, toned = proposal.crop, False
     if tone == "catalogue" and proposal.refine == "reference":
         content, toned = _catalogue_toned(proposal.crop, load_reference())
     return proposal, content, toned
+
+
+def _load_reference_once(db: Session, card_id: str | None) -> Image.Image | None:
+    """Read the card's catalogue image on a short-lived connection."""
+    if not card_id:
+        return None
+    try:
+        return _reference_image(db, card_id)
+    finally:
+        db.close()
+
+
+def _serve_cached_crop(
+    db: Session,
+    lookup: _CropLookup,
+    digest: str,
+    tone: str,
+    size: str,
+) -> _CropResult | None:
+    """The cached crop for this identity and size, or None on a miss.
+
+    A cached hit never reruns CollectorVision. Catalogue toning is still applied
+    on request from the cached full photo crop, so asking for the collection
+    photo after reviewing the item does not pay a second detection either.
+    """
+    headers = _read_cache_headers(lookup.image_path, digest)
+    if headers is None:
+        return None
+    _meta_path, full_path, thumb_path = _crop_cache_paths(lookup.image_path, digest)
+    if tone == "catalogue" and headers.get("X-Crop-Refine") == "reference":
+        try:
+            full = full_path.read_bytes()
+        except OSError:
+            return None
+        if not full:
+            return None
+        reference = _load_reference_once(db, lookup.card_id)
+        toned_full, toned = _catalogue_toned(full, reference)
+        if toned:
+            content = (
+                toned_full if size == "full" else _thumbnail_bytes(toned_full)
+            )
+            return _CropResult(content, {**headers, "X-Crop-Tone": "catalogue"})
+    path = thumb_path if size == "thumb" else full_path
+    try:
+        content = path.read_bytes()
+    except OSError:
+        return None
+    if not content:
+        return None
+    return _CropResult(content, {**headers, "X-Crop-Tone": "photo"})
+
+
+def _serve_crop(
+    db: Session,
+    stem: str,
+    lookup: _CropLookup,
+    source: str,
+    tone: str,
+    size: str,
+) -> _CropResult:
+    """Serve the crop from disk when warm, otherwise compute and cache it."""
+    digest = _cache_identity(
+        stem, lookup.image_path, lookup.geometry_path, source, lookup.card_id
+    )
+    cached = _serve_cached_crop(db, lookup, digest, tone, size)
+    if cached is not None:
+        return cached
+    # One build per identity at a time inside this process; concurrent cold
+    # requests wait rather than each rerunning CollectorVision. Across workers
+    # the atomic writes still guarantee a complete file.
+    with _key_lock(f"{lookup.image_path}:{digest}"):
+        cached = _serve_cached_crop(db, lookup, digest, tone, size)
+        if cached is not None:
+            return cached
+        proposal, content, toned = _crop_work(
+            db, stem, lookup, source, tone, cache_identity=digest
+        )
+        headers = _proposal_headers(proposal)
+        photo_full = proposal.crop
+        photo_thumb = None
+        try:
+            photo_thumb = _thumbnail_bytes(photo_full)
+            _write_crop_cache(lookup.image_path, digest, headers, photo_full, photo_thumb)
+        except Exception:  # noqa: BLE001 - the cache is optional
+            logger.warning(
+                "live-scan crop thumbnail failed path=%s", lookup.image_path, exc_info=True
+            )
+        if size == "full":
+            served = content
+        elif content == photo_full and photo_thumb is not None:
+            served = photo_thumb
+        else:
+            served = _thumbnail_bytes(content)
+        return _CropResult(
+            served, {**headers, "X-Crop-Tone": "catalogue" if toned else "photo"}
+        )
 
 
 @limiter.exempt
@@ -906,6 +1230,7 @@ async def proposal_crop(
     stem: str,
     source: str = "auto",
     tone: str = "photo",
+    size: str = "full",
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -916,6 +1241,13 @@ async def proposal_crop(
     For a gallery upload, which has no ``.geometry.json``, ``auto`` still
     answers with a CollectorVision crop, while ``source=phone`` (or any path
     where CollectorVision produces nothing) abstains with 409 rather than 404.
+
+    ``size=thumb`` returns a small copy for lists and thumbnails; ``full`` (the
+    default) is the straightened crop itself, used for zoom/compare and the
+    photo kept on a collection card. Both are cached on disk beside the scan
+    under an identity that includes the source bytes and every algorithm,
+    config and rule version, so a warm request does not rerun CollectorVision
+    and a changed rule can never serve a stale crop.
 
     ``X-Crop-Source`` names the path that actually produced these bytes
     (``collectorvision`` or ``phone``), so a caller can tell a rectified crop
@@ -929,21 +1261,20 @@ async def proposal_crop(
     selection or the status code, so review can keep comparing low-confidence
     crops while the phone decides not to show them.
 
-    ``X-Crop-Edge`` is ``flush`` when the source photo cuts the card (the
-    proposal's own detected quad reaches the photo's edge, so the collector
-    would see a cut card) and ``clear`` when the whole card is inside the photo
-    -- including a tight-but-complete crop, whose own edge is card content. It
-    is measured from the quad the proposal carried, never from a second
-    detection: the same detection that produced the pixels also produced the
-    verdict. ``unknown`` means the proposal carried no measurable quad, so
-    clearance was not verified either way; review must treat it as "keep the
-    raw upload", never as ``clear``. Like the other two headers it changes
-    neither the bytes, the source selection nor the status code.
+    ``X-Crop-Edge`` is ``flush`` when the detected quad is within 2% of the
+    photo's edge on any side, ``clear`` when the whole card is inside the photo
+    -- including a tight-but-complete crop, whose own edge is card content --
+    and ``unknown`` when the proposal carried no measurable quad. It is
+    measured from the quad the proposal carried, never from a second detection.
+    Review shows the CollectorVision crop for ``clear`` and ``flush`` and keeps
+    the raw upload only for ``unknown`` or ``X-Crop-Cut-Off: 1``; like the other
+    headers it changes neither the bytes, the source selection nor the status
+    code.
 
     ``X-Crop-Cut-Off`` is the stricter companion: ``1`` when CollectorVision's
-    detected card touches the photo's edge, so part of the card is probably
-    missing from the upload itself and review should suggest a rescan, ``0``
-    when it does not. It is sent only for a CollectorVision crop with a
+    detected card actually runs off the photo's edge, so part of the card is
+    probably missing from the upload itself and review should suggest a rescan,
+    ``0`` when it does not. It is sent only for a CollectorVision crop with a
     measurable quad (see ``_cut_off_headers``).
     """
     if source not in CROP_SOURCES:
@@ -952,22 +1283,15 @@ async def proposal_crop(
         )
     if tone not in CROP_TONES:
         raise HTTPException(status_code=400, detail="Invalid crop tone", headers=NO_STORE)
+    if size not in CROP_SIZES:
+        raise HTTPException(status_code=400, detail="Invalid crop size", headers=NO_STORE)
     lookup = await run_in_threadpool(_crop_lookup, db, user.id, stem, source)
-    proposal, content, toned = await asyncio.get_running_loop().run_in_executor(
-        _crop_executor, functools.partial(_crop_work, db, stem, lookup, source, tone)
+    result = await asyncio.get_running_loop().run_in_executor(
+        _crop_executor,
+        functools.partial(_serve_crop, db, stem, lookup, source, tone, size),
     )
     return Response(
-        content=content,
+        content=result.content,
         media_type="image/jpeg",
-        headers={
-            **NO_STORE,
-            # ``catalogue`` when the colour was matched to the catalogue image.
-            "X-Crop-Tone": "catalogue" if toned else "photo",
-            "X-Crop-Source": proposal.source,
-            "X-Crop-Edge": proposal.edge_state,
-            # How the crop was tightened: reference, edges or none.
-            "X-Crop-Refine": proposal.refine or "none",
-            **_confidence_headers(proposal),
-            **_cut_off_headers(proposal),
-        },
+        headers={**NO_STORE, **result.headers},
     )
