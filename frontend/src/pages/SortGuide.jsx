@@ -366,6 +366,7 @@ function SortGuideInner() {
   const [holoTicks, setHoloTicks] = useState({})
   const [expandedChoices, setExpandedChoices] = useState({})
   const [scanCheckReverse, setScanCheckReverse] = useState(false)
+  const [planEditMode, setPlanEditMode] = useState(false)
   const [checkedPiles, setCheckedPiles] = useState(() => new Set())
   const [findCardItem, setFindCardItem] = useState(null)
 
@@ -541,6 +542,7 @@ function SortGuideInner() {
   }
 
   function goStage(next) {
+    setPlanEditMode(previous => (next === 'place' ? previous : false))
     void submitChoices({ _stage: next }, next)
   }
 
@@ -983,7 +985,9 @@ function SortGuideInner() {
   const processingDone = items.filter(item => ['done', 'failed'].includes(item?.status)).length
   const rawStage = stage || initialSortStage(view, requestedStage)
   const hasPlan = Boolean(view.plan && typeof view.plan === 'object' && Array.isArray(view.plan.tasks))
-  const currentStage = hasPlan && !['list', 'check', 'piles'].includes(rawStage) ? 'list' : rawStage
+  const currentStage = hasPlan && !['list', 'check', 'piles'].includes(rawStage) && !planEditMode
+    ? 'list'
+    : rawStage
   const choices = view.choices && typeof view.choices === 'object' ? view.choices : {}
   const itemsById = new Map(items.map(entry => [entry.id, entry]))
   const placeResults = view.places && typeof view.places === 'object' ? view.places : {}
@@ -2224,7 +2228,7 @@ function SortGuideInner() {
         ) : null}
         <GuideFooter
           back={{
-            onClick: () => (view.plan ? setStage('list') : goStage(previousSortStage('check'))),
+            onClick: () => void goStage(previousSortStage('check')),
             disabled: saving || filing,
           }}
           next={() => void putCardsAway()}
@@ -2425,7 +2429,21 @@ function SortGuideInner() {
           subtitle={fill(t(taskCount === 1 ? 'sortCards.plan.subtitleOne' : 'sortCards.plan.subtitle'), { count: taskCount })}
         />
         {!closed ? (
-          <p className="text-xs text-text-muted">{t('sortCards.plan.tickHint')}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-text-muted">{t('sortCards.plan.tickHint')}</p>
+            <button
+              type="button"
+              data-change-answers="true"
+              disabled={busy || Boolean(replanning)}
+              onClick={() => {
+                setPlanEditMode(true)
+                void goStage('place')
+              }}
+              className="btn-secondary min-h-11 px-3 text-xs disabled:opacity-50"
+            >
+              {t('sortCards.plan.changeAnswers')}
+            </button>
+          </div>
         ) : null}
         <SortSpreadBoard
           tasks={normalisedTasks}

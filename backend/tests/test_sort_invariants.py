@@ -1442,6 +1442,119 @@ class SortInvariantCases(unittest.TestCase):
             close = self.client.post(f"/api/sort/jobs/{job.id}/close")
             self.assertEqual(close.status_code, 200, f"seed {seed} prior sort close: {close.text}")
 
+    def _assert_ticked_tasks_preserved(self, seed, before_view, after_view):
+        before_ticks = before_view.get("ticks") if isinstance(before_view.get("ticks"), dict) else {}
+        after_ticks = after_view.get("ticks") if isinstance(after_view.get("ticks"), dict) else {}
+        ticked_ids = {str(key) for key in before_ticks}
+        self.assertEqual(
+            after_ticks, before_ticks,
+            f"seed {seed}: tick records changed after changing an answer",
+        )
+        before_tasks = {
+            str(task.get("id")): task
+            for task in (before_view.get("plan") or {}).get("tasks") or []
+            if isinstance(task, dict) and str(task.get("id")) in ticked_ids
+        }
+        after_tasks = {
+            str(task.get("id")): task
+            for task in (after_view.get("plan") or {}).get("tasks") or []
+            if isinstance(task, dict) and str(task.get("id")) in ticked_ids
+        }
+        self.assertEqual(
+            set(after_tasks), set(before_tasks),
+            f"seed {seed}: a ticked task disappeared after changing an answer",
+        )
+        for task_id, task in before_tasks.items():
+            self.assertEqual(
+                after_tasks.get(task_id), task,
+                f"seed {seed}: ticked task {task_id} changed after changing an answer",
+            )
+
+    def _exercise_answer_change_with_ticked_task(self, seed, job, plan_view, current, setup):
+        ticks = current.get("ticks") if isinstance(current.get("ticks"), dict) else {}
+        ticked_ids = {str(key) for key in ticks}
+        plan_tasks = [
+            task for task in (current.get("plan") or {}).get("tasks") or []
+            if isinstance(task, dict)
+        ]
+        ticked_tasks = [task for task in plan_tasks if str(task.get("id")) in ticked_ids]
+        protected_units = {
+            str(task.get("unit_key")) for task in ticked_tasks if task.get("unit_key")
+        }
+        protected_items = {
+            int(task["item_id"]) for task in ticked_tasks if task.get("item_id") is not None
+        }
+        verdicts = current.get("verdicts") if isinstance(current.get("verdicts"), dict) else {}
+        for record in verdicts.values():
+            if isinstance(record, dict) and record.get("unit_key") \
+                    and str(record["unit_key"]) in protected_units \
+                    and record.get("item_id") is not None:
+                protected_items.add(int(record["item_id"]))
+        candidate = None
+        unticked_tasks = {
+            str(task.get("item_id")): task for task in plan_tasks
+            if task.get("item_id") is not None and str(task.get("id")) not in ticked_ids
+            and task.get("kind") == "put"
+        }
+        for record in sorted(verdicts.values(), key=lambda entry: str(entry.get("item_id"))):
+            if not isinstance(record, dict):
+                continue
+            item_id = record.get("item_id")
+            if item_id is None:
+                continue
+            item_id = int(item_id)
+            if item_id in protected_items:
+                continue
+            if str(item_id) not in unticked_tasks:
+                continue
+            if record.get("reason") in {"duplicate", "duplicate_other", "duplicate_owned"}:
+                continue
+            if record.get("question") == "duplicate":
+                continue
+            unit_key = str(record.get("unit_key") or "")
+            if unit_key and unit_key in protected_units:
+                continue
+            candidate = (item_id, record)
+            break
+        if candidate is None:
+            return current
+        item_id, record = candidate
+        new_variant = "Holo" if (record.get("variant") or "Normal") != "Holo" else "Normal"
+        before_physical = self.physical_snapshot()
+        response = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": current["rev"], "choices": {str(item_id): {"variant": new_variant}}},
+        )
+        self.assertEqual(
+            response.status_code, 200,
+            f"seed {seed}: changing an unticked card's answer failed: {response.text}",
+        )
+        changed = response.json()
+        self._assert_ticked_tasks_preserved(seed, current, changed)
+        self.assertEqual(
+            self.physical_snapshot(), before_physical,
+            f"seed {seed}: changing an unticked answer moved a card",
+        )
+        self.assertEqual(
+            changed["verdicts"][str(item_id)]["variant"],
+            new_variant,
+            f"seed {seed}: changed answer did not reach the frozen view",
+        )
+        self.assert_plan_view_invariants(seed, "after answer change", changed, setup)
+        reloaded = self.reload(job)
+        self._assert_ticked_tasks_preserved(seed, current, reloaded)
+        self.assert_plan_view_invariants(seed, "answer change reload", reloaded, setup)
+
+        # Negative control: mutating a ticked task after an answer change is caught.
+        broken = copy.deepcopy(changed)
+        for task in broken["plan"]["tasks"]:
+            if str(task.get("id")) in ticked_ids:
+                task["kind"] = "broken-control"
+                break
+        with self.assertRaises(AssertionError):
+            self._assert_ticked_tasks_preserved(0, current, broken)
+        return changed
+
     def run_sort_guide_seed(self, seed):
         rnd = random.Random(seed)
         self._write_setup()
@@ -1465,6 +1578,18 @@ class SortInvariantCases(unittest.TestCase):
         plan_view = self._plan_and_check(
             seed, job, view, setup, allow_replan=allow_replan, rnd=rnd,
         )
+        # The optional pile checklist stage persists after the list is made.
+        plan_tasks_before_stage = copy.deepcopy(plan_view["plan"]["tasks"])
+        stage_response = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": plan_view["rev"], "choices": {"_stage": "piles"}},
+        )
+        self.assertEqual(stage_response.status_code, 200, stage_response.text)
+        stage_view = stage_response.json()
+        self.assertEqual(stage_view["choices"]["_stage"], "piles")
+        self.assertEqual(stage_view["plan"]["tasks"], plan_tasks_before_stage)
+        self.assertEqual(self.reload(job)["choices"]["_stage"], "piles")
+        plan_view = stage_view
         frozen_destinations = self._record_destinations(plan_view, setup)
         # Preview before plan and frozen plan agree card for card.
         self._assert_preview_matches_plan_destinations(seed, before_plan, plan_view, setup)
@@ -1485,6 +1610,25 @@ class SortInvariantCases(unittest.TestCase):
             f"seed {seed}: destinations changed after untick",
         )
         self._assert_no_duplicate_pockets(seed, "restored")
+
+        # Changing an unticked answer after the list is made, with one task
+        # ticked: the ticked task and its undo stay exact.
+        restored_tasks = restored.get("plan", {}).get("tasks") or []
+        if restored_tasks:
+            physical_before = self.physical_snapshot()
+            first_task = restored_tasks[0]
+            ticked = self.tick(job, first_task["id"], True, restored["rev"])
+            ticked_before = copy.deepcopy(ticked)
+            changed = self._exercise_answer_change_with_ticked_task(
+                seed, job, restored, ticked, setup,
+            )
+            if changed is not ticked:
+                self._assert_ticked_tasks_preserved(seed, ticked_before, changed)
+                self.tick(job, first_task["id"], False, changed["rev"])
+                self._assert_snapshots_equal(
+                    seed, "answer change then untick", physical_before,
+                    self.physical_snapshot(),
+                )
 
     # ── generated organise job ───────────────────────────────────────────
 
@@ -2008,11 +2152,12 @@ class SortInvariantsSqliteTests(SortInvariantCases):
             f"/api/sort/jobs/{job.id}/choices",
             json={
                 "rev": moved.json()["rev"],
-                "choices": {str(items[0].id): {"card_id": card.id}},
+                "choices": {str(items[0].id): {"variant": "Holo"}},
             },
         )
-        self.assertEqual(changed.status_code, 409, changed.text)
-        self.assertEqual(changed.json()["detail"]["code"], "sort_plan_frozen")
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()["choices"]["_stage"], "piles")
+        self.assertEqual(changed.json()["verdicts"][str(items[0].id)]["variant"], "Holo")
         self.assertEqual(self.reload(job)["choices"]["_stage"], "piles")
 
     def test_seeded_sort_guide_invariants(self):

@@ -562,6 +562,20 @@ async function openSortList(page, options = {}) {
   return fixture
 }
 
+test('list offers changing answers and returns to the list', async ({ page }, testInfo) => {
+  await openSortList(page)
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+  await page.locator('[data-change-answers="true"]').click()
+  await expect(page.getByRole('heading', { name: 'Where should these go?' })).toBeVisible()
+  await page.screenshot({ path: `/tmp/opencode/organise-swap-shots/${testInfo.project.name}-change-answers.png`, fullPage: true })
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Check before you put them away' })).toBeVisible()
+  await page.getByRole('button', { name: 'Open the tick list' }).click()
+  await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()
+  await page.getByRole('button', { name: 'Put the cards away' }).click()
+  await expect(page.getByRole('heading', { name: 'Put the cards away' })).toBeVisible()
+})
+
 test('pile checklist groups by destination in stack order, checks off and survives reload', async ({ page }, testInfo) => {
   await openSortList(page, { stopAtPiles: true })
   await expect(page.getByRole('heading', { name: 'Check each pile' })).toBeVisible()

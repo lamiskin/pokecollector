@@ -1662,5 +1662,103 @@ class SortRulesContractTests(SortInvariantCases):
         self._tick_all(job, plan_view)
 
 
+    def test_change_answers_after_list_rebuilds_plan_and_keeps_ticked_moves_exact(self):
+        fire = self.add_binder("Fire", 2, {"1": "fire"})
+        water = self.add_binder("Water", 2, {"1": "water"})
+        one = self.add_card("c-answer-one", "Answer One", dex_ids=[132], types=["Fire"])
+        two = self.add_card("c-answer-two", "Answer Two", dex_ids=[778], types=["Fire"])
+        job, _view = self._start_job([one, two])
+        plan_view = self._plan_ok(job)
+        before_physical = self.physical_snapshot()
+        by_card = {task["card_id"]: task for task in plan_view["plan"]["tasks"]}
+        first_task = by_card[one.id]
+        second_task = by_card[two.id]
+        self.assertEqual(first_task["to"]["binder_id"], fire.id)
+        self.assertEqual(second_task["to"]["binder_id"], fire.id)
+
+        ticked = self.tick(job, first_task["id"], True, plan_view["rev"])
+        ticked_task = copy.deepcopy(next(
+            task for task in ticked["plan"]["tasks"] if task["id"] == first_task["id"]
+        ))
+        tick_record = copy.deepcopy(ticked["ticks"][first_task["id"]])
+        second_item_id = next(
+            int(item["id"]) for item in ticked["items"] if item.get("id") is not None
+            and ticked["verdicts"][str(item["id"])]["card_id"] == two.id
+        )
+
+        changed_response = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={
+                "rev": ticked["rev"],
+                "choices": {str(second_item_id): {"variant": "Holo"}},
+            },
+        )
+        self.assertEqual(changed_response.status_code, 200, changed_response.text)
+        changed = changed_response.json()
+        self.assertEqual(changed["rev"], ticked["rev"] + 1)
+        self.assertEqual(changed["verdicts"][str(second_item_id)]["variant"], "Holo")
+        new_tasks = {task["id"]: task for task in changed["plan"]["tasks"]}
+        self.assertEqual(new_tasks[first_task["id"]], ticked_task)
+        self.assertEqual(changed["ticks"][first_task["id"]], tick_record)
+        self.assertEqual(new_tasks[second_task["id"]]["card"]["variant"], "Holo")
+        self.assertEqual(new_tasks[second_task["id"]]["to"]["binder_id"], fire.id)
+
+        # Changing a decision re-lists too: keeping the card removes its task.
+        kept_response = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={
+                "rev": changed["rev"],
+                "choices": {str(second_item_id): {"decision": "keep"}},
+            },
+        )
+        self.assertEqual(kept_response.status_code, 200, kept_response.text)
+        kept = kept_response.json()
+        kept_tasks = {task["id"]: task for task in kept["plan"]["tasks"]}
+        self.assertEqual(kept_tasks[first_task["id"]], ticked_task)
+        self.assertNotIn(second_task["id"], kept_tasks)
+        self.assertEqual(kept["verdicts"][str(second_item_id)]["verdict"], "keep")
+        self.assertEqual(kept["ticks"][first_task["id"]], tick_record)
+
+        # The ticked move still undoes exactly back to the starting state.
+        restored = self.tick(job, first_task["id"], False, kept["rev"])
+        self.assertEqual(self.physical_snapshot(), before_physical)
+
+    def test_ticked_card_and_family_sibling_refuse_answer_changes_with_reason(self):
+        self.add_binder("Lock Fire", 2, {"1": "fire"})
+        vulpix = self.add_card("c-lock-vulpix", "Lock Vulpix", dex_ids=[37], types=["Fire"])
+        ninetales = self.add_card("c-lock-ninetales", "Lock Ninetales", dex_ids=[38], types=["Fire"])
+        job, _view = self._start_job([ninetales, vulpix])
+        plan_view = self._plan_ok(job)
+        item_for = {}
+        for item in plan_view["items"]:
+            item_id = int(item["id"])
+            card_id = plan_view["verdicts"][str(item_id)].get("card_id")
+            item_for[card_id] = item_id
+        ninetales_item_id = item_for[ninetales.id]
+        vulpix_item_id = item_for[vulpix.id]
+        ninetales_task = next(
+            task for task in plan_view["plan"]["tasks"]
+            if task.get("item_id") == ninetales_item_id
+        )
+        ticked = self.tick(job, ninetales_task["id"], True, plan_view["rev"])
+        snapshot = self._job_state_snapshot(job)
+
+        own = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": ticked["rev"], "choices": {str(ninetales_item_id): {"variant": "Holo"}}},
+        )
+        self.assertEqual(own.status_code, 409, own.text)
+        self.assertEqual(own.json()["detail"]["code"], "sort_answer_ticked")
+        self.assertIn("already ticked", own.json()["detail"]["message"])
+        self.assertEqual(self._job_state_snapshot(job), snapshot)
+
+        family_block = self.client.put(
+            f"/api/sort/jobs/{job.id}/choices",
+            json={"rev": ticked["rev"], "choices": {str(vulpix_item_id): {"variant": "Holo"}}},
+        )
+        self.assertEqual(family_block.status_code, 409, family_block.text)
+        self.assertEqual(family_block.json()["detail"]["code"], "sort_answer_ticked")
+        self.assertIn("family", family_block.json()["detail"]["message"])
+        self.assertEqual(self._job_state_snapshot(job), snapshot)
 if __name__ == "__main__":
     unittest.main()

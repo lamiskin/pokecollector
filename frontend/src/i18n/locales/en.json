@@ -3508,6 +3508,7 @@
       "subtitleOne": "1 step in this frozen list. Stop any time; the rest wait in the starting binder.",
       "readOnly": "This list is frozen. Ticking each card is the next step.",
       "tickProgress": "{done} of {total} done. Stop any time; the rest wait in the starting binder.",
+      "changeAnswers": "Change answers",
       "tickHint": "Tap a card after putting it away. Tap again to undo.",
       "ticked": "Done",
       "finish": "Finish",

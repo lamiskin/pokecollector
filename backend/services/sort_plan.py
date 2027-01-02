@@ -1472,6 +1472,151 @@ def replan_unit(db, user, setup, view, plan, unit_key):
     return updated_plan
 
 
+def rebuild_plan_after_answers(db, user, setup, view, plan, ticks, changed_item_ids=None):
+    """Rebuild the plan after changing answers, keeping ticked units exact.
+
+    Ticked tasks and every task in a unit that has a ticked task are kept as
+    they were; the remaining records are planned again against the live world
+    (which already contains the ticked moves). Changed cards that would touch a
+    ticked unit, copy or place are refused with a reason.
+    """
+    old_tasks = [
+        copy.deepcopy(task) for task in (plan.get("tasks") or [])
+        if isinstance(task, dict)
+    ]
+    ticked_ids = {str(key) for key in (ticks or {})}
+    ticked_tasks = [task for task in old_tasks if str(task.get("id")) in ticked_ids]
+    protected_units = {
+        str(task.get("unit_key")) for task in ticked_tasks if task.get("unit_key")
+    }
+    protected_items = {
+        int(task["item_id"]) for task in ticked_tasks
+        if task.get("item_id") is not None
+    }
+    kept_tasks = [
+        task for task in old_tasks
+        if str(task.get("id")) in ticked_ids
+        or (task.get("unit_key") and str(task.get("unit_key")) in protected_units)
+    ]
+
+    plan_view = copy.deepcopy(view)
+    verdicts = plan_view.get("verdicts")
+    if isinstance(verdicts, dict):
+        for key in list(verdicts):
+            record = verdicts[key]
+            if not isinstance(record, dict):
+                continue
+            unit_key = str(record.get("unit_key") or "")
+            item_id = record.get("item_id")
+            if (unit_key and unit_key in protected_units) or (
+                item_id is not None and int(item_id) in protected_items
+            ):
+                verdicts.pop(key, None)
+
+    context = _plan_context(db, user, setup, plan_view)
+    world_state = context["world_state"]
+    # Reserve every kept task, including a family unit's unoccupied slots
+    # around a card already ticked, so the rest of the plan stays put.
+    _reserve_other_tasks(world_state, kept_tasks)
+
+    new_tasks = []
+    units = _unit_record_groups(plan_view)
+    ordered_units = sorted(
+        units.items(),
+        key=lambda pair: (
+            min(record.get("position") or 0 for record in pair[1]),
+            pair[0],
+        ),
+    )
+    for unit_key_value, records in ordered_units:
+        records = sorted(
+            records,
+            key=lambda record: (record.get("position") or 0, str(record.get("item_id"))),
+        )
+        new_tasks.extend(_unit_tasks(records, unit_key_value, context, world_state))
+    swap_records = sorted(
+        _swap_records(plan_view),
+        key=lambda record: (record.get("position") or 0, str(record.get("item_id"))),
+    )
+    for record in swap_records:
+        new_tasks.extend(_swap_task(record, context, world_state))
+
+    new_tasks = order_plan_tasks(new_tasks)
+    planned_wishes_for_tasks(db, user.id, new_tasks, rules_of(setup))
+
+    if changed_item_ids:
+        changed = {int(value) for value in changed_item_ids}
+        changed_units = set()
+        for record in (view.get("verdicts") or {}).values():
+            if not isinstance(record, dict) or record.get("item_id") is None:
+                continue
+            if int(record.get("item_id")) in changed and record.get("unit_key"):
+                changed_units.add(str(record.get("unit_key")))
+        ticked_copies = {
+            str(task.get("copy", {}).get("copy_id"))
+            for task in ticked_tasks
+            if isinstance(task.get("copy"), dict) and task["copy"].get("copy_id")
+        }
+        ticked_locations = set()
+        for task in ticked_tasks:
+            for side in ("from", "to"):
+                key = _location_key(task.get(side))
+                if key:
+                    ticked_locations.add(key)
+        for task in new_tasks:
+            item_id = task.get("item_id")
+            unit_key = str(task.get("unit_key") or "")
+            if not (
+                (item_id is not None and int(item_id) in changed)
+                or unit_key in changed_units
+            ):
+                continue
+            copy_id = None
+            if isinstance(task.get("copy"), dict):
+                copy_id = task["copy"].get("copy_id")
+            if copy_id and str(copy_id) in ticked_copies:
+                _plan_error(
+                    "sort_answer_blocked",
+                    "That change would move a copy already moved by a ticked card. Untick it first.",
+                )
+            to_key = _location_key(task.get("to"))
+            if to_key and to_key in ticked_locations:
+                _plan_error(
+                    "sort_answer_blocked",
+                    "That change needs a place already used by a ticked card. Untick it first.",
+                )
+
+    updated_plan = copy.deepcopy(plan)
+    updated_plan["tasks"] = order_plan_tasks(kept_tasks + new_tasks)
+    updated_plan["updated_at"] = datetime.datetime.utcnow().isoformat()
+    return updated_plan
+
+
+def _location_key(location):
+    if not isinstance(location, dict):
+        return None
+    kind = str(location.get("kind") or "")
+    if kind == "pocket":
+        try:
+            return (
+                "pocket", int(location.get("binder_id")),
+                int(location.get("page")), int(location.get("slot")),
+            )
+        except (TypeError, ValueError):
+            return None
+    if kind == "box":
+        try:
+            return ("box", int(location.get("binder_id")))
+        except (TypeError, ValueError):
+            return None
+    if kind == "hold":
+        try:
+            return ("hold", int(location.get("binder_id")))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def _location_matches(live, expected):
     if not isinstance(live, dict) or not isinstance(expected, dict):
         return False

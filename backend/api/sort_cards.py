@@ -44,6 +44,7 @@ from services.sort_plan import (
     build_plan,
     mark_spare_pages,
     ordered_upgrade_item_ids,
+    rebuild_plan_after_answers,
     replan_unit,
     spare_markings,
     validate_filed_items,
@@ -2106,30 +2107,140 @@ def put_sort_choices(
             detail={"code": "stale_rev", "rev": state["rev"], "message": "The sort changed. Refresh and try again."},
         )
     if isinstance(state.get("plan"), dict):
+        changes = body.choices or {}
+        stage = changes.get("_stage")
+        if stage is not None and stage not in CHOICE_STAGES:
+            raise HTTPException(status_code=422, detail="Unknown sort stage.")
         non_stage = {
-            str(key): value for key, value in (body.choices or {}).items()
+            str(key): value for key, value in changes.items()
             if str(key) != "_stage"
         }
-        if non_stage:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "sort_plan_frozen",
-                    "message": "The list is already made. Untick a card or find another place instead of changing answers.",
-                },
-            )
-        stage = (body.choices or {}).get("_stage")
-        if stage is not None and stage not in CHOICE_STAGES:
-            raise HTTPException(
-                status_code=422,
-                detail="Unknown sort stage.",
-            )
-        updated = merge_choices(state, body.choices or {})
+        setup = _job_setup(require_valid_sort_setup(db, current_user.id), state)
+        if not non_stage:
+            updated = merge_choices(state, changes)
+            job.sort_state = updated
+            job.updated_at = datetime.datetime.utcnow()
+            db.commit()
+            db.refresh(job)
+            return _sort_view(db, current_user, job, updated, setup)
+
+        _validate_sort_choices(db, current_user, job, setup, state, changes)
+        plan = state["plan"]
+        ticks = state.get("ticks") if isinstance(state.get("ticks"), dict) else {}
+        ticked_ids = {str(key) for key in ticks}
+        ticked_tasks = [
+            task for task in (plan.get("tasks") or [])
+            if isinstance(task, dict) and str(task.get("id")) in ticked_ids
+        ]
+        protected_items = {
+            int(task["item_id"]) for task in ticked_tasks
+            if task.get("item_id") is not None
+        }
+        protected_units = {
+            str(task.get("unit_key")) for task in ticked_tasks if task.get("unit_key")
+        }
+        old_view = _sort_view(db, current_user, job, state, setup)
+        protected_any = set(protected_items)
+        for record in (old_view.get("verdicts") or {}).values():
+            if not isinstance(record, dict):
+                continue
+            if record.get("unit_key") and str(record.get("unit_key")) in protected_units:
+                if record.get("item_id") is not None:
+                    protected_any.add(int(record["item_id"]))
+
+        updated = merge_choices(state, changes)
+        old_choices = state.get("choices") if isinstance(state.get("choices"), dict) else {}
+        new_choices = updated.get("choices") if isinstance(updated.get("choices"), dict) else {}
+        changed_ids = []
+        for key in non_stage:
+            if not str(key).isdigit():
+                continue
+            if old_choices.get(str(key)) != new_choices.get(str(key)):
+                changed_ids.append(int(key))
+
+        for item_id in changed_ids:
+            if item_id in protected_items:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "sort_answer_ticked",
+                        "message": "This card is already ticked. Untick it before changing its answer.",
+                    },
+                )
+            old_record = (old_view.get("verdicts") or {}).get(str(item_id))
+            if isinstance(old_record, dict) and old_record.get("unit_key") \
+                    and str(old_record["unit_key"]) in protected_units:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "sort_answer_ticked",
+                        "message": "Another card in this family is already ticked. Untick it before changing this answer.",
+                    },
+                )
+
+        live_state = copy.deepcopy(updated)
+        live_state.pop("frozen_view", None)
+        live_view = _sort_view(db, current_user, job, live_state, setup)
+        for item_id in changed_ids:
+            new_record = (live_view.get("verdicts") or {}).get(str(item_id))
+            if isinstance(new_record, dict) and new_record.get("unit_key") \
+                    and str(new_record["unit_key"]) in protected_units:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "sort_answer_ticked",
+                        "message": "Another card in this family is already ticked. Untick it before changing this answer.",
+                    },
+                )
+            for view in (old_view, live_view):
+                for question in view.get("questions") or []:
+                    if not isinstance(question, dict) or question.get("type") != "duplicate":
+                        continue
+                    ids = set()
+                    if question.get("item_id") is not None:
+                        ids.add(int(question["item_id"]))
+                    for value in question.get("item_ids") or []:
+                        try:
+                            ids.add(int(value))
+                        except (TypeError, ValueError):
+                            pass
+                    for option in question.get("options") or []:
+                        if isinstance(option, dict) and option.get("item_id") is not None:
+                            try:
+                                ids.add(int(option["item_id"]))
+                            except (TypeError, ValueError):
+                                pass
+                    if item_id in ids and any(protected in ids for protected in protected_any):
+                        raise HTTPException(
+                            status_code=409,
+                            detail={
+                                "code": "sort_answer_blocked",
+                                "message": "A ticked card shares this duplicate choice. Untick it before changing this answer.",
+                            },
+                        )
+
+        new_plan = rebuild_plan_after_answers(
+            db, current_user, setup, live_view, plan, ticks, changed_ids,
+        )
+        updated["plan"] = new_plan
+        fresh_state = copy.deepcopy(updated)
+        fresh_state.pop("frozen_view", None)
+        fresh = _sort_view(db, current_user, job, fresh_state, setup)
+        fresh_verdicts = copy.deepcopy(fresh.get("verdicts") or {})
+        _apply_plan_destinations(fresh_verdicts, new_plan)
+        updated["frozen_view"] = {
+            "verdicts": fresh_verdicts,
+            "questions": copy.deepcopy([
+                question for question in (fresh.get("questions") or [])
+                if isinstance(question, dict) and question.get("type") != "spare"
+            ]),
+            "places": copy.deepcopy(fresh.get("places") or {}),
+        }
+        updated["rev"] = int(state.get("rev", 0)) + 1
         job.sort_state = updated
         job.updated_at = datetime.datetime.utcnow()
         db.commit()
         db.refresh(job)
-        setup = _job_setup(require_valid_sort_setup(db, current_user.id), state)
         return _sort_view(db, current_user, job, updated, setup)
     setup = _job_setup(require_valid_sort_setup(db, current_user.id), state)
     _validate_sort_choices(db, current_user, job, setup, state, body.choices)
